@@ -5,7 +5,7 @@
   "description": "A git platform on Cloudflare: smart HTTP proxy and control plane over Cloudflare Artifacts, with stratadb as the catalog",
   "type": "module",
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=26.0.0"
   },
   "scripts": {
     "dev": "wrangler dev",
