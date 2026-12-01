@@ -147,6 +147,24 @@ crash left old records behind or a late event arrives for the old one.
 
 Key layout and record shapes are documented in `src/catalog/model.ts`.
 
+### Importing
+
+`POST /api/repos/import` creates a repository by copying a public HTTPS
+git remote through Artifacts' import. Only public remotes work: Artifacts
+fetches the source itself and has no credentials for it, so a private
+repository, or a URL that does not exist, is refused with 422. `branch`
+imports one branch, which becomes the default; `depth` makes a shallow
+copy.
+
+Artifacts may still be copying when the call returns. The repository is
+then in state `importing`: only its admins can see it (the API shows the
+state and the source), and git answers 503 with `Retry-After` until it is
+ready, so a clone started early simply retries. The next read after the
+copy finishes moves it to `active`. If the copy never completes, for
+example because the source exceeds the repository limits, the state
+becomes `import_failed` with the reason, and a `DELETE` removes it so the
+name can be reused.
+
 ### Creating and deleting
 
 A create reserves the name on the owner's list (checking the owner's
@@ -168,33 +186,34 @@ response carries `x-request-id`. Bodies are JSON. `ADMIN` means the
 operator token; `PAT` means a personal access token; `(admin)` after a
 route means an admin-scoped token is required.
 
-| Request                                                     | Auth         | Purpose                                                                                                                             |
-| ----------------------------------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /health`                                               | none         | liveness                                                                                                                            |
-| `POST /admin/users`                                         | ADMIN        | create a user: `{ login, name?, email?, siteAdmin? }`; returns the user's first token                                               |
-| `POST /admin/users/:login/tokens`                           | ADMIN        | issue a new token for an existing user: `{ label?, scope?, expiresInDays?, revokeExisting? }`; admin scope and no expiry by default |
-| `GET /api/user`                                             | PAT          | the caller and the token in use                                                                                                     |
-| `GET /api/user/tokens`                                      | PAT          | list the caller's tokens (no secrets)                                                                                               |
-| `POST /api/user/tokens`                                     | PAT (admin)  | `{ label?, scope, expiresInDays? }`; the token is returned once                                                                     |
-| `DELETE /api/user/tokens/:id`                               | PAT (admin)  | revoke a token                                                                                                                      |
-| `POST /api/orgs`                                            | PAT (admin)  | `{ name }`; the caller becomes its admin                                                                                            |
-| `GET /api/orgs/:org/members`                                | member       | the organisation's members and roles                                                                                                |
-| `PUT /api/orgs/:org/members/:login`                         | org admin    | `{ role: "member" \| "admin" }`                                                                                                     |
-| `DELETE /api/orgs/:org/members/:login`                      | org admin    | remove a member                                                                                                                     |
-| `GET /api/owners/:owner/repos`                              | optional     | repositories the caller may see                                                                                                     |
-| `POST /api/repos`                                           | PAT (admin)  | `{ owner?, name, description?, visibility?, defaultBranch? }`                                                                       |
-| `GET /api/repos/:owner/:name`                               | read         | metadata, clone URL and the caller's role                                                                                           |
-| `PATCH /api/repos/:owner/:name`                             | admin        | change description, visibility or default branch                                                                                    |
-| `DELETE /api/repos/:owner/:name`                            | admin        | delete the repository and its objects                                                                                               |
-| `GET`/`PUT /api/repos/:owner/:name/branch-rules`            | read / admin | `{ rules: [{ pattern, requiredRole?, allowDelete? }] }`                                                                             |
-| `GET /api/repos/:owner/:name/collaborators`                 | admin        | the collaborators and their roles                                                                                                   |
-| `PUT`/`DELETE /api/repos/:owner/:name/collaborators/:login` | admin        | `{ role: "read" \| "write" \| "admin" }`                                                                                            |
-| `GET /api/repos/:owner/:name/pushes`                        | read         | the most recent accepted ref updates (up to 50)                                                                                     |
-| `GET /api/repos/:owner/:name/commits?ref=&limit=`           | read         | first-parent history from Artifacts                                                                                                 |
-| `GET /api/repos/:owner/:name/contents/<path>?ref=`          | read         | file bytes, always as a download (see below)                                                                                        |
-| `GET /<owner>/<name>.git/info/refs?service=`                | git          | ref advertisement (v1 or v2)                                                                                                        |
-| `POST /<owner>/<name>.git/git-upload-pack`                  | git          | clone, fetch, pull                                                                                                                  |
-| `POST /<owner>/<name>.git/git-receive-pack`                 | git          | push                                                                                                                                |
+| Request                                                     | Auth         | Purpose                                                                                                                                  |
+| ----------------------------------------------------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /health`                                               | none         | liveness                                                                                                                                 |
+| `POST /admin/users`                                         | ADMIN        | create a user: `{ login, name?, email?, siteAdmin? }`; returns the user's first token                                                    |
+| `POST /admin/users/:login/tokens`                           | ADMIN        | issue a new token for an existing user: `{ label?, scope?, expiresInDays?, revokeExisting? }`; admin scope and no expiry by default      |
+| `GET /api/user`                                             | PAT          | the caller and the token in use                                                                                                          |
+| `GET /api/user/tokens`                                      | PAT          | list the caller's tokens (no secrets)                                                                                                    |
+| `POST /api/user/tokens`                                     | PAT (admin)  | `{ label?, scope, expiresInDays? }`; the token is returned once                                                                          |
+| `DELETE /api/user/tokens/:id`                               | PAT (admin)  | revoke a token                                                                                                                           |
+| `POST /api/orgs`                                            | PAT (admin)  | `{ name }`; the caller becomes its admin                                                                                                 |
+| `GET /api/orgs/:org/members`                                | member       | the organisation's members and roles                                                                                                     |
+| `PUT /api/orgs/:org/members/:login`                         | org admin    | `{ role: "member" \| "admin" }`                                                                                                          |
+| `DELETE /api/orgs/:org/members/:login`                      | org admin    | remove a member                                                                                                                          |
+| `GET /api/owners/:owner/repos`                              | optional     | repositories the caller may see                                                                                                          |
+| `POST /api/repos`                                           | PAT (admin)  | `{ owner?, name, description?, visibility?, defaultBranch? }`                                                                            |
+| `POST /api/repos/import`                                    | PAT (admin)  | copy a public https git remote: `{ owner?, name, source: { url, branch?, depth? }, description?, visibility? }`; 202 while the copy runs |
+| `GET /api/repos/:owner/:name`                               | read         | metadata, clone URL and the caller's role                                                                                                |
+| `PATCH /api/repos/:owner/:name`                             | admin        | change description, visibility or default branch                                                                                         |
+| `DELETE /api/repos/:owner/:name`                            | admin        | delete the repository and its objects                                                                                                    |
+| `GET`/`PUT /api/repos/:owner/:name/branch-rules`            | read / admin | `{ rules: [{ pattern, requiredRole?, allowDelete? }] }`                                                                                  |
+| `GET /api/repos/:owner/:name/collaborators`                 | admin        | the collaborators and their roles                                                                                                        |
+| `PUT`/`DELETE /api/repos/:owner/:name/collaborators/:login` | admin        | `{ role: "read" \| "write" \| "admin" }`                                                                                                 |
+| `GET /api/repos/:owner/:name/pushes`                        | read         | the most recent accepted ref updates (up to 50)                                                                                          |
+| `GET /api/repos/:owner/:name/commits?ref=&limit=`           | read         | first-parent history from Artifacts                                                                                                      |
+| `GET /api/repos/:owner/:name/contents/<path>?ref=`          | read         | file bytes, always as a download (see below)                                                                                             |
+| `GET /<owner>/<name>.git/info/refs?service=`                | git          | ref advertisement (v1 or v2)                                                                                                             |
+| `POST /<owner>/<name>.git/git-upload-pack`                  | git          | clone, fetch, pull                                                                                                                       |
+| `POST /<owner>/<name>.git/git-receive-pack`                 | git          | push                                                                                                                                     |
 
 A branch rule pattern is a branch name (`main`), a prefix with one
 trailing wildcard (`release/*`) or `*`.
@@ -336,13 +355,14 @@ created implicitly by the first repository.
 
 ## Roadmap
 
-| Step | Scope                                                                                                                                                           | State   |
-| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
-| 1    | Git hosting over smart HTTP on Artifacts, PATs, users, orgs, repositories, branch rules, push events, CI/CD                                                     | done    |
-| 2    | Force-push detection (pack parsing or ancestry check), tag rules, per-ref rejection for non-atomic pushes, refs API, repository import via Artifacts `import()` | planned |
-| 3    | ore-native CI: `@cloudflare/ci` Workflows driven by the push queue, replacing ember's GitHub coupling                                                           | planned |
-| 4    | Pull requests, issues, code review, web UI                                                                                                                      | planned |
-| 5    | OAuth login, SSH keys (needs an inbound TCP path such as Spectrum), Git LFS                                                                                     | planned |
+| Step | Scope                                                                                                               | State   |
+| ---- | ------------------------------------------------------------------------------------------------------------------- | ------- |
+| 1    | Git hosting over smart HTTP on Artifacts, PATs, users, orgs, repositories, branch rules, push events, CI/CD         | done    |
+| 2    | Repository import from public HTTPS remotes via Artifacts `import()`                                                | done    |
+| 2b   | Force-push detection (pack parsing or ancestry check), tag rules, per-ref rejection for non-atomic pushes, refs API | planned |
+| 3    | ore-native CI: `@cloudflare/ci` Workflows driven by the push queue, replacing ember's GitHub coupling               | planned |
+| 4    | Pull requests, issues, code review, web UI                                                                          | planned |
+| 5    | OAuth login, SSH keys (needs an inbound TCP path such as Spectrum), Git LFS                                         | planned |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

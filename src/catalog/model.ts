@@ -61,10 +61,25 @@ export interface OrgMembers {
 
 export type Visibility = "public" | "private";
 
-// "deleting" is a tombstone: the repository is invisible to everyone but
-// stays in the catalog until its Artifacts storage is gone, so its name
-// cannot be taken in the meantime.
-export type RepoState = "active" | "deleting";
+// Repository lifecycle:
+//   importing      Artifacts is still copying the source; only admins see
+//                  the repository, and git answers 503 until it is ready.
+//                  Reads reconcile it to "active" or "import_failed".
+//   active         the normal state.
+//   import_failed  the import did not finish; the record stays so the
+//                  owner can see why, and a DELETE removes it.
+//   deleting       a tombstone: invisible to everyone, kept until the
+//                  Artifacts storage is gone so the name cannot be taken.
+export type RepoState = "importing" | "active" | "import_failed" | "deleting";
+
+export interface ImportSource {
+  readonly url: string;
+  readonly branch: string | null;
+  readonly depth: number | null;
+  readonly startedAt: string;
+  // Set when the state becomes import_failed.
+  readonly failure?: string;
+}
 
 export interface RepoRecord {
   readonly owner: string;
@@ -83,6 +98,8 @@ export interface RepoRecord {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly lastPushAt: string | null;
+  // Present on repositories created by import.
+  readonly importSource?: ImportSource;
 }
 
 export type CollaboratorRole = Exclude<Role, "none">;

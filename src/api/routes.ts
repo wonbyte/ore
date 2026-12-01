@@ -19,6 +19,7 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("DELETE", "/api/orgs/:org/members/:login", h.removeMember)
     .add("GET", "/api/owners/:owner/repos", h.listOwnerRepos)
     .add("POST", "/api/repos", h.createRepo)
+    .add("POST", "/api/repos/import", h.importRepo)
     .add("GET", "/api/repos/:owner/:name", h.getRepo)
     .add("PATCH", "/api/repos/:owner/:name", h.updateRepo)
     .add("DELETE", "/api/repos/:owner/:name", h.deleteRepo)
