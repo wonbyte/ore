@@ -10,6 +10,36 @@ if (base === "") {
   process.exit(2);
 }
 
+// A first deploy creates the custom domain's DNS record and certificate
+// moments before this script runs, so the hostname may not resolve, or TLS
+// may not be ready, for a little while. Wait for /health to answer before
+// checking anything; only a network failure is retried, never a wrong
+// answer. SMOKE_WAIT_SECONDS bounds the wait (default 180).
+const waitSeconds = Number(process.env.SMOKE_WAIT_SECONDS ?? "180");
+const deadline = Date.now() + waitSeconds * 1000;
+for (let attempt = 1; ; attempt += 1) {
+  try {
+    await fetch(`${base}/health`, { signal: AbortSignal.timeout(10_000) });
+    break;
+  } catch (error) {
+    const reason =
+      error?.cause?.code ??
+      error?.cause?.message ??
+      error?.message ??
+      String(error);
+    if (Date.now() >= deadline) {
+      console.error(
+        `smoke: ${base} still unreachable after ${waitSeconds}s (${reason})`,
+      );
+      process.exit(1);
+    }
+    console.log(
+      `wait ${base} not reachable yet (attempt ${attempt}: ${reason}); retrying in 5s`,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 5_000));
+  }
+}
+
 let failures = 0;
 function check(name, ok, detail = "") {
   console.log(`${ok ? "ok  " : "FAIL"} ${name}${detail ? `  ${detail}` : ""}`);
