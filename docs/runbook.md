@@ -63,10 +63,19 @@ The response holds an admin-scoped token with no expiry, shown once. Pass
 **A leaked PAT.** The user revokes it with `DELETE /api/user/tokens/:id`.
 If the user cannot be reached, or should not be trusted to, issue them a
 new token and revoke all their others in one call: the same request as
-above with `{"revokeExisting":true}`. The new token is created first, so a
-failure part-way never leaves the user with none. Old tokens stop working
-on the next request. Tokens a leaked token minted expire no later than it
-would have, but are separate tokens, which `revokeExisting` also covers.
+above with `{"revokeExisting":true}`. That writes a cutoff time on the
+user's record, and every token whose lineage began before it stops
+working at once. A token inherits its lineage from the token that minted
+it, so tokens the leaked one minted are revoked too, including any minted
+while the call was running. The response's `revokedBefore` is the cutoff.
+
+After revoking, the call deletes the old token records, which frees the
+user's 100-token limit, then issues the new token. A record the cleanup
+could not delete is listed in `cleanupFailedTokenIds`; it is already
+invalid, and repeating the call removes it. If the call fails after the
+cutoff was written, the user holds no valid token until you repeat it,
+which is safe to do. Each use is logged as `audit.token_issued_by_operator`
+with the cutoff and the token ids removed.
 
 **A lost or leaked ADMIN_TOKEN.** Generate a new value, replace the
 production environment secret, and run the Deploy workflow: the deploy

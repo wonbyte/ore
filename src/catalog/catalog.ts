@@ -162,25 +162,94 @@ export class Catalog {
 
   // The record goes first, so the token stops working before anything
   // else happens; the list is then trimmed, retrying on conflict.
+  // The record goes first, so the token stops working before anything
+  // else happens; the list is then trimmed, retrying on conflict. An id on
+  // the list with no record (a createPat that crashed between its two
+  // writes) is trimmed too, so it stops counting toward the user's limit;
+  // the answer is still false, since no token was revoked.
   async deletePat(login: string, id: string): Promise<boolean> {
     const pat = parse<PatRecord>(await this.#db.get(keys.pat(id)));
-    if (pat === null || pat.value.login !== login) return false;
-    try {
-      await this.#db.delete(keys.pat(id), { ifMatch: pat.version });
-    } catch (error) {
-      if (error instanceof StrataConflict) return false;
-      throw error;
+    if (pat !== null && pat.value.login !== login) return false;
+    let removed = false;
+    if (pat !== null) {
+      try {
+        await this.#db.delete(keys.pat(id), { ifMatch: pat.version });
+        removed = true;
+      } catch (error) {
+        if (error instanceof StrataConflict) return false;
+        throw error;
+      }
     }
+    await this.#trimPatList(login, (candidate) => candidate !== id);
+    return removed;
+  }
+
+  async #trimPatList(
+    login: string,
+    keep: (id: string) => boolean,
+  ): Promise<void> {
     await withRetry(RETRIES, async () => {
       const list = parse<string[]>(await this.#db.get(keys.userPats(login)));
       if (list === null) return;
-      const ids = list.value.filter((candidate) => candidate !== id);
+      const ids = list.value.filter(keep);
       if (ids.length === list.value.length) return;
       await this.#db.put(keys.userPats(login), JSON.stringify(ids), {
         ifMatch: list.version,
       });
     });
-    return true;
+  }
+
+  // Removes every token record a user holds and empties their list,
+  // including ids whose record is already gone. Used after a revoke-all,
+  // when the tokens are already invalid through tokensValidFrom, so this
+  // is cleanup: each failure is reported, never thrown, and a later call
+  // finishes the job.
+  async pruneAllPats(
+    login: string,
+  ): Promise<{ removed: string[]; failed: string[] }> {
+    const ids =
+      parse<string[]>(await this.#db.get(keys.userPats(login)))?.value ?? [];
+    const removed: string[] = [];
+    const failed: string[] = [];
+    for (const id of ids) {
+      try {
+        const pat = parse<PatRecord>(await this.#db.get(keys.pat(id)));
+        if (pat !== null && pat.value.login === login) {
+          await this.#db.delete(keys.pat(id), { ifMatch: pat.version });
+          removed.push(id);
+        }
+      } catch {
+        failed.push(id);
+      }
+    }
+    try {
+      const gone = new Set(ids.filter((id) => !failed.includes(id)));
+      await this.#trimPatList(login, (id) => !gone.has(id));
+    } catch {
+      for (const id of ids)
+        if (!failed.includes(id) && !removed.includes(id)) failed.push(id);
+    }
+    return { removed, failed };
+  }
+
+  // Revokes every token the user holds, atomically: one conditional write
+  // of tokensValidFrom on the user record. Returns the cutoff written.
+  async revokeAllPats(login: string): Promise<string> {
+    return withRetry(RETRIES, async () => {
+      const current = parse<UserRecord>(
+        await this.#db.get(keys.userProfile(login)),
+      );
+      if (current === null) throw new HttpError("not_found", "user not found");
+      const cutoff = new Date().toISOString();
+      await this.#db.put(
+        keys.userProfile(login),
+        JSON.stringify({ ...current.value, tokensValidFrom: cutoff }),
+        {
+          ifMatch: current.version,
+        },
+      );
+      return cutoff;
+    });
   }
 
   // ---- organisations ---------------------------------------------------

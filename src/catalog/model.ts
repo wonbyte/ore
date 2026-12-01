@@ -35,6 +35,11 @@ export interface UserRecord {
   readonly createdAt: string;
   // Site administrators may create users and act with admin role anywhere.
   readonly siteAdmin: boolean;
+  // ISO 8601. Every token whose lineage began before this time is revoked
+  // (see PatRecord.lineageAt). Setting it revokes all of a user's tokens in
+  // one conditional write, which no concurrent request can race. Absent
+  // until the first revoke-all.
+  readonly tokensValidFrom?: string;
 }
 
 export interface OwnerRecord {

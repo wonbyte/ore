@@ -1,4 +1,9 @@
+import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { hashPatSecret, mintPat, type PatRecord } from "../src/auth/pat";
+import { Catalog } from "../src/catalog/catalog";
+import { keys } from "../src/catalog/model";
+import { StrataClient } from "../src/catalog/stratadb";
 import { call, createRepo, createUser, unique } from "./helpers/api";
 
 describe("health and routing", () => {
@@ -572,7 +577,38 @@ describe("repository lifecycle", () => {
 });
 
 describe("operator token recovery", () => {
-  it("is for the operator token only", async () => {
+  const db = new StrataClient(env.STRATADB, env.STRATADB_TOKEN);
+  const catalog = new Catalog(db);
+
+  // Writes a token straight into the catalog, to stage states the API
+  // cannot produce on demand (a late mint, an old record).
+  async function plantToken(
+    login: string,
+    fields: Partial<PatRecord>,
+  ): Promise<{ token: string; id: string }> {
+    const minted = mintPat();
+    await catalog.createPat({
+      id: minted.id,
+      login,
+      label: "planted",
+      scope: "admin",
+      hash: await hashPatSecret(env.PAT_PEPPER, minted.secret),
+      createdAt: new Date().toISOString(),
+      expiresAt: null,
+      ...fields,
+    });
+    return { token: minted.token, id: minted.id };
+  }
+
+  function issue(login: string, body: unknown = {}): Promise<Response> {
+    return call("POST", `/admin/users/${login}/tokens`, { admin: true, body });
+  }
+
+  async function status(token: string): Promise<number> {
+    return (await call("GET", "/api/user", { token })).status;
+  }
+
+  it("is for the operator token only, and only for valid logins", async () => {
     const user = await createUser();
     const path = `/admin/users/${user.login}/tokens`;
     expect((await call("POST", path, { body: {} })).status).toBe(401);
@@ -580,9 +616,11 @@ describe("operator token recovery", () => {
     expect(
       (await call("POST", path, { token: user.token, body: {} })).status,
     ).toBe(401);
+    expect((await issue("nobody-at-all")).status).toBe(404);
+    // A login that could alter a catalog key's hash tag names no user.
     expect(
       (
-        await call("POST", "/admin/users/nobody-at-all/tokens", {
+        await call("POST", "/admin/users/a%7D%3Aprofile/tokens", {
           admin: true,
           body: {},
         })
@@ -592,28 +630,22 @@ describe("operator token recovery", () => {
 
   it("issues a working admin token by default and keeps existing tokens", async () => {
     const user = await createUser();
-    const response = await call("POST", `/admin/users/${user.login}/tokens`, {
-      admin: true,
-      body: {},
-    });
+    const response = await issue(user.login);
     expect(response.status).toBe(201);
     const issued = (await response.json()) as {
       token: string;
       scope: string;
       expiresAt: string | null;
       label: string;
-      revoked: number;
+      revokedBefore: string | null;
     };
     expect(issued).toMatchObject({
       scope: "admin",
       expiresAt: null,
       label: "issued by operator",
-      revoked: 0,
+      revokedBefore: null,
     });
-    expect(
-      await (await call("GET", "/api/user", { token: issued.token })).json(),
-    ).toMatchObject({ user: { login: user.login } });
-    // The new token can do what an admin token does, such as minting more.
+    expect(await status(issued.token)).toBe(200);
     expect(
       (
         await call("POST", "/api/user/tokens", {
@@ -622,17 +654,16 @@ describe("operator token recovery", () => {
         })
       ).status,
     ).toBe(201);
-    expect((await call("GET", "/api/user", { token: user.token })).status).toBe(
-      200,
-    );
+    expect(await status(user.token)).toBe(200);
   });
 
   it("honours scope, expiry and label", async () => {
     const user = await createUser();
     const issued = (await (
-      await call("POST", `/admin/users/${user.login}/tokens`, {
-        admin: true,
-        body: { scope: "read", expiresInDays: 7, label: "laptop" },
+      await issue(user.login, {
+        scope: "read",
+        expiresInDays: 7,
+        label: "laptop",
       })
     ).json()) as { scope: string; expiresAt: string; label: string };
     expect(issued.scope).toBe("read");
@@ -642,42 +673,150 @@ describe("operator token recovery", () => {
     expect(days).toBeLessThanOrEqual(7);
   });
 
-  it("revokes every other token when asked, after issuing the new one", async () => {
+  it("revokes every existing token and cleans up their records", async () => {
     const user = await createUser();
     const extra = (await (
       await call("POST", "/api/user/tokens", {
         token: user.token,
         body: { scope: "read" },
       })
-    ).json()) as { token: string };
-    const response = await call("POST", `/admin/users/${user.login}/tokens`, {
-      admin: true,
-      body: { revokeExisting: true },
-    });
+    ).json()) as { token: string; id: string };
+    const response = await issue(user.login, { revokeExisting: true });
+    expect(response.status).toBe(201);
     const issued = (await response.json()) as {
       token: string;
-      revoked: number;
       id: string;
+      revokedBefore: string;
+      removedTokenIds: string[];
+      cleanupFailedTokenIds: string[];
     };
-    expect(issued.revoked).toBe(2);
-    expect((await call("GET", "/api/user", { token: user.token })).status).toBe(
-      401,
-    );
-    expect(
-      (await call("GET", "/api/user", { token: extra.token })).status,
-    ).toBe(401);
-    expect(
-      (await call("GET", "/api/user", { token: issued.token })).status,
-    ).toBe(200);
+    expect(issued.revokedBefore).toEqual(expect.any(String));
+    expect(issued.removedTokenIds).toHaveLength(2);
+    expect(issued.removedTokenIds).toContain(extra.id);
+    expect(issued.cleanupFailedTokenIds).toEqual([]);
+    expect(await status(user.token)).toBe(401);
+    expect(await status(extra.token)).toBe(401);
+    expect(await status(issued.token)).toBe(200);
     const listed = (await (
       await call("GET", "/api/user/tokens", { token: issued.token })
     ).json()) as { tokens: { id: string }[] };
     expect(listed.tokens.map((token) => token.id)).toEqual([issued.id]);
   });
 
+  it("revokes tokens a leaked token mints even after the revocation", async () => {
+    const user = await createUser();
+    const leaked = (await (
+      await call("GET", "/api/user", { token: user.token })
+    ).json()) as { token: { createdAt: string } };
+    await issue(user.login, { revokeExisting: true });
+    // A mint that authenticated before the cutoff but was written after it:
+    // created later, yet its lineage is the leaked token's.
+    const late = await plantToken(user.login, {
+      createdAt: new Date().toISOString(),
+      lineageAt: leaked.token.createdAt,
+    });
+    expect(await status(late.token)).toBe(401);
+    expect(
+      await (await call("GET", "/api/user", { token: late.token })).json(),
+    ).toMatchObject({ reason: "revoked token" });
+  });
+
+  it("gives tokens minted by the recovered token the new lineage", async () => {
+    const user = await createUser();
+    const fresh = (await (
+      await issue(user.login, { revokeExisting: true })
+    ).json()) as { token: string };
+    const child = (await (
+      await call("POST", "/api/user/tokens", {
+        token: fresh.token,
+        body: { scope: "write" },
+      })
+    ).json()) as { token: string };
+    expect(await status(child.token)).toBe(200);
+  });
+
+  it("treats records written before lineage existed by their creation time", async () => {
+    const user = await createUser();
+    const old = await plantToken(user.login, {
+      createdAt: "2026-01-01T00:00:00.000Z",
+    });
+    expect(await status(old.token)).toBe(200);
+    await issue(user.login, { revokeExisting: true });
+    expect(await status(old.token)).toBe(401);
+  });
+
+  it("hides revoked records the cleanup missed from the token list", async () => {
+    const user = await createUser();
+    const fresh = (await (
+      await issue(user.login, { revokeExisting: true })
+    ).json()) as { token: string; id: string };
+    // A record that survived cleanup: it is invalid and must not be listed.
+    await plantToken(user.login, { createdAt: "2026-01-01T00:00:00.000Z" });
+    const listed = (await (
+      await call("GET", "/api/user/tokens", { token: fresh.token })
+    ).json()) as { tokens: { id: string }[] };
+    expect(listed.tokens.map((token) => token.id)).toEqual([fresh.id]);
+  });
+
+  it("recovers a user at the token limit when revoking", async () => {
+    const user = await createUser();
+    // Fill the list to the limit with ids that have no record, as crashed
+    // creations would leave behind.
+    const current = await db.get(keys.userPats(user.login));
+    const ids = JSON.parse(current?.value ?? "[]") as string[];
+    const filler = Array.from(
+      { length: 100 - ids.length },
+      (_, index) => `dangling${index}`,
+    );
+    await db.put(
+      keys.userPats(user.login),
+      JSON.stringify([...ids, ...filler]),
+      { ifMatch: current?.version ?? 0 },
+    );
+
+    expect((await issue(user.login)).status).toBe(422);
+    const response = await issue(user.login, { revokeExisting: true });
+    expect(response.status).toBe(201);
+    const issued = (await response.json()) as { id: string; token: string };
+    expect(
+      JSON.parse((await db.get(keys.userPats(user.login)))?.value ?? "[]"),
+    ).toEqual([issued.id]);
+    expect(await status(issued.token)).toBe(200);
+  });
+
+  it("trims an id with no record when it is deleted", async () => {
+    const user = await createUser();
+    const current = await db.get(keys.userPats(user.login));
+    const ids = JSON.parse(current?.value ?? "[]") as string[];
+    await db.put(keys.userPats(user.login), JSON.stringify([...ids, "ghost"]), {
+      ifMatch: current?.version ?? 0,
+    });
+    // Nothing to revoke, so 404, but the list no longer carries the ghost.
+    expect(
+      (await call("DELETE", "/api/user/tokens/ghost", { token: user.token }))
+        .status,
+    ).toBe(404);
+    expect(
+      JSON.parse((await db.get(keys.userPats(user.login)))?.value ?? "[]"),
+    ).toEqual(ids);
+  });
+
+  it("refuses invalid logins on the other :login routes too", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    expect(
+      (
+        await call(
+          "PUT",
+          `/api/repos/${owner.login}/${name}/collaborators/Bad%7Dlogin`,
+          { token: owner.token, body: { role: "read" } },
+        )
+      ).status,
+    ).toBe(404);
+  });
+
   it("validates its input", async () => {
     const user = await createUser();
-    const path = `/admin/users/${user.login}/tokens`;
     for (const body of [
       { scope: "root" },
       { expiresInDays: 0 },
@@ -686,10 +825,9 @@ describe("operator token recovery", () => {
       { revokeExisting: "yes" },
       { label: "x".repeat(101) },
     ]) {
-      expect(
-        (await call("POST", path, { admin: true, body })).status,
-        JSON.stringify(body),
-      ).toBe(422);
+      expect((await issue(user.login, body)).status, JSON.stringify(body)).toBe(
+        422,
+      );
     }
   });
 });

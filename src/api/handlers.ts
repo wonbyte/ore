@@ -27,6 +27,8 @@ import { roleAtLeast } from "../git/policy";
 import { isValidBranchName, isValidBranchPattern } from "../git/refs";
 import {
   hashPatSecret,
+  isRevokedBy,
+  lineageOf,
   isValidScope,
   mintPat,
   type PatRecord,
@@ -78,6 +80,15 @@ function requireOperator(context: ApiContext): void {
   if (!isAdminRequest(context.request, context.env.ADMIN_TOKEN)) {
     throw new HttpError("unauthorized", "operator token required");
   }
+}
+
+// A :login path parameter. Logins become part of catalog keys, so one that
+// is not a valid login (for example one containing '{' or '}', which would
+// change the key's hash tag) cannot name a user and is answered 404.
+function loginParam(context: ApiContext): string {
+  const login = param(context, "login");
+  if (!isValidLogin(login)) throw new HttpError("not_found", "user not found");
+  return login;
 }
 
 function param(context: ApiContext, name: string): string {
@@ -177,22 +188,28 @@ function userView(user: UserRecord): Record<string, unknown> {
   };
 }
 
+// Creates and stores a token. `lineageAt` is the parent token's lineage
+// time for a token minted through the API; omitted, the token starts a new
+// chain at its own creation time (see PatRecord.lineageAt).
 async function newPat(
   context: ApiContext,
   login: string,
   label: string,
   scope: PatScope,
   expiresAt: string | null,
+  lineageAt?: string,
 ): Promise<{ record: PatRecord; token: string }> {
   const minted = mintPat();
+  const createdAt = new Date().toISOString();
   const record: PatRecord = {
     id: minted.id,
     login,
     label,
     scope,
     hash: await hashPatSecret(context.env.PAT_PEPPER, minted.secret),
-    createdAt: new Date().toISOString(),
+    createdAt,
     expiresAt,
+    lineageAt: lineageAt ?? createdAt,
   };
   await context.catalog.createPat(record);
   return { record, token: minted.token };
@@ -299,14 +316,24 @@ interface IssueTokenBody {
 // Issues a new token for an existing user. Operator only: this is the way
 // back in for a user who lost their last token (a user cannot mint a token
 // without already holding an admin-scoped one), and, with revokeExisting,
-// the response to a leaked token when the user cannot be reached.
+// the response to a leaked token.
 //
-// The new token is created before any old one is revoked, so a failure
-// part-way never leaves the user with no working token. Every use is
-// logged as an audit event; the token secret itself is never logged.
+// With revokeExisting the order is:
+//   1. revoke: one conditional write of the user's tokensValidFrom. Every
+//      existing token, and every token any of them mints later, is invalid
+//      from this moment, so no concurrent request can race the revocation.
+//   2. clean up: delete the old token records and empty the list, which
+//      frees the per-user token limit. Failures are reported, not thrown:
+//      the tokens are already invalid.
+//   3. issue the new token, which starts a new lineage after the cutoff.
+// If step 3 fails, the user holds no valid token until the operator
+// repeats the call, which is safe to do.
+//
+// Every use is logged as an audit event with the ids involved; token
+// secrets are never logged.
 export const issueUserToken: ApiHandler = async (context) => {
   requireOperator(context);
-  const login = param(context, "login");
+  const login = loginParam(context);
   const user = await context.catalog.getUser(login);
   if (user === null) throw new HttpError("not_found", "user not found");
 
@@ -340,24 +367,37 @@ export const issueUserToken: ApiHandler = async (context) => {
     throw new HttpError("unprocessable", "revokeExisting must be a boolean");
   }
 
-  const pat = await newPat(context, login, label, scope, expiresAt);
-  let revoked = 0;
+  let revokedBefore: string | null = null;
+  let removed: string[] = [];
+  let cleanupFailed: string[] = [];
   if (body.revokeExisting === true) {
-    const others = (await context.catalog.listPats(login)).filter(
-      (existing) => existing.id !== pat.record.id,
-    );
-    for (const other of others) {
-      if (await context.catalog.deletePat(login, other.id)) revoked += 1;
-    }
+    revokedBefore = await context.catalog.revokeAllPats(login);
+    const pruned = await context.catalog.pruneAllPats(login);
+    removed = pruned.removed;
+    cleanupFailed = pruned.failed;
   }
+
+  const pat = await newPat(context, login, label, scope, expiresAt);
   context.logger.info("audit.token_issued_by_operator", {
     login,
     tokenId: pat.record.id,
     scope,
     expiresAt,
-    revoked,
+    revokedBefore,
+    removedTokenIds: removed,
+    cleanupFailedTokenIds: cleanupFailed,
   });
-  return json({ token: pat.token, ...patView(pat.record), revoked }, 201);
+  return json(
+    {
+      token: pat.token,
+      ...patView(pat.record),
+      // The cutoff: every token whose lineage began earlier is revoked.
+      revokedBefore,
+      removedTokenIds: removed,
+      cleanupFailedTokenIds: cleanupFailed,
+    },
+    201,
+  );
 };
 
 // ---- the caller ---------------------------------------------------------
@@ -373,7 +413,12 @@ export const whoami: ApiHandler = async (context) => {
 export const listTokens: ApiHandler = async (context) => {
   const principal = await requirePrincipal(context);
   const pats = await context.catalog.listPats(principal.user.login);
-  return json({ tokens: pats.map(patView) });
+  // Records left behind by an unfinished cleanup after a revoke-all are
+  // already invalid; they are not shown as if they still worked.
+  const valid = pats.filter(
+    (pat) => !isRevokedBy(pat, principal.user.tokensValidFrom),
+  );
+  return json({ tokens: valid.map(patView) });
 };
 
 interface CreateTokenBody {
@@ -420,12 +465,15 @@ export const createToken: ApiHandler = async (context) => {
         : Math.min(requested, parent);
   const expiresAt =
     effective === null ? null : new Date(effective).toISOString();
+  // The child inherits the parent's lineage, so revoking the parent's
+  // chain also revokes everything it minted, whenever it was minted.
   const pat = await newPat(
     context,
     principal.user.login,
     label,
     body.scope,
     expiresAt,
+    lineageOf(principal.pat),
   );
   return json({ token: pat.token, ...patView(pat.record) }, 201);
 };
@@ -498,7 +546,7 @@ export const listMembers: ApiHandler = async (context) => {
 // a demotion nor a removal can leave it unmanageable.
 export const setMember: ApiHandler = async (context) => {
   const org = param(context, "org");
-  const login = param(context, "login");
+  const login = loginParam(context);
   await requireOrgAdmin(context, org);
   const body = await readJson<{ role?: unknown }>(context.request);
   const role = body.role;
@@ -513,7 +561,7 @@ export const setMember: ApiHandler = async (context) => {
 export const removeMember: ApiHandler = async (context) => {
   const org = param(context, "org");
   await requireOrgAdmin(context, org);
-  await context.catalog.setMembership(org, param(context, "login"), null);
+  await context.catalog.setMembership(org, loginParam(context), null);
   return noContent();
 };
 
@@ -843,7 +891,7 @@ export const listCollaborators: ApiHandler = async (context) => {
 
 export const setCollaborator: ApiHandler = async (context) => {
   const access = await loadRepo(context, "admin");
-  const login = param(context, "login");
+  const login = loginParam(context);
   const body = await readJson<{ role?: unknown }>(context.request);
   if (body.role !== "read" && body.role !== "write" && body.role !== "admin")
     throw new HttpError("unprocessable", "role must be read, write or admin");
@@ -856,11 +904,7 @@ export const setCollaborator: ApiHandler = async (context) => {
 
 export const removeCollaborator: ApiHandler = async (context) => {
   const access = await loadRepo(context, "admin");
-  await context.catalog.setCollaborator(
-    access.repo,
-    param(context, "login"),
-    null,
-  );
+  await context.catalog.setCollaborator(access.repo, loginParam(context), null);
   return noContent();
 };
 

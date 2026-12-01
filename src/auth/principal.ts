@@ -16,6 +16,7 @@ import { minRole } from "../git/policy";
 import { credentialFrom } from "./credentials";
 import {
   isExpired,
+  isRevokedBy,
   parsePat,
   scopeAsRole,
   verifyPatSecret,
@@ -48,6 +49,8 @@ export async function authenticate(
   if (isExpired(pat, now)) throw unauthorized("expired token");
   const user = await catalog.getUser(pat.login);
   if (user === null) throw unauthorized("token belongs to a deleted user");
+  if (isRevokedBy(pat, user.tokensValidFrom))
+    throw unauthorized("revoked token");
   return { user, pat };
 }
 
