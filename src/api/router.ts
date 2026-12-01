@@ -1,0 +1,81 @@
+// A small path router: method plus a pattern with ":name" segments and an
+// optional trailing "*rest" that swallows the remainder (used for file
+// paths). No regular expressions in route definitions, so a route reads
+// as the path it serves.
+
+export interface RouteParams {
+  readonly [name: string]: string;
+}
+
+export interface RouteMatch<H> {
+  readonly handler: H;
+  readonly params: RouteParams;
+}
+
+interface Route<H> {
+  readonly method: string;
+  readonly segments: readonly string[];
+  readonly handler: H;
+}
+
+export class Router<H> {
+  readonly #routes: Route<H>[] = [];
+
+  add(method: string, pattern: string, handler: H): this {
+    this.#routes.push({
+      method,
+      segments: pattern.split("/").filter((segment) => segment.length > 0),
+      handler,
+    });
+    return this;
+  }
+
+  // Returns the first route whose pattern matches, "method_mismatch" when a
+  // route matches the path but not the method, or null for no route.
+  match(
+    method: string,
+    pathname: string,
+  ): RouteMatch<H> | "method_mismatch" | null {
+    const parts = pathname.split("/").filter((segment) => segment.length > 0);
+    let pathMatched = false;
+    for (const route of this.#routes) {
+      const params = matchSegments(route.segments, parts);
+      if (params === null) continue;
+      pathMatched = true;
+      if (route.method === method) return { handler: route.handler, params };
+    }
+    return pathMatched ? "method_mismatch" : null;
+  }
+}
+
+function matchSegments(
+  pattern: readonly string[],
+  parts: readonly string[],
+): RouteParams | null {
+  const params: Record<string, string> = {};
+  for (let index = 0; index < pattern.length; index++) {
+    const segment = pattern[index] as string;
+    if (segment.startsWith("*")) {
+      const rest = parts.slice(index);
+      if (rest.length === 0) return null;
+      params[segment.slice(1)] = rest.map(decodeSegment).join("/");
+      return params;
+    }
+    const part = parts[index];
+    if (part === undefined) return null;
+    if (segment.startsWith(":")) {
+      params[segment.slice(1)] = decodeSegment(part);
+    } else if (segment !== part) {
+      return null;
+    }
+  }
+  return parts.length === pattern.length ? params : null;
+}
+
+function decodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}

@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# End-to-end: a real git client against ore running under `wrangler dev`,
+# with the stratadb Worker running beside it as the catalog and the
+# Artifacts local simulator holding the objects.
+#
+#   scripts/e2e.sh                 # clones stratadb into a temporary directory
+#   STRATADB_DIR=../stratadb scripts/e2e.sh
+#
+# Needs git 2.32+ (the Artifacts simulator), Node 26 and a free port
+# (E2E_PORT, default 8797). Nothing touches a deployed Worker.
+set -euo pipefail
+
+port="${E2E_PORT:-8797}"
+base="http://127.0.0.1:${port}"
+work="$(mktemp -d)"
+trap 'cleanup' EXIT
+
+dev_pid=""
+cleanup() {
+  # wrangler dev spawns workerd children; the whole process group goes,
+  # or the next run finds the port taken by a server from this one.
+  if [ -n "${dev_pid}" ]; then
+    kill -- "-${dev_pid}" 2>/dev/null || kill "${dev_pid}" 2>/dev/null || true
+    wait "${dev_pid}" 2>/dev/null || true
+  fi
+  rm -rf "${work}"
+}
+
+# Every probe is bounded: a half-dead server must fail the run, not hang it.
+probe() { curl -sf --max-time 5 "$@"; }
+
+say() { printf '\n== %s\n' "$*"; }
+fail() { echo "e2e: $*" >&2; exit 1; }
+
+# -- the catalog Worker -----------------------------------------------------
+if [ -n "${STRATADB_DIR:-}" ]; then
+  stratadb_dir="$(cd "${STRATADB_DIR}" && pwd)"
+else
+  say "cloning stratadb"
+  stratadb_dir="${work}/stratadb"
+  git clone --quiet --depth 1 https://github.com/wonbyte/stratadb "${stratadb_dir}"
+  # stratadb's lock file lags its package.json on main, so `npm ci` refuses
+  # it; a plain install resolves the same versions.
+  (cd "${stratadb_dir}" && npm install --no-audit --no-fund --silent)
+fi
+[ -f "${stratadb_dir}/wrangler.jsonc" ] || fail "no wrangler.jsonc in ${stratadb_dir}"
+
+# Both Workers read their secrets from .dev.vars next to their config.
+# The values are local-only and must match: ore's STRATADB_TOKEN is the
+# API_TOKEN stratadb checks.
+printf 'API_TOKEN=e2e-stratadb-token\nADMIN_TOKEN=e2e-stratadb-admin\n' > "${stratadb_dir}/.dev.vars"
+ore_vars="${work}/ore.dev.vars"
+printf 'STRATADB_TOKEN=e2e-stratadb-token\nADMIN_TOKEN=e2e-ore-admin\nPAT_PEPPER=e2e-pepper-0123456789abcdef0123456789\n' > "${ore_vars}"
+
+# -- start both Workers in one dev session ----------------------------------
+say "starting wrangler dev on port ${port}"
+# wrangler reads .dev.vars from each config's directory; ore's is written
+# to a temporary copy of the project so the checkout stays clean.
+ore_dir="${work}/ore"
+mkdir -p "${ore_dir}"
+cp -r "$(pwd)/src" "$(pwd)/wrangler.jsonc" "$(pwd)/package.json" "$(pwd)/worker-configuration.d.ts" "${ore_dir}/"
+ln -s "$(pwd)/node_modules" "${ore_dir}/node_modules"
+cp "${ore_vars}" "${ore_dir}/.dev.vars"
+if probe "${base}/health" > /dev/null 2>&1 || curl -s --max-time 2 "${base}/" > /dev/null 2>&1; then
+  fail "port ${port} is already in use; set E2E_PORT or stop the other server"
+fi
+setsid bash -c "cd '${ore_dir}' && exec npx wrangler dev -c wrangler.jsonc -c '${stratadb_dir}/wrangler.jsonc' \
+    --port '${port}' --ip 127.0.0.1 --show-interactive-dev-session=false --log-level=warn" \
+  > "${work}/dev.log" 2>&1 &
+dev_pid=$!
+
+for _ in $(seq 1 120); do
+  if probe "${base}/health" > /dev/null 2>&1; then break; fi
+  kill -0 "${dev_pid}" 2>/dev/null || { cat "${work}/dev.log"; fail "wrangler dev exited"; }
+  sleep 1
+done
+probe "${base}/health" > /dev/null || { cat "${work}/dev.log"; fail "ore did not come up on ${base}"; }
+
+# -- bootstrap a user and a repository ---------------------------------------
+say "creating a user and a repository"
+login="e2e$(date +%s)"
+created="$(probe -X POST "${base}/admin/users" -H 'Authorization: Bearer e2e-ore-admin' \
+  -H 'content-type: application/json' -d "{\"login\":\"${login}\"}")"
+token="$(printf '%s' "${created}" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).token))')"
+[ -n "${token}" ] || fail "no token in ${created}"
+
+repo_json="$(probe -X POST "${base}/api/repos" -H "Authorization: Bearer ${token}" \
+  -H 'content-type: application/json' -d '{"name":"hello","visibility":"private"}')"
+clone_url="$(printf '%s' "${repo_json}" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).cloneUrl))')"
+# cloneUrl carries PUBLIC_URL (localhost:8787); the dev server is on $port.
+clone_url="${base}/${login}/hello.git"
+auth_header="Authorization: Basic $(printf 'x:%s' "${token}" | base64 | tr -d '\n')"
+git_auth=(-c "http.extraHeader=${auth_header}")
+
+# -- clone (empty), commit, push --------------------------------------------
+say "cloning the empty repository"
+git "${git_auth[@]}" clone --quiet "${clone_url}" "${work}/a" 2>&1 | grep -v 'empty repository' || true
+cd "${work}/a"
+git config user.email e2e@example.com
+git config user.name "e2e"
+git checkout --quiet -b main
+printf 'hello from ore\n' > README.md
+git add README.md
+git commit --quiet -m "first"
+say "pushing main"
+git "${git_auth[@]}" push --quiet origin main
+
+# -- a second clone sees the commit ------------------------------------------
+say "cloning again"
+git "${git_auth[@]}" clone --quiet "${clone_url}" "${work}/b"
+grep -q 'hello from ore' "${work}/b/README.md" || fail "second clone does not contain the pushed file"
+[ "$(git -C "${work}/b" rev-parse HEAD)" = "$(git rev-parse HEAD)" ] || fail "second clone is at a different commit"
+
+# -- fetch over protocol v2 explicitly ---------------------------------------
+say "fetching with protocol v2"
+printf 'second\n' >> README.md && git commit --quiet -am "second"
+git "${git_auth[@]}" push --quiet origin main
+git -C "${work}/b" "${git_auth[@]}" -c protocol.version=2 pull --quiet
+[ "$(git -C "${work}/b" rev-parse HEAD)" = "$(git rev-parse HEAD)" ] || fail "v2 pull did not fetch the second commit"
+
+# -- anonymous access is refused, a wrong token too --------------------------
+say "checking refusals"
+if git clone --quiet "${clone_url}" "${work}/anon" 2>/dev/null; then fail "anonymous clone of a private repository succeeded"; fi
+if git -c "http.extraHeader=Authorization: Basic $(printf 'x:ore_bad' | base64)" clone --quiet "${clone_url}" "${work}/bad" 2>/dev/null; then fail "clone with a bad token succeeded"; fi
+
+# -- branch protection -------------------------------------------------------
+say "protecting main and pushing with a write-scoped token"
+probe -X PUT "${base}/api/repos/${login}/hello/branch-rules" -H "Authorization: Bearer ${token}" \
+  -H 'content-type: application/json' -d '{"rules":[{"pattern":"main","requiredRole":"admin"}]}' > /dev/null
+write_token="$(probe -X POST "${base}/api/user/tokens" -H "Authorization: Bearer ${token}" \
+  -H 'content-type: application/json' -d '{"label":"write","scope":"write"}' \
+  | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).token))')"
+write_auth=(-c "http.extraHeader=Authorization: Basic $(printf 'x:%s' "${write_token}" | base64 | tr -d '\n')")
+printf 'third\n' >> README.md && git commit --quiet -am "third"
+if output="$(git "${write_auth[@]}" push origin main 2>&1)"; then
+  fail "push to a protected branch with a write token succeeded"
+fi
+printf '%s\n' "${output}" | grep -q 'requires admin access' || { printf '%s\n' "${output}"; fail "rejection reason not shown to the client"; }
+git "${write_auth[@]}" push --quiet origin main:topic
+git "${git_auth[@]}" push --quiet origin main
+
+# -- the catalog saw every accepted push ------------------------------------
+say "checking the push history"
+# Push events reach the history through the queue consumer, which the dev
+# server runs with the configured batch timeout (5 s), so poll briefly.
+pushes=""
+for _ in $(seq 1 30); do
+  pushes="$(probe "${base}/api/repos/${login}/hello/pushes" -H "Authorization: Bearer ${token}")"
+  if printf '%s' "${pushes}" | grep -q 'refs/heads/topic'; then break; fi
+  sleep 1
+done
+printf '%s' "${pushes}" | grep -q 'refs/heads/topic' || { echo "${pushes}"; fail "push history is missing refs/heads/topic"; }
+commits="$(probe "${base}/api/repos/${login}/hello/commits?limit=5" -H "Authorization: Bearer ${token}")"
+printf '%s' "${commits}" | grep -q '"third"' || { echo "${commits}"; fail "commit log is missing the third commit"; }
+
+say "e2e passed"
