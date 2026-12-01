@@ -87,6 +87,16 @@ check(
   `status ${admin.status}`,
 );
 
+const issue = await fetch(`${base}/admin/users/nobody/tokens`, {
+  method: "POST",
+  body: "{}",
+});
+check(
+  "token recovery route needs the operator token",
+  issue.status === 401,
+  `status ${issue.status}`,
+);
+
 if (failures > 0) {
   console.error(`smoke: ${failures} check(s) failed`);
   process.exit(1);

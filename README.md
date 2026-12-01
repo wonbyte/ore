@@ -107,7 +107,9 @@ after-the-fact ancestry check, and is not in v1.
 ### Authentication and authorisation
 
 - Users are created by an operator (`POST /admin/users` with the
-  `ADMIN_TOKEN`). There is no self sign-up in v1.
+  `ADMIN_TOKEN`). There is no self sign-up in v1. The operator can also
+  issue a new token for an existing user, which is the way back in after
+  a user loses their last token.
 - A PAT looks like `ore_<id>_<secret>`. The catalog stores
   `HMAC-SHA256(PAT_PEPPER, secret)`; the pepper is a Worker secret, so a
   copy of the catalog cannot be used to log in. Comparison is constant
@@ -162,32 +164,33 @@ response carries `x-request-id`. Bodies are JSON. `ADMIN` means the
 operator token; `PAT` means a personal access token; `(admin)` after a
 route means an admin-scoped token is required.
 
-| Request                                                     | Auth         | Purpose                                                                               |
-| ----------------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------- |
-| `GET /health`                                               | none         | liveness                                                                              |
-| `POST /admin/users`                                         | ADMIN        | create a user: `{ login, name?, email?, siteAdmin? }`; returns the user's first token |
-| `GET /api/user`                                             | PAT          | the caller and the token in use                                                       |
-| `GET /api/user/tokens`                                      | PAT          | list the caller's tokens (no secrets)                                                 |
-| `POST /api/user/tokens`                                     | PAT (admin)  | `{ label?, scope, expiresInDays? }`; the token is returned once                       |
-| `DELETE /api/user/tokens/:id`                               | PAT (admin)  | revoke a token                                                                        |
-| `POST /api/orgs`                                            | PAT (admin)  | `{ name }`; the caller becomes its admin                                              |
-| `GET /api/orgs/:org/members`                                | member       | the organisation's members and roles                                                  |
-| `PUT /api/orgs/:org/members/:login`                         | org admin    | `{ role: "member" \| "admin" }`                                                       |
-| `DELETE /api/orgs/:org/members/:login`                      | org admin    | remove a member                                                                       |
-| `GET /api/owners/:owner/repos`                              | optional     | repositories the caller may see                                                       |
-| `POST /api/repos`                                           | PAT (admin)  | `{ owner?, name, description?, visibility?, defaultBranch? }`                         |
-| `GET /api/repos/:owner/:name`                               | read         | metadata, clone URL and the caller's role                                             |
-| `PATCH /api/repos/:owner/:name`                             | admin        | change description, visibility or default branch                                      |
-| `DELETE /api/repos/:owner/:name`                            | admin        | delete the repository and its objects                                                 |
-| `GET`/`PUT /api/repos/:owner/:name/branch-rules`            | read / admin | `{ rules: [{ pattern, requiredRole?, allowDelete? }] }`                               |
-| `GET /api/repos/:owner/:name/collaborators`                 | admin        | the collaborators and their roles                                                     |
-| `PUT`/`DELETE /api/repos/:owner/:name/collaborators/:login` | admin        | `{ role: "read" \| "write" \| "admin" }`                                              |
-| `GET /api/repos/:owner/:name/pushes`                        | read         | the most recent accepted ref updates (up to 50)                                       |
-| `GET /api/repos/:owner/:name/commits?ref=&limit=`           | read         | first-parent history from Artifacts                                                   |
-| `GET /api/repos/:owner/:name/contents/<path>?ref=`          | read         | file bytes, always as a download (see below)                                          |
-| `GET /<owner>/<name>.git/info/refs?service=`                | git          | ref advertisement (v1 or v2)                                                          |
-| `POST /<owner>/<name>.git/git-upload-pack`                  | git          | clone, fetch, pull                                                                    |
-| `POST /<owner>/<name>.git/git-receive-pack`                 | git          | push                                                                                  |
+| Request                                                     | Auth         | Purpose                                                                                                                             |
+| ----------------------------------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /health`                                               | none         | liveness                                                                                                                            |
+| `POST /admin/users`                                         | ADMIN        | create a user: `{ login, name?, email?, siteAdmin? }`; returns the user's first token                                               |
+| `POST /admin/users/:login/tokens`                           | ADMIN        | issue a new token for an existing user: `{ label?, scope?, expiresInDays?, revokeExisting? }`; admin scope and no expiry by default |
+| `GET /api/user`                                             | PAT          | the caller and the token in use                                                                                                     |
+| `GET /api/user/tokens`                                      | PAT          | list the caller's tokens (no secrets)                                                                                               |
+| `POST /api/user/tokens`                                     | PAT (admin)  | `{ label?, scope, expiresInDays? }`; the token is returned once                                                                     |
+| `DELETE /api/user/tokens/:id`                               | PAT (admin)  | revoke a token                                                                                                                      |
+| `POST /api/orgs`                                            | PAT (admin)  | `{ name }`; the caller becomes its admin                                                                                            |
+| `GET /api/orgs/:org/members`                                | member       | the organisation's members and roles                                                                                                |
+| `PUT /api/orgs/:org/members/:login`                         | org admin    | `{ role: "member" \| "admin" }`                                                                                                     |
+| `DELETE /api/orgs/:org/members/:login`                      | org admin    | remove a member                                                                                                                     |
+| `GET /api/owners/:owner/repos`                              | optional     | repositories the caller may see                                                                                                     |
+| `POST /api/repos`                                           | PAT (admin)  | `{ owner?, name, description?, visibility?, defaultBranch? }`                                                                       |
+| `GET /api/repos/:owner/:name`                               | read         | metadata, clone URL and the caller's role                                                                                           |
+| `PATCH /api/repos/:owner/:name`                             | admin        | change description, visibility or default branch                                                                                    |
+| `DELETE /api/repos/:owner/:name`                            | admin        | delete the repository and its objects                                                                                               |
+| `GET`/`PUT /api/repos/:owner/:name/branch-rules`            | read / admin | `{ rules: [{ pattern, requiredRole?, allowDelete? }] }`                                                                             |
+| `GET /api/repos/:owner/:name/collaborators`                 | admin        | the collaborators and their roles                                                                                                   |
+| `PUT`/`DELETE /api/repos/:owner/:name/collaborators/:login` | admin        | `{ role: "read" \| "write" \| "admin" }`                                                                                            |
+| `GET /api/repos/:owner/:name/pushes`                        | read         | the most recent accepted ref updates (up to 50)                                                                                     |
+| `GET /api/repos/:owner/:name/commits?ref=&limit=`           | read         | first-parent history from Artifacts                                                                                                 |
+| `GET /api/repos/:owner/:name/contents/<path>?ref=`          | read         | file bytes, always as a download (see below)                                                                                        |
+| `GET /<owner>/<name>.git/info/refs?service=`                | git          | ref advertisement (v1 or v2)                                                                                                        |
+| `POST /<owner>/<name>.git/git-upload-pack`                  | git          | clone, fetch, pull                                                                                                                  |
+| `POST /<owner>/<name>.git/git-receive-pack`                 | git          | push                                                                                                                                |
 
 A branch rule pattern is a branch name (`main`), a prefix with one
 trailing wildcard (`release/*`) or `*`.

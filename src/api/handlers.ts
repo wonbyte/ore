@@ -289,6 +289,77 @@ export const createUser: ApiHandler = async (context) => {
   );
 };
 
+interface IssueTokenBody {
+  label?: unknown;
+  scope?: unknown;
+  expiresInDays?: unknown;
+  revokeExisting?: unknown;
+}
+
+// Issues a new token for an existing user. Operator only: this is the way
+// back in for a user who lost their last token (a user cannot mint a token
+// without already holding an admin-scoped one), and, with revokeExisting,
+// the response to a leaked token when the user cannot be reached.
+//
+// The new token is created before any old one is revoked, so a failure
+// part-way never leaves the user with no working token. Every use is
+// logged as an audit event; the token secret itself is never logged.
+export const issueUserToken: ApiHandler = async (context) => {
+  requireOperator(context);
+  const login = param(context, "login");
+  const user = await context.catalog.getUser(login);
+  if (user === null) throw new HttpError("not_found", "user not found");
+
+  const body = await readJson<IssueTokenBody>(context.request);
+  const label =
+    optionalString(body.label, "label", MAX_LABEL) ?? "issued by operator";
+  const scope = body.scope === undefined ? "admin" : body.scope;
+  if (!isValidScope(scope))
+    throw new HttpError("unprocessable", "scope must be read, write or admin");
+  let expiresAt: string | null = null;
+  if (body.expiresInDays !== undefined) {
+    if (
+      typeof body.expiresInDays !== "number" ||
+      !Number.isInteger(body.expiresInDays) ||
+      body.expiresInDays < 1 ||
+      body.expiresInDays > MAX_TOKEN_DAYS
+    ) {
+      throw new HttpError(
+        "unprocessable",
+        `expiresInDays must be an integer from 1 to ${MAX_TOKEN_DAYS}`,
+      );
+    }
+    expiresAt = new Date(
+      Date.now() + body.expiresInDays * DAY_MS,
+    ).toISOString();
+  }
+  if (
+    body.revokeExisting !== undefined &&
+    typeof body.revokeExisting !== "boolean"
+  ) {
+    throw new HttpError("unprocessable", "revokeExisting must be a boolean");
+  }
+
+  const pat = await newPat(context, login, label, scope, expiresAt);
+  let revoked = 0;
+  if (body.revokeExisting === true) {
+    const others = (await context.catalog.listPats(login)).filter(
+      (existing) => existing.id !== pat.record.id,
+    );
+    for (const other of others) {
+      if (await context.catalog.deletePat(login, other.id)) revoked += 1;
+    }
+  }
+  context.logger.info("audit.token_issued_by_operator", {
+    login,
+    tokenId: pat.record.id,
+    scope,
+    expiresAt,
+    revoked,
+  });
+  return json({ token: pat.token, ...patView(pat.record), revoked }, 201);
+};
+
 // ---- the caller ---------------------------------------------------------
 
 export const whoami: ApiHandler = async (context) => {

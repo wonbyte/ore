@@ -50,10 +50,35 @@ repository's Durable Object and are retried; history and `lastPushAt` lag.
 Messages that the consumer could not process sit in the dead-letter queue
 with the full event and can be replayed with a one-off producer.
 
-**A leaked PAT.** Revoke it: `DELETE /api/user/tokens/:id` as the user, or
-delete the `{ore:pat:<id>}` key in stratadb. The token stops working on the
-next request. Tokens it minted expire no later than it would have, but are
-separate tokens: list the user's tokens and revoke those too.
+**A user lost their last token.** Issue a new one with the operator token:
+
+```sh
+curl -X POST https://git.wonbyte.dev/admin/users/<login>/tokens -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" -d '{}'
+```
+
+The response holds an admin-scoped token with no expiry, shown once. Pass
+`scope`, `expiresInDays` or `label` to narrow it. Each use is logged as
+`audit.token_issued_by_operator`.
+
+**A leaked PAT.** The user revokes it with `DELETE /api/user/tokens/:id`.
+If the user cannot be reached, or should not be trusted to, issue them a
+new token and revoke all their others in one call: the same request as
+above with `{"revokeExisting":true}`. The new token is created first, so a
+failure part-way never leaves the user with none. Old tokens stop working
+on the next request. Tokens a leaked token minted expire no later than it
+would have, but are separate tokens, which `revokeExisting` also covers.
+
+**A lost or leaked ADMIN_TOKEN.** Generate a new value, replace the
+production environment secret, and run the Deploy workflow: the deploy
+uploads secrets together with the code, so the new value takes effect
+only then. Nothing else depends on it.
+
+**Changing stratadb's API_TOKEN.** ore's `STRATADB_TOKEN` must always equal
+stratadb production's `API_TOKEN`. stratadb, like ore, uploads its secrets
+only when it deploys, so after changing its GitHub secret run stratadb's
+Deploy workflow, then set the same value in ore and redeploy ore. Until
+both run with the same value, every catalog call fails and the log shows
+`request.failed` with detail `catalog rejected the Worker's credentials (401)`.
 
 **A leaked PAT_PEPPER.** Rotate it (change the GitHub environment secret
 and re-run Deploy). Every existing token stops working, because stored
@@ -115,18 +140,24 @@ the pinned commit and the Artifacts local simulator):
   ones, organisations and collaborators, delete then re-create starting
   empty, and missing storage mapped to 502.
 
-Can NOT be reproduced locally and must be confirmed on the first
-production deploy:
+Verified in production on 2026-12-01, from Workers Logs:
 
-- the deploy workflow itself, including the custom domain and the service
-  binding to `stratadb-production`;
-- the production Artifacts service: whether its smart HTTP endpoint
-  behaves exactly like the simulator for push (chunked bodies, side-band
-  status reports, the `wait-for-done` behaviour above), its latency, the
-  `remote` URL shape stored in catalog records, and the content types
-  `readFile` returns;
-- queue delivery timing, alarm timing for the outbox, and the dead-letter
-  queue;
+- the deploy workflow, the custom domain `git.wonbyte.dev` with its
+  certificate, the service binding to `stratadb-production`, and the
+  queue consumer with its dead-letter queue;
+- creating a user and a repository, cloning, and pushing through real
+  Artifacts, including a 3 MiB push with git's default buffer: the probe
+  answered in 184 ms and the chunked body was forwarded and accepted in
+  693 ms;
+- push events reaching the history through the Durable Object outbox, the
+  queue and the consumer, 6 to 7 seconds after each push (the queue's
+  5-second batch wait is most of it).
+
+Still not confirmed in production:
+
+- side-band status reports and the `wait-for-done` behaviour above with
+  other git clients, and the content types `readFile` returns;
+- the dead-letter queue receiving a message, and the outbox's retry path;
 - whether the request body limit of the `wonbyte.dev` zone plan (100 MB on
   Free and Pro) is ever hit; Artifacts' own 64 MiB push cap should make
   it moot;
