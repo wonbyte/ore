@@ -1,0 +1,71 @@
+// Who is calling. A principal is a user acting through one personal access
+// token; the token's scope caps the role the user would otherwise have.
+//
+// There are three outcomes for a request: no credential at all (anonymous,
+// which public repositories allow for reading), a valid credential, or a
+// credential that is malformed, unknown, expired or wrong (always refused:
+// a bad token never degrades to anonymous, so a typo cannot silently read
+// a public repository as nobody while the caller believes they are
+// authenticated).
+
+import type { Catalog } from "../catalog/catalog";
+import type { UserRecord } from "../catalog/model";
+import { unauthorized } from "../errors";
+import type { Role } from "../git/policy";
+import { minRole } from "../git/policy";
+import { credentialFrom } from "./credentials";
+import {
+  isExpired,
+  parsePat,
+  scopeAsRole,
+  verifyPatSecret,
+  type PatRecord,
+} from "./pat";
+
+export interface Principal {
+  readonly user: UserRecord;
+  readonly pat: PatRecord;
+}
+
+export async function authenticate(
+  request: Request,
+  catalog: Catalog,
+  pepper: string,
+  now = new Date(),
+): Promise<Principal | null> {
+  const credential = credentialFrom(request);
+  if (credential === null) {
+    if (request.headers.has("authorization"))
+      throw unauthorized("unsupported authorization scheme");
+    return null;
+  }
+  const parsed = parsePat(credential.token);
+  if (parsed === null) throw unauthorized("malformed token");
+  const pat = await catalog.getPat(parsed.id);
+  if (pat === null) throw unauthorized("unknown token");
+  if (!(await verifyPatSecret(pepper, parsed.secret, pat.hash)))
+    throw unauthorized("invalid token");
+  if (isExpired(pat, now)) throw unauthorized("expired token");
+  const user = await catalog.getUser(pat.login);
+  if (user === null) throw unauthorized("token belongs to a deleted user");
+  return { user, pat };
+}
+
+// The role a principal has on a repository, after the token's scope cap.
+export function effectiveRole(
+  principal: Principal | null,
+  userRole: Role,
+): Role {
+  if (principal === null) return userRole;
+  return minRole(userRole, scopeAsRole(principal.pat.scope));
+}
+
+// The operator token. Compared in constant time, like a token secret.
+export function isAdminRequest(request: Request, adminToken: string): boolean {
+  const credential = credentialFrom(request);
+  if (credential === null || credential.scheme !== "bearer") return false;
+  const given = new TextEncoder().encode(credential.token);
+  const expected = new TextEncoder().encode(adminToken);
+  if (given.byteLength !== expected.byteLength) return false;
+  return crypto.subtle.timingSafeEqual(given, expected);
+}

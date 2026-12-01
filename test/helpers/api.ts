@@ -1,0 +1,93 @@
+// Drives the Worker's fetch handler directly with a fresh execution
+// context per call, and waits for its waitUntil work (push bookkeeping)
+// before returning, so tests observe the finished state.
+
+import {
+  createExecutionContext,
+  env,
+  waitOnExecutionContext,
+} from "cloudflare:test";
+import worker from "../../src/index";
+
+export const BASE = "http://ore.test";
+
+export interface CallOptions {
+  readonly token?: string;
+  readonly admin?: boolean;
+  readonly body?: unknown;
+  readonly rawBody?: BodyInit;
+  readonly headers?: Record<string, string>;
+}
+
+export async function call(
+  method: string,
+  path: string,
+  options: CallOptions = {},
+): Promise<Response> {
+  const headers = new Headers(options.headers);
+  if (options.admin === true)
+    headers.set("authorization", `Bearer ${env.ADMIN_TOKEN}`);
+  else if (options.token !== undefined)
+    headers.set("authorization", `Bearer ${options.token}`);
+  let body: BodyInit | null = null;
+  if (options.body !== undefined) {
+    headers.set("content-type", "application/json");
+    body = JSON.stringify(options.body);
+  } else if (options.rawBody !== undefined) {
+    body = options.rawBody;
+  }
+  const ctx = createExecutionContext();
+  const response = await worker.fetch(
+    new Request(`${BASE}${path}`, { method, headers, body }),
+    env,
+    ctx,
+  );
+  // Buffer the body so that streams from the proxy are fully consumed
+  // before the context is waited on.
+  const buffered = new Response(await response.arrayBuffer(), response);
+  await waitOnExecutionContext(ctx);
+  return buffered;
+}
+
+export function unique(prefix: string): string {
+  return `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export interface TestUser {
+  readonly login: string;
+  readonly token: string;
+}
+
+export async function createUser(siteAdmin = false): Promise<TestUser> {
+  const login = unique("u");
+  const response = await call("POST", "/admin/users", {
+    admin: true,
+    body: { login, siteAdmin },
+  });
+  if (response.status !== 201)
+    throw new Error(
+      `createUser failed: ${response.status} ${await response.text()}`,
+    );
+  const body = (await response.json()) as { token: string };
+  return { login, token: body.token };
+}
+
+export async function createRepo(
+  user: TestUser,
+  name = unique("r"),
+  extra: Record<string, unknown> = {},
+): Promise<string> {
+  const response = await call("POST", "/api/repos", {
+    token: user.token,
+    body: { name, ...extra },
+  });
+  if (response.status !== 201)
+    throw new Error(
+      `createRepo failed: ${response.status} ${await response.text()}`,
+    );
+  return name;
+}
+
+export function basic(token: string): string {
+  return `Basic ${btoa(`x:${token}`)}`;
+}

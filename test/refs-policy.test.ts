@@ -1,0 +1,157 @@
+import { describe, expect, it } from "vitest";
+import { evaluatePush, minRole, roleAtLeast } from "../src/git/policy";
+import {
+  branchPatternMatches,
+  isValidBranchName,
+  isValidBranchPattern,
+  isValidRefName,
+  ZERO_OID,
+} from "../src/git/refs";
+import type { RefCommand } from "../src/git/receive";
+
+const A = "a".repeat(40);
+const B = "b".repeat(40);
+
+function cmd(ref: string, oldOid: string, newOid: string): RefCommand {
+  const kind =
+    oldOid === ZERO_OID ? "create" : newOid === ZERO_OID ? "delete" : "update";
+  return { ref, oldOid, newOid, kind };
+}
+
+describe("ref names", () => {
+  it("accepts ordinary refs and rejects what check-ref-format rejects", () => {
+    expect(isValidRefName("refs/heads/main")).toBe(true);
+    expect(isValidRefName("refs/tags/v1.0")).toBe(true);
+    expect(isValidRefName("refs/heads/feature/x-y_z")).toBe(true);
+    for (const bad of [
+      "main",
+      "refs/heads/",
+      "refs/heads/a..b",
+      "refs/heads/.hidden",
+      "refs/heads/x.lock",
+      "refs/heads/a b",
+      "refs/heads/a~b",
+      "refs/heads/a^b",
+      "refs/heads/a:b",
+      "refs/heads/a?b",
+      "refs/heads/a*b",
+      "refs/heads/a[b",
+      "refs/heads/a\\b",
+      "refs/heads/a//b",
+      "refs/heads/@{x}",
+      "refs/heads/x\u0007",
+    ]) {
+      expect(isValidRefName(bad), bad).toBe(false);
+    }
+  });
+
+  it("validates branch names and patterns", () => {
+    expect(isValidBranchName("main")).toBe(true);
+    expect(isValidBranchName("refs/heads/main")).toBe(false);
+    expect(isValidBranchPattern("release/*")).toBe(true);
+    expect(isValidBranchPattern("*")).toBe(true);
+    expect(isValidBranchPattern("rel*")).toBe(false);
+    expect(branchPatternMatches("release/*", "refs/heads/release/1.2")).toBe(
+      true,
+    );
+    expect(branchPatternMatches("release/*", "refs/heads/release")).toBe(false);
+    expect(branchPatternMatches("main", "refs/tags/main")).toBe(false);
+    expect(branchPatternMatches("*", "refs/heads/anything")).toBe(true);
+  });
+});
+
+describe("roles", () => {
+  it("orders none < read < write < admin", () => {
+    expect(roleAtLeast("write", "read")).toBe(true);
+    expect(roleAtLeast("read", "write")).toBe(false);
+    expect(minRole("admin", "read")).toBe("read");
+    expect(minRole("none", "admin")).toBe("none");
+  });
+});
+
+describe("push policy", () => {
+  const base = { defaultBranch: "main", rules: { rules: [] } };
+
+  it("requires write access", () => {
+    expect(
+      evaluatePush([cmd("refs/heads/x", ZERO_OID, A)], {
+        ...base,
+        role: "read",
+      }),
+    ).toMatchObject({ reason: /write access/ });
+    expect(
+      evaluatePush([cmd("refs/heads/x", ZERO_OID, A)], {
+        ...base,
+        role: "write",
+      }),
+    ).toBeNull();
+  });
+
+  it("refuses refs outside heads, tags and notes", () => {
+    expect(
+      evaluatePush([cmd("refs/pull/1/head", ZERO_OID, A)], {
+        ...base,
+        role: "admin",
+      }),
+    ).toMatchObject({ ref: "refs/pull/1/head" });
+    expect(
+      evaluatePush([cmd("refs/notes/commits", ZERO_OID, A)], {
+        ...base,
+        role: "write",
+      }),
+    ).toBeNull();
+  });
+
+  it("never lets the default branch be deleted", () => {
+    expect(
+      evaluatePush([cmd("refs/heads/main", A, ZERO_OID)], {
+        ...base,
+        role: "admin",
+      }),
+    ).toMatchObject({ reason: /default branch/ });
+  });
+
+  it("applies branch rules by pattern, role and delete permission", () => {
+    const rules = {
+      rules: [
+        { pattern: "main", requiredRole: "admin" as const },
+        { pattern: "release/*", allowDelete: true },
+      ],
+    };
+    expect(
+      evaluatePush([cmd("refs/heads/main", A, B)], {
+        defaultBranch: "main",
+        rules,
+        role: "write",
+      }),
+    ).toMatchObject({ reason: /requires admin/ });
+    expect(
+      evaluatePush([cmd("refs/heads/main", A, B)], {
+        defaultBranch: "main",
+        rules,
+        role: "admin",
+      }),
+    ).toBeNull();
+    expect(
+      evaluatePush([cmd("refs/heads/release/1", A, ZERO_OID)], {
+        defaultBranch: "main",
+        rules,
+        role: "write",
+      }),
+    ).toBeNull();
+    expect(
+      evaluatePush(
+        [cmd("refs/heads/release/1", A, B), cmd("refs/heads/topic", A, B)],
+        { defaultBranch: "main", rules, role: "write" },
+      ),
+    ).toBeNull();
+    const protectedTopic = { rules: [{ pattern: "topic" }] };
+    expect(
+      evaluatePush([cmd("refs/heads/topic", A, ZERO_OID)], {
+        defaultBranch: "main",
+        rules: protectedTopic,
+        role: "admin",
+      }),
+    ).toMatchObject({ reason: /cannot be deleted/ });
+  });
+});

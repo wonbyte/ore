@@ -1,0 +1,65 @@
+// One error type for everything the Worker refuses, carrying the HTTP status
+// it maps to. Handlers throw it; the entry point turns it into a response
+// with the shape { error, reason, requestId }. Anything else that is thrown
+// is a bug and becomes a 500 without leaking its message.
+
+export type ErrorCode =
+  | "bad_request"
+  | "unauthorized"
+  | "forbidden"
+  | "not_found"
+  | "conflict"
+  | "precondition_failed"
+  | "payload_too_large"
+  | "unprocessable"
+  | "rate_limited"
+  | "upstream_error"
+  | "unavailable"
+  | "internal";
+
+const STATUS: Record<ErrorCode, number> = {
+  bad_request: 400,
+  unauthorized: 401,
+  forbidden: 403,
+  not_found: 404,
+  conflict: 409,
+  precondition_failed: 412,
+  payload_too_large: 413,
+  unprocessable: 422,
+  rate_limited: 429,
+  upstream_error: 502,
+  unavailable: 503,
+  internal: 500,
+};
+
+export class HttpError extends Error {
+  readonly code: ErrorCode;
+  readonly status: number;
+  // Extra response headers, for example WWW-Authenticate on a 401 so that a
+  // git client knows to retry with credentials.
+  readonly headers: Readonly<Record<string, string>>;
+
+  constructor(
+    code: ErrorCode,
+    reason: string,
+    headers: Record<string, string> = {},
+  ) {
+    super(reason);
+    this.name = "HttpError";
+    this.code = code;
+    this.status = STATUS[code];
+    this.headers = headers;
+  }
+}
+
+export function isHttpError(error: unknown): error is HttpError {
+  return error instanceof HttpError;
+}
+
+// The git proxy answers 401 with a Basic challenge: that is what makes
+// `git clone` prompt for (or look up) credentials and retry.
+export function unauthorized(reason = "authentication required"): HttpError {
+  return new HttpError("unauthorized", reason, {
+    "WWW-Authenticate": 'Basic realm="ore"',
+  });
+}

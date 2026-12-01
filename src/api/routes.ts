@@ -1,0 +1,38 @@
+// The route table. Git routes are matched before this table (see
+// src/index.ts) because they share the "/<owner>/<repo>" shape.
+
+import * as h from "./handlers";
+import { Router } from "./router";
+
+export function buildRouter(): Router<h.ApiHandler> {
+  return new Router<h.ApiHandler>()
+    .add("GET", "/health", h.health)
+    .add("POST", "/admin/users", h.createUser)
+    .add("GET", "/api/user", h.whoami)
+    .add("GET", "/api/user/tokens", h.listTokens)
+    .add("POST", "/api/user/tokens", h.createToken)
+    .add("DELETE", "/api/user/tokens/:id", h.deleteToken)
+    .add("POST", "/api/orgs", h.createOrg)
+    .add("PUT", "/api/orgs/:org/members/:login", h.setMember)
+    .add("DELETE", "/api/orgs/:org/members/:login", h.removeMember)
+    .add("GET", "/api/owners/:owner/repos", h.listOwnerRepos)
+    .add("POST", "/api/repos", h.createRepo)
+    .add("GET", "/api/repos/:owner/:name", h.getRepo)
+    .add("PATCH", "/api/repos/:owner/:name", h.updateRepo)
+    .add("DELETE", "/api/repos/:owner/:name", h.deleteRepo)
+    .add("GET", "/api/repos/:owner/:name/branch-rules", h.getBranchRules)
+    .add("PUT", "/api/repos/:owner/:name/branch-rules", h.setBranchRules)
+    .add(
+      "PUT",
+      "/api/repos/:owner/:name/collaborators/:login",
+      h.setCollaborator,
+    )
+    .add(
+      "DELETE",
+      "/api/repos/:owner/:name/collaborators/:login",
+      h.removeCollaborator,
+    )
+    .add("GET", "/api/repos/:owner/:name/pushes", h.listPushes)
+    .add("GET", "/api/repos/:owner/:name/commits", h.listCommits)
+    .add("GET", "/api/repos/:owner/:name/contents/*path", h.getContents);
+}

@@ -1,0 +1,5 @@
+# Copy to .dev.vars for local development (`npm run dev`).
+# .dev.vars is ignored by git; never commit real secrets.
+STRATADB_TOKEN=local-dev-token
+ADMIN_TOKEN=local-admin-token
+PAT_PEPPER=local-pat-pepper
