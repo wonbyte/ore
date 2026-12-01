@@ -25,6 +25,28 @@ export interface PatRecord {
   readonly createdAt: string;
   // ISO 8601, or null for a token that does not expire.
   readonly expiresAt: string | null;
+  // When the chain of tokens this one descends from began: a token minted
+  // through the API inherits its parent's lineage time, a token created
+  // by the operator (with a user, or for recovery) starts a new chain at
+  // its own createdAt. The user's tokensValidFrom is compared with this,
+  // not with createdAt, so a token that a leaked token mints is revoked
+  // with it even if it was minted after the revocation. Absent on records
+  // written before the field existed; createdAt stands in for it.
+  readonly lineageAt?: string;
+}
+
+export function lineageOf(record: PatRecord): string {
+  return record.lineageAt ?? record.createdAt;
+}
+
+// Whether a user's revocation time invalidates a token. A token whose
+// lineage began at or after the cutoff stays valid.
+export function isRevokedBy(
+  record: PatRecord,
+  tokensValidFrom: string | undefined,
+): boolean {
+  if (tokensValidFrom === undefined) return false;
+  return Date.parse(lineageOf(record)) < Date.parse(tokensValidFrom);
 }
 
 // Crockford-style alphabet without look-alikes, so tokens survive being

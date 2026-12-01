@@ -109,7 +109,11 @@ after-the-fact ancestry check, and is not in v1.
 - Users are created by an operator (`POST /admin/users` with the
   `ADMIN_TOKEN`). There is no self sign-up in v1. The operator can also
   issue a new token for an existing user, which is the way back in after
-  a user loses their last token.
+  a user loses their last token, and can revoke all of a user's tokens at
+  once. Revocation is a cutoff time on the user record: a token is valid
+  only if its lineage began after it, and a token minted through the API
+  inherits the lineage of the token that minted it, so a leaked token's
+  descendants are revoked with it.
 - A PAT looks like `ore_<id>_<secret>`. The catalog stores
   `HMAC-SHA256(PAT_PEPPER, secret)`; the pepper is a Worker secret, so a
   copy of the catalog cannot be used to log in. Comparison is constant
