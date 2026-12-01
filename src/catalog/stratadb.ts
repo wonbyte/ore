@@ -1,42 +1,41 @@
 // A typed client for stratadb's HTTP API, the subset ore uses:
 //
-//   GET    /kv/<key>                 value + ETag (the version)
-//   PUT    /kv/<key>                 If-Match / If-None-Match conditions
-//   DELETE /kv/<key>
-//   POST   /transactions/read        consistent multi-key read of one slot
-//   POST   /transactions/commit      validated read set, atomic writes
+//   GET    /kv/<key>               value + ETag "<version>"
+//   PUT    /kv/<key>               If-Match "<version>" / If-None-Match: *
+//   DELETE /kv/<key>               204, also when the key is absent
+//   POST   /transactions/commit    { reads, writes } -> { snapshot }
 //
-// stratadb versions every key and refuses a conditional write whose
-// version no longer matches (412), and a commit whose read set changed
-// (409). Those two answers are the whole concurrency story of the catalog:
-// every update is read-modify-write under a version, retried on conflict.
+// Contract details taken from stratadb's source (src/routes-kv.ts,
+// src/routes-transactions.ts, src/kv.ts, src/validation.ts):
+//   - A version is a number. The ETag carries it in quotes; a commit's
+//     `reads[].version` must be a JSON number, or null for "must be absent".
+//   - A failed If-Match / If-None-Match answers 412; a commit whose read set
+//     changed answers 409. Those two answers are the whole concurrency story
+//     of the catalog: every update is read-modify-write under a version,
+//     retried on conflict.
+//   - All keys of one commit must share a slot ({hash tag}), at most 64
+//     reads and 16 writes; keys are at most 512 bytes, values 65,536.
+//   - Commits require an Idempotency-Key; a retry with the same key and the
+//     same body replays the stored outcome.
 //
 // Requests go through a Fetcher: in production the service binding to the
 // stratadb Worker, in tests an in-process fake. The host of the URL is
 // meaningless over a service binding and is fixed to "stratadb".
+//
+// Upstream messages are never put in a client-facing error; they travel in
+// HttpError.detail, which only the log sees.
 
 import { HttpError } from "../errors";
 
 export interface Versioned<T> {
   readonly value: T;
-  readonly version: string;
-}
-
-export interface ReadItem {
-  readonly key: string;
-  readonly value: string | null;
-  readonly version: string | null;
-}
-
-export interface ReadResult {
-  readonly snapshot: number;
-  readonly items: readonly ReadItem[];
+  readonly version: number;
 }
 
 export interface CommitRead {
   readonly key: string;
   // null means "the key must still be absent".
-  readonly version: string | null;
+  readonly version: number | null;
 }
 
 export type CommitWrite =
@@ -50,13 +49,19 @@ export class StrataConflict extends Error {
   }
 }
 
-// stratadb's documented limits; the client refuses to send what the server
-// would refuse, with a clearer message.
 export const MAX_KEY_BYTES = 512;
 export const MAX_VALUE_BYTES = 65_536;
+export const MAX_TXN_READS = 64;
+export const MAX_TXN_WRITES = 16;
 
 export interface Fetcher {
   fetch(input: Request | string, init?: RequestInit): Promise<Response>;
+}
+
+const encoder = new TextEncoder();
+
+export function byteLength(text: string): number {
+  return encoder.encode(text).byteLength;
 }
 
 export class StrataClient {
@@ -89,34 +94,51 @@ export class StrataClient {
     } catch (error) {
       throw new HttpError(
         "unavailable",
-        `catalog unreachable: ${error instanceof Error ? error.message : String(error)}`,
+        "catalog unavailable",
+        { "retry-after": "1" },
+        error instanceof Error ? error.message : String(error),
       );
     }
     if (response.status === 503 || response.status === 429) {
       await response.body?.cancel();
-      throw new HttpError("unavailable", "catalog is busy", {
-        "retry-after": response.headers.get("retry-after") ?? "1",
-      });
+      throw new HttpError(
+        "unavailable",
+        "catalog is busy",
+        { "retry-after": response.headers.get("retry-after") ?? "1" },
+        `catalog answered ${response.status}`,
+      );
     }
     if (response.status === 401 || response.status === 403) {
       await response.body?.cancel();
       throw new HttpError(
         "internal",
-        "catalog rejected the Worker's credentials",
+        "internal error",
+        {},
+        `catalog rejected the Worker's credentials (${response.status})`,
       );
     }
     return response;
   }
 
   static #checkKey(key: string): void {
-    if (new TextEncoder().encode(key).byteLength > MAX_KEY_BYTES) {
-      throw new HttpError("unprocessable", "catalog key too long");
+    if (key.length === 0 || byteLength(key) > MAX_KEY_BYTES) {
+      throw new HttpError(
+        "internal",
+        "internal error",
+        {},
+        `catalog key of ${byteLength(key)} bytes is out of range`,
+      );
     }
   }
 
   static #checkValue(value: string): void {
-    if (new TextEncoder().encode(value).byteLength > MAX_VALUE_BYTES) {
-      throw new HttpError("unprocessable", "catalog value too large");
+    if (byteLength(value) > MAX_VALUE_BYTES) {
+      throw new HttpError(
+        "unprocessable",
+        "the record is too large to store",
+        {},
+        `catalog value of ${byteLength(value)} bytes`,
+      );
     }
   }
 
@@ -130,14 +152,9 @@ export class StrataClient {
       await response.body?.cancel();
       return null;
     }
-    if (response.status !== 200) {
-      throw await unexpected(response, "read");
-    }
-    const version = response.headers.get("etag");
-    if (version === null) {
-      throw new HttpError("upstream_error", "catalog read without a version");
-    }
-    return { value: await response.text(), version: stripQuotes(version) };
+    if (response.status !== 200) throw await unexpected(response, "read");
+    const version = parseEtag(response.headers.get("etag"));
+    return { value: await response.text(), version };
   }
 
   // Writes a value. `ifMatch` makes the write conditional on the current
@@ -146,21 +163,17 @@ export class StrataClient {
   async put(
     key: string,
     value: string,
-    options: {
-      ifMatch?: string;
-      create?: boolean;
-      idempotencyKey?: string;
-    } = {},
-  ): Promise<string> {
+    options: { ifMatch?: number; create?: boolean } = {},
+  ): Promise<number> {
     StrataClient.#checkKey(key);
     StrataClient.#checkValue(value);
     const headers: Record<string, string> = {
       "content-type": "text/plain; charset=utf-8",
+      "idempotency-key": crypto.randomUUID(),
     };
     if (options.ifMatch !== undefined)
       headers["if-match"] = `"${options.ifMatch}"`;
     if (options.create === true) headers["if-none-match"] = "*";
-    headers["idempotency-key"] = options.idempotencyKey ?? crypto.randomUUID();
     const response = await this.#request(
       "PUT",
       `/kv/${encodeURIComponent(key)}`,
@@ -170,18 +183,13 @@ export class StrataClient {
       await response.body?.cancel();
       throw new StrataConflict(`version conflict on ${key}`);
     }
-    if (response.status !== 200 && response.status !== 201) {
+    if (response.status !== 200 && response.status !== 201)
       throw await unexpected(response, "write");
-    }
     await response.body?.cancel();
-    const version = response.headers.get("etag");
-    if (version === null) {
-      throw new HttpError("upstream_error", "catalog write without a version");
-    }
-    return stripQuotes(version);
+    return parseEtag(response.headers.get("etag"));
   }
 
-  async delete(key: string, options: { ifMatch?: string } = {}): Promise<void> {
+  async delete(key: string, options: { ifMatch?: number } = {}): Promise<void> {
     StrataClient.#checkKey(key);
     const headers: Record<string, string> = {
       "idempotency-key": crypto.randomUUID(),
@@ -197,32 +205,28 @@ export class StrataClient {
       await response.body?.cancel();
       throw new StrataConflict(`version conflict on ${key}`);
     }
-    if (response.status !== 204 && response.status !== 404) {
+    if (response.status !== 204 && response.status !== 404)
       throw await unexpected(response, "delete");
-    }
     await response.body?.cancel();
   }
 
-  // Reads several keys of one slot (shared hash tag) at one snapshot.
-  async read(keys: readonly string[]): Promise<ReadResult> {
-    for (const key of keys) StrataClient.#checkKey(key);
-    const response = await this.#request("POST", "/transactions/read", {
-      body: JSON.stringify({ keys }),
-      headers: { "content-type": "application/json" },
-    });
-    if (response.status !== 200) {
-      throw await unexpected(response, "transaction read");
-    }
-    return (await response.json()) as ReadResult;
-  }
-
   // Applies writes atomically if every listed read is still at its
-  // version. The idempotency key makes a retried commit safe.
+  // version. Every key must share one hash tag. The idempotency key makes a
+  // retried commit safe; a new attempt after a conflict gets a new key.
   async commit(
     reads: readonly CommitRead[],
     writes: readonly CommitWrite[],
     idempotencyKey = crypto.randomUUID(),
   ): Promise<void> {
+    if (reads.length > MAX_TXN_READS || writes.length > MAX_TXN_WRITES) {
+      throw new HttpError(
+        "internal",
+        "internal error",
+        {},
+        `commit of ${reads.length} reads and ${writes.length} writes exceeds stratadb's limits`,
+      );
+    }
+    for (const read of reads) StrataClient.#checkKey(read.key);
     for (const write of writes) {
       StrataClient.#checkKey(write.key);
       if ("value" in write) StrataClient.#checkValue(write.value);
@@ -238,15 +242,24 @@ export class StrataClient {
       await response.body?.cancel();
       throw new StrataConflict("transaction conflict");
     }
-    if (response.status !== 200) {
+    if (response.status !== 200)
       throw await unexpected(response, "transaction commit");
-    }
     await response.body?.cancel();
   }
 }
 
-function stripQuotes(etag: string): string {
-  return etag.startsWith('"') && etag.endsWith('"') ? etag.slice(1, -1) : etag;
+function parseEtag(etag: string | null): number {
+  const text = etag?.trim().replace(/^"|"$/g, "") ?? "";
+  const version = Number(text);
+  if (text.length === 0 || !Number.isSafeInteger(version) || version < 0) {
+    throw new HttpError(
+      "upstream_error",
+      "catalog failed",
+      {},
+      `catalog answered without a valid version: ${etag ?? "none"}`,
+    );
+  }
+  return version;
 }
 
 async function unexpected(
@@ -260,13 +273,17 @@ async function unexpected(
   } catch {
     // The body is not JSON; the status is all there is to report.
   }
-  if (response.status === 422 || response.status === 400) {
-    return new HttpError("internal", `catalog refused a ${operation}${reason}`);
-  }
-  return new HttpError(
-    "upstream_error",
-    `catalog ${operation} failed with ${response.status}${reason}`,
-  );
+  const detail = `catalog ${operation} answered ${response.status}${reason}`;
+  if (response.status === 413)
+    return new HttpError(
+      "unprocessable",
+      "the record is too large to store",
+      {},
+      detail,
+    );
+  if (response.status === 400 || response.status === 422)
+    return new HttpError("internal", "internal error", {}, detail);
+  return new HttpError("upstream_error", "catalog failed", {}, detail);
 }
 
 // Retries a read-modify-write until it commits without a version conflict.
@@ -286,6 +303,8 @@ export async function withRetry<T>(
   }
   throw new HttpError(
     "conflict",
-    `catalog update kept conflicting: ${lastError instanceof Error ? lastError.message : "unknown"}`,
+    "the record changed concurrently; retry",
+    {},
+    lastError instanceof Error ? lastError.message : undefined,
   );
 }

@@ -13,6 +13,7 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("POST", "/api/user/tokens", h.createToken)
     .add("DELETE", "/api/user/tokens/:id", h.deleteToken)
     .add("POST", "/api/orgs", h.createOrg)
+    .add("GET", "/api/orgs/:org/members", h.listMembers)
     .add("PUT", "/api/orgs/:org/members/:login", h.setMember)
     .add("DELETE", "/api/orgs/:org/members/:login", h.removeMember)
     .add("GET", "/api/owners/:owner/repos", h.listOwnerRepos)
@@ -22,6 +23,7 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("DELETE", "/api/repos/:owner/:name", h.deleteRepo)
     .add("GET", "/api/repos/:owner/:name/branch-rules", h.getBranchRules)
     .add("PUT", "/api/repos/:owner/:name/branch-rules", h.setBranchRules)
+    .add("GET", "/api/repos/:owner/:name/collaborators", h.listCollaborators)
     .add(
       "PUT",
       "/api/repos/:owner/:name/collaborators/:login",

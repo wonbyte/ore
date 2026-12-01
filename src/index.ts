@@ -1,7 +1,7 @@
 // Worker entry point. Two triggers:
 //   fetch   git smart HTTP (matched first) and the JSON API
 //   queue   push events recorded into the catalog
-// plus the RepoTokenCache Durable Object class, exported for the runtime.
+// plus the RepoObject Durable Object class, exported for the runtime.
 
 import { buildRouter } from "./api/routes";
 import { Catalog } from "./catalog/catalog";
@@ -9,10 +9,10 @@ import { StrataClient } from "./catalog/stratadb";
 import { consumePushEvents } from "./events/consumer";
 import { HttpError } from "./errors";
 import { handleGit, matchGitRoute } from "./git/proxy";
-import { errorResponse, requestIdFrom } from "./http";
+import { errorResponse, requestIdFrom, withHeader } from "./http";
 import { requestLogger } from "./log";
 
-export { RepoTokenCache } from "./artifacts/token-cache";
+export { RepoObject } from "./artifacts/repo-object";
 
 const router = buildRouter();
 
@@ -42,7 +42,7 @@ export default {
             "bad_request",
             `method ${request.method} not allowed here`,
           );
-        route = `api:${request.method} ${url.pathname.split("/").slice(1, 3).join("/")}`;
+        route = `api:${match.pattern}`;
         response = await match.handler({
           request,
           env,
@@ -56,18 +56,17 @@ export default {
     } catch (error) {
       response = errorResponse(error, logger);
     }
-    // The access line: route, status and duration, never the path itself.
+    // The access line: the route pattern, status and duration; never the
+    // concrete path, which names repositories and files.
     logger.info("request", {
       route,
       method: request.method,
       status: response.status,
       durationMs: Date.now() - started,
     });
-    if (!response.headers.has("x-request-id")) {
-      response = new Response(response.body, response);
-      response.headers.set("x-request-id", requestId);
-    }
-    return response;
+    return response.headers.has("x-request-id")
+      ? response
+      : withHeader(response, "x-request-id", requestId);
   },
 
   async queue(batch, env, _ctx): Promise<void> {

@@ -5,7 +5,7 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { Catalog } from "../src/catalog/catalog";
-import type { RepoRecord, UserRecord } from "../src/catalog/model";
+import { keys, type RepoRecord, type UserRecord } from "../src/catalog/model";
 import { StrataClient, StrataConflict } from "../src/catalog/stratadb";
 import { HttpError } from "../src/errors";
 
@@ -35,6 +35,8 @@ function repo(
   return {
     owner,
     name,
+    generation: crypto.randomUUID(),
+    state: "active",
     description: "",
     visibility,
     defaultBranch: "main",
@@ -47,26 +49,35 @@ function repo(
   };
 }
 
+async function createRepo(record: RepoRecord): Promise<RepoRecord> {
+  await catalog.reserveRepoName(record.owner, record.name);
+  await catalog.createRepoRecord(record);
+  return record;
+}
+
 describe("stratadb client", () => {
-  it("round-trips values with versions and honours conditions", async () => {
+  it("round-trips values with numeric versions and honours conditions", async () => {
     const key = `{t:${unique("k")}}:v`;
     expect(await client.get(key)).toBeNull();
     const v1 = await client.put(key, "one", { create: true });
+    expect(typeof v1).toBe("number");
     await expect(
       client.put(key, "again", { create: true }),
     ).rejects.toBeInstanceOf(StrataConflict);
-    const read = await client.get(key);
-    expect(read).toEqual({ value: "one", version: v1 });
+    expect(await client.get(key)).toEqual({ value: "one", version: v1 });
     await expect(
-      client.put(key, "two", { ifMatch: "999" }),
+      client.put(key, "two", { ifMatch: v1 + 1000 }),
     ).rejects.toBeInstanceOf(StrataConflict);
     const v2 = await client.put(key, "two", { ifMatch: v1 });
-    expect(v2).not.toBe(v1);
-    await client.delete(key);
+    expect(v2).toBeGreaterThan(v1);
+    await expect(client.delete(key, { ifMatch: v1 })).rejects.toBeInstanceOf(
+      StrataConflict,
+    );
+    await client.delete(key, { ifMatch: v2 });
     expect(await client.get(key)).toBeNull();
   });
 
-  it("commits atomically with a validated read set", async () => {
+  it("commits atomically with numeric read versions, as stratadb requires", async () => {
     const tag = unique("tx");
     const a = `{${tag}}:a`;
     const b = `{${tag}}:b`;
@@ -80,18 +91,47 @@ describe("stratadb client", () => {
     await expect(
       client.commit([{ key: a, version: null }], [{ key: a, value: "x" }]),
     ).rejects.toBeInstanceOf(StrataConflict);
-    expect((await client.read([a, b])).items.map((item) => item.value)).toEqual(
-      ["1", "2"],
+    const current = await client.get(a);
+    await client.commit(
+      [{ key: a, version: current?.version ?? null }],
+      [{ key: b, delete: true }],
     );
+    expect(await client.get(b)).toBeNull();
   });
 
-  it("refuses oversized keys and values before sending them", async () => {
+  it("refuses what stratadb would refuse before sending it", async () => {
     await expect(client.put("k".repeat(600), "v")).rejects.toBeInstanceOf(
       HttpError,
     );
-    await expect(client.put("k", "v".repeat(70_000))).rejects.toBeInstanceOf(
-      HttpError,
+    await expect(client.put("k", "v".repeat(70_000))).rejects.toMatchObject({
+      status: 422,
+    });
+    const tag = unique("lim");
+    const writes = Array.from({ length: 17 }, (_, index) => ({
+      key: `{${tag}}:${index}`,
+      value: "v",
+    }));
+    await expect(client.commit([], writes)).rejects.toMatchObject({
+      code: "internal",
+    });
+  });
+
+  it("keeps upstream messages out of client-facing errors", async () => {
+    const broken = new StrataClient(
+      {
+        fetch: async () =>
+          Response.json(
+            { error: "x", reason: "shard-7 at 10.0.0.3 is sad" },
+            { status: 500 },
+          ),
+      },
+      "t",
     );
+    const error = (await broken
+      .get("{x}:y")
+      .catch((caught: unknown) => caught)) as HttpError;
+    expect(error.message).not.toMatch(/shard-7/);
+    expect(error.detail).toMatch(/shard-7/);
   });
 });
 
@@ -112,7 +152,14 @@ describe("catalog", () => {
     });
   });
 
-  it("stores tokens under their user and removes them transactionally", async () => {
+  it("stores ore's keys under an ore: hash tag", () => {
+    expect(keys.userProfile("greg")).toBe("{ore:user:greg}:profile");
+    expect(keys.repoRules({ owner: "o", name: "n", generation: "g" })).toBe(
+      "{ore:repo:o/n}:g:rules",
+    );
+  });
+
+  it("stores tokens under their user and removes them", async () => {
     const login = unique("u");
     await catalog.createUser(user(login));
     const base = {
@@ -123,20 +170,20 @@ describe("catalog", () => {
       createdAt: "",
       expiresAt: null,
     };
-    await catalog.createPat({ ...base, id: "t1" + login });
-    await catalog.createPat({ ...base, id: "t2" + login });
+    await catalog.createPat({ ...base, id: `t1${login}` });
+    await catalog.createPat({ ...base, id: `t2${login}` });
     await expect(
-      catalog.createPat({ ...base, id: "t1" + login }),
+      catalog.createPat({ ...base, id: `t1${login}` }),
     ).rejects.toMatchObject({ code: "conflict" });
     expect((await catalog.listPats(login)).map((pat) => pat.id)).toEqual([
-      "t1" + login,
-      "t2" + login,
+      `t1${login}`,
+      `t2${login}`,
     ]);
-    expect(await catalog.deletePat(login, "t1" + login)).toBe(true);
-    expect(await catalog.deletePat(login, "t1" + login)).toBe(false);
-    expect(await catalog.deletePat("someone-else", "t2" + login)).toBe(false);
+    expect(await catalog.deletePat(login, `t1${login}`)).toBe(true);
+    expect(await catalog.deletePat(login, `t1${login}`)).toBe(false);
+    expect(await catalog.deletePat("someone-else", `t2${login}`)).toBe(false);
     expect((await catalog.listPats(login)).map((pat) => pat.id)).toEqual([
-      "t2" + login,
+      `t2${login}`,
     ]);
   });
 
@@ -149,34 +196,76 @@ describe("catalog", () => {
       catalog.createUser(user(other)),
       catalog.createUser(user(reader)),
     ]);
-    await catalog.createRepo(repo(owner, "priv"));
-    await catalog.createRepo(repo(owner, "pub", "public"));
-    await expect(catalog.createRepo(repo(owner, "pub"))).rejects.toMatchObject({
-      code: "conflict",
-    });
+    const priv = await createRepo(repo(owner, "priv"));
+    const pub = await createRepo(repo(owner, "pub", "public"));
+    await expect(
+      catalog.createRepoRecord(repo(owner, "pub")),
+    ).rejects.toMatchObject({ code: "conflict" });
     expect(await catalog.listRepos(owner)).toEqual(["priv", "pub"]);
 
-    const priv = (await catalog.getRepo(owner, "priv")) as RepoRecord;
-    const pub = (await catalog.getRepo(owner, "pub")) as RepoRecord;
     expect(await catalog.resolveRole(priv, null)).toBe("none");
     expect(await catalog.resolveRole(pub, null)).toBe("read");
     expect(await catalog.resolveRole(priv, user(owner))).toBe("admin");
     expect(await catalog.resolveRole(priv, user(other))).toBe("none");
     expect(await catalog.resolveRole(priv, user(other, true))).toBe("admin");
-    await catalog.setCollaborator(owner, "priv", {
-      login: reader,
-      role: "read",
-    });
+    expect(
+      await catalog.resolveRole({ ...pub, state: "deleting" }, user(owner)),
+    ).toBe("none");
+    await catalog.setCollaborator(priv, reader, "read");
     expect(await catalog.resolveRole(priv, user(reader))).toBe("read");
-    await catalog.removeCollaborator(owner, "priv", reader);
+    await catalog.setCollaborator(priv, reader, null);
     expect(await catalog.resolveRole(priv, user(reader))).toBe("none");
 
-    await catalog.deleteRepo(owner, "priv");
+    await catalog.removeRepo(priv);
     expect(await catalog.listRepos(owner)).toEqual(["pub"]);
     expect(await catalog.getRepo(owner, "priv")).toBeNull();
   });
 
-  it("gives organisation members write and admins admin", async () => {
+  it("starts a re-created repository with no collaborators, rules or history", async () => {
+    const owner = unique("o");
+    const friend = unique("f");
+    await Promise.all([
+      catalog.createUser(user(owner)),
+      catalog.createUser(user(friend)),
+    ]);
+    const first = await createRepo(repo(owner, "same"));
+    await catalog.setCollaborator(first, friend, "admin");
+    await catalog.setBranchRules(first, {
+      rules: [{ pattern: "main", requiredRole: "admin" }],
+    });
+    await catalog.recordPushes(first, [
+      {
+        at: "1",
+        by: owner,
+        ref: "refs/heads/main",
+        before: "0",
+        after: "1",
+        kind: "update",
+      },
+    ]);
+    await catalog.removeRepo(first);
+
+    const second = await createRepo(repo(owner, "same"));
+    expect(await catalog.resolveRole(second, user(friend))).toBe("none");
+    expect(await catalog.getBranchRules(second)).toEqual({ rules: [] });
+    expect(await catalog.listPushes(second)).toEqual([]);
+    // A late event for the first incarnation is stale and writes nothing.
+    expect(
+      await catalog.recordPushes(first, [
+        {
+          at: "2",
+          by: owner,
+          ref: "refs/heads/main",
+          before: "1",
+          after: "2",
+          kind: "update",
+        },
+      ]),
+    ).toBe("stale");
+    expect(await catalog.listPushes(second)).toEqual([]);
+  });
+
+  it("keeps at least one admin in every organisation, atomically", async () => {
     const org = unique("org");
     const admin = unique("a");
     const member = unique("m");
@@ -185,47 +274,96 @@ describe("catalog", () => {
       catalog.createUser(user(member)),
     ]);
     await catalog.createOrg({ name: org, createdAt: "", createdBy: admin });
-    await catalog.createRepo(repo(org, "app"));
-    const app = (await catalog.getRepo(org, "app")) as RepoRecord;
+    await expect(
+      catalog.setMembership(org, admin, "member"),
+    ).rejects.toMatchObject({ status: 422 });
+    await expect(catalog.setMembership(org, admin, null)).rejects.toMatchObject(
+      { status: 422 },
+    );
+    await catalog.setMembership(org, member, "admin");
+    // Two admins demoting each other at once: one of the two must fail.
+    const results = await Promise.allSettled([
+      catalog.setMembership(org, admin, "member"),
+      catalog.setMembership(org, member, "member"),
+    ]);
+    expect(
+      results.filter((result) => result.status === "fulfilled"),
+    ).toHaveLength(1);
+    expect(Object.values(await catalog.getMembers(org))).toContain("admin");
+  });
+
+  it("gives organisation members write and admins admin, collaborators override", async () => {
+    const org = unique("org");
+    const admin = unique("a");
+    const member = unique("m");
+    await Promise.all([
+      catalog.createUser(user(admin)),
+      catalog.createUser(user(member)),
+    ]);
+    await catalog.createOrg({ name: org, createdAt: "", createdBy: admin });
+    const app = await createRepo(repo(org, "app"));
     expect(await catalog.resolveRole(app, user(admin))).toBe("admin");
     expect(await catalog.resolveRole(app, user(member))).toBe("none");
     await catalog.setMembership(org, member, "member");
     expect(await catalog.resolveRole(app, user(member))).toBe("write");
-    await catalog.setCollaborator(org, "app", { login: member, role: "read" });
+    await catalog.setCollaborator(app, member, "read");
     expect(await catalog.resolveRole(app, user(member))).toBe("read");
-    await catalog.removeMembership(org, member);
+    await catalog.setMembership(org, member, null);
     expect(await catalog.resolveRole(app, user(member))).toBe("read");
   });
 
-  it("keeps a bounded, newest-first push history", async () => {
+  it("records pushes and lastPushAt together, bounded by count and size", async () => {
     const owner = unique("p");
     await catalog.createUser(user(owner));
-    await catalog.createRepo(repo(owner, "r"));
-    const record = (n: number) => ({
-      at: String(n),
+    const r = await createRepo(repo(owner, "r"));
+    const record = (n: number, ref = "refs/heads/main") => ({
+      at: String(n).padStart(4, "0"),
       by: owner,
-      ref: "refs/heads/main",
+      ref,
       before: "0",
       after: String(n),
       kind: "update" as const,
     });
     for (let n = 0; n < 60; n += 10) {
-      await catalog.recordPushes(owner, "r", [
-        record(n + 9),
-        record(n + 8),
-        record(n + 7),
-        record(n + 6),
-        record(n + 5),
-        record(n + 4),
-        record(n + 3),
-        record(n + 2),
-        record(n + 1),
-        record(n),
-      ]);
+      await catalog.recordPushes(
+        r,
+        Array.from({ length: 10 }, (_, index) => record(n + 9 - index)),
+      );
     }
-    const pushes = await catalog.listPushes(owner, "r");
+    const pushes = await catalog.listPushes(r);
     expect(pushes).toHaveLength(50);
     expect(pushes[0]?.after).toBe("59");
-    expect(pushes[49]?.after).toBe("10");
+    expect((await catalog.getRepo(owner, "r"))?.lastPushAt).toBe("0059");
+    // Very long ref names: trimmed by size, never over the value cap.
+    const longRef = `refs/heads/${"x".repeat(1500)}`;
+    await catalog.recordPushes(
+      r,
+      Array.from({ length: 50 }, (_, index) =>
+        record(100 + index, `${longRef}${index}`),
+      ),
+    );
+    const trimmed = await catalog.listPushes(r);
+    expect(
+      new TextEncoder().encode(JSON.stringify(trimmed)).byteLength,
+    ).toBeLessThanOrEqual(60_000);
+    expect(trimmed.length).toBeLessThan(50);
+  });
+
+  it("reserves names idempotently and enforces the owner limit before creating anything", async () => {
+    const owner = unique("l");
+    await catalog.reserveRepoName(owner, "a");
+    await catalog.reserveRepoName(owner, "a");
+    expect(await catalog.listRepos(owner)).toEqual(["a"]);
+    await catalog.releaseRepoName(owner, "a");
+    expect(await catalog.listRepos(owner)).toEqual([]);
+    // Fill the list directly to the limit, then the next reservation fails.
+    const full = `${owner}-full`;
+    const names = Array.from({ length: 900 }, (_, index) => `n${index}`);
+    await client.put(keys.ownerRepos(full), JSON.stringify(names), {
+      create: true,
+    });
+    await expect(
+      catalog.reserveRepoName(full, "one-more"),
+    ).rejects.toMatchObject({ status: 422 });
   });
 });

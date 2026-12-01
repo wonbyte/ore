@@ -22,13 +22,17 @@ jobs:
     # GitHub-hosted runner, so the pipeline keeps working if ember is down:
     # delete the variable and re-run.
     #
-    # Pull requests from forks always run on a GitHub-hosted runner. Their
-    # code is not trusted, and the ember runners also run the production
-    # deploy, which holds the Cloudflare and catalog tokens.
+    # Pull requests from forks, and Dependabot's pull requests, always run
+    # on a GitHub-hosted runner. Their code is not reviewed yet (a
+    # dependency bump runs the new package's install scripts), and the
+    # ember runners also run the production deploy, which holds the
+    # Cloudflare and catalog tokens. Ember runners are single-use
+    # containers, but keeping unreviewed code off them costs nothing.
     runs-on: >-
       ${{
         (github.event_name == 'pull_request' &&
-         github.event.pull_request.head.repo.full_name != github.repository)
+         (github.event.pull_request.head.repo.full_name != github.repository ||
+          github.actor == 'dependabot[bot]'))
         && 'ubuntu-latest'
         || vars.RUNNER || 'ubuntu-latest'
       }}
@@ -58,5 +62,6 @@ jobs:
       - run: npm run check
 
       # A real `git clone` and `git push` through ore running under
-      # `wrangler dev`, with the stratadb Worker beside it as the catalog.
+      # `wrangler dev`, with the stratadb Worker beside it as the catalog,
+      # pinned to the commit in scripts/e2e.sh (STRATADB_REF).
       - run: scripts/e2e.sh

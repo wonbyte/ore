@@ -1,16 +1,21 @@
 // The control plane: users, tokens, organisations, repositories,
 // permissions and read-only views of repository contents. Every handler
-// receives an authenticated principal (or throws), checks the role the
-// operation needs, then does one unit of catalog or Artifacts work.
+// authenticates (or throws), checks the role the operation needs, then
+// does one unit of catalog or Artifacts work.
 //
 // Responses are JSON. Errors are HttpError, mapped by the entry point.
 
+import {
+  artifactsErrorCode,
+  errorMessage,
+  httpErrorForArtifacts,
+} from "../artifacts/errors";
 import type { Catalog } from "../catalog/catalog";
 import {
   artifactsRepoName,
   isValidLogin,
   isValidName,
-  type CollaboratorRecord,
+  type CollaboratorRole,
   type OrgRole,
   type RepoRecord,
   type UserRecord,
@@ -61,7 +66,15 @@ async function requirePrincipal(context: ApiContext): Promise<Principal> {
   return principal;
 }
 
-function requireAdmin(context: ApiContext): void {
+function requireAdminScope(principal: Principal, action: string): void {
+  if (principal.pat.scope !== "admin")
+    throw new HttpError(
+      "forbidden",
+      `an admin-scoped token is required to ${action}`,
+    );
+}
+
+function requireOperator(context: ApiContext): void {
   if (!isAdminRequest(context.request, context.env.ADMIN_TOKEN)) {
     throw new HttpError("unauthorized", "operator token required");
   }
@@ -82,10 +95,14 @@ interface RepoAccess {
 
 // Loads a repository and the caller's role on it. Callers below `required`
 // are told the repository does not exist unless they have at least read
-// access, so a private repository is invisible to outsiders.
+// access, so a private repository is invisible to outsiders. A repository
+// being deleted is invisible to everyone, except to the delete route
+// itself (`allowDeleting`), which must be able to finish an interrupted
+// delete.
 async function loadRepo(
   context: ApiContext,
   required: Role,
+  allowDeleting = false,
 ): Promise<RepoAccess> {
   const principal = await authenticate(
     context.request,
@@ -94,14 +111,22 @@ async function loadRepo(
   );
   const owner = param(context, "owner");
   const name = param(context, "name");
-  const repo = await context.catalog.getRepo(owner, name);
+  const found = await context.catalog.getRepo(owner, name);
+  const repo =
+    found !== null && (found.state === "active" || allowDeleting)
+      ? found
+      : null;
   if (repo === null) {
     if (principal === null) throw unauthorized();
     throw new HttpError("not_found", "repository not found");
   }
+  // resolveRole answers "none" for a tombstone; the owner and site admins
+  // keep admin so they can complete the delete.
+  const active: RepoRecord =
+    repo.state === "active" ? repo : { ...repo, state: "active" };
   const role = effectiveRole(
     principal,
-    await context.catalog.resolveRole(repo, principal?.user ?? null),
+    await context.catalog.resolveRole(active, principal?.user ?? null),
   );
   if (!roleAtLeast(role, required)) {
     if (principal === null) throw unauthorized();
@@ -175,6 +200,8 @@ async function newPat(
 
 const MAX_LABEL = 100;
 const MAX_DESCRIPTION = 1000;
+const DAY_MS = 86_400_000;
+export const MAX_TOKEN_DAYS = 365;
 
 function optionalString(
   value: unknown,
@@ -189,6 +216,28 @@ function optionalString(
     );
   }
   return value;
+}
+
+// Runs `task` over `items` with at most `limit` in flight. A Worker may
+// have only six connections waiting for headers at once, so unbounded
+// fan-out would only queue inside the runtime.
+async function mapLimited<T, R>(
+  items: readonly T[],
+  limit: number,
+  task: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  async function worker(): Promise<void> {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await task(items[index] as T);
+    }
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, worker),
+  );
+  return results;
 }
 
 // ---- health -------------------------------------------------------------
@@ -208,7 +257,7 @@ interface CreateUserBody {
 // Creates a user and the first token they will use. Operator only: ore
 // has no self sign-up in v1.
 export const createUser: ApiHandler = async (context) => {
-  requireAdmin(context);
+  requireOperator(context);
   const body = await readJson<CreateUserBody>(context.request);
   if (!isValidLogin(body.login)) {
     throw new HttpError(
@@ -262,36 +311,44 @@ interface CreateTokenBody {
   expiresInDays?: unknown;
 }
 
+// Only an admin-scoped token may mint tokens. A new token can never outlive
+// the token that minted it: its expiry is clamped to the parent's, and a
+// parent that expires cannot mint a token that does not. So a leaked
+// short-lived token cannot be turned into permanent access.
 export const createToken: ApiHandler = async (context) => {
   const principal = await requirePrincipal(context);
-  // Only an admin-scoped token may mint tokens, and never one above its
-  // own scope: a leaked read token cannot bootstrap write access.
-  if (principal.pat.scope !== "admin")
-    throw new HttpError(
-      "forbidden",
-      "an admin-scoped token is required to create tokens",
-    );
+  requireAdminScope(principal, "create tokens");
   const body = await readJson<CreateTokenBody>(context.request);
   const label = optionalString(body.label, "label", MAX_LABEL) ?? "";
   if (!isValidScope(body.scope))
     throw new HttpError("unprocessable", "scope must be read, write or admin");
-  let expiresAt: string | null = null;
+  let requested: number | null = null;
   if (body.expiresInDays !== undefined) {
     if (
       typeof body.expiresInDays !== "number" ||
       !Number.isInteger(body.expiresInDays) ||
       body.expiresInDays < 1 ||
-      body.expiresInDays > 365
+      body.expiresInDays > MAX_TOKEN_DAYS
     ) {
       throw new HttpError(
         "unprocessable",
-        "expiresInDays must be an integer from 1 to 365",
+        `expiresInDays must be an integer from 1 to ${MAX_TOKEN_DAYS}`,
       );
     }
-    expiresAt = new Date(
-      Date.now() + body.expiresInDays * 86_400_000,
-    ).toISOString();
+    requested = Date.now() + body.expiresInDays * DAY_MS;
   }
+  const parent =
+    principal.pat.expiresAt === null
+      ? null
+      : Date.parse(principal.pat.expiresAt);
+  const effective =
+    parent === null
+      ? requested
+      : requested === null
+        ? parent
+        : Math.min(requested, parent);
+  const expiresAt =
+    effective === null ? null : new Date(effective).toISOString();
   const pat = await newPat(
     context,
     principal.user.login,
@@ -304,11 +361,7 @@ export const createToken: ApiHandler = async (context) => {
 
 export const deleteToken: ApiHandler = async (context) => {
   const principal = await requirePrincipal(context);
-  if (principal.pat.scope !== "admin")
-    throw new HttpError(
-      "forbidden",
-      "an admin-scoped token is required to delete tokens",
-    );
+  requireAdminScope(principal, "delete tokens");
   const removed = await context.catalog.deletePat(
     principal.user.login,
     param(context, "id"),
@@ -321,8 +374,7 @@ export const deleteToken: ApiHandler = async (context) => {
 
 export const createOrg: ApiHandler = async (context) => {
   const principal = await requirePrincipal(context);
-  if (principal.pat.scope !== "admin")
-    throw new HttpError("forbidden", "an admin-scoped token is required");
+  requireAdminScope(principal, "create organisations");
   const body = await readJson<{ name?: unknown }>(context.request);
   if (!isValidLogin(body.name))
     throw new HttpError(
@@ -342,20 +394,37 @@ async function requireOrgAdmin(
   org: string,
 ): Promise<Principal> {
   const principal = await requirePrincipal(context);
-  if (principal.pat.scope !== "admin")
-    throw new HttpError("forbidden", "an admin-scoped token is required");
+  requireAdminScope(principal, "manage organisations");
   if ((await context.catalog.getOrg(org)) === null)
     throw new HttpError("not_found", "organisation not found");
   if (principal.user.siteAdmin) return principal;
-  const membership = await context.catalog.getMembership(
-    org,
-    principal.user.login,
-  );
-  if (membership?.role !== "admin")
+  if (
+    (await context.catalog.getMembership(org, principal.user.login)) !== "admin"
+  ) {
     throw new HttpError("forbidden", "organisation admin required");
+  }
   return principal;
 }
 
+export const listMembers: ApiHandler = async (context) => {
+  const org = param(context, "org");
+  const principal = await requirePrincipal(context);
+  if ((await context.catalog.getOrg(org)) === null)
+    throw new HttpError("not_found", "organisation not found");
+  const members = await context.catalog.getMembers(org);
+  if (
+    !principal.user.siteAdmin &&
+    members[principal.user.login] === undefined
+  ) {
+    throw new HttpError("not_found", "organisation not found");
+  }
+  return json({
+    members: Object.entries(members).map(([login, role]) => ({ login, role })),
+  });
+};
+
+// The catalog keeps at least one admin in every organisation, so neither
+// a demotion nor a removal can leave it unmanageable.
 export const setMember: ApiHandler = async (context) => {
   const org = param(context, "org");
   const login = param(context, "login");
@@ -372,11 +441,8 @@ export const setMember: ApiHandler = async (context) => {
 
 export const removeMember: ApiHandler = async (context) => {
   const org = param(context, "org");
-  const login = param(context, "login");
-  const principal = await requireOrgAdmin(context, org);
-  if (login === principal.user.login)
-    throw new HttpError("unprocessable", "an admin cannot remove themselves");
-  await context.catalog.removeMembership(org, login);
+  await requireOrgAdmin(context, org);
+  await context.catalog.setMembership(org, param(context, "login"), null);
   return noContent();
 };
 
@@ -390,13 +456,19 @@ interface CreateRepoBody {
   defaultBranch?: unknown;
 }
 
+// Creation order, and what each crash point leaves:
+//   1. reserve the name on the owner's list (limit checked here, before
+//      anything exists). Crash: a listed name with no metadata, ignored by
+//      readers and reused by the next create.
+//   2. create the Artifacts repository. Crash: an empty Artifacts
+//      repository, which the next create of the same name adopts.
+//   3. write the metadata create-only. Only now does the repository exist.
+// An Artifacts repository that already holds data is never adopted: it is
+// the storage of a repository whose delete did not finish, and handing it
+// to a new owner could resurrect content that was meant to be gone.
 export const createRepo: ApiHandler = async (context) => {
   const principal = await requirePrincipal(context);
-  if (!roleAtLeast(principal.pat.scope, "admin"))
-    throw new HttpError(
-      "forbidden",
-      "an admin-scoped token is required to create repositories",
-    );
+  requireAdminScope(principal, "create repositories");
   const body = await readJson<CreateRepoBody>(context.request);
   const owner = body.owner === undefined ? principal.user.login : body.owner;
   if (!isValidName(owner) || !isValidName(body.name)) {
@@ -421,31 +493,34 @@ export const createRepo: ApiHandler = async (context) => {
     throw new HttpError("unprocessable", "invalid default branch name");
 
   // Only the owner, an org admin or a site admin may create under an owner.
+  const ownerRecord = await context.catalog.getOwner(owner);
+  if (ownerRecord === null) throw new HttpError("not_found", "owner not found");
   if (owner !== principal.user.login && !principal.user.siteAdmin) {
-    const ownerRecord = await context.catalog.getOwner(owner);
-    if (ownerRecord?.kind !== "org")
+    if (ownerRecord.kind !== "org")
       throw new HttpError(
         "forbidden",
         "cannot create repositories for another user",
       );
-    const membership = await context.catalog.getMembership(
-      owner,
-      principal.user.login,
-    );
-    if (membership?.role !== "admin")
+    if (
+      (await context.catalog.getMembership(owner, principal.user.login)) !==
+      "admin"
+    ) {
       throw new HttpError("forbidden", "organisation admin required");
-  } else if ((await context.catalog.getOwner(owner)) === null) {
-    throw new HttpError("not_found", "owner not found");
+    }
   }
-  if ((await context.catalog.getRepo(owner, name)) !== null)
+
+  const existing = await context.catalog.getRepo(owner, name);
+  if (existing !== null) {
+    // Repairs a listing a crash may have lost, then refuses.
+    if (existing.state === "active")
+      await context.catalog.reserveRepoName(owner, name);
     throw new HttpError(
       "conflict",
       `repository ${owner}/${name} already exists`,
     );
+  }
 
-  // Artifacts first, catalog second. If the catalog write fails after the
-  // Artifacts repository exists, a retry finds it (ALREADY_EXISTS) and
-  // adopts it instead of failing forever.
+  await context.catalog.reserveRepoName(owner, name);
   const artifactsName = artifactsRepoName(owner, name);
   let artifactsId: string;
   let artifactsRemote: string;
@@ -457,10 +532,30 @@ export const createRepo: ApiHandler = async (context) => {
     artifactsId = created.id;
     artifactsRemote = created.remote;
   } catch (error) {
-    if (!isArtifactsError(error, "ALREADY_EXISTS"))
-      throw artifactsFailure(error, context.logger);
-    using existing = await context.env.ARTIFACTS.get(artifactsName);
-    const info = await existing.info();
+    if (artifactsErrorCode(error) !== "ALREADY_EXISTS") {
+      await context.catalog.releaseRepoName(owner, name).catch(() => undefined);
+      throw httpErrorForArtifacts(error, context.logger);
+    }
+    let info: ArtifactsRepoInfo;
+    try {
+      using leftover = await context.env.ARTIFACTS.get(artifactsName);
+      info = await leftover.info();
+    } catch (lookupError) {
+      throw httpErrorForArtifacts(lookupError, context.logger);
+    }
+    if (info.lastPushAt !== null) {
+      await context.catalog.releaseRepoName(owner, name).catch(() => undefined);
+      context.logger.error("repo.storage_not_empty", {
+        owner,
+        repo: name,
+        artifactsName,
+        artifactsId: info.id,
+      });
+      throw new HttpError(
+        "conflict",
+        `storage for ${owner}/${name} still holds data from a deleted repository; an operator must remove it first`,
+      );
+    }
     artifactsId = info.id;
     artifactsRemote = info.remote;
   }
@@ -468,6 +563,8 @@ export const createRepo: ApiHandler = async (context) => {
   const repo: RepoRecord = {
     owner,
     name,
+    generation: crypto.randomUUID(),
+    state: "active",
     description,
     visibility,
     defaultBranch,
@@ -478,7 +575,7 @@ export const createRepo: ApiHandler = async (context) => {
     updatedAt: now,
     lastPushAt: null,
   };
-  await context.catalog.createRepo(repo);
+  await context.catalog.createRepoRecord(repo);
   context.logger.info("repo.created", {
     owner,
     repo: name,
@@ -527,40 +624,60 @@ export const updateRepo: ApiHandler = async (context) => {
   const updated = await context.catalog.updateRepo(
     access.repo.owner,
     access.repo.name,
-    (current) => ({
-      ...current,
-      ...(description !== undefined ? { description } : {}),
-      ...(body.visibility !== undefined
-        ? { visibility: body.visibility as Visibility }
-        : {}),
-      ...(body.defaultBranch !== undefined
-        ? { defaultBranch: body.defaultBranch as string }
-        : {}),
-    }),
+    (current) => {
+      if (
+        current.state !== "active" ||
+        current.generation !== access.repo.generation
+      )
+        throw new HttpError("not_found", "repository not found");
+      return {
+        ...current,
+        ...(description !== undefined ? { description } : {}),
+        ...(body.visibility !== undefined
+          ? { visibility: body.visibility as Visibility }
+          : {}),
+        ...(body.defaultBranch !== undefined
+          ? { defaultBranch: body.defaultBranch as string }
+          : {}),
+      };
+    },
   );
   return json(repoView(updated, context.env, access.role));
 };
 
+// Deletion order, and what each crash point leaves:
+//   1. mark the metadata "deleting". From here the repository is invisible
+//      and its name cannot be taken. Crash: a tombstone; repeating the
+//      DELETE resumes.
+//   2. delete the Artifacts repository (already gone is fine). Failure:
+//      the client gets the error and the tombstone stays for a retry.
+//   3. remove the catalog records and free the name.
 export const deleteRepo: ApiHandler = async (context) => {
-  const access = await loadRepo(context, "admin");
+  const access = await loadRepo(context, "admin", true);
   const { repo } = access;
-  // Catalog first so the repository disappears from ore at once, then the
-  // objects. An Artifacts failure here leaves an orphan upstream, which is
-  // logged with its name for the operator to remove.
-  await context.catalog.deleteRepo(repo.owner, repo.name);
-  context.ctx.waitUntil(
-    context.env.TOKEN_CACHE.getByName(repo.artifactsName).clear(),
-  );
+  if (repo.state === "active") {
+    await context.catalog.updateRepo(repo.owner, repo.name, (current) => {
+      if (current.generation !== repo.generation)
+        throw new HttpError("not_found", "repository not found");
+      return { ...current, state: "deleting" };
+    });
+  }
+  const object = context.env.REPO_OBJECT.getByName(repo.artifactsName);
+  await object.clearTokens();
   try {
     await context.env.ARTIFACTS.delete(repo.artifactsName);
   } catch (error) {
-    if (!isArtifactsError(error, "NOT_FOUND")) {
+    if (artifactsErrorCode(error) !== "NOT_FOUND") {
       context.logger.error("repo.artifacts_delete_failed", {
+        owner: repo.owner,
+        repo: repo.name,
         artifactsName: repo.artifactsName,
         message: errorMessage(error),
       });
+      throw httpErrorForArtifacts(error, context.logger);
     }
   }
+  await context.catalog.removeRepo(repo);
   context.logger.info("repo.deleted", {
     owner: repo.owner,
     repo: repo.name,
@@ -577,27 +694,23 @@ export const listOwnerRepos: ApiHandler = async (context) => {
   );
   const owner = param(context, "owner");
   const names = await context.catalog.listRepos(owner);
-  const visible: Record<string, unknown>[] = [];
-  for (const name of names) {
+  const views = await mapLimited(names, 6, async (name) => {
     const repo = await context.catalog.getRepo(owner, name);
-    if (repo === null) continue;
+    if (repo === null || repo.state !== "active") return null;
     const role = effectiveRole(
       principal,
       await context.catalog.resolveRole(repo, principal?.user ?? null),
     );
-    if (roleAtLeast(role, "read"))
-      visible.push(repoView(repo, context.env, role));
-  }
-  return json({ repos: visible });
+    return roleAtLeast(role, "read") ? repoView(repo, context.env, role) : null;
+  });
+  return json({ repos: views.filter((view) => view !== null) });
 };
 
 // ---- permissions --------------------------------------------------------
 
 export const getBranchRules: ApiHandler = async (context) => {
   const access = await loadRepo(context, "read");
-  return json(
-    await context.catalog.getBranchRules(access.repo.owner, access.repo.name),
-  );
+  return json(await context.catalog.getBranchRules(access.repo));
 };
 
 export const setBranchRules: ApiHandler = async (context) => {
@@ -642,12 +755,19 @@ export const setBranchRules: ApiHandler = async (context) => {
     return out;
   });
   const value: BranchRules = { rules };
-  await context.catalog.setBranchRules(
-    access.repo.owner,
-    access.repo.name,
-    value,
-  );
+  await context.catalog.setBranchRules(access.repo, value);
   return json(value);
+};
+
+export const listCollaborators: ApiHandler = async (context) => {
+  const access = await loadRepo(context, "admin");
+  const collaborators = await context.catalog.getCollaborators(access.repo);
+  return json({
+    collaborators: Object.entries(collaborators).map(([login, role]) => ({
+      login,
+      role,
+    })),
+  });
 };
 
 export const setCollaborator: ApiHandler = async (context) => {
@@ -658,21 +778,17 @@ export const setCollaborator: ApiHandler = async (context) => {
     throw new HttpError("unprocessable", "role must be read, write or admin");
   if ((await context.catalog.getUser(login)) === null)
     throw new HttpError("not_found", "user not found");
-  const record: CollaboratorRecord = { login, role: body.role };
-  await context.catalog.setCollaborator(
-    access.repo.owner,
-    access.repo.name,
-    record,
-  );
-  return json(record);
+  const role: CollaboratorRole = body.role;
+  await context.catalog.setCollaborator(access.repo, login, role);
+  return json({ login, role });
 };
 
 export const removeCollaborator: ApiHandler = async (context) => {
   const access = await loadRepo(context, "admin");
-  await context.catalog.removeCollaborator(
-    access.repo.owner,
-    access.repo.name,
+  await context.catalog.setCollaborator(
+    access.repo,
     param(context, "login"),
+    null,
   );
   return noContent();
 };
@@ -681,19 +797,16 @@ export const removeCollaborator: ApiHandler = async (context) => {
 
 export const listPushes: ApiHandler = async (context) => {
   const access = await loadRepo(context, "read");
-  return json({
-    pushes: await context.catalog.listPushes(
-      access.repo.owner,
-      access.repo.name,
-    ),
-  });
+  return json({ pushes: await context.catalog.listPushes(access.repo) });
 };
 
 export const listCommits: ApiHandler = async (context) => {
   const access = await loadRepo(context, "read");
   const ref = context.url.searchParams.get("ref") ?? access.repo.defaultBranch;
-  const limitText = context.url.searchParams.get("limit") ?? "50";
-  const limit = Number.parseInt(limitText, 10);
+  const limit = Number.parseInt(
+    context.url.searchParams.get("limit") ?? "50",
+    10,
+  );
   if (!Number.isInteger(limit) || limit < 1 || limit > 200)
     throw new HttpError("unprocessable", "limit must be from 1 to 200");
   if (ref.length === 0 || ref.length > 256)
@@ -703,9 +816,31 @@ export const listCommits: ApiHandler = async (context) => {
     const commits = await repo.log({ ref, limit });
     return json({ ref, commits });
   } catch (error) {
-    throw artifactsFailure(error, context.logger);
+    throw httpErrorForArtifacts(error, context.logger);
   }
 };
+
+// Raster images whose bytes a browser renders as an image and nothing else.
+// SVG is excluded: it can carry script.
+const SAFE_INLINE_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/avif",
+]);
+
+// The content type a repository file is served with. Repository contents
+// are attacker-controlled (anyone can push to their own public
+// repository), so nothing is ever served as something a browser would
+// execute on ore's domain: text of any kind is plain text, safe images keep
+// their type, everything else is opaque bytes.
+export function safeContentType(type: string): string {
+  const base = type.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (SAFE_INLINE_TYPES.has(base)) return base;
+  if (base.startsWith("text/")) return "text/plain; charset=utf-8";
+  return "application/octet-stream";
+}
 
 export const getContents: ApiHandler = async (context) => {
   const access = await loadRepo(context, "read");
@@ -716,7 +851,7 @@ export const getContents: ApiHandler = async (context) => {
   if (
     path.length === 0 ||
     path.length > 4096 ||
-    path.split("/").some((segment) => segment === "..")
+    path.split("/").some((segment) => segment === ".." || segment === ".")
   ) {
     throw new HttpError("unprocessable", "invalid path");
   }
@@ -725,75 +860,21 @@ export const getContents: ApiHandler = async (context) => {
     using repo = await context.env.ARTIFACTS.get(access.repo.artifactsName);
     file = await repo.readFile({ ref, path });
   } catch (error) {
-    throw artifactsFailure(error, context.logger);
+    throw httpErrorForArtifacts(error, context.logger);
   }
   if (file === null)
     throw new HttpError("not_found", "no file at that path and ref");
   return new Response(file.stream(), {
     status: 200,
     headers: {
-      "content-type":
-        file.type.length > 0 ? file.type : "application/octet-stream",
+      "content-type": safeContentType(file.type),
       "content-length": String(file.size),
+      // A download, never a page: and should a browser render it anyway,
+      // the sandbox policy denies it scripts, forms and same-origin access.
+      "content-disposition": "attachment",
+      "content-security-policy": "default-src 'none'; sandbox",
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
     },
   });
 };
-
-// ---- Artifacts error mapping --------------------------------------------
-
-function isArtifactsError(error: unknown, code: ArtifactsErrorCode): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    (error as { name?: unknown }).name === "ArtifactsError" &&
-    (error as { code?: unknown }).code === code
-  );
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function artifactsFailure(error: unknown, logger: RequestLogger): HttpError {
-  if (
-    typeof error === "object" &&
-    error !== null &&
-    (error as { name?: unknown }).name === "ArtifactsError"
-  ) {
-    const code = (error as { code: ArtifactsErrorCode }).code;
-    switch (code) {
-      case "NOT_FOUND":
-        return new HttpError("not_found", "repository storage not found");
-      case "INVALID_INPUT":
-      case "INVALID_REPO_NAME":
-      case "INVALID_TTL":
-      case "INVALID_URL":
-        return new HttpError("unprocessable", errorMessage(error));
-      case "ALREADY_EXISTS":
-        return new HttpError("conflict", errorMessage(error));
-      case "CREATE_IN_PROGRESS":
-      case "IMPORT_IN_PROGRESS":
-      case "FORK_IN_PROGRESS":
-        return new HttpError(
-          "unavailable",
-          "repository is being prepared; retry shortly",
-          { "retry-after": "2" },
-        );
-      case "MEMORY_LIMIT":
-        return new HttpError(
-          "payload_too_large",
-          "object too large to serve through the API",
-        );
-      default:
-        logger.error("artifacts.failed", {
-          code,
-          message: errorMessage(error),
-        });
-        return new HttpError("upstream_error", "repository storage failed");
-    }
-  }
-  logger.error("artifacts.crashed", { message: errorMessage(error) });
-  return new HttpError("upstream_error", "repository storage failed");
-}

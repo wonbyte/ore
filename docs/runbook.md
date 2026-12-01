@@ -5,64 +5,77 @@ could only be verified locally.
 
 ## Where things are
 
-| Thing            | Where                                                                                   |
-| ---------------- | --------------------------------------------------------------------------------------- |
-| Worker           | `ore-production`, custom domain `git.wonbyte.dev`                                       |
-| Objects and refs | Artifacts namespace `ore`, one repository per ore repository named `<owner>--<name>`    |
-| Catalog          | `stratadb-production` (service binding `STRATADB`); keys per `src/catalog/model.ts`     |
-| Token cache      | Durable Object class `RepoTokenCache`, one object per Artifacts repository name         |
-| Push events      | Queue `ore-push-events-production`, dead letters in `ore-push-events-production-dlq`    |
-| Logs             | Workers Logs, one JSON object per line; filter on `requestId`, `event`, `owner`, `repo` |
+| Thing                       | Where                                                                                                                    |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Worker                      | `ore-production`, custom domain `git.wonbyte.dev`                                                                        |
+| Objects and refs            | Artifacts namespace `ore`, one repository per ore repository named `<owner>--<name>`                                     |
+| Catalog                     | `stratadb-production` (service binding `STRATADB`); keys start with `{ore:` and are documented in `src/catalog/model.ts` |
+| Token cache and push outbox | Durable Object class `RepoObject`, one object per Artifacts repository name                                              |
+| Push events                 | Queue `ore-push-events-production`, dead letters in `ore-push-events-production-dlq`                                     |
+| Logs                        | Workers Logs, one JSON object per line; filter on `requestId`, `event`, `owner`, `repo`                                  |
 
 ## Reading the logs
 
-Every request logs one `request` line with `route`, `method`, `status` and
-`durationMs`. Paths are never logged (they name repositories). Events worth
-alerting on:
+Every request logs one `request` line with the route pattern, method,
+status and duration. Concrete paths, query strings, bodies and token
+secrets are never logged. Events worth alerting on:
 
-| Event                                    | Meaning                                                        | Action                                                                                                                                                                             |
-| ---------------------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `git.upstream_unreachable`               | Artifacts could not be reached                                 | Check Cloudflare status; the client got 502 and will retry                                                                                                                         |
-| `git.upstream_rejected_token`            | Artifacts refused the cached token                             | The cache is dropped automatically; if it repeats, a token was revoked out of band or the Artifacts repository was replaced. Compare `artifactsName` in the catalog with Artifacts |
-| `git.push_upstream_failed`               | Artifacts answered a push with a non-200                       | Usually a limit (64 MiB push, 1 GB repository, 32 MiB file); the client saw 502                                                                                                    |
-| `git.push_record_failed`                 | The push succeeded but the catalog or queue update failed      | The repository's `lastPushAt` and history lag; nothing is lost upstream. Check stratadb health                                                                                     |
-| `repo.artifacts_delete_failed`           | The catalog entry is gone but the Artifacts repository remains | Delete it by hand: `npx wrangler artifacts repo delete` (or the REST API) with the logged `artifactsName`                                                                          |
-| `events.record_failed`                   | The consumer could not write push history                      | Messages retry (5 times) then land in the dead-letter queue                                                                                                                        |
-| `request.crashed`                        | An unexpected exception                                        | A bug; the stack is in the line                                                                                                                                                    |
-| `artifacts.failed` / `artifacts.crashed` | An Artifacts binding call failed outside the mapped codes      | Read the code and message in the line                                                                                                                                              |
+| Event                          | Meaning                                                                                                                      | Action                                                                                                                                                                             |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `request.failed`               | A 5xx answer; `detail` holds the upstream status or message the client did not see                                           | Read `code` and `detail`                                                                                                                                                           |
+| `request.crashed`              | An unexpected exception                                                                                                      | A bug; the stack is in the line                                                                                                                                                    |
+| `git.upstream_rejected_token`  | Artifacts refused the cached token                                                                                           | The cache is dropped automatically; if it repeats, a token was revoked out of band or the Artifacts repository was replaced. Compare `artifactsName` in the catalog with Artifacts |
+| `artifacts.storage_missing`    | The catalog knows a repository whose Artifacts storage is gone; the client got 502 "repository storage is missing"           | See "An orphaned catalog entry" below                                                                                                                                              |
+| `artifacts.failed`             | An Artifacts call failed with an unexpected code                                                                             | Read `code` and `detail`                                                                                                                                                           |
+| `git.push_record_failed`       | The push succeeded but handing its events to the outbox failed                                                               | The history misses that push; nothing is lost upstream                                                                                                                             |
+| `outbox.send_failed`           | The outbox could not deliver to the queue; it retries with backoff up to five minutes apart                                  | Check the queue exists and is healthy; events wait durably in the Durable Object                                                                                                   |
+| `events.record_failed`         | The consumer could not write push history                                                                                    | Messages retry (5 times) then land in the dead-letter queue                                                                                                                        |
+| `events.stale`                 | Events for a deleted or re-created repository were dropped                                                                   | Expected after deletes; informational                                                                                                                                              |
+| `repo.artifacts_delete_failed` | A delete could not remove the Artifacts repository; the client got the error and the repository stays a `deleting` tombstone | Repeat the DELETE; it resumes                                                                                                                                                      |
+| `repo.storage_not_empty`       | A create found an Artifacts repository with data under the name (a delete that never finished) and refused                   | See "An orphaned Artifacts repository" below                                                                                                                                       |
 
 ## Failure modes
 
-**stratadb down.** Every request except `/health` and public-repository
-`info/refs` needs the catalog, so most requests answer 503 with
-`Retry-After`. Nothing in Artifacts is affected. Restore stratadb first.
+**stratadb down.** Every git and API route reads the catalog, so they all
+answer 503 with `Retry-After`; only `/health` keeps working. Nothing in
+Artifacts is affected. Pushes already accepted keep their events in the
+outbox until the consumer can write. Restore stratadb first.
 
 **Artifacts down.** API routes that only touch the catalog keep working;
-git routes and content routes answer 502. No ore state needs repair
+git routes and content routes answer 502 or 503. No ore state needs repair
 afterwards.
 
-**Queue backlog.** Pushes keep succeeding; only `/pushes` history lags.
-Drain by fixing whatever `events.record_failed` reports. Messages in the
-dead-letter queue carry the full event and can be replayed with a one-off
-producer.
+**Queue backlog or outage.** Pushes keep succeeding. Events wait in each
+repository's Durable Object and are retried; history and `lastPushAt` lag.
+Messages that the consumer could not process sit in the dead-letter queue
+with the full event and can be replayed with a one-off producer.
 
 **A leaked PAT.** Revoke it: `DELETE /api/user/tokens/:id` as the user, or
-delete the `{pat:<id>}` key in stratadb. The token stops working on the
-next request. There is no session to invalidate.
+delete the `{ore:pat:<id>}` key in stratadb. The token stops working on the
+next request. Tokens it minted expire no later than it would have, but are
+separate tokens: list the user's tokens and revoke those too.
 
 **A leaked PAT_PEPPER.** Rotate it (change the GitHub environment secret
 and re-run Deploy). Every existing token stops working, because stored
 hashes no longer verify; users need new tokens from an operator.
 
 **An orphaned Artifacts repository** (catalog says no, Artifacts says
-yes). `POST /api/repos` with the same owner and name adopts it: the handler
-treats `ALREADY_EXISTS` as "reuse". If the objects must go, delete the
-Artifacts repository first.
+yes). If it is empty, the next `POST /api/repos` for that owner and name
+adopts it. If it holds data, the create is refused with 409 and
+`repo.storage_not_empty`; decide whether the data must go, then:
+
+```sh
+npx wrangler artifacts repos delete <owner>--<name>
+```
 
 **An orphaned catalog entry** (catalog says yes, Artifacts says no). Git
-routes answer 502 with `git.upstream_unreachable` or a 404 from Artifacts.
-`DELETE /api/repos/:owner/:name` removes the entry and tolerates the
-missing Artifacts repository.
+and content routes answer 502 "repository storage is missing" and log
+`artifacts.storage_missing`. `DELETE /api/repos/:owner/:name` removes the
+entry; it tolerates the missing Artifacts repository.
+
+**A repository stuck in `deleting`.** The Artifacts delete failed. Repeat
+the DELETE as the owner or a site admin; it resumes from the Artifacts
+step. The name cannot be reused until it completes.
 
 ## Known behaviour
 
@@ -73,6 +86,11 @@ missing Artifacts repository.
   negotiation probe gets a packfile instead of an acknowledgments section.
   The push itself is unaffected. Seen with git 2.43 against the local
   simulator; verify against production Artifacts.
+- Push events are delivered at least once. A consumer of the queue must
+  tolerate duplicates; ore's own history consumer may record a push twice
+  after a retry.
+- A refused push refuses every ref in it, as with `--atomic`, because one
+  packfile carries the objects for all of them.
 - Changing a repository's default branch in ore (`PATCH`) changes the
   branch that branch rules and the API default to. It does not move
   `HEAD` in Artifacts, because the binding offers no call for that, so a
@@ -85,13 +103,17 @@ missing Artifacts repository.
 ## What has and has not been verified
 
 Verified locally, in `npm run check` (inside workerd) and `scripts/e2e.sh`
-(a real git 2.43 client against `wrangler dev` with the stratadb Worker and
-the Artifacts local simulator):
+(a real git 2.43 client against `wrangler dev` with the stratadb Worker at
+the pinned commit and the Artifacts local simulator):
 
 - clone, fetch, push, protocol v1 and v2, side-band status reports,
-  gzip-encoded push bodies, branch rules, scope caps, anonymous access to
-  public repositories, refusals for private ones, token lifecycle,
-  organisations and collaborators, push history through the queue.
+  gzip-encoded push bodies, git's postBuffer probe and chunked push bodies
+  (a 3 MiB push with the default 1 MiB buffer), 150 refs in one push
+  reaching the history through the outbox, a 900-ref rejection split
+  across side-band packets, branch rules, scope caps and token lifetime
+  clamping, anonymous access to public repositories, refusals for private
+  ones, organisations and collaborators, delete then re-create starting
+  empty, and missing storage mapped to 502.
 
 Can NOT be reproduced locally and must be confirmed on the first
 production deploy:
@@ -99,10 +121,12 @@ production deploy:
 - the deploy workflow itself, including the custom domain and the service
   binding to `stratadb-production`;
 - the production Artifacts service: whether its smart HTTP endpoint
-  behaves exactly like the simulator for push (status reports in
-  side-band, the `wait-for-done` behaviour above), its latency, and the
-  `remote` URL shape embedded in catalog records;
-- queue delivery timing and the dead-letter queue;
+  behaves exactly like the simulator for push (chunked bodies, side-band
+  status reports, the `wait-for-done` behaviour above), its latency, the
+  `remote` URL shape stored in catalog records, and the content types
+  `readFile` returns;
+- queue delivery timing, alarm timing for the outbox, and the dead-letter
+  queue;
 - whether the request body limit of the `wonbyte.dev` zone plan (100 MB on
   Free and Pro) is ever hit; Artifacts' own 64 MiB push cap should make
   it moot;

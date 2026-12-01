@@ -9,7 +9,7 @@
   },
   "scripts": {
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
+    "deploy": "scripts/deploy.sh production",
     "types": "wrangler types",
     "typecheck": "tsc && tsc -p test",
     "format": "prettier --write .",

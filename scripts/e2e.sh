@@ -3,7 +3,7 @@
 # with the stratadb Worker running beside it as the catalog and the
 # Artifacts local simulator holding the objects.
 #
-#   scripts/e2e.sh                 # clones stratadb into a temporary directory
+#   scripts/e2e.sh                 # clones stratadb at STRATADB_REF into a temp dir
 #   STRATADB_DIR=../stratadb scripts/e2e.sh
 #
 # Needs git 2.32+ (the Artifacts simulator), Node 26 and a free port
@@ -11,6 +11,10 @@
 set -euo pipefail
 
 port="${E2E_PORT:-8797}"
+# The stratadb commit the catalog runs at. Pinned so the gate is
+# reproducible and never runs unreviewed code on the runners that also
+# deploy; bump it deliberately when stratadb changes.
+stratadb_ref="${STRATADB_REF:-2eac85ac2f34a252cc8b5f96860ae50c39b6463b}"
 base="http://127.0.0.1:${port}"
 work="$(mktemp -d)"
 trap 'cleanup' EXIT
@@ -30,15 +34,21 @@ cleanup() {
 probe() { curl -sf --max-time 5 "$@"; }
 
 say() { printf '\n== %s\n' "$*"; }
+# Matches a fixed string inside a variable. Used instead of
+# `printf ... | grep -q`: with pipefail, grep -q exiting early kills printf
+# with SIGPIPE and a large match reads as a failure.
+contains() { grep -qF -- "$2" <<<"$1"; }
 fail() { echo "e2e: $*" >&2; exit 1; }
 
 # -- the catalog Worker -----------------------------------------------------
 if [ -n "${STRATADB_DIR:-}" ]; then
   stratadb_dir="$(cd "${STRATADB_DIR}" && pwd)"
 else
-  say "cloning stratadb"
+  say "fetching stratadb at ${stratadb_ref}"
   stratadb_dir="${work}/stratadb"
-  git clone --quiet --depth 1 https://github.com/wonbyte/stratadb "${stratadb_dir}"
+  git init --quiet "${stratadb_dir}"
+  git -C "${stratadb_dir}" fetch --quiet --depth 1 https://github.com/wonbyte/stratadb "${stratadb_ref}"
+  git -C "${stratadb_dir}" checkout --quiet FETCH_HEAD
   # stratadb's lock file lags its package.json on main, so `npm ci` refuses
   # it; a plain install resolves the same versions.
   (cd "${stratadb_dir}" && npm install --no-audit --no-fund --silent)
@@ -135,7 +145,7 @@ printf 'third\n' >> README.md && git commit --quiet -am "third"
 if output="$(git "${write_auth[@]}" push origin main 2>&1)"; then
   fail "push to a protected branch with a write token succeeded"
 fi
-printf '%s\n' "${output}" | grep -q 'requires admin access' || { printf '%s\n' "${output}"; fail "rejection reason not shown to the client"; }
+contains "${output}" 'requires admin access' || { printf '%s\n' "${output}"; fail "rejection reason not shown to the client"; }
 git "${write_auth[@]}" push --quiet origin main:topic
 git "${git_auth[@]}" push --quiet origin main
 
@@ -146,11 +156,65 @@ say "checking the push history"
 pushes=""
 for _ in $(seq 1 30); do
   pushes="$(probe "${base}/api/repos/${login}/hello/pushes" -H "Authorization: Bearer ${token}")"
-  if printf '%s' "${pushes}" | grep -q 'refs/heads/topic'; then break; fi
+  if contains "${pushes}" 'refs/heads/topic'; then break; fi
   sleep 1
 done
-printf '%s' "${pushes}" | grep -q 'refs/heads/topic' || { echo "${pushes}"; fail "push history is missing refs/heads/topic"; }
+contains "${pushes}" 'refs/heads/topic' || { echo "${pushes}"; fail "push history is missing refs/heads/topic"; }
 commits="$(probe "${base}/api/repos/${login}/hello/commits?limit=5" -H "Authorization: Bearer ${token}")"
-printf '%s' "${commits}" | grep -q '"third"' || { echo "${commits}"; fail "commit log is missing the third commit"; }
+contains "${commits}" '"third"' || { echo "${commits}"; fail "commit log is missing the third commit"; }
+
+# -- a push larger than git's default http.postBuffer (1 MiB) ----------------
+# git first sends a probe ("0000"), then the real body with chunked
+# encoding. Both must work with no client configuration.
+say "pushing a 3 MiB file with the default postBuffer"
+head -c 3145728 /dev/urandom > big.bin
+git add big.bin && git commit --quiet -m "big"
+git "${git_auth[@]}" -c http.postBuffer=1048576 push --quiet origin main
+git -C "${work}/b" "${git_auth[@]}" pull --quiet
+cmp -s big.bin "${work}/b/big.bin" || fail "the large file did not round-trip"
+
+# -- many refs in one push ----------------------------------------------------
+say "pushing 150 tags at once"
+for i in $(seq 1 150); do git tag "v0.0.${i}"; done
+git "${git_auth[@]}" push --quiet origin --tags
+tag_count="$(git -C "${work}/b" "${git_auth[@]}" ls-remote --tags origin | wc -l | tr -d ' ')"
+[ "${tag_count}" = "150" ] || fail "expected 150 tags upstream, found ${tag_count}"
+# Every tag becomes an event; the history keeps the newest 50.
+history=""
+for _ in $(seq 1 60); do
+  history="$(probe "${base}/api/repos/${login}/hello/pushes" -H "Authorization: Bearer ${token}")"
+  if [ "$(printf '%s' "${history}" | grep -o 'refs/tags/' | wc -l | tr -d ' ')" -ge 50 ]; then break; fi
+  sleep 1
+done
+[ "$(printf '%s' "${history}" | grep -o 'refs/tags/' | wc -l | tr -d ' ')" -ge 50 ] || { echo "${history}"; fail "tag push events did not reach the history"; }
+
+# -- a rejection too large for one side-band packet --------------------------
+say "rejecting a push of 900 branches plus a forbidden ref"
+for i in $(seq 1 900); do printf 'create refs/heads/bulk/branch-with-a-fairly-long-name-%s HEAD\n' "${i}"; done > "${work}/bulk.txt"
+git update-ref --stdin < "${work}/bulk.txt"
+git update-ref refs/remotes/origin/forbidden HEAD
+if output="$(git "${git_auth[@]}" push origin 'refs/heads/bulk/*:refs/heads/bulk/*' refs/remotes/origin/forbidden:refs/remotes/origin/forbidden 2>&1)"; then
+  fail "a push including refs/remotes succeeded"
+fi
+contains "$(grep -F 'origin/forbidden' <<<"${output}")" 'only refs/heads' || { printf '%s\n' "${output}" | grep -v 'bulk/branch' | tail -8; fail "large rejection was not reported per ref"; }
+if contains "${output}" 'HTTP 500'; then fail "large rejection produced HTTP 500"; fi
+
+# -- delete and re-create keeps nothing of the old repository ----------------
+say "deleting and re-creating with a collaborator on the old one"
+friend_login="friend$(date +%s)"
+friend_token="$(probe -X POST "${base}/admin/users" -H 'Authorization: Bearer e2e-ore-admin' -H 'content-type: application/json' \
+  -d "{\"login\":\"${friend_login}\"}" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).token))')"
+probe -X PUT "${base}/api/repos/${login}/hello/collaborators/${friend_login}" -H "Authorization: Bearer ${token}" \
+  -H 'content-type: application/json' -d '{"role":"admin"}' > /dev/null
+probe -X DELETE "${base}/api/repos/${login}/hello" -H "Authorization: Bearer ${token}" > /dev/null
+probe -X POST "${base}/api/repos" -H "Authorization: Bearer ${token}" -H 'content-type: application/json' \
+  -d '{"name":"hello","visibility":"private"}' > /dev/null
+friend_status="$(curl -s --max-time 5 -o /dev/null -w '%{http_code}' "${base}/api/repos/${login}/hello" -H "Authorization: Bearer ${friend_token}")"
+[ "${friend_status}" = "404" ] || fail "a collaborator of the deleted repository can still see the new one (HTTP ${friend_status})"
+if git -c "http.extraHeader=Authorization: Basic $(printf 'x:%s' "${friend_token}" | base64 | tr -d '\n')" clone --quiet "${clone_url}" "${work}/friend" 2>/dev/null; then
+  fail "a collaborator of the deleted repository can clone the new one"
+fi
+fresh="$(git "${git_auth[@]}" ls-remote "${clone_url}" | wc -l | tr -d ' ')"
+[ "${fresh}" = "0" ] || fail "the re-created repository is not empty (${fresh} refs)"
 
 say "e2e passed"

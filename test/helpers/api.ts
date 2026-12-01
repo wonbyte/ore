@@ -44,7 +44,9 @@ export async function call(
   );
   // Buffer the body so that streams from the proxy are fully consumed
   // before the context is waited on.
-  const buffered = new Response(await response.arrayBuffer(), response);
+  const bytes = await response.arrayBuffer();
+  const nullBody = [101, 204, 205, 304].includes(response.status);
+  const buffered = new Response(nullBody ? null : bytes, response);
   await waitOnExecutionContext(ctx);
   return buffered;
 }
@@ -90,4 +92,19 @@ export async function createRepo(
 
 export function basic(token: string): string {
   return `Basic ${btoa(`x:${token}`)}`;
+}
+
+// Polls until `check` returns a value other than undefined, for state that
+// arrives asynchronously (Durable Object alarm, then queue consumer).
+export async function waitFor<T>(
+  check: () => Promise<T | undefined>,
+  timeoutMs = 20_000,
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await check();
+    if (value !== undefined) return value;
+    if (Date.now() > deadline) throw new Error("waitFor timed out");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
 }

@@ -143,6 +143,48 @@ describe("users and tokens", () => {
   });
 });
 
+describe("token lifetimes", () => {
+  it("never lets a token outlive the token that minted it", async () => {
+    const user = await createUser();
+    // A short-lived admin token, as one might hand to CI.
+    const shortLived = (await (
+      await call("POST", "/api/user/tokens", {
+        token: user.token,
+        body: { scope: "admin", expiresInDays: 1 },
+      })
+    ).json()) as { token: string; expiresAt: string };
+    const parentExpiry = Date.parse(shortLived.expiresAt);
+
+    const noExpiry = await call("POST", "/api/user/tokens", {
+      token: shortLived.token,
+      body: { scope: "admin" },
+    });
+    expect(noExpiry.status).toBe(201);
+    const child = (await noExpiry.json()) as { expiresAt: string | null };
+    expect(child.expiresAt).not.toBeNull();
+    expect(Date.parse(child.expiresAt as string)).toBeLessThanOrEqual(
+      parentExpiry,
+    );
+
+    const longer = (await (
+      await call("POST", "/api/user/tokens", {
+        token: shortLived.token,
+        body: { scope: "read", expiresInDays: 365 },
+      })
+    ).json()) as { expiresAt: string };
+    expect(Date.parse(longer.expiresAt)).toBeLessThanOrEqual(parentExpiry);
+
+    // A non-expiring parent may still mint a non-expiring token.
+    const permanent = (await (
+      await call("POST", "/api/user/tokens", {
+        token: user.token,
+        body: { scope: "read" },
+      })
+    ).json()) as { expiresAt: string | null };
+    expect(permanent.expiresAt).toBeNull();
+  });
+});
+
 describe("repositories", () => {
   it("creates, reads, updates, lists and deletes a repository", async () => {
     const user = await createUser();
@@ -438,5 +480,93 @@ describe("repositories", () => {
         })
       ).status,
     ).toBe(403);
+  });
+});
+
+describe("repository lifecycle", () => {
+  it("does not carry access, rules or history over to a re-created repository", async () => {
+    const owner = await createUser();
+    const friend = await createUser();
+    const name = await createRepo(owner);
+    const path = `/api/repos/${owner.login}/${name}`;
+    await call("PUT", `${path}/collaborators/${friend.login}`, {
+      token: owner.token,
+      body: { role: "admin" },
+    });
+    await call("PUT", `${path}/branch-rules`, {
+      token: owner.token,
+      body: { rules: [{ pattern: "main", requiredRole: "admin" }] },
+    });
+    expect(
+      await (await call("GET", path, { token: friend.token })).json(),
+    ).toMatchObject({ yourRole: "admin" });
+
+    expect((await call("DELETE", path, { token: owner.token })).status).toBe(
+      204,
+    );
+    expect(
+      (
+        await call("POST", "/api/repos", {
+          token: owner.token,
+          body: { name, visibility: "private" },
+        })
+      ).status,
+    ).toBe(201);
+
+    expect((await call("GET", path, { token: friend.token })).status).toBe(404);
+    expect(
+      await (
+        await call("GET", `${path}/branch-rules`, { token: owner.token })
+      ).json(),
+    ).toEqual({ rules: [] });
+    expect(
+      await (
+        await call("GET", `${path}/collaborators`, { token: owner.token })
+      ).json(),
+    ).toEqual({ collaborators: [] });
+  });
+
+  it("lists organisation members to members only and keeps an admin", async () => {
+    const founder = await createUser();
+    const outsider = await createUser();
+    const org = unique("org");
+    await call("POST", "/api/orgs", {
+      token: founder.token,
+      body: { name: org },
+    });
+    const members = await call("GET", `/api/orgs/${org}/members`, {
+      token: founder.token,
+    });
+    expect(await members.json()).toEqual({
+      members: [{ login: founder.login, role: "admin" }],
+    });
+    expect(
+      (await call("GET", `/api/orgs/${org}/members`, { token: outsider.token }))
+        .status,
+    ).toBe(404);
+    expect(
+      (
+        await call("PUT", `/api/orgs/${org}/members/${founder.login}`, {
+          token: founder.token,
+          body: { role: "member" },
+        })
+      ).status,
+    ).toBe(422);
+  });
+
+  it("refuses a duplicate create and keeps a single listing", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    // A second create of the same name is refused and leaves one listing.
+    expect(
+      (await call("POST", "/api/repos", { token: owner.token, body: { name } }))
+        .status,
+    ).toBe(409);
+    const listed = (await (
+      await call("GET", `/api/owners/${owner.login}/repos`, {
+        token: owner.token,
+      })
+    ).json()) as { repos: { name: string }[] };
+    expect(listed.repos.map((repo) => repo.name)).toEqual([name]);
   });
 });

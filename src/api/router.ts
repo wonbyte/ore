@@ -10,10 +10,13 @@ export interface RouteParams {
 export interface RouteMatch<H> {
   readonly handler: H;
   readonly params: RouteParams;
+  // The pattern as registered, for logs ("/api/repos/:owner/:name").
+  readonly pattern: string;
 }
 
 interface Route<H> {
   readonly method: string;
+  readonly pattern: string;
   readonly segments: readonly string[];
   readonly handler: H;
 }
@@ -24,6 +27,7 @@ export class Router<H> {
   add(method: string, pattern: string, handler: H): this {
     this.#routes.push({
       method,
+      pattern,
       segments: pattern.split("/").filter((segment) => segment.length > 0),
       handler,
     });
@@ -42,7 +46,8 @@ export class Router<H> {
       const params = matchSegments(route.segments, parts);
       if (params === null) continue;
       pathMatched = true;
-      if (route.method === method) return { handler: route.handler, params };
+      if (route.method === method)
+        return { handler: route.handler, params, pattern: route.pattern };
     }
     return pathMatched ? "method_mismatch" : null;
   }

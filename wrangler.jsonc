@@ -25,14 +25,15 @@
   //   npx wrangler dev -c wrangler.jsonc -c ../stratadb/wrangler.jsonc
   // The tests replace this binding with an in-process fake (vitest.config.ts).
   "services": [{ "binding": "STRATADB", "service": "stratadb" }],
-  // One Durable Object per repository caches the short-lived Artifacts
-  // tokens the proxy uses upstream, so a burst of fetches mints one token,
-  // not one per request.
+  // One Durable Object per repository: it caches the short-lived Artifacts
+  // tokens the proxy uses upstream (a burst of fetches mints one token, not
+  // one per request) and is the durable outbox for push events.
   "durable_objects": {
-    "bindings": [{ "name": "TOKEN_CACHE", "class_name": "RepoTokenCache" }],
+    "bindings": [{ "name": "REPO_OBJECT", "class_name": "RepoObject" }],
   },
-  // Every accepted push is published here by the git proxy. The consumer
-  // (same Worker) records it in the catalog; CI will subscribe later.
+  // Every accepted ref update is published here by the repository's
+  // Durable Object outbox. The consumer (same Worker) records it in the
+  // catalog; CI will subscribe later.
   "queues": {
     "producers": [{ "binding": "PUSH_EVENTS", "queue": "ore-push-events" }],
     "consumers": [
@@ -51,7 +52,7 @@
   // gradual rollouts are rejected, and a rollback cannot cross a deploy that
   // changed this block.
   "exports": {
-    "RepoTokenCache": { "type": "durable-object", "storage": "sqlite" },
+    "RepoObject": { "type": "durable-object", "storage": "sqlite" },
   },
   "vars": {
     // The address git clients use. It is embedded in API responses (clone
@@ -78,7 +79,7 @@
       "artifacts": [{ "binding": "ARTIFACTS", "namespace": "ore" }],
       "services": [{ "binding": "STRATADB", "service": "stratadb-production" }],
       "durable_objects": {
-        "bindings": [{ "name": "TOKEN_CACHE", "class_name": "RepoTokenCache" }],
+        "bindings": [{ "name": "REPO_OBJECT", "class_name": "RepoObject" }],
       },
       "queues": {
         "producers": [

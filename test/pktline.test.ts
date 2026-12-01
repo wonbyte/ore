@@ -4,6 +4,8 @@ import {
   encodePkt,
   FLUSH_PKT,
   PktReader,
+  SIDEBAND_64K_MAX_PAYLOAD,
+  sidebandFrames,
   splitSideband,
 } from "../src/pktline";
 
@@ -80,5 +82,49 @@ describe("pkt-line", () => {
       payload: new Uint8Array([65]),
     });
     expect(() => splitSideband(new Uint8Array([9]))).toThrow(/side-band/);
+  });
+});
+
+describe("pkt-line accounting and side-band framing", () => {
+  it("counts the bytes handed out as packets", async () => {
+    const bytes = concatBytes([encodePkt("abc\n"), FLUSH_PKT]);
+    const reader = new PktReader(new Blob([bytes]).stream());
+    await reader.next();
+    expect(reader.consumed).toBe(8);
+    await reader.next();
+    expect(reader.consumed).toBe(12);
+  });
+
+  it("splits a payload into side-band packets of the negotiated size", async () => {
+    const data = new Uint8Array(2500).fill(65);
+    for (const [max, expected] of [
+      [999, 3],
+      [SIDEBAND_64K_MAX_PAYLOAD, 1],
+    ] as const) {
+      const framed = sidebandFrames(1, data, max);
+      const reader = new PktReader(new Blob([framed]).stream());
+      const payloads: Uint8Array[] = [];
+      for (;;) {
+        const pkt = await reader.next();
+        if (pkt.kind === "eof") break;
+        if (pkt.kind === "data") payloads.push(pkt.payload);
+      }
+      expect(payloads).toHaveLength(expected);
+      for (const payload of payloads) {
+        expect(payload[0]).toBe(1);
+        expect(payload.byteLength - 1).toBeLessThanOrEqual(max);
+      }
+      expect(
+        concatBytes(payloads.map((payload) => payload.subarray(1))),
+      ).toEqual(data);
+    }
+    // The 64k maximum fills one pkt-line exactly.
+    expect(
+      sidebandFrames(
+        1,
+        new Uint8Array(SIDEBAND_64K_MAX_PAYLOAD),
+        SIDEBAND_64K_MAX_PAYLOAD,
+      ).byteLength,
+    ).toBe(65520);
   });
 });

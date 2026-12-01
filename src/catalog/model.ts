@@ -1,22 +1,29 @@
 // Catalog records and their keys in stratadb.
 //
-// Keys carry a hash tag so that everything about one entity shares a
-// slot and can be read and committed atomically:
+// Every key starts with an "ore:" hash tag, so ore's keys cannot collide
+// with another application's in a shared stratadb, and everything about
+// one entity shares a slot and can be committed atomically:
 //
-//   {user:<login>}:profile        UserRecord
-//   {user:<login>}:pats           string[] of token ids the user owns
-//   {pat:<id>}                    PatRecord (looked up straight from a token)
-//   {owner:<name>}                OwnerRecord: reserves the name for a user or an org
-//   {owner:<name>}:repos          string[] of repository names under the owner
-//   {org:<name>}:profile          OrgRecord
-//   {org:<name>}:member:<login>   MembershipRecord
-//   {repo:<owner>/<name>}:meta    RepoRecord
-//   {repo:<owner>/<name>}:rules   BranchRules
-//   {repo:<owner>/<name>}:collab:<login>  CollaboratorRecord
-//   {repo:<owner>/<name>}:pushes  PushRecord[] (newest first, bounded)
+//   {ore:user:<login>}:profile                    UserRecord
+//   {ore:user:<login>}:pats                       string[] of the user's token ids
+//   {ore:pat:<id>}                                PatRecord (looked up straight from a token)
+//   {ore:owner:<name>}                            OwnerRecord: reserves a name for a user or an org
+//   {ore:owner:<name>}:repos                      string[] of repository names under the owner
+//   {ore:org:<name>}:profile                      OrgRecord
+//   {ore:org:<name>}:members                      OrgMembers (login -> role), one record
+//   {ore:repo:<owner>/<name>}:meta                RepoRecord
+//   {ore:repo:<owner>/<name>}:<generation>:rules          BranchRules
+//   {ore:repo:<owner>/<name>}:<generation>:collaborators  Collaborators (login -> role)
+//   {ore:repo:<owner>/<name>}:<generation>:pushes         PushRecord[] (newest first, bounded)
 //
-// Values are JSON and stay far below stratadb's 64 KiB cap; the lists are
-// bounded explicitly where they could grow with use.
+// The generation is a random id minted when a repository is created. Every
+// per-repository record other than the metadata lives under it, so a
+// repository that is deleted and created again under the same name starts
+// with no rules, no collaborators and no history, even if a crash left the
+// old records behind or a late queue message arrives for the old one.
+//
+// Values are JSON and must stay below stratadb's 65,536-byte cap. Each list
+// and map has a bound sized to stay below it with the longest names allowed.
 
 import type { BranchRules, Role } from "../git/policy";
 import type { PatRecord } from "../auth/pat";
@@ -43,16 +50,22 @@ export interface OrgRecord {
 
 export type OrgRole = "member" | "admin";
 
-export interface MembershipRecord {
-  readonly login: string;
-  readonly role: OrgRole;
+export interface OrgMembers {
+  readonly [login: string]: OrgRole;
 }
 
 export type Visibility = "public" | "private";
 
+// "deleting" is a tombstone: the repository is invisible to everyone but
+// stays in the catalog until its Artifacts storage is gone, so its name
+// cannot be taken in the meantime.
+export type RepoState = "active" | "deleting";
+
 export interface RepoRecord {
   readonly owner: string;
   readonly name: string;
+  readonly generation: string;
+  readonly state: RepoState;
   readonly description: string;
   readonly visibility: Visibility;
   readonly defaultBranch: string;
@@ -67,9 +80,10 @@ export interface RepoRecord {
   readonly lastPushAt: string | null;
 }
 
-export interface CollaboratorRecord {
-  readonly login: string;
-  readonly role: Exclude<Role, "none">;
+export type CollaboratorRole = Exclude<Role, "none">;
+
+export interface Collaborators {
+  readonly [login: string]: CollaboratorRole;
 }
 
 export interface PushRecord {
@@ -81,26 +95,42 @@ export interface PushRecord {
   readonly kind: "create" | "update" | "delete";
 }
 
-export const MAX_PUSH_RECORDS = 50;
-export const MAX_REPOS_PER_OWNER = 1000;
+// Names are at most 63 characters, so a list entry is at most 66 bytes of
+// JSON and a map entry at most 76: these bounds keep every record under
+// stratadb's value cap.
+export const MAX_REPOS_PER_OWNER = 900;
+export const MAX_ORG_MEMBERS = 750;
+export const MAX_COLLABORATORS = 750;
 export const MAX_PATS_PER_USER = 100;
+export const MAX_PUSH_RECORDS = 50;
+// The push history is also trimmed by size, because ref names can be long.
+export const MAX_PUSH_HISTORY_BYTES = 60_000;
 
 export type { PatRecord, BranchRules };
 
 export const keys = {
-  userProfile: (login: string) => `{user:${login}}:profile`,
-  userPats: (login: string) => `{user:${login}}:pats`,
-  pat: (id: string) => `{pat:${id}}`,
-  owner: (name: string) => `{owner:${name}}`,
-  ownerRepos: (name: string) => `{owner:${name}}:repos`,
-  orgProfile: (name: string) => `{org:${name}}:profile`,
-  orgMember: (name: string, login: string) => `{org:${name}}:member:${login}`,
-  repoMeta: (owner: string, name: string) => `{repo:${owner}/${name}}:meta`,
-  repoRules: (owner: string, name: string) => `{repo:${owner}/${name}}:rules`,
-  repoCollaborator: (owner: string, name: string, login: string) =>
-    `{repo:${owner}/${name}}:collab:${login}`,
-  repoPushes: (owner: string, name: string) => `{repo:${owner}/${name}}:pushes`,
+  userProfile: (login: string) => `{ore:user:${login}}:profile`,
+  userPats: (login: string) => `{ore:user:${login}}:pats`,
+  pat: (id: string) => `{ore:pat:${id}}`,
+  owner: (name: string) => `{ore:owner:${name}}`,
+  ownerRepos: (name: string) => `{ore:owner:${name}}:repos`,
+  orgProfile: (name: string) => `{ore:org:${name}}:profile`,
+  orgMembers: (name: string) => `{ore:org:${name}}:members`,
+  repoMeta: (owner: string, name: string) => `{ore:repo:${owner}/${name}}:meta`,
+  repoRules: (repo: RepoRef) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:rules`,
+  repoCollaborators: (repo: RepoRef) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:collaborators`,
+  repoPushes: (repo: RepoRef) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:pushes`,
 } as const;
+
+// The three fields that address one incarnation of a repository.
+export interface RepoRef {
+  readonly owner: string;
+  readonly name: string;
+  readonly generation: string;
+}
 
 // Owner and repository names: letters, digits, dots, hyphens and
 // underscores, starting with a letter or digit. The same rule Artifacts
