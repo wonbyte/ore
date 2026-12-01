@@ -8,6 +8,7 @@ export function buildRouter(): Router<h.ApiHandler> {
   return new Router<h.ApiHandler>()
     .add("GET", "/health", h.health)
     .add("POST", "/admin/users", h.createUser)
+    .add("POST", "/admin/users/:login/tokens", h.issueUserToken)
     .add("GET", "/api/user", h.whoami)
     .add("GET", "/api/user/tokens", h.listTokens)
     .add("POST", "/api/user/tokens", h.createToken)

@@ -570,3 +570,126 @@ describe("repository lifecycle", () => {
     expect(listed.repos.map((repo) => repo.name)).toEqual([name]);
   });
 });
+
+describe("operator token recovery", () => {
+  it("is for the operator token only", async () => {
+    const user = await createUser();
+    const path = `/admin/users/${user.login}/tokens`;
+    expect((await call("POST", path, { body: {} })).status).toBe(401);
+    // A user's own admin-scoped token is not the operator token.
+    expect(
+      (await call("POST", path, { token: user.token, body: {} })).status,
+    ).toBe(401);
+    expect(
+      (
+        await call("POST", "/admin/users/nobody-at-all/tokens", {
+          admin: true,
+          body: {},
+        })
+      ).status,
+    ).toBe(404);
+  });
+
+  it("issues a working admin token by default and keeps existing tokens", async () => {
+    const user = await createUser();
+    const response = await call("POST", `/admin/users/${user.login}/tokens`, {
+      admin: true,
+      body: {},
+    });
+    expect(response.status).toBe(201);
+    const issued = (await response.json()) as {
+      token: string;
+      scope: string;
+      expiresAt: string | null;
+      label: string;
+      revoked: number;
+    };
+    expect(issued).toMatchObject({
+      scope: "admin",
+      expiresAt: null,
+      label: "issued by operator",
+      revoked: 0,
+    });
+    expect(
+      await (await call("GET", "/api/user", { token: issued.token })).json(),
+    ).toMatchObject({ user: { login: user.login } });
+    // The new token can do what an admin token does, such as minting more.
+    expect(
+      (
+        await call("POST", "/api/user/tokens", {
+          token: issued.token,
+          body: { scope: "read" },
+        })
+      ).status,
+    ).toBe(201);
+    expect((await call("GET", "/api/user", { token: user.token })).status).toBe(
+      200,
+    );
+  });
+
+  it("honours scope, expiry and label", async () => {
+    const user = await createUser();
+    const issued = (await (
+      await call("POST", `/admin/users/${user.login}/tokens`, {
+        admin: true,
+        body: { scope: "read", expiresInDays: 7, label: "laptop" },
+      })
+    ).json()) as { scope: string; expiresAt: string; label: string };
+    expect(issued.scope).toBe("read");
+    expect(issued.label).toBe("laptop");
+    const days = (Date.parse(issued.expiresAt) - Date.now()) / 86_400_000;
+    expect(days).toBeGreaterThan(6.9);
+    expect(days).toBeLessThanOrEqual(7);
+  });
+
+  it("revokes every other token when asked, after issuing the new one", async () => {
+    const user = await createUser();
+    const extra = (await (
+      await call("POST", "/api/user/tokens", {
+        token: user.token,
+        body: { scope: "read" },
+      })
+    ).json()) as { token: string };
+    const response = await call("POST", `/admin/users/${user.login}/tokens`, {
+      admin: true,
+      body: { revokeExisting: true },
+    });
+    const issued = (await response.json()) as {
+      token: string;
+      revoked: number;
+      id: string;
+    };
+    expect(issued.revoked).toBe(2);
+    expect((await call("GET", "/api/user", { token: user.token })).status).toBe(
+      401,
+    );
+    expect(
+      (await call("GET", "/api/user", { token: extra.token })).status,
+    ).toBe(401);
+    expect(
+      (await call("GET", "/api/user", { token: issued.token })).status,
+    ).toBe(200);
+    const listed = (await (
+      await call("GET", "/api/user/tokens", { token: issued.token })
+    ).json()) as { tokens: { id: string }[] };
+    expect(listed.tokens.map((token) => token.id)).toEqual([issued.id]);
+  });
+
+  it("validates its input", async () => {
+    const user = await createUser();
+    const path = `/admin/users/${user.login}/tokens`;
+    for (const body of [
+      { scope: "root" },
+      { expiresInDays: 0 },
+      { expiresInDays: 400 },
+      { expiresInDays: 1.5 },
+      { revokeExisting: "yes" },
+      { label: "x".repeat(101) },
+    ]) {
+      expect(
+        (await call("POST", path, { admin: true, body })).status,
+        JSON.stringify(body),
+      ).toBe(422);
+    }
+  });
+});
