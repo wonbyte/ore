@@ -217,4 +217,19 @@ fi
 fresh="$(git "${git_auth[@]}" ls-remote "${clone_url}" | wc -l | tr -d ' ')"
 [ "${fresh}" = "0" ] || fail "the re-created repository is not empty (${fresh} refs)"
 
+# -- importing a public repository --------------------------------------------
+say "importing a public repository from GitHub"
+import_json="$(probe -X POST "${base}/api/repos/import" -H "Authorization: Bearer ${token}" -H 'content-type: application/json' \
+  -d '{"name":"imported","visibility":"private","source":{"url":"https://github.com/wonbyte/ore","branch":"main","depth":1}}')" || fail "import request failed"
+for _ in $(seq 1 60); do
+  state="$(probe "${base}/api/repos/${login}/imported" -H "Authorization: Bearer ${token}" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).state))')"
+  [ "${state}" = "active" ] && break
+  [ "${state}" = "import_failed" ] && fail "import failed: ${import_json}"
+  sleep 1
+done
+[ "${state}" = "active" ] || fail "import did not become active"
+git "${git_auth[@]}" clone --quiet "${base}/${login}/imported.git" "${work}/imported"
+[ -f "${work}/imported/README.md" ] || fail "imported clone has no README"
+grep -q '^# ore' "${work}/imported/README.md" || fail "imported README is not ore's"
+
 say "e2e passed"

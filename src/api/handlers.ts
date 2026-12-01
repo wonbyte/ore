@@ -16,6 +16,7 @@ import {
   isValidLogin,
   isValidName,
   type CollaboratorRole,
+  type ImportSource,
   type OrgRole,
   type RepoRecord,
   type UserRecord,
@@ -122,26 +123,41 @@ async function loadRepo(
   );
   const owner = param(context, "owner");
   const name = param(context, "name");
-  const found = await context.catalog.getRepo(owner, name);
+  let found = await context.catalog.getRepo(owner, name);
+  if (found?.state === "importing") {
+    found = await reconcileImport(
+      context.env,
+      context.catalog,
+      found,
+      context.logger,
+    );
+  }
+  // Who may see a repository in each state: anyone with a role when it is
+  // active; only admins while it is importing or after a failed import;
+  // only the deleting route for a tombstone.
+  const visibleToAdmins =
+    found?.state === "importing" || found?.state === "import_failed";
   const repo =
-    found !== null && (found.state === "active" || allowDeleting)
+    found !== null &&
+    (found.state === "active" || visibleToAdmins || allowDeleting)
       ? found
       : null;
   if (repo === null) {
     if (principal === null) throw unauthorized();
     throw new HttpError("not_found", "repository not found");
   }
-  // resolveRole answers "none" for a tombstone; the owner and site admins
-  // keep admin so they can complete the delete.
+  // resolveRole answers "none" for anything but an active repository; the
+  // owner and admins keep admin so they can watch, delete or retry.
   const active: RepoRecord =
     repo.state === "active" ? repo : { ...repo, state: "active" };
   const role = effectiveRole(
     principal,
     await context.catalog.resolveRole(active, principal?.user ?? null),
   );
-  if (!roleAtLeast(role, required)) {
+  const needed: Role = repo.state === "active" ? required : "admin";
+  if (!roleAtLeast(role, needed)) {
     if (principal === null) throw unauthorized();
-    if (role === "none")
+    if (role === "none" || repo.state !== "active")
       throw new HttpError("not_found", "repository not found");
     throw new HttpError("forbidden", `${required} access required`);
   }
@@ -164,8 +180,81 @@ function repoView(
     createdAt: repo.createdAt,
     updatedAt: repo.updatedAt,
     lastPushAt: repo.lastPushAt,
+    state: repo.state,
+    ...(repo.importSource !== undefined
+      ? {
+          import: {
+            url: repo.importSource.url,
+            branch: repo.importSource.branch,
+            startedAt: repo.importSource.startedAt,
+            ...(repo.importSource.failure !== undefined
+              ? { failure: repo.importSource.failure }
+              : {}),
+          },
+        }
+      : {}),
     yourRole: role,
   };
+}
+
+// Moves an importing repository on, by asking Artifacts whether its copy
+// has finished: a handle means ready, IMPORT_IN_PROGRESS means not yet,
+// anything else means the import failed and the storage is gone. Safe to
+// call from any read; concurrent calls converge on the same state.
+export async function reconcileImport(
+  env: Env,
+  catalog: Catalog,
+  repo: RepoRecord,
+  logger: RequestLogger,
+): Promise<RepoRecord> {
+  if (repo.state !== "importing") return repo;
+  let info: ArtifactsRepoInfo;
+  try {
+    using handle = await env.ARTIFACTS.get(repo.artifactsName);
+    info = await handle.info();
+  } catch (error) {
+    const code = artifactsErrorCode(error);
+    if (code === "IMPORT_IN_PROGRESS" || code === "CREATE_IN_PROGRESS")
+      return repo;
+    const failure =
+      code === "NOT_FOUND"
+        ? "the import did not complete; the source may be too large or unreachable"
+        : `storage failed: ${code ?? "unknown"}`;
+    logger.error("repo.import_failed", {
+      owner: repo.owner,
+      repo: repo.name,
+      code,
+      message: errorMessage(error),
+    });
+    return catalog.updateRepo(repo.owner, repo.name, (current) =>
+      current.state === "importing" && current.generation === repo.generation
+        ? {
+            ...current,
+            state: "import_failed",
+            importSource: {
+              ...(current.importSource as ImportSource),
+              failure,
+            },
+          }
+        : current,
+    );
+  }
+  logger.info("repo.import_ready", {
+    owner: repo.owner,
+    repo: repo.name,
+    defaultBranch: info.defaultBranch,
+  });
+  return catalog.updateRepo(repo.owner, repo.name, (current) =>
+    current.state === "importing" && current.generation === repo.generation
+      ? {
+          ...current,
+          state: "active",
+          defaultBranch: info.defaultBranch,
+          artifactsId: info.id,
+          artifactsRemote: info.remote,
+        }
+      : current,
+  );
 }
 
 function patView(pat: PatRecord): Record<string, unknown> {
@@ -611,34 +700,7 @@ export const createRepo: ApiHandler = async (context) => {
   if (typeof defaultBranch !== "string" || !isValidBranchName(defaultBranch))
     throw new HttpError("unprocessable", "invalid default branch name");
 
-  // Only the owner, an org admin or a site admin may create under an owner.
-  const ownerRecord = await context.catalog.getOwner(owner);
-  if (ownerRecord === null) throw new HttpError("not_found", "owner not found");
-  if (owner !== principal.user.login && !principal.user.siteAdmin) {
-    if (ownerRecord.kind !== "org")
-      throw new HttpError(
-        "forbidden",
-        "cannot create repositories for another user",
-      );
-    if (
-      (await context.catalog.getMembership(owner, principal.user.login)) !==
-      "admin"
-    ) {
-      throw new HttpError("forbidden", "organisation admin required");
-    }
-  }
-
-  const existing = await context.catalog.getRepo(owner, name);
-  if (existing !== null) {
-    // Repairs a listing a crash may have lost, then refuses.
-    if (existing.state === "active")
-      await context.catalog.reserveRepoName(owner, name);
-    throw new HttpError(
-      "conflict",
-      `repository ${owner}/${name} already exists`,
-    );
-  }
-
+  await authoriseCreate(context, principal, owner, name);
   await context.catalog.reserveRepoName(owner, name);
   const artifactsName = artifactsRepoName(owner, name);
   let artifactsId: string;
@@ -662,7 +724,7 @@ export const createRepo: ApiHandler = async (context) => {
     } catch (lookupError) {
       throw httpErrorForArtifacts(lookupError, context.logger);
     }
-    if (info.lastPushAt !== null) {
+    if (info.lastPushAt !== null || info.source !== null) {
       await context.catalog.releaseRepoName(owner, name).catch(() => undefined);
       context.logger.error("repo.storage_not_empty", {
         owner,
@@ -702,6 +764,217 @@ export const createRepo: ApiHandler = async (context) => {
     by: principal.user.login,
   });
   return json(repoView(repo, context.env, "admin"), 201);
+};
+
+// Shared by createRepo and importRepo: who may create under an owner, and
+// the name checks.
+async function authoriseCreate(
+  context: ApiContext,
+  principal: Principal,
+  owner: string,
+  name: string,
+): Promise<void> {
+  const ownerRecord = await context.catalog.getOwner(owner);
+  if (ownerRecord === null) throw new HttpError("not_found", "owner not found");
+  if (owner !== principal.user.login && !principal.user.siteAdmin) {
+    if (ownerRecord.kind !== "org")
+      throw new HttpError(
+        "forbidden",
+        "cannot create repositories for another user",
+      );
+    if (
+      (await context.catalog.getMembership(owner, principal.user.login)) !==
+      "admin"
+    ) {
+      throw new HttpError("forbidden", "organisation admin required");
+    }
+  }
+  const existing = await context.catalog.getRepo(owner, name);
+  if (existing !== null) {
+    if (existing.state === "active")
+      await context.catalog.reserveRepoName(owner, name);
+    throw new HttpError(
+      "conflict",
+      `repository ${owner}/${name} already exists`,
+    );
+  }
+}
+
+interface ImportRepoBody {
+  owner?: unknown;
+  name?: unknown;
+  description?: unknown;
+  visibility?: unknown;
+  source?: unknown;
+}
+
+const MAX_IMPORT_DEPTH = 1_000_000;
+
+// Creates a repository by copying a public HTTPS git remote through
+// Artifacts' import. Artifacts fetches only public remotes (a private one
+// fails with REMOTE_AUTH_REQUIRED) and may still be copying when the call
+// returns, so the record is written as "importing" and answered 202. Reads
+// move it to "active" once Artifacts hands out the repository, or to
+// "import_failed" if the copy did not complete.
+//
+// Order and crash points are as for createRepo: the name is reserved, then
+// Artifacts starts the import, then the record is written. A crash after
+// the import started leaves an Artifacts repository with a source, which
+// createRepo and importRepo both refuse to adopt; the operator removes it.
+export const importRepo: ApiHandler = async (context) => {
+  const principal = await requirePrincipal(context);
+  requireAdminScope(principal, "import repositories");
+  const body = await readJson<ImportRepoBody>(context.request);
+  const owner = body.owner === undefined ? principal.user.login : body.owner;
+  if (!isValidName(owner) || !isValidName(body.name)) {
+    throw new HttpError(
+      "unprocessable",
+      "owner and name must be letters, digits, '.', '_' or '-' without '--'",
+    );
+  }
+  const name = body.name;
+  const description =
+    optionalString(body.description, "description", MAX_DESCRIPTION) ?? "";
+  const visibility: Visibility =
+    body.visibility === undefined ? "private" : (body.visibility as Visibility);
+  if (visibility !== "public" && visibility !== "private")
+    throw new HttpError(
+      "unprocessable",
+      "visibility must be public or private",
+    );
+
+  if (typeof body.source !== "object" || body.source === null)
+    throw new HttpError("unprocessable", "source is required");
+  const source = body.source as Record<string, unknown>;
+  let url: URL;
+  try {
+    url = new URL(typeof source["url"] === "string" ? source["url"] : "");
+  } catch {
+    throw new HttpError(
+      "unprocessable",
+      "source.url must be an https:// git remote",
+    );
+  }
+  if (
+    url.protocol !== "https:" ||
+    url.username !== "" ||
+    url.password !== "" ||
+    url.href.length > 2048
+  ) {
+    throw new HttpError(
+      "unprocessable",
+      "source.url must be an https:// git remote without credentials",
+    );
+  }
+  const branch = source["branch"];
+  if (
+    branch !== undefined &&
+    (typeof branch !== "string" || !isValidBranchName(branch))
+  ) {
+    throw new HttpError("unprocessable", "source.branch must be a branch name");
+  }
+  const depth = source["depth"];
+  if (
+    depth !== undefined &&
+    (typeof depth !== "number" ||
+      !Number.isInteger(depth) ||
+      depth < 1 ||
+      depth > MAX_IMPORT_DEPTH)
+  ) {
+    throw new HttpError(
+      "unprocessable",
+      `source.depth must be an integer from 1 to ${MAX_IMPORT_DEPTH}`,
+    );
+  }
+
+  await authoriseCreate(context, principal, owner, name);
+  await context.catalog.reserveRepoName(owner, name);
+  const artifactsName = artifactsRepoName(owner, name);
+  const startedAt = new Date().toISOString();
+  let created: ArtifactsCreateRepoResult;
+  try {
+    created = await context.env.ARTIFACTS.import({
+      source: {
+        url: url.href,
+        ...(branch !== undefined ? { branch } : {}),
+        ...(depth !== undefined ? { depth } : {}),
+      },
+      target: { name: artifactsName, opts: { description } },
+    });
+  } catch (error) {
+    await context.catalog.releaseRepoName(owner, name).catch(() => undefined);
+    const code = artifactsErrorCode(error);
+    // Problems with the source are the caller's to fix, not ore's.
+    if (code === "REMOTE_AUTH_REQUIRED")
+      throw new HttpError(
+        "unprocessable",
+        "the source is private or does not exist; only public https remotes can be imported",
+      );
+    if (code === "INVALID_URL")
+      throw new HttpError(
+        "unprocessable",
+        "the source is not a git repository",
+      );
+    if (code === "UPSTREAM_UNAVAILABLE")
+      throw new HttpError("unprocessable", "the source could not be reached");
+    if (code === "MEMORY_LIMIT")
+      throw new HttpError(
+        "unprocessable",
+        "the source is too large to import (see the repository limits)",
+      );
+    if (code === "ALREADY_EXISTS") {
+      context.logger.error("repo.storage_not_empty", {
+        owner,
+        repo: name,
+        artifactsName,
+      });
+      throw new HttpError(
+        "conflict",
+        `storage for ${owner}/${name} already exists; an operator must remove it first`,
+      );
+    }
+    throw httpErrorForArtifacts(error, context.logger);
+  }
+  const repo: RepoRecord = {
+    owner,
+    name,
+    generation: crypto.randomUUID(),
+    state: "importing",
+    description,
+    visibility,
+    defaultBranch: branch ?? created.defaultBranch,
+    artifactsName,
+    artifactsId: created.id,
+    artifactsRemote: created.remote,
+    createdAt: startedAt,
+    updatedAt: startedAt,
+    lastPushAt: null,
+    importSource: {
+      url: url.href,
+      branch: branch ?? null,
+      depth: depth ?? null,
+      startedAt,
+    },
+  };
+  await context.catalog.createRepoRecord(repo);
+  context.logger.info("repo.import_started", {
+    owner,
+    repo: name,
+    visibility,
+    by: principal.user.login,
+    sourceHost: url.host,
+  });
+  // The import may already be complete; say so when it is.
+  const current = await reconcileImport(
+    context.env,
+    context.catalog,
+    repo,
+    context.logger,
+  );
+  return json(
+    repoView(current, context.env, "admin"),
+    current.state === "importing" ? 202 : 201,
+  );
 };
 
 export const getRepo: ApiHandler = async (context) => {
@@ -774,7 +1047,7 @@ export const updateRepo: ApiHandler = async (context) => {
 export const deleteRepo: ApiHandler = async (context) => {
   const access = await loadRepo(context, "admin", true);
   const { repo } = access;
-  if (repo.state === "active") {
+  if (repo.state !== "deleting") {
     await context.catalog.updateRepo(repo.owner, repo.name, (current) => {
       if (current.generation !== repo.generation)
         throw new HttpError("not_found", "repository not found");

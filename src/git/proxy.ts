@@ -17,6 +17,7 @@
 // that only refs Artifacts actually updated become push events.
 
 import { httpErrorForArtifactsCode } from "../artifacts/errors";
+import { reconcileImport } from "../api/handlers";
 import type { ArtifactsScope } from "../artifacts/repo-object";
 import type { Catalog } from "../catalog/catalog";
 import type { RepoRecord } from "../catalog/model";
@@ -109,8 +110,27 @@ export async function handleGit(
     deps.catalog,
     deps.env.PAT_PEPPER,
   );
-  const found = await deps.catalog.getRepo(route.owner, route.name);
-  // A repository being deleted is invisible, exactly like a missing one.
+  let found = await deps.catalog.getRepo(route.owner, route.name);
+  if (found?.state === "importing") {
+    found = await reconcileImport(deps.env, deps.catalog, found, deps.logger);
+  }
+  // A repository that is not active is invisible, like a missing one, with
+  // one exception: its admins get a 503 while an import is still running,
+  // so a clone started early simply retries.
+  if (found !== null && found.state === "importing" && principal !== null) {
+    const asActive: RepoRecord = { ...found, state: "active" };
+    const adminRole = effectiveRole(
+      principal,
+      await deps.catalog.resolveRole(asActive, principal.user),
+    );
+    if (roleAtLeast(adminRole, "admin")) {
+      throw new HttpError(
+        "unavailable",
+        "repository is still being imported; retry shortly",
+        { "retry-after": "5" },
+      );
+    }
+  }
   const repo = found?.state === "active" ? found : null;
   const required: Role = service === "git-upload-pack" ? "read" : "write";
 

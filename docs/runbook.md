@@ -107,6 +107,16 @@ and content routes answer 502 "repository storage is missing" and log
 `artifacts.storage_missing`. `DELETE /api/repos/:owner/:name` removes the
 entry; it tolerates the missing Artifacts repository.
 
+**An import that never finishes.** A repository stays `importing` only
+while Artifacts answers `IMPORT_IN_PROGRESS` for its storage. The next
+read after Artifacts drops the import (for example a source over 1 GB or
+a file over 32 MiB) moves it to `import_failed`, logs `repo.import_failed`
+with the Artifacts code, and the API shows the failure to its admins. The
+owner deletes it with `DELETE /api/repos/:owner/:name`, which frees the
+name. If Artifacts keeps the storage but it never becomes ready, delete
+the storage by hand (`npx wrangler artifacts repos delete <owner>--<name>`)
+and the next read marks the import failed.
+
 **A repository stuck in `deleting`.** The Artifacts delete failed. Repeat
 the DELETE as the owner or a site admin; it resumes from the Artifacts
 step. The name cannot be reused until it completes.
@@ -167,6 +177,8 @@ Still not confirmed in production:
 - side-band status reports and the `wait-for-done` behaviour above with
   other git clients, and the content types `readFile` returns;
 - the dead-letter queue receiving a message, and the outbox's retry path;
+- an import from production Artifacts of a repository large enough to
+  still be `importing` when the request returns, and its time to ready;
 - whether the request body limit of the `wonbyte.dev` zone plan (100 MB on
   Free and Pro) is ever hit; Artifacts' own 64 MiB push cap should make
   it moot;
