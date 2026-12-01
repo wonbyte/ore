@@ -70,6 +70,7 @@ export class PktReader {
   readonly #reader: ReadableStreamDefaultReader<Uint8Array>;
   #buffer: Uint8Array = new Uint8Array(0);
   #done = false;
+  #consumed = 0;
 
   constructor(stream: ReadableStream<Uint8Array>) {
     this.#reader = stream.getReader();
@@ -90,6 +91,12 @@ export class PktReader {
     }
   }
 
+  // Bytes of the stream handed out as packets so far, lengths included.
+  // Callers use it to cap how much of a request they are willing to read.
+  get consumed(): number {
+    return this.#consumed;
+  }
+
   async next(): Promise<Pkt> {
     await this.#fill(4);
     if (this.#buffer.byteLength === 0) {
@@ -105,6 +112,7 @@ export class PktReader {
     const length = Number.parseInt(lengthText, 16);
     if (length === 0 || length === 1 || length === 2) {
       this.#buffer = this.#buffer.subarray(4);
+      this.#consumed += 4;
       return length === 0
         ? { kind: "flush" }
         : length === 1
@@ -122,6 +130,7 @@ export class PktReader {
     // that the next read will replace.
     const payload = this.#buffer.slice(4, length);
     this.#buffer = this.#buffer.subarray(length);
+    this.#consumed += length;
     return { kind: "data", payload };
   }
 
@@ -170,6 +179,30 @@ export function splitSideband(payload: Uint8Array): SidebandPacket {
     throw new PktLineError(`invalid side-band channel ${String(band)}`);
   }
   return { band, payload: payload.subarray(1) };
+}
+
+// The largest side-band payload per packet, excluding the band byte
+// (gitprotocol-capabilities): 999 bytes with "side-band", 65519 with
+// "side-band-64k" (65520 minus the 4-byte length, minus the band byte, is
+// 65515, which is what fits in one pkt-line from this encoder).
+export const SIDEBAND_MAX_PAYLOAD = 999;
+export const SIDEBAND_64K_MAX_PAYLOAD = MAX_PKT_LENGTH - 4 - 1;
+
+// Wraps bytes in as many side-band packets on one band as they need.
+export function sidebandFrames(
+  band: 1 | 2 | 3,
+  bytes: Uint8Array,
+  maxPayload: number,
+): Uint8Array {
+  const frames: Uint8Array[] = [];
+  for (let offset = 0; offset < bytes.byteLength; offset += maxPayload) {
+    const chunk = bytes.subarray(
+      offset,
+      Math.min(offset + maxPayload, bytes.byteLength),
+    );
+    frames.push(encodePkt(concatBytes([new Uint8Array([band]), chunk])));
+  }
+  return concatBytes(frames);
 }
 
 export function decodeText(bytes: Uint8Array): string {

@@ -63,19 +63,30 @@ export async function readJson<T>(request: Request): Promise<T> {
 }
 
 // Turns anything thrown by a handler into the response the client sees.
-// HttpError is expected and logged at info or warn; anything else is a bug.
+// HttpError is expected; its internal detail goes to the log, never to the
+// client. Anything else is a bug.
 export function errorResponse(error: unknown, logger: RequestLogger): Response {
   if (isHttpError(error)) {
     if (error.status >= 500) {
       logger.error("request.failed", {
         code: error.code,
         reason: error.message,
+        detail: error.detail,
+      });
+    } else if (error.detail !== undefined) {
+      logger.warn("request.refused", {
+        code: error.code,
+        reason: error.message,
+        detail: error.detail,
       });
     }
     return json(
       { error: error.code, reason: error.message, requestId: logger.requestId },
       error.status,
-      { ...error.headers, "x-request-id": logger.requestId },
+      {
+        ...error.headers,
+        "x-request-id": logger.requestId,
+      },
     );
   }
   const message = error instanceof Error ? error.message : String(error);
@@ -103,4 +114,18 @@ export function requestIdFrom(request: Request): string {
     return given;
   }
   return crypto.randomUUID();
+}
+
+// Adds a header to a response, re-wrapping it when its headers are
+// immutable. A null-body status (101, 204, 205, 304) keeps a null body;
+// passing the old body along makes the runtime warn.
+export function withHeader(
+  response: Response,
+  name: string,
+  value: string,
+): Response {
+  const nullBody = [101, 204, 205, 304].includes(response.status);
+  const copy = new Response(nullBody ? null : response.body, response);
+  copy.headers.set(name, value);
+  return copy;
 }

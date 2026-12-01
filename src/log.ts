@@ -2,8 +2,11 @@
 // on any field. Every line carries the request id when there is one, which
 // ties a git proxy request, its catalog calls and its queue message together.
 //
-// Never log a path, a token or a request body: paths contain repository
-// names the caller may not be allowed to see, and tokens are credentials.
+// What may be logged: identifiers ore itself assigns or validates (owner,
+// repository and user names, token ids, ref names, request ids) and error
+// codes. What must never be logged: token secrets or Authorization headers,
+// request or response bodies, file paths and contents inside repositories,
+// and query strings.
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 

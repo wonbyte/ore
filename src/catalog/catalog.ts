@@ -1,9 +1,10 @@
 // The catalog: every read and write of users, tokens, owners, repositories
 // and permissions, on top of the stratadb client. Each method is a small,
-// self-contained unit of work; multi-key changes inside one entity use a
-// transaction, and changes that span entities (a repository and its
-// owner's list) are ordered so that a crash between them leaves a state the
-// next request can repair.
+// self-contained unit of work. Changes inside one entity (one hash tag)
+// use a single conditional write or a transaction. Changes that span
+// entities are ordered so that a crash between the steps leaves a state
+// that is harmless and that the next request repairs; each such method
+// says how.
 
 import { HttpError } from "../errors";
 import type { BranchRules, Role } from "../git/policy";
@@ -11,19 +12,26 @@ import { isValidBranchPattern } from "../git/refs";
 import type { PatRecord } from "../auth/pat";
 import {
   keys,
+  MAX_COLLABORATORS,
+  MAX_ORG_MEMBERS,
   MAX_PATS_PER_USER,
+  MAX_PUSH_HISTORY_BYTES,
   MAX_PUSH_RECORDS,
   MAX_REPOS_PER_OWNER,
-  type CollaboratorRecord,
-  type MembershipRecord,
+  type CollaboratorRole,
+  type Collaborators,
+  type OrgMembers,
   type OrgRecord,
   type OrgRole,
   type OwnerRecord,
   type PushRecord,
   type RepoRecord,
+  type RepoRef,
   type UserRecord,
 } from "./model";
 import {
+  byteLength,
+  MAX_VALUE_BYTES,
   StrataClient,
   StrataConflict,
   withRetry,
@@ -36,6 +44,14 @@ function parse<T>(raw: Versioned<string> | null): Versioned<T> | null {
   if (raw === null) return null;
   return { value: JSON.parse(raw.value) as T, version: raw.version };
 }
+
+function writeOptions(
+  current: Versioned<unknown> | null,
+): { create: true } | { ifMatch: number } {
+  return current === null ? { create: true } : { ifMatch: current.version };
+}
+
+export type PushRecordOutcome = "recorded" | "stale";
 
 export class Catalog {
   readonly #db: StrataClient;
@@ -109,18 +125,18 @@ export class Catalog {
         await this.#db.get(keys.userPats(record.login)),
       );
       const ids = list?.value ?? [];
+      if (ids.includes(record.id))
+        throw new HttpError("conflict", "token id already in use");
       if (ids.length >= MAX_PATS_PER_USER) {
         throw new HttpError(
           "unprocessable",
           `a user may hold at most ${MAX_PATS_PER_USER} tokens`,
         );
       }
-      if (ids.includes(record.id))
-        throw new HttpError("conflict", "token id already in use");
       await this.#db.put(
         keys.userPats(record.login),
         JSON.stringify([...ids, record.id]),
-        list === null ? { create: true } : { ifMatch: list.version },
+        writeOptions(list),
       );
     });
     try {
@@ -138,7 +154,10 @@ export class Catalog {
     const ids =
       parse<string[]>(await this.#db.get(keys.userPats(login)))?.value ?? [];
     const records = await Promise.all(ids.map((id) => this.getPat(id)));
-    return records.filter((record): record is PatRecord => record !== null);
+    return records.filter(
+      (record): record is PatRecord =>
+        record !== null && record.login === login,
+    );
   }
 
   // The record goes first, so the token stops working before anything
@@ -178,16 +197,15 @@ export class Catalog {
       await this.#db.commit(
         [
           { key: keys.orgProfile(org.name), version: null },
-          { key: keys.orgMember(org.name, org.createdBy), version: null },
+          { key: keys.orgMembers(org.name), version: null },
         ],
         [
           { key: keys.orgProfile(org.name), value: JSON.stringify(org) },
           {
-            key: keys.orgMember(org.name, org.createdBy),
+            key: keys.orgMembers(org.name),
             value: JSON.stringify({
-              login: org.createdBy,
-              role: "admin",
-            } satisfies MembershipRecord),
+              [org.createdBy]: "admin",
+            } satisfies OrgMembers),
           },
         ],
       );
@@ -201,29 +219,49 @@ export class Catalog {
     }
   }
 
-  async getMembership(
-    org: string,
-    login: string,
-  ): Promise<MembershipRecord | null> {
+  async getMembers(org: string): Promise<OrgMembers> {
     return (
-      parse<MembershipRecord>(await this.#db.get(keys.orgMember(org, login)))
-        ?.value ?? null
+      parse<OrgMembers>(await this.#db.get(keys.orgMembers(org)))?.value ?? {}
     );
   }
 
+  async getMembership(org: string, login: string): Promise<OrgRole | null> {
+    return (await this.getMembers(org))[login] ?? null;
+  }
+
+  // Members are one record, changed under its version, so the rule "an
+  // organisation always keeps at least one admin" is checked and applied
+  // atomically: two admins demoting each other at once cannot both win.
   async setMembership(
     org: string,
     login: string,
-    role: OrgRole,
+    role: OrgRole | null,
   ): Promise<void> {
-    await this.#db.put(
-      keys.orgMember(org, login),
-      JSON.stringify({ login, role } satisfies MembershipRecord),
-    );
-  }
-
-  async removeMembership(org: string, login: string): Promise<void> {
-    await this.#db.delete(keys.orgMember(org, login));
+    await withRetry(RETRIES, async () => {
+      const current = parse<OrgMembers>(
+        await this.#db.get(keys.orgMembers(org)),
+      );
+      const next: Record<string, OrgRole> = { ...(current?.value ?? {}) };
+      if (role === null) delete next[login];
+      else next[login] = role;
+      if (!Object.values(next).includes("admin")) {
+        throw new HttpError(
+          "unprocessable",
+          "an organisation must keep at least one admin",
+        );
+      }
+      if (Object.keys(next).length > MAX_ORG_MEMBERS) {
+        throw new HttpError(
+          "unprocessable",
+          `an organisation may have at most ${MAX_ORG_MEMBERS} members`,
+        );
+      }
+      await this.#db.put(
+        keys.orgMembers(org),
+        JSON.stringify(next),
+        writeOptions(current),
+      );
+    });
   }
 
   // ---- repositories ----------------------------------------------------
@@ -235,11 +273,52 @@ export class Catalog {
     );
   }
 
-  // The owner's list is updated after the record exists. If the Worker dies
-  // between the two, the repository is reachable by name but missing from
-  // the listing; the next createRepo for the same name answers 409 and the
-  // listing can be repaired by `addToOwnerList` being idempotent.
-  async createRepo(repo: RepoRecord): Promise<void> {
+  // Step one of a create: puts the name on the owner's list, checking the
+  // owner's limit before anything else exists. Idempotent, so a create that
+  // crashed after this step, or a repository whose listing was lost, is
+  // repaired by the next create of the same name. A name on the list with
+  // no metadata is ignored by every reader.
+  async reserveRepoName(owner: string, name: string): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const current = parse<string[]>(
+        await this.#db.get(keys.ownerRepos(owner)),
+      );
+      const names = current?.value ?? [];
+      if (names.includes(name)) return;
+      if (names.length >= MAX_REPOS_PER_OWNER) {
+        throw new HttpError(
+          "unprocessable",
+          `an owner may hold at most ${MAX_REPOS_PER_OWNER} repositories`,
+        );
+      }
+      const next = JSON.stringify([...names, name]);
+      if (byteLength(next) > MAX_VALUE_BYTES) {
+        throw new HttpError(
+          "unprocessable",
+          "this owner's repository list is full",
+        );
+      }
+      await this.#db.put(keys.ownerRepos(owner), next, writeOptions(current));
+    });
+  }
+
+  async releaseRepoName(owner: string, name: string): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const current = parse<string[]>(
+        await this.#db.get(keys.ownerRepos(owner)),
+      );
+      if (current === null || !current.value.includes(name)) return;
+      await this.#db.put(
+        keys.ownerRepos(owner),
+        JSON.stringify(current.value.filter((candidate) => candidate !== name)),
+        { ifMatch: current.version },
+      );
+    });
+  }
+
+  // Final step of a create, written create-only: of two concurrent creates
+  // of one name, exactly one wins.
+  async createRepoRecord(repo: RepoRecord): Promise<void> {
     try {
       await this.#db.put(
         keys.repoMeta(repo.owner, repo.name),
@@ -254,9 +333,6 @@ export class Catalog {
         );
       throw error;
     }
-    await this.#updateOwnerList(repo.owner, (names) =>
-      names.includes(repo.name) ? names : [...names, repo.name],
-    );
   }
 
   async updateRepo(
@@ -281,13 +357,18 @@ export class Catalog {
     });
   }
 
-  async deleteRepo(owner: string, name: string): Promise<void> {
-    await this.#db.delete(keys.repoMeta(owner, name));
-    await this.#db.delete(keys.repoRules(owner, name));
-    await this.#db.delete(keys.repoPushes(owner, name));
-    await this.#updateOwnerList(owner, (names) =>
-      names.filter((candidate) => candidate !== name),
-    );
+  // Final step of a delete, after the Artifacts storage is gone. The
+  // metadata goes first, which frees the name; the generation's records
+  // are then removed (a crash leaves them orphaned but unreachable, since
+  // a new repository gets a new generation), and the listing last.
+  async removeRepo(repo: RepoRecord): Promise<void> {
+    await this.#db.delete(keys.repoMeta(repo.owner, repo.name));
+    await Promise.all([
+      this.#db.delete(keys.repoRules(repo)),
+      this.#db.delete(keys.repoCollaborators(repo)),
+      this.#db.delete(keys.repoPushes(repo)),
+    ]);
+    await this.releaseRepoName(repo.owner, repo.name);
   }
 
   async listRepos(owner: string): Promise<string[]> {
@@ -296,43 +377,17 @@ export class Catalog {
     );
   }
 
-  async #updateOwnerList(
-    owner: string,
-    change: (names: string[]) => string[],
-  ): Promise<void> {
-    await withRetry(RETRIES, async () => {
-      const current = parse<string[]>(
-        await this.#db.get(keys.ownerRepos(owner)),
-      );
-      const next = change(current?.value ?? []);
-      if (next.length > MAX_REPOS_PER_OWNER) {
-        throw new HttpError(
-          "unprocessable",
-          `an owner may hold at most ${MAX_REPOS_PER_OWNER} repositories`,
-        );
-      }
-      await this.#db.put(
-        keys.ownerRepos(owner),
-        JSON.stringify(next),
-        current === null ? { create: true } : { ifMatch: current.version },
-      );
-    });
-  }
-
   // ---- permissions -----------------------------------------------------
 
-  async getBranchRules(owner: string, name: string): Promise<BranchRules> {
+  async getBranchRules(repo: RepoRef): Promise<BranchRules> {
     return (
-      parse<BranchRules>(await this.#db.get(keys.repoRules(owner, name)))
-        ?.value ?? { rules: [] }
+      parse<BranchRules>(await this.#db.get(keys.repoRules(repo)))?.value ?? {
+        rules: [],
+      }
     );
   }
 
-  async setBranchRules(
-    owner: string,
-    name: string,
-    rules: BranchRules,
-  ): Promise<void> {
+  async setBranchRules(repo: RepoRef, rules: BranchRules): Promise<void> {
     for (const rule of rules.rules) {
       if (!isValidBranchPattern(rule.pattern)) {
         throw new HttpError(
@@ -341,95 +396,138 @@ export class Catalog {
         );
       }
     }
-    await this.#db.put(keys.repoRules(owner, name), JSON.stringify(rules));
+    await this.#db.put(keys.repoRules(repo), JSON.stringify(rules));
   }
 
-  async getCollaborator(
-    owner: string,
-    name: string,
-    login: string,
-  ): Promise<CollaboratorRecord | null> {
+  async getCollaborators(repo: RepoRef): Promise<Collaborators> {
     return (
-      parse<CollaboratorRecord>(
-        await this.#db.get(keys.repoCollaborator(owner, name, login)),
-      )?.value ?? null
+      parse<Collaborators>(await this.#db.get(keys.repoCollaborators(repo)))
+        ?.value ?? {}
     );
   }
 
   async setCollaborator(
-    owner: string,
-    name: string,
-    record: CollaboratorRecord,
-  ): Promise<void> {
-    await this.#db.put(
-      keys.repoCollaborator(owner, name, record.login),
-      JSON.stringify(record),
-    );
-  }
-
-  async removeCollaborator(
-    owner: string,
-    name: string,
+    repo: RepoRef,
     login: string,
-  ): Promise<void> {
-    await this.#db.delete(keys.repoCollaborator(owner, name, login));
-  }
-
-  // Resolves what a user may do with a repository, from the strongest
-  // source to the weakest: site admin, owner, organisation membership,
-  // explicit collaboration, public visibility.
-  async resolveRole(repo: RepoRecord, user: UserRecord | null): Promise<Role> {
-    if (user === null) return repo.visibility === "public" ? "read" : "none";
-    if (user.siteAdmin || repo.owner === user.login) return "admin";
-    const owner = await this.getOwner(repo.owner);
-    if (owner?.kind === "org") {
-      const membership = await this.getMembership(repo.owner, user.login);
-      if (membership?.role === "admin") return "admin";
-      if (membership?.role === "member") {
-        const collaborator = await this.getCollaborator(
-          repo.owner,
-          repo.name,
-          user.login,
-        );
-        return collaborator?.role ?? "write";
-      }
-    }
-    const collaborator = await this.getCollaborator(
-      repo.owner,
-      repo.name,
-      user.login,
-    );
-    if (collaborator !== null) return collaborator.role;
-    return repo.visibility === "public" ? "read" : "none";
-  }
-
-  // ---- push history ----------------------------------------------------
-
-  async recordPushes(
-    owner: string,
-    name: string,
-    pushes: readonly PushRecord[],
+    role: CollaboratorRole | null,
   ): Promise<void> {
     await withRetry(RETRIES, async () => {
-      const current = parse<PushRecord[]>(
-        await this.#db.get(keys.repoPushes(owner, name)),
+      const current = parse<Collaborators>(
+        await this.#db.get(keys.repoCollaborators(repo)),
       );
-      const next = [...pushes, ...(current?.value ?? [])].slice(
-        0,
-        MAX_PUSH_RECORDS,
-      );
+      const next: Record<string, CollaboratorRole> = {
+        ...(current?.value ?? {}),
+      };
+      if (role === null) {
+        if (!(login in next)) return;
+        delete next[login];
+      } else {
+        next[login] = role;
+      }
+      if (Object.keys(next).length > MAX_COLLABORATORS) {
+        throw new HttpError(
+          "unprocessable",
+          `a repository may have at most ${MAX_COLLABORATORS} collaborators`,
+        );
+      }
       await this.#db.put(
-        keys.repoPushes(owner, name),
+        keys.repoCollaborators(repo),
         JSON.stringify(next),
-        current === null ? { create: true } : { ifMatch: current.version },
+        writeOptions(current),
       );
     });
   }
 
-  async listPushes(owner: string, name: string): Promise<PushRecord[]> {
+  // Resolves what a user may do with a repository, from the strongest
+  // source to the weakest: site admin, owner, organisation admin, explicit
+  // collaboration, organisation membership, public visibility. The reads
+  // that may be needed run in parallel.
+  async resolveRole(repo: RepoRecord, user: UserRecord | null): Promise<Role> {
+    if (repo.state !== "active") return "none";
+    const publicRole: Role = repo.visibility === "public" ? "read" : "none";
+    if (user === null) return publicRole;
+    if (user.siteAdmin || repo.owner === user.login) return "admin";
+    const [owner, collaborators] = await Promise.all([
+      this.getOwner(repo.owner),
+      this.getCollaborators(repo),
+    ]);
+    const collaborator = collaborators[user.login];
+    if (owner?.kind === "org") {
+      const membership = await this.getMembership(repo.owner, user.login);
+      if (membership === "admin") return "admin";
+      // An explicit collaborator role overrides the member default, in
+      // either direction.
+      if (collaborator !== undefined) return collaborator;
+      if (membership === "member") return "write";
+    }
+    if (collaborator !== undefined) return collaborator;
+    return publicRole;
+  }
+
+  // ---- push history ----------------------------------------------------
+
+  // Records accepted pushes and the repository's lastPushAt in one
+  // transaction (both keys share the repository's hash tag). Pushes for a
+  // repository that no longer exists, is being deleted, or has been
+  // re-created (another generation) are stale and dropped.
+  async recordPushes(
+    repo: RepoRef,
+    pushes: readonly PushRecord[],
+  ): Promise<PushRecordOutcome> {
+    if (pushes.length === 0) return "recorded";
+    return withRetry(RETRIES, async () => {
+      const metaKey = keys.repoMeta(repo.owner, repo.name);
+      const pushesKey = keys.repoPushes(repo);
+      const [rawMeta, rawHistory] = await Promise.all([
+        this.#db.get(metaKey),
+        this.#db.get(pushesKey),
+      ]);
+      const meta = parse<RepoRecord>(rawMeta);
+      const history = parse<PushRecord[]>(rawHistory);
+      if (
+        meta === null ||
+        meta.value.state !== "active" ||
+        meta.value.generation !== repo.generation
+      )
+        return "stale";
+      const next = trimHistory([...pushes, ...(history?.value ?? [])]);
+      const newest = pushes.reduce(
+        (latest, push) => (push.at > latest ? push.at : latest),
+        meta.value.lastPushAt ?? "",
+      );
+      await this.#db.commit(
+        [
+          { key: metaKey, version: meta.version },
+          { key: pushesKey, version: history?.version ?? null },
+        ],
+        [
+          { key: pushesKey, value: JSON.stringify(next) },
+          {
+            key: metaKey,
+            value: JSON.stringify({ ...meta.value, lastPushAt: newest }),
+          },
+        ],
+      );
+      return "recorded";
+    });
+  }
+
+  async listPushes(repo: RepoRef): Promise<PushRecord[]> {
     return (
-      parse<PushRecord[]>(await this.#db.get(keys.repoPushes(owner, name)))
-        ?.value ?? []
+      parse<PushRecord[]>(await this.#db.get(keys.repoPushes(repo)))?.value ??
+      []
     );
   }
+}
+
+// Newest first, at most MAX_PUSH_RECORDS entries and MAX_PUSH_HISTORY_BYTES
+// of JSON, dropping the oldest first.
+function trimHistory(records: readonly PushRecord[]): PushRecord[] {
+  const kept = records.slice(0, MAX_PUSH_RECORDS);
+  while (
+    kept.length > 1 &&
+    byteLength(JSON.stringify(kept)) > MAX_PUSH_HISTORY_BYTES
+  )
+    kept.pop();
+  return kept;
 }

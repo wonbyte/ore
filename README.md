@@ -19,7 +19,7 @@ flowchart LR
     subgraph ore["ore Worker (git.wonbyte.dev)"]
         proxy["git smart HTTP proxy\nauth, branch rules, streaming"]
         api["control plane API\nusers, tokens, orgs, repos"]
-        cache["RepoTokenCache DO\none per repository"]
+        repoobj["RepoObject DO, one per repository\ntoken cache + push-event outbox"]
         consumer["queue consumer\npush history"]
     end
     artifacts[("Cloudflare Artifacts\nobjects + refs, one repo each")]
@@ -27,24 +27,24 @@ flowchart LR
     queue[("Queue\nore-push-events")]
     client -- "HTTPS + personal access token" --> proxy
     client -- "HTTPS + personal access token" --> api
-    proxy -- "Artifacts token" --> cache
-    cache -- "mint read/write token" --> artifacts
+    proxy -- "token, accepted pushes" --> repoobj
+    repoobj -- "mint read/write token" --> artifacts
     proxy -- "smart HTTP, streamed" --> artifacts
     proxy -. "catalog reads" .-> strata
     api -- "service binding" --> strata
-    api -- "create / fork / delete / read" --> artifacts
-    proxy -- "accepted pushes" --> queue
+    api -- "create / delete / read" --> artifacts
+    repoobj -- "alarm: batched, retried" --> queue
     queue --> consumer --> strata
 ```
 
-| Component        | Platform primitive              | Role                                                                                                                                |
-| ---------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| git proxy        | Worker                          | Authenticates the caller, applies branch rules to the push command list, streams every request to the repository's Artifacts remote |
-| control plane    | Worker                          | JSON API for users, personal access tokens, organisations, repositories, collaborators, branch rules, commits and file contents     |
-| catalog          | stratadb over a service binding | Users, tokens, owners, repositories, permissions and push history, with compare-and-set on every update                             |
-| objects and refs | Cloudflare Artifacts            | One Artifacts repository per ore repository; clone, fetch and push go to it through the proxy                                       |
-| token cache      | SQLite Durable Object           | One per repository; holds the short-lived Artifacts tokens the proxy presents upstream                                              |
-| push events      | Queue                           | One message per accepted ref update; the consumer records the push history, CI will subscribe later                                 |
+| Component        | Platform primitive                        | Role                                                                                                                                |
+| ---------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| git proxy        | Worker                                    | Authenticates the caller, applies branch rules to the push command list, streams every request to the repository's Artifacts remote |
+| control plane    | Worker                                    | JSON API for users, personal access tokens, organisations, repositories, collaborators, branch rules, commits and file contents     |
+| catalog          | stratadb over a service binding           | Users, tokens, owners, repositories, permissions and push history, with compare-and-set on every update                             |
+| objects and refs | Cloudflare Artifacts                      | One Artifacts repository per ore repository; clone, fetch and push go to it through the proxy                                       |
+| RepoObject       | SQLite Durable Object, one per repository | Caches the short-lived Artifacts tokens the proxy presents upstream, and is the durable outbox for push events                      |
+| push events      | Queue                                     | One message per accepted ref update; the consumer records the push history, CI will subscribe later                                 |
 
 ## How it works
 
@@ -56,33 +56,47 @@ flowchart LR
 2. The proxy verifies the personal access token (PAT), resolves the
    caller's role on the repository (owner, organisation membership,
    collaborator, or public), and caps it at the token's scope.
-3. It takes an Artifacts read token from the repository's cache Durable
-   Object (minting one per TTL, not per request) and forwards the request
-   to `https://<account>.artifacts.cloudflare.net/git/<ns>/<repo>.git/...`.
+3. It takes an Artifacts read token from the repository's Durable Object
+   (minting one per TTL, not per request; concurrent cold requests share
+   one mint) and forwards the request to
+   `https://<account>.artifacts.cloudflare.net/git/<ns>/<repo>.git/...`.
    The `Git-Protocol` header passes through, so protocol v2 (`ls-refs`,
    `fetch`) works unchanged.
-4. The response streams back to the client. Nothing is buffered.
+4. The response streams back to the client.
 
 ### A push
 
 1. `POST /<owner>/<repo>.git/git-receive-pack` arrives. The body starts
    with the command list (`old-id new-id refname`, one per ref, the first
    carrying the client's capabilities), then a flush, then the packfile.
-2. The body is split with `tee()`. One branch is read only as far as the
-   command list (through `DecompressionStream` when the client gzipped the
-   body) and then cancelled; the other is forwarded whole and untouched.
-3. The commands are validated (ref names per `git check-ref-format`, 40 hex
+2. A body of exactly one flush packet (`0000`) is git's probe: when a push
+   is larger than `http.postBuffer` (1 MiB by default), git first sends
+   this to check authentication, then sends the real body with chunked
+   encoding. The proxy answers the probe with an empty 200 once the caller
+   is authorised to write.
+3. The body is split with `tee()`. One branch is read only as far as the
+   end of the command list (through `DecompressionStream` when the client
+   gzipped the body) and then cancelled; the other is forwarded whole and
+   untouched. The command section is capped at 1 MiB and 10,000 commands,
+   which bounds what the tee holds before forwarding starts; Artifacts
+   itself accepts at most 1 MiB of ref updates per push.
+4. The commands are validated (ref names per `git check-ref-format`, 40 hex
    ids) and checked against the repository's branch rules: writers need
    write access, protected patterns may demand admin, deletes are refused
    unless a rule allows them, the default branch can never be deleted, and
    only `refs/heads`, `refs/tags` and `refs/notes` may be written.
-4. A refused push is answered with a status report, not an HTTP error, so
+5. A refused push is answered with a status report, not an HTTP error, so
    git prints the reason beside the ref:
    `! [remote rejected] main -> main (protected branch (main) requires admin access)`.
-5. An allowed push is forwarded with an Artifacts write token. The status
+   The report is split across as many side-band packets as it needs. A
+   refusal covers every ref in the push, because one packfile carries the
+   objects for all of them.
+6. An allowed push is forwarded with an Artifacts write token. The status
    report Artifacts returns is streamed to the client and parsed from a
-   `tee()` copy: every `ok refs/...` line becomes a push event on the queue,
-   and the repository's `lastPushAt` is updated.
+   `tee()` copy: every `ok refs/...` line becomes a push event, handed to
+   the repository's Durable Object, which stores it before returning and
+   delivers it to the queue from an alarm, in batches the queue accepts,
+   retrying until it succeeds.
 
 What the proxy cannot see is whether an update is a fast-forward: the new
 commits are inside the packfile it has not forwarded yet. Artifacts
@@ -101,12 +115,14 @@ after-the-fact ancestry check, and is not in v1.
   as a Bearer token.
 - A token has a scope, `read`, `write` or `admin`, which caps the user's
   role. Only an `admin` token can mint or delete tokens, create
-  repositories or organisations.
+  repositories or organisations. A minted token never outlives the token
+  that minted it: its expiry is clamped to the parent's.
 - Roles on a repository: `none < read < write < admin`. A site admin and
   the owning user are admins; organisation admins are admins and members
-  are writers on the organisation's repositories; collaborators have the
-  role they were given; anyone, including anonymous callers, can read a
-  public repository.
+  are writers on the organisation's repositories unless a collaborator
+  entry says otherwise; collaborators have the role they were given;
+  anyone, including anonymous callers, can read a public repository. An
+  organisation always keeps at least one admin.
 - Artifacts tokens are internal. Users never see an Artifacts remote or
   token, and the proxy mints the narrowest scope the request needs.
 
@@ -115,10 +131,29 @@ after-the-fact ancestry check, and is not in v1.
 | What                                                                                 | Where                                                            | Why                                                                             |
 | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------- | ------------------------------------------------------------------------------- |
 | Commits, trees, blobs, refs                                                          | Artifacts, one repository per ore repository (`<owner>--<name>`) | A durable, replicated git server with a smart HTTP remote and a Workers binding |
-| Users, tokens, owners, orgs, repositories, collaborators, branch rules, push history | stratadb, JSON values under hash-tagged keys                     | Versioned keys with compare-and-set make every update a safe read-modify-write  |
-| Cached Artifacts tokens                                                              | one SQLite Durable Object per repository                         | Single-threaded, so a burst of requests mints one token                         |
+| Users, tokens, owners, orgs, repositories, collaborators, branch rules, push history | stratadb, JSON values under `{ore:...}` hash-tagged keys         | Versioned keys with compare-and-set make every update a safe read-modify-write  |
+| Cached Artifacts tokens, undelivered push events                                     | one SQLite Durable Object per repository                         | Durable, and single-threaded per repository                                     |
+
+Every repository gets a random generation id at creation, and its rules,
+collaborators and push history are keyed under it. A repository deleted
+and created again under the same name therefore starts empty, even if a
+crash left old records behind or a late event arrives for the old one.
 
 Key layout and record shapes are documented in `src/catalog/model.ts`.
+
+### Creating and deleting
+
+A create reserves the name on the owner's list (checking the owner's
+limit before anything exists), creates the Artifacts repository, then
+writes the catalog record create-only. A crash at any step leaves state
+the next create of the same name repairs. An Artifacts repository left
+over from an unfinished delete is adopted only if it holds no data;
+otherwise the create is refused until an operator removes it.
+
+A delete marks the record `deleting` (the repository disappears and its
+name stays taken), deletes the Artifacts repository, then removes the
+catalog records. If the Artifacts delete fails, the client gets the error
+and repeating the delete resumes.
 
 ## API reference
 
@@ -136,6 +171,7 @@ route means an admin-scoped token is required.
 | `POST /api/user/tokens`                                     | PAT (admin)  | `{ label?, scope, expiresInDays? }`; the token is returned once                       |
 | `DELETE /api/user/tokens/:id`                               | PAT (admin)  | revoke a token                                                                        |
 | `POST /api/orgs`                                            | PAT (admin)  | `{ name }`; the caller becomes its admin                                              |
+| `GET /api/orgs/:org/members`                                | member       | the organisation's members and roles                                                  |
 | `PUT /api/orgs/:org/members/:login`                         | org admin    | `{ role: "member" \| "admin" }`                                                       |
 | `DELETE /api/orgs/:org/members/:login`                      | org admin    | remove a member                                                                       |
 | `GET /api/owners/:owner/repos`                              | optional     | repositories the caller may see                                                       |
@@ -144,10 +180,11 @@ route means an admin-scoped token is required.
 | `PATCH /api/repos/:owner/:name`                             | admin        | change description, visibility or default branch                                      |
 | `DELETE /api/repos/:owner/:name`                            | admin        | delete the repository and its objects                                                 |
 | `GET`/`PUT /api/repos/:owner/:name/branch-rules`            | read / admin | `{ rules: [{ pattern, requiredRole?, allowDelete? }] }`                               |
+| `GET /api/repos/:owner/:name/collaborators`                 | admin        | the collaborators and their roles                                                     |
 | `PUT`/`DELETE /api/repos/:owner/:name/collaborators/:login` | admin        | `{ role: "read" \| "write" \| "admin" }`                                              |
-| `GET /api/repos/:owner/:name/pushes`                        | read         | the last 50 accepted ref updates                                                      |
+| `GET /api/repos/:owner/:name/pushes`                        | read         | the most recent accepted ref updates (up to 50)                                       |
 | `GET /api/repos/:owner/:name/commits?ref=&limit=`           | read         | first-parent history from Artifacts                                                   |
-| `GET /api/repos/:owner/:name/contents/<path>?ref=`          | read         | file bytes with a content type                                                        |
+| `GET /api/repos/:owner/:name/contents/<path>?ref=`          | read         | file bytes, always as a download (see below)                                          |
 | `GET /<owner>/<name>.git/info/refs?service=`                | git          | ref advertisement (v1 or v2)                                                          |
 | `POST /<owner>/<name>.git/git-upload-pack`                  | git          | clone, fetch, pull                                                                    |
 | `POST /<owner>/<name>.git/git-receive-pack`                 | git          | push                                                                                  |
@@ -155,22 +192,31 @@ route means an admin-scoped token is required.
 A branch rule pattern is a branch name (`main`), a prefix with one
 trailing wildcard (`release/*`) or `*`.
 
+Repository files are attacker-controlled, so the contents route never
+serves anything a browser would run on ore's domain: it sends
+`Content-Disposition: attachment` and a sandboxing
+`Content-Security-Policy`, text of any kind as `text/plain`, raster images
+with their own type, and everything else (SVG included) as
+`application/octet-stream`.
+
 ## Limits
 
-These come from the platforms underneath and are enforced there:
-
-| Limit                  | Value                                                                                               | Source                                                  |
-| ---------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| Storage per repository | 1 GB                                                                                                | Artifacts (repositories created on or after 2026-09-29) |
-| Storage per account    | 1 TB, raisable                                                                                      | Artifacts                                               |
-| Push size              | 64 MiB per push, 50,000 objects                                                                     | Artifacts                                               |
-| File size              | 32 MiB                                                                                              | Artifacts                                               |
-| Requests               | 2,000 per 10 s per repository                                                                       | Artifacts                                               |
-| Catalog value          | 64 KiB; lists are bounded (1,000 repositories per owner, 100 tokens per user, 50 pushes of history) | stratadb                                                |
+| Limit                                              | Value                                       | Source                                                          |
+| -------------------------------------------------- | ------------------------------------------- | --------------------------------------------------------------- |
+| Storage per repository                             | 1 GB                                        | Artifacts (repositories created on or after 2026-09-29)         |
+| Storage per account                                | 1 TB, raisable                              | Artifacts                                                       |
+| Push size                                          | 64 MiB per push, 50,000 objects             | Artifacts                                                       |
+| File size                                          | 32 MiB                                      | Artifacts                                                       |
+| Requests                                           | 2,000 per 10 s per repository               | Artifacts                                                       |
+| Push command section                               | 1 MiB, 10,000 ref updates, 100 push options | ore                                                             |
+| Repositories per owner                             | 900                                         | ore, to keep the owner's list under stratadb's 64 KiB value cap |
+| Organisation members, collaborators per repository | 750 each                                    | ore, same reason                                                |
+| Tokens per user                                    | 100                                         | ore                                                             |
+| Push history                                       | 50 entries and 60,000 bytes                 | ore                                                             |
 
 Not supported: SSH, Git LFS, signed pushes (`push-cert`), partial clone
-(`filter`), the dumb HTTP protocol, and push over protocol v2 (git itself
-uses v1 for push).
+(`filter`), the dumb HTTP protocol, push over protocol v2 (git itself uses
+v1 for push), force-push protection and per-tag rules.
 
 ## Develop
 
@@ -194,13 +240,18 @@ The test suite runs inside `workerd` through `@cloudflare/vitest-plugin`.
 The Artifacts binding is the local simulator, the Durable Object and the
 queue are real, and the `STRATADB` service binding is replaced by an
 in-memory fake of stratadb's HTTP API (`test/helpers/fake-stratadb.ts`)
-that enforces the same versions, conditions and single-slot transactions.
-Pushes in tests are real packfiles built by `test/helpers/git-objects.ts`.
+that follows stratadb's real contract: numeric versions, conditions,
+single-slot transactions and per-transaction limits. Pushes in tests are
+real packfiles built by `test/helpers/git-objects.ts`.
 
 `scripts/e2e.sh` runs a real `git` client against `wrangler dev` with the
-stratadb Worker beside it: clone, push, protocol v2 pull, refused
-anonymous and bad-token clones, a branch rule rejection with its reason,
-and the push history. CI runs it after the gate.
+stratadb Worker beside it, at a pinned stratadb commit (`STRATADB_REF`).
+It covers clone, push, protocol v2 pull, refused anonymous and bad-token
+clones, a branch rule rejection with its reason, a 3 MiB push with git's
+default 1 MiB `http.postBuffer` (probe plus chunked body), 150 tags in one
+push reaching the history, a rejection of 900 refs, and delete then
+re-create leaving nothing of the old repository. CI runs it after the
+gate.
 
 ## Deploying
 
@@ -210,7 +261,9 @@ service binding to `stratadb-production`, and the queue
 `ore-push-events-production`.
 
 Every push to `main` runs `.github/workflows/deploy.yml`: the gate, then a
-deploy that waits for approval, then a read-only smoke test.
+deploy that waits for approval, then a read-only smoke test. By hand,
+`npm run deploy` runs the same `scripts/deploy.sh production`, which needs
+the environment variables it lists.
 
 ### One-time setup
 
@@ -229,6 +282,9 @@ configuration in `wrangler.jsonc` needs them to exist):
 
 ```sh
 npx wrangler queues create ore-push-events-production
+```
+
+```sh
 npx wrangler queues create ore-push-events-production-dlq
 ```
 
@@ -237,7 +293,7 @@ created implicitly by the first repository.
 
 ### Rules
 
-- Always deploy with `wrangler deploy` (the workflow does): `exports`
+- Always deploy with `wrangler deploy` (the script does): `exports`
   declares the Durable Object class, so `wrangler versions upload` and
   gradual rollouts are rejected.
 - A rollback cannot cross a deploy that changed the `exports` block.
@@ -246,39 +302,40 @@ created implicitly by the first repository.
 
 ## Code layout
 
-| File                                            | Purpose                                                     |
-| ----------------------------------------------- | ----------------------------------------------------------- |
-| `src/index.ts`                                  | Worker entry: git routes first, then the API; queue handler |
-| `src/git/proxy.ts`                              | The smart HTTP proxy: auth, forwarding, push inspection     |
-| `src/git/receive.ts`                            | Push command list and status report parsing                 |
-| `src/git/policy.ts`                             | Roles and branch rules                                      |
-| `src/git/refs.ts`                               | Ref name validation and branch patterns                     |
-| `src/pktline.ts`                                | pkt-line encoder, streaming reader, side-band split         |
-| `src/auth/pat.ts`                               | Personal access tokens: mint, hash, verify                  |
-| `src/auth/credentials.ts`                       | Basic and Bearer parsing                                    |
-| `src/auth/principal.ts`                         | Who is calling, and the scope cap                           |
-| `src/catalog/stratadb.ts`                       | Typed stratadb HTTP client with conditions and retries      |
-| `src/catalog/model.ts`                          | Records and key layout                                      |
-| `src/catalog/catalog.ts`                        | Every catalog read and write                                |
-| `src/artifacts/token-cache.ts`                  | Durable Object caching Artifacts tokens                     |
-| `src/api/handlers.ts`, `routes.ts`, `router.ts` | The control plane                                           |
-| `src/events/push.ts`, `consumer.ts`             | Push events and their consumer                              |
-| `src/http.ts`, `errors.ts`, `log.ts`            | Responses, errors, structured logs                          |
-| `test/helpers/fake-stratadb.ts`                 | In-memory stratadb for the suite                            |
-| `test/helpers/git-objects.ts`                   | Git objects and packfiles in TypeScript                     |
-| `scripts/e2e.sh`                                | Real git client against `wrangler dev`                      |
-| `scripts/deploy.sh`, `scripts/smoke.mjs`        | Deploy with secrets; read-only smoke test                   |
-| `docs/runbook.md`                               | Operating instructions                                      |
+| File                                            | Purpose                                                        |
+| ----------------------------------------------- | -------------------------------------------------------------- |
+| `src/index.ts`                                  | Worker entry: git routes first, then the API; queue handler    |
+| `src/git/proxy.ts`                              | The smart HTTP proxy: auth, forwarding, push inspection, probe |
+| `src/git/receive.ts`                            | Push command list and status report parsing, with size caps    |
+| `src/git/policy.ts`                             | Roles and branch rules                                         |
+| `src/git/refs.ts`                               | Ref name validation and branch patterns                        |
+| `src/pktline.ts`                                | pkt-line encoder, streaming reader, side-band framing          |
+| `src/auth/pat.ts`                               | Personal access tokens: mint, hash, verify                     |
+| `src/auth/credentials.ts`                       | Basic and Bearer parsing                                       |
+| `src/auth/principal.ts`                         | Who is calling, and the scope cap                              |
+| `src/catalog/stratadb.ts`                       | Typed stratadb HTTP client with conditions and retries         |
+| `src/catalog/model.ts`                          | Records and key layout                                         |
+| `src/catalog/catalog.ts`                        | Every catalog read and write                                   |
+| `src/artifacts/repo-object.ts`                  | Durable Object: token cache and push-event outbox              |
+| `src/artifacts/errors.ts`                       | Artifacts error codes to HTTP errors                           |
+| `src/api/handlers.ts`, `routes.ts`, `router.ts` | The control plane                                              |
+| `src/events/push.ts`, `consumer.ts`             | Push events and their consumer                                 |
+| `src/http.ts`, `errors.ts`, `log.ts`            | Responses, errors, structured logs                             |
+| `test/helpers/fake-stratadb.ts`                 | In-memory stratadb for the suite                               |
+| `test/helpers/git-objects.ts`                   | Git objects and packfiles in TypeScript                        |
+| `scripts/e2e.sh`                                | Real git client against `wrangler dev`                         |
+| `scripts/deploy.sh`, `scripts/smoke.mjs`        | Deploy with secrets; read-only smoke test                      |
+| `docs/runbook.md`                               | Operating instructions                                         |
 
 ## Roadmap
 
-| Step | Scope                                                                                                                   | State   |
-| ---- | ----------------------------------------------------------------------------------------------------------------------- | ------- |
-| 1    | Git hosting over smart HTTP on Artifacts, PATs, users, orgs, repositories, branch rules, push events, CI/CD             | done    |
-| 2    | Force-push detection (pack parsing or ancestry check), refs API, repository import from GitHub via Artifacts `import()` | planned |
-| 3    | ore-native CI: `@cloudflare/ci` Workflows driven by the push queue, replacing ember's GitHub coupling                   | planned |
-| 4    | Pull requests, issues, code review, web UI                                                                              | planned |
-| 5    | OAuth login, SSH keys (needs an inbound TCP path such as Spectrum), Git LFS                                             | planned |
+| Step | Scope                                                                                                                                                           | State   |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 1    | Git hosting over smart HTTP on Artifacts, PATs, users, orgs, repositories, branch rules, push events, CI/CD                                                     | done    |
+| 2    | Force-push detection (pack parsing or ancestry check), tag rules, per-ref rejection for non-atomic pushes, refs API, repository import via Artifacts `import()` | planned |
+| 3    | ore-native CI: `@cloudflare/ci` Workflows driven by the push queue, replacing ember's GitHub coupling                                                           | planned |
+| 4    | Pull requests, issues, code review, web UI                                                                                                                      | planned |
+| 5    | OAuth login, SSH keys (needs an inbound TCP path such as Spectrum), Git LFS                                                                                     | planned |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

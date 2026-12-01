@@ -33,70 +33,118 @@ export interface PushRequest {
   readonly pushOptions: readonly string[];
 }
 
+// What a receive-pack body can be: a push, or git's probe.
+//
+// When a request body is larger than its http.postBuffer (1 MiB by
+// default), git first sends a probe: the same POST with a body of just a
+// flush-pkt ("0000"), to find out whether authentication is needed before
+// it streams the real body with chunked encoding (probe_rpc in
+// remote-curl.c). The probe carries no commands and must be answered with
+// a plain 200, or git aborts the push.
+export type ReceivePackBody =
+  | { readonly kind: "push"; readonly push: PushRequest }
+  | { readonly kind: "probe" };
+
+// Upper bounds on the part of a push the proxy reads and holds in memory.
+// The command section must fit in the bytes the inspected tee branch is
+// allowed to run ahead of the forwarded branch. Artifacts accepts at most
+// 1 MiB of ref updates per push, so a legitimate push never comes close.
+export const MAX_COMMAND_SECTION_BYTES = 1024 * 1024;
+export const MAX_COMMANDS = 10_000;
+export const MAX_PUSH_OPTIONS = 100;
+
+function tooLarge(what: string): HttpError {
+  return new HttpError(
+    "payload_too_large",
+    `${what} exceeds what one push may carry`,
+  );
+}
+
+async function nextPkt(reader: PktReader): Promise<Pkt> {
+  try {
+    const pkt = await reader.next();
+    if (reader.consumed > MAX_COMMAND_SECTION_BYTES)
+      throw tooLarge("the command list");
+    return pkt;
+  } catch (error) {
+    if (error instanceof PktLineError)
+      throw new HttpError("bad_request", error.message);
+    throw error;
+  }
+}
+
+function pktText(pkt: Pkt & { kind: "data" }): string {
+  const text = decodeText(pkt.payload);
+  return text.endsWith("\n") ? text.slice(0, -1) : text;
+}
+
 // Reads the head of a receive-pack request body. The reader is left
 // positioned at the packfile; the caller normally cancels it.
-export async function parsePushRequest(
+export async function parseReceivePackBody(
   reader: PktReader,
-): Promise<PushRequest> {
+): Promise<ReceivePackBody> {
   const commands: RefCommand[] = [];
+  const seen = new Set<string>();
   let capabilities: string[] = [];
   let first = true;
+  let sawShallow = false;
 
   for (;;) {
-    let line: string | null;
-    try {
-      line = await reader.nextLine();
-    } catch (error) {
-      if (error instanceof PktLineError)
-        throw new HttpError("bad_request", error.message);
-      throw error;
-    }
-    if (line === null) break;
+    const pkt = await nextPkt(reader);
+    if (pkt.kind === "flush") break;
+    if (pkt.kind === "eof")
+      throw new HttpError(
+        "bad_request",
+        "push body ends inside the command list",
+      );
+    if (pkt.kind !== "data")
+      throw new HttpError(
+        "bad_request",
+        `unexpected ${pkt.kind} packet in the command list`,
+      );
+    const line = pktText(pkt);
 
     // A client with a shallow clone announces its shallow boundaries before
     // the commands. They matter to the server's connectivity check, not to
     // policy, so they are forwarded and otherwise ignored.
     if (line.startsWith("shallow ")) {
-      if (!isValidOid(line.slice("shallow ".length))) {
+      if (!first || !isValidOid(line.slice("shallow ".length))) {
         throw new HttpError("bad_request", "invalid shallow line in push");
       }
+      sawShallow = true;
       continue;
     }
-    // Signed pushes wrap the commands in a certificate. Policy would need
-    // to parse the certificate body and verify it; neither is supported.
-    if (line === "push-cert" || line.startsWith("push-cert ")) {
+
+    // The first command carries "\0" and the capability list, so every
+    // check on the command itself looks at the text before the NUL.
+    const nul = line.indexOf("\0");
+    const commandText = nul === -1 ? line : line.slice(0, nul);
+
+    // Signed pushes wrap the commands in a certificate; the first line is
+    // "push-cert\0<capabilities>". Policy would need to parse and verify
+    // the certificate; neither is supported.
+    if (commandText === "push-cert" || commandText.startsWith("push-cert ")) {
       throw new HttpError(
         "unprocessable",
         "signed pushes (push-cert) are not supported",
       );
     }
 
-    let commandText = line;
     if (first) {
-      // The first command carries "\0" and the capability list.
-      const nul = line.indexOf("\0");
       if (nul !== -1) {
-        commandText = line.slice(0, nul);
         capabilities = line
           .slice(nul + 1)
           .split(" ")
           .filter((capability) => capability.length > 0);
       }
       first = false;
-    } else if (line.includes("\0")) {
+    } else if (nul !== -1) {
       throw new HttpError(
         "bad_request",
         "capabilities may only follow the first command",
       );
     }
-    commands.push(parseCommand(commandText));
-  }
-
-  if (commands.length === 0) {
-    throw new HttpError("bad_request", "push carries no ref update commands");
-  }
-  const seen = new Set<string>();
-  for (const command of commands) {
+    const command = parseCommand(commandText);
     if (seen.has(command.ref)) {
       throw new HttpError(
         "bad_request",
@@ -104,18 +152,33 @@ export async function parsePushRequest(
       );
     }
     seen.add(command.ref);
+    commands.push(command);
+    if (commands.length > MAX_COMMANDS)
+      throw tooLarge(`a list of more than ${MAX_COMMANDS} ref updates`);
+  }
+
+  if (commands.length === 0) {
+    // Exactly "0000" and nothing after it is git's probe. Anything else
+    // that names no ref is a malformed push.
+    const after = await nextPkt(reader);
+    if (!sawShallow && after.kind === "eof") return { kind: "probe" };
+    throw new HttpError("bad_request", "push carries no ref update commands");
   }
 
   const pushOptions: string[] = [];
   if (capabilities.includes("push-options")) {
     for (;;) {
-      const option = await reader.nextLine();
-      if (option === null) break;
-      pushOptions.push(option);
+      const pkt = await nextPkt(reader);
+      if (pkt.kind === "flush") break;
+      if (pkt.kind !== "data")
+        throw new HttpError("bad_request", "push options end unexpectedly");
+      pushOptions.push(pktText(pkt));
+      if (pushOptions.length > MAX_PUSH_OPTIONS)
+        throw tooLarge(`more than ${MAX_PUSH_OPTIONS} push options`);
     }
   }
 
-  return { commands, capabilities, pushOptions };
+  return { kind: "push", push: { commands, capabilities, pushOptions } };
 }
 
 function parseCommand(text: string): RefCommand {

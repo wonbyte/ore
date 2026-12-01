@@ -38,17 +38,22 @@ export class HttpError extends Error {
   // Extra response headers, for example WWW-Authenticate on a 401 so that a
   // git client knows to retry with credentials.
   readonly headers: Readonly<Record<string, string>>;
+  // Internal context for the log line only (an upstream status or
+  // message). Never sent to the client, which sees `message` alone.
+  readonly detail: string | undefined;
 
   constructor(
     code: ErrorCode,
     reason: string,
     headers: Record<string, string> = {},
+    detail?: string,
   ) {
     super(reason);
     this.name = "HttpError";
     this.code = code;
     this.status = STATUS[code];
     this.headers = headers;
+    this.detail = detail;
   }
 }
 

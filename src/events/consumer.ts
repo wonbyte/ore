@@ -1,22 +1,33 @@
-// The PUSH_EVENTS consumer: records each accepted push in the repository's
-// recent-push list. Messages for one repository are grouped so a batch
-// costs one catalog update per repository. A message that is not a push
-// event (a future producer's mistake) is acknowledged and logged rather
-// than retried forever.
+// The PUSH_EVENTS consumer: records each accepted push in its repository's
+// history and lastPushAt. Messages for one repository incarnation are
+// grouped so a batch costs one catalog transaction per repository.
+//
+// - A message that is not a push event (a future producer's mistake) is
+//   acknowledged and logged rather than retried forever.
+// - Events for a repository that is gone, being deleted, or re-created
+//   under the same name are stale: acknowledged and dropped, never written
+//   into the new repository's history.
+// - A catalog failure retries the group's messages; after max_retries the
+//   queue moves them to the dead-letter queue.
 
 import type { Catalog } from "../catalog/catalog";
 import type { PushRecord } from "../catalog/model";
 import { log } from "../log";
 import { isPushEvent, type PushEvent } from "./push";
 
+interface Group {
+  readonly owner: string;
+  readonly name: string;
+  readonly generation: string;
+  readonly messages: Message<unknown>[];
+  readonly records: PushRecord[];
+}
+
 export async function consumePushEvents(
   batch: MessageBatch<unknown>,
   catalog: Catalog,
 ): Promise<void> {
-  const byRepo = new Map<
-    string,
-    { messages: Message<unknown>[]; records: PushRecord[] }
-  >();
+  const groups = new Map<string, Group>();
   for (const message of batch.messages) {
     if (!isPushEvent(message.body)) {
       log("warn", "events.unknown_message", {
@@ -27,8 +38,18 @@ export async function consumePushEvents(
       continue;
     }
     const event: PushEvent = message.body;
-    const key = `${event.owner}/${event.repo}`;
-    const group = byRepo.get(key) ?? { messages: [], records: [] };
+    const key = JSON.stringify([event.owner, event.repo, event.generation]);
+    let group = groups.get(key);
+    if (group === undefined) {
+      group = {
+        owner: event.owner,
+        name: event.repo,
+        generation: event.generation,
+        messages: [],
+        records: [],
+      };
+      groups.set(key, group);
+    }
     group.messages.push(message);
     group.records.push({
       at: event.at,
@@ -38,18 +59,30 @@ export async function consumePushEvents(
       after: event.after,
       kind: event.kind,
     });
-    byRepo.set(key, group);
   }
-  for (const [key, group] of byRepo) {
-    const [owner, repo] = key.split("/") as [string, string];
+  for (const group of groups.values()) {
     try {
-      // Newest first inside the group, matching the stored order.
-      await catalog.recordPushes(owner, repo, [...group.records].reverse());
+      // Newest first, matching the stored order.
+      const records = [...group.records].sort((a, b) =>
+        a.at < b.at ? 1 : a.at > b.at ? -1 : 0,
+      );
+      const outcome = await catalog.recordPushes(
+        { owner: group.owner, name: group.name, generation: group.generation },
+        records,
+      );
+      if (outcome === "stale") {
+        log("info", "events.stale", {
+          owner: group.owner,
+          repo: group.name,
+          generation: group.generation,
+          count: records.length,
+        });
+      }
       for (const message of group.messages) message.ack();
     } catch (error) {
       log("error", "events.record_failed", {
-        owner,
-        repo,
+        owner: group.owner,
+        repo: group.name,
         message: error instanceof Error ? error.message : String(error),
       });
       for (const message of group.messages) message.retry();
