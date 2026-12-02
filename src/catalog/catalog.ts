@@ -15,6 +15,8 @@ import {
   MAX_COLLABORATORS,
   MAX_ORG_MEMBERS,
   MAX_PATS_PER_USER,
+  MAX_CI_RUN_HISTORY_BYTES,
+  MAX_CI_RUN_RECORDS,
   MAX_PUSH_HISTORY_BYTES,
   MAX_PUSH_RECORDS,
   MAX_REPOS_PER_OWNER,
@@ -24,6 +26,7 @@ import {
   type OrgRecord,
   type OrgRole,
   type OwnerRecord,
+  type CiRunRecord,
   type PushRecord,
   type RepoRecord,
   type RepoRef,
@@ -581,12 +584,69 @@ export class Catalog {
     });
   }
 
+  // ---- CI runs ------------------------------------------------------------
+
+  // Adds a run to the repository's run history, newest first. A run id
+  // already in the history (the same commit pushed to another ref, or a
+  // redelivered event) is not added twice. Stale like recordPushes when
+  // the repository is gone or re-created.
+  async recordCiRun(
+    repo: RepoRef,
+    run: CiRunRecord,
+  ): Promise<PushRecordOutcome> {
+    return withRetry(RETRIES, async () => {
+      const metaKey = keys.repoMeta(repo.owner, repo.name);
+      const runsKey = keys.repoCiRuns(repo);
+      const [rawMeta, rawRuns] = await Promise.all([
+        this.#db.get(metaKey),
+        this.#db.get(runsKey),
+      ]);
+      const meta = parse<RepoRecord>(rawMeta);
+      const runs = parse<CiRunRecord[]>(rawRuns);
+      if (
+        meta === null ||
+        meta.value.state !== "active" ||
+        meta.value.generation !== repo.generation
+      )
+        return "stale";
+      const existing = runs?.value ?? [];
+      if (run.id !== null && existing.some((entry) => entry.id === run.id))
+        return "recorded";
+      const next = trimRuns([run, ...existing]);
+      await this.#db.commit(
+        [
+          { key: metaKey, version: meta.version },
+          { key: runsKey, version: runs?.version ?? null },
+        ],
+        [{ key: runsKey, value: JSON.stringify(next) }],
+      );
+      return "recorded";
+    });
+  }
+
+  async listCiRuns(repo: RepoRef): Promise<CiRunRecord[]> {
+    return (
+      parse<CiRunRecord[]>(await this.#db.get(keys.repoCiRuns(repo)))?.value ??
+      []
+    );
+  }
+
   async listPushes(repo: RepoRef): Promise<PushRecord[]> {
     return (
       parse<PushRecord[]>(await this.#db.get(keys.repoPushes(repo)))?.value ??
       []
     );
   }
+}
+
+function trimRuns(records: readonly CiRunRecord[]): CiRunRecord[] {
+  const kept = records.slice(0, MAX_CI_RUN_RECORDS);
+  while (
+    kept.length > 1 &&
+    byteLength(JSON.stringify(kept)) > MAX_CI_RUN_HISTORY_BYTES
+  )
+    kept.pop();
+  return kept;
 }
 
 // Newest first, at most MAX_PUSH_RECORDS entries and MAX_PUSH_HISTORY_BYTES

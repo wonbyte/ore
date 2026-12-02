@@ -7,6 +7,16 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  # ore-ci's own package (@cloudflare/ci and its toolchain).
+  - package-ecosystem: npm
+    directory: /ci
+    schedule:
+      interval: weekly
+  # ore-ci's container base image, pinned by digest in ci/Dockerfile.
+  - package-ecosystem: docker
+    directory: /ci
+    schedule:
+      interval: weekly
   - package-ecosystem: github-actions
     directory: /
     schedule:

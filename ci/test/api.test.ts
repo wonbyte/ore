@@ -1,0 +1,261 @@
+import { describe, expect, it } from "vitest";
+import type { CiStartRequest } from "../../src/ci/contract";
+import {
+  handle,
+  runStatus,
+  type ApiDeps,
+  type RunInstance,
+  type WorkflowState,
+} from "../src/api";
+import {
+  recordStepEnd,
+  recordStepStart,
+  type RecordBucket,
+} from "../src/records";
+import { runId } from "../src/run-id";
+
+class FakeBucket implements RecordBucket {
+  readonly objects = new Map<string, string>();
+  async put(key: string, value: string) {
+    this.objects.set(key, value);
+  }
+  async get(key: string) {
+    const value = this.objects.get(key);
+    return value === undefined ? null : { text: async () => value };
+  }
+  // Pages of two, to exercise the cursor.
+  async list({ prefix, cursor }: { prefix: string; cursor?: string }) {
+    const keys = [...this.objects.keys()]
+      .filter((key) => key.startsWith(prefix))
+      .sort();
+    const start = cursor === undefined ? 0 : Number(cursor);
+    const page = keys.slice(start, start + 2);
+    const truncated = start + 2 < keys.length;
+    return {
+      objects: page.map((key) => ({ key })),
+      truncated,
+      ...(truncated ? { cursor: String(start + 2) } : {}),
+    };
+  }
+  async delete(keys: string[]) {
+    for (const key of keys) this.objects.delete(key);
+  }
+}
+
+class FakeInstance implements RunInstance {
+  restarts = 0;
+  constructor(
+    public state: WorkflowState,
+    public message?: string,
+  ) {}
+  async status() {
+    return this.message === undefined
+      ? { status: this.state }
+      : { status: this.state, error: { message: this.message } };
+  }
+  async restart() {
+    this.restarts++;
+  }
+}
+
+const ID = "ci-ore-" + "a".repeat(48);
+const SHA = "b".repeat(40);
+
+function setup() {
+  const bucket = new FakeBucket();
+  const instances = new Map<string, FakeInstance>();
+  const started: CiStartRequest[] = [];
+  const deps: ApiDeps = {
+    bucket,
+    start: async (request) => {
+      started.push(request);
+      const created = !instances.has(ID);
+      instances.set(ID, instances.get(ID) ?? new FakeInstance("queued"));
+      return { id: ID, created };
+    },
+    instance: async (id) => instances.get(id) ?? null,
+  };
+  const call = (method: string, path: string, body?: unknown) =>
+    handle(
+      new Request(`http://ore-ci${path}`, {
+        method,
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      }),
+      deps,
+    );
+  return { bucket, instances, started, call };
+}
+
+const request: CiStartRequest = {
+  artifactsName: "greg--hello",
+  owner: "greg",
+  name: "hello",
+  sha: SHA,
+  ref: "refs/heads/main",
+  by: "greg",
+  steps: [{ name: "test", run: "npm test", timeoutMinutes: 10 }],
+};
+
+describe("starting runs", () => {
+  it("starts once per commit and reports a repeat as not created", async () => {
+    const { call, started } = setup();
+    const first = await call("POST", "/runs", request);
+    expect(first.status).toBe(202);
+    expect(await first.json()).toEqual({ id: ID, created: true });
+    expect(await (await call("POST", "/runs", request)).json()).toEqual({
+      id: ID,
+      created: false,
+    });
+    expect(started).toHaveLength(2);
+  });
+
+  it("refuses a malformed request with 400", async () => {
+    const { call } = setup();
+    for (const bad of [
+      { ...request, sha: "nope" },
+      { ...request, ref: "refs/pull/1" },
+      { ...request, steps: [] },
+      {
+        ...request,
+        steps: [{ name: "Bad Name", run: "x", timeoutMinutes: 1 }],
+      },
+      { ...request, steps: [{ name: "ok", run: "", timeoutMinutes: 1 }] },
+      null,
+    ]) {
+      expect((await call("POST", "/runs", bad)).status).toBe(400);
+    }
+  });
+});
+
+describe("reading runs", () => {
+  it("maps Workflow states to run statuses", () => {
+    expect(runStatus("complete")).toBe("passed");
+    expect(runStatus("errored")).toBe("failed");
+    expect(runStatus("terminated")).toBe("cancelled");
+    expect(runStatus("waiting")).toBe("running");
+    expect(runStatus("rollingBack")).toBe("running");
+    expect(runStatus("queued")).toBe("queued");
+  });
+
+  it("shows a run with its steps in start order and the failure", async () => {
+    const { call, instances, bucket } = setup();
+    instances.set(
+      ID,
+      new FakeInstance("errored", "test failed with exit code 1"),
+    );
+    await recordStepStart(
+      bucket,
+      ID,
+      "install",
+      new Date("2026-12-02T00:00:00Z"),
+    );
+    await recordStepEnd(
+      bucket,
+      ID,
+      "install",
+      "passed",
+      { cacheHit: true, durationMs: 1000, logs: { stdout: "ok", stderr: "" } },
+      new Date("2026-12-02T00:00:01Z"),
+    );
+    await recordStepStart(bucket, ID, "test", new Date("2026-12-02T00:00:02Z"));
+    await recordStepEnd(
+      bucket,
+      ID,
+      "test",
+      "failed",
+      {
+        cacheHit: false,
+        durationMs: 3000,
+        logs: { stdout: "1 failing", stderr: "boom" },
+        error: "test failed with exit code 1",
+      },
+      new Date("2026-12-02T00:00:05Z"),
+    );
+    const response = await call("GET", `/runs/${ID}`);
+    expect(await response.json()).toEqual({
+      id: ID,
+      status: "failed",
+      error: "test failed with exit code 1",
+      steps: [
+        {
+          name: "install",
+          status: "passed",
+          startedAt: "2026-12-02T00:00:00.000Z",
+          durationMs: 1000,
+          cacheHit: true,
+        },
+        {
+          name: "test",
+          status: "failed",
+          startedAt: "2026-12-02T00:00:02.000Z",
+          durationMs: 3000,
+          cacheHit: false,
+          error: "test failed with exit code 1",
+        },
+      ],
+    });
+    const log = await call("GET", `/runs/${ID}/steps/test/log`);
+    expect(log.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(await log.text()).toBe(
+      "=== stdout ===\n1 failing\n=== stderr ===\nboom\n",
+    );
+  });
+
+  it("answers statuses in one call, unknown for ids Workflows lacks", async () => {
+    const { call, instances } = setup();
+    instances.set(ID, new FakeInstance("complete"));
+    const other = "ci-ore-" + "c".repeat(48);
+    const response = await call("POST", "/runs/status", { ids: [ID, other] });
+    expect(await response.json()).toEqual({
+      runs: [
+        { id: ID, status: "passed" },
+        { id: other, status: "unknown" },
+      ],
+    });
+    expect((await call("POST", "/runs/status", { ids: ["../x"] })).status).toBe(
+      400,
+    );
+    expect(
+      (
+        await call("POST", "/runs/status", {
+          ids: Array.from({ length: 51 }, () => ID),
+        })
+      ).status,
+    ).toBe(400);
+  });
+
+  it("answers 404 for unknown runs, steps and routes", async () => {
+    const { call } = setup();
+    expect((await call("GET", `/runs/${ID}`)).status).toBe(404);
+    expect((await call("GET", "/runs/not-a-run")).status).toBe(404);
+    expect((await call("GET", `/runs/${ID}/steps/test/log`)).status).toBe(404);
+    expect((await call("GET", `/runs/${ID}/steps/..%2Fx/log`)).status).toBe(
+      404,
+    );
+    expect((await call("GET", "/elsewhere")).status).toBe(404);
+  });
+});
+
+describe("restarting runs", () => {
+  it("clears the old step records, across pages, then restarts", async () => {
+    const { call, instances, bucket } = setup();
+    const instance = new FakeInstance("errored", "x");
+    instances.set(ID, instance);
+    for (const step of ["a", "b", "c"]) await recordStepStart(bucket, ID, step);
+    await bucket.put("runs/ci-ore-other/steps/a", "{}");
+    const response = await call("POST", `/runs/${ID}/restart`);
+    expect(response.status).toBe(202);
+    expect(instance.restarts).toBe(1);
+    expect([...bucket.objects.keys()]).toEqual(["runs/ci-ore-other/steps/a"]);
+  });
+});
+
+describe("run ids", () => {
+  it("are stable per repository and commit, and valid ids", async () => {
+    const a = await runId("ore", "greg--hello", SHA);
+    expect(a).toBe(await runId("ore", "greg--hello", SHA));
+    expect(a).not.toBe(await runId("ore", "greg--other", SHA));
+    expect(a).not.toBe(await runId("ore-dev", "greg--hello", SHA));
+    expect(a).toMatch(/^ci-ore-[0-9a-f]{48}$/);
+  });
+});

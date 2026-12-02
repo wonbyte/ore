@@ -1,0 +1,94 @@
+// ore's side of the service binding to ore-ci (see contract.ts). Every
+// failure to reach ore-ci, or an answer ore-ci should never give, becomes
+// a 502 for the API; the trigger catches it and records the run as not
+// started.
+
+import { HttpError } from "../errors";
+import type {
+  CiRunSummary,
+  CiRunView,
+  CiStartRequest,
+  CiStartResponse,
+} from "./contract";
+
+export class CiClient {
+  readonly #fetcher: Fetcher;
+
+  constructor(fetcher: Fetcher) {
+    this.#fetcher = fetcher;
+  }
+
+  async start(request: CiStartRequest): Promise<CiStartResponse> {
+    const response = await this.#call("POST", "/runs", request);
+    return (await expectOk(response, "start a run")).json();
+  }
+
+  // Statuses for the given run ids; an id ore-ci does not know is
+  // "unknown". At most MAX_STATUS_IDS ids per call.
+  async statuses(ids: readonly string[]): Promise<Map<string, CiRunSummary>> {
+    if (ids.length === 0) return new Map();
+    const response = await this.#call("POST", "/runs/status", { ids });
+    const body: { runs: CiRunSummary[] } = await (
+      await expectOk(response, "read run statuses")
+    ).json();
+    return new Map(body.runs.map((run) => [run.id, run]));
+  }
+
+  async run(id: string): Promise<CiRunView | null> {
+    const response = await this.#call("GET", `/runs/${id}`);
+    if (response.status === 404) {
+      await response.body?.cancel();
+      return null;
+    }
+    return (await expectOk(response, "read a run")).json();
+  }
+
+  async log(id: string, step: string): Promise<string | null> {
+    const response = await this.#call(
+      "GET",
+      `/runs/${id}/steps/${encodeURIComponent(step)}/log`,
+    );
+    if (response.status === 404) {
+      await response.body?.cancel();
+      return null;
+    }
+    return (await expectOk(response, "read a step log")).text();
+  }
+
+  async restart(id: string): Promise<void> {
+    const response = await this.#call("POST", `/runs/${id}/restart`);
+    await (await expectOk(response, "restart a run")).body?.cancel();
+  }
+
+  async #call(method: string, path: string, body?: unknown): Promise<Response> {
+    try {
+      return await this.#fetcher.fetch(`https://ore-ci${path}`, {
+        method,
+        ...(body !== undefined
+          ? {
+              body: JSON.stringify(body),
+              headers: { "content-type": "application/json" },
+            }
+          : {}),
+      });
+    } catch (error) {
+      throw new HttpError(
+        "upstream_error",
+        "CI is unavailable",
+        {},
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
+}
+
+async function expectOk(response: Response, action: string): Promise<Response> {
+  if (response.ok) return response;
+  const detail = await response.text().catch(() => "");
+  throw new HttpError(
+    "upstream_error",
+    "CI is unavailable",
+    {},
+    `ore-ci could not ${action}: ${response.status} ${detail.slice(0, 200)}`,
+  );
+}

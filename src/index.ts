@@ -8,6 +8,7 @@ import { Catalog } from "./catalog/catalog";
 import { StrataClient } from "./catalog/stratadb";
 import { consumePushEvents } from "./events/consumer";
 import { HttpError } from "./errors";
+import { startRunsForPushes } from "./ci/trigger";
 import { handleGit, matchGitRoute } from "./git/proxy";
 import { errorResponse, requestIdFrom, withHeader } from "./http";
 import { requestLogger } from "./log";
@@ -70,6 +71,10 @@ export default {
   },
 
   async queue(batch, env, _ctx): Promise<void> {
-    await consumePushEvents(batch, catalogFor(env));
+    const catalog = catalogFor(env);
+    const logger = requestLogger(crypto.randomUUID());
+    await consumePushEvents(batch, catalog, (events) =>
+      startRunsForPushes(env, catalog, logger, events),
+    );
   },
 } satisfies ExportedHandler<Env, unknown>;

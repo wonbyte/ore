@@ -124,6 +124,24 @@ async function exactRefs(
   );
 }
 
+// A branch or tag name resolved to its full ref and the commit it names (a
+// branch wins over a tag of the same name, as in git); null when neither
+// exists.
+export async function resolveRefName(
+  context: ApiContext,
+  repo: RepoRecord,
+  name: string,
+): Promise<{ ref: string; oid: string } | null> {
+  if (!isValidBranchName(name) && !isValidTagName(name)) return null;
+  const branch = `refs/heads/${name}`;
+  const tag = `refs/tags/${name}`;
+  const refs = await exactRefs(context, repo, [branch, tag]);
+  const found = refs.get(branch) ?? refs.get(tag);
+  return found === undefined
+    ? null
+    : { ref: found.name, oid: found.peeled ?? found.oid };
+}
+
 // ---- reads ----------------------------------------------------------------
 
 async function list(context: ApiContext, kind: Kind): Promise<Response> {

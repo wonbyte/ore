@@ -9,6 +9,9 @@
 //   into the new repository's history.
 // - A catalog failure retries the group's messages; after max_retries the
 //   queue moves them to the dead-letter queue.
+// - Once a group is recorded, its events go to `afterRecorded` (CI starts
+//   runs there). That step never retries a message: the pushes are already
+//   in the history, and its own failures are logged and recorded.
 
 import type { Catalog } from "../catalog/catalog";
 import type { PushRecord } from "../catalog/model";
@@ -21,11 +24,15 @@ interface Group {
   readonly generation: string;
   readonly messages: Message<unknown>[];
   readonly records: PushRecord[];
+  readonly events: PushEvent[];
 }
 
 export async function consumePushEvents(
   batch: MessageBatch<unknown>,
   catalog: Catalog,
+  afterRecorded: (
+    events: readonly PushEvent[],
+  ) => Promise<void> = async () => {},
 ): Promise<void> {
   const groups = new Map<string, Group>();
   for (const message of batch.messages) {
@@ -47,10 +54,12 @@ export async function consumePushEvents(
         generation: event.generation,
         messages: [],
         records: [],
+        events: [],
       };
       groups.set(key, group);
     }
     group.messages.push(message);
+    group.events.push(event);
     group.records.push({
       at: event.at,
       by: event.by,
@@ -79,6 +88,7 @@ export async function consumePushEvents(
         });
       }
       for (const message of group.messages) message.ack();
+      if (outcome === "recorded") await afterRecorded(group.events);
     } catch (error) {
       log("error", "events.record_failed", {
         owner: group.owner,
