@@ -114,7 +114,7 @@ describe("a run's secrets", () => {
       command: boundedCommand("npm ci"),
       cache: { inputs: ["package-lock.json"] },
       config: {
-        retries: { limit: 0 },
+        retries: { limit: 1 },
         commandTimeoutMs: 600_000,
         timeout: 660_000,
       },

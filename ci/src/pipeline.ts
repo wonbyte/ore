@@ -4,10 +4,9 @@
 // every later step) unless its cache inputs hit, in which case
 // @cloudflare/ci reuses an earlier snapshot and skips the command.
 //
-// Steps are not retried: a command that exits non-zero has failed, and
-// re-running it would only repeat the failure at the cost of another
-// container. A run can be restarted whole through ore's API.
-
+// A step is retried once (runnerOptions in steps.ts): the Sandbox layer
+// occasionally hangs on its own, and one hang should not fail a run. A run
+// can also be restarted whole through ore's API.
 import { CIWorkflow, cloudflareArtifacts } from "@cloudflare/ci";
 import type {
   CiContext,
