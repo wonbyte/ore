@@ -5,6 +5,8 @@ import { env, runDurableObjectAlarm } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { artifactsRepoName } from "../src/catalog/model";
 import { isValidTagName } from "../src/git/refs";
+import { applyRefCommand } from "../src/git/upstream";
+import { requestLogger } from "../src/log";
 import {
   basic,
   call,
@@ -55,6 +57,8 @@ interface Fixture {
   base: string;
   next: string;
   tagObject: string;
+  treeOid: string;
+  blobOid: string;
 }
 
 // A repository with main (two commits), topic (one), a lightweight tag v1
@@ -77,6 +81,8 @@ async function fixture(): Promise<Fixture> {
   const first = await simpleCommit("f", "1", "first");
   const second = await simpleCommit("f", "2", "second", first.commitOid);
   const tag = await annotatedTag(second.commitOid, "v2");
+  const treeOid = (first.objects[1] as GitObject).oid;
+  const blobOid = (first.objects[2] as GitObject).oid;
   await push(
     owner.login,
     name,
@@ -86,6 +92,7 @@ async function fixture(): Promise<Fixture> {
       { ref: "refs/heads/topic", oldOid: ZERO, newOid: first.commitOid },
       { ref: "refs/tags/v1", oldOid: ZERO, newOid: first.commitOid },
       { ref: "refs/tags/v2", oldOid: ZERO, newOid: tag.oid },
+      { ref: "refs/tags/tree-tag", oldOid: ZERO, newOid: treeOid },
     ],
     [...first.objects, ...second.objects, tag],
   );
@@ -97,6 +104,8 @@ async function fixture(): Promise<Fixture> {
     base: first.commitOid,
     next: second.commitOid,
     tagObject: tag.oid,
+    treeOid,
+    blobOid,
   };
 }
 
@@ -152,6 +161,12 @@ describe("reading refs", () => {
     const { body } = await api("GET", f, "/tags", f.reader.token);
     expect(body).toEqual({
       tags: [
+        {
+          name: "tree-tag",
+          oid: f.treeOid,
+          target: f.treeOid,
+          annotated: false,
+        },
         { name: "v1", oid: f.base, target: f.base, annotated: false },
         { name: "v2", oid: f.tagObject, target: f.next, annotated: true },
       ],
@@ -370,5 +385,102 @@ describe("creating and deleting refs", () => {
     expect(
       (await api("DELETE", f, "/branches/topic", outsider.token)).status,
     ).toBe(404);
+  });
+});
+
+describe("targets and refusals that are not policy", () => {
+  it("shows a tag that names a tree with a null commit", async () => {
+    const f = await fixture();
+    const tag = await api("GET", f, "/tags/tree-tag", f.reader.token);
+    expect(tag.status).toBe(200);
+    expect(tag.body).toMatchObject({
+      name: "tree-tag",
+      target: f.treeOid,
+      commit: null,
+    });
+  });
+
+  it("refuses blob, tree and tree-tag targets with 422", async () => {
+    const f = await fixture();
+    for (const target of [f.blobOid, f.treeOid, "tree-tag"]) {
+      const result = await api("PUT", f, "/branches/x", f.writer.token, {
+        target,
+      });
+      expect(result.status).toBe(422);
+      expect(result.body).toMatchObject({
+        reason: "target is not a commit in this repository",
+      });
+    }
+  });
+
+  it("answers 422 for an invalid name on create, 404 on read", async () => {
+    const f = await fixture();
+    const created = await api("PUT", f, "/branches/bad..name", f.writer.token, {
+      target: f.base,
+    });
+    expect(created.status).toBe(422);
+    expect(created.body).toMatchObject({ reason: "invalid branch name" });
+    expect(
+      (await api("GET", f, "/tags/bad..name", f.reader.token)).status,
+    ).toBe(404);
+  });
+
+  it("reports a stale old id from storage as a conflict", async () => {
+    const f = await fixture();
+    // What the API does after a concurrent change: a delete whose old id
+    // no longer matches. Artifacts refuses it with the stale-ref reason.
+    using repo = await env.ARTIFACTS.get(
+      artifactsRepoName(f.owner.login, f.name),
+    );
+    const info = await repo.info();
+    const token = (await repo.createToken("write", 60)).plaintext;
+    const result = await applyRefCommand(
+      {
+        artifactsRemote: info.remote,
+        artifactsName: artifactsRepoName(f.owner.login, f.name),
+      } as never,
+      token,
+      {
+        ref: "refs/heads/topic",
+        oldOid: f.next,
+        newOid: ZERO,
+        kind: "delete",
+      },
+      {
+        env,
+        ctx: { waitUntil() {}, passThroughOnException() {} } as never,
+        logger: requestLogger("test"),
+      },
+    );
+    expect(result).toEqual({ ok: false, reason: "failed to update ref" });
+  });
+
+  it("waits for the push lock on refs a branch rule covers", async () => {
+    const f = await fixture();
+    await api("PUT", f, "/branch-rules", f.owner.token, {
+      rules: [{ pattern: "topic", allowDelete: true }],
+    });
+    const object = env.REPO_OBJECT.getByName(
+      artifactsRepoName(f.owner.login, f.name),
+    );
+    const held = await object.acquirePushLock(60_000);
+    expect(held).not.toBeNull();
+    const busy = await api("DELETE", f, "/branches/topic", f.writer.token);
+    expect(busy.status).toBe(409);
+    expect(busy.body).toMatchObject({
+      reason: "another push to a protected branch is in progress; retry",
+    });
+    // A ref no rule covers does not wait.
+    expect(
+      (
+        await api("PUT", f, "/branches/free", f.writer.token, {
+          target: f.base,
+        })
+      ).status,
+    ).toBe(201);
+    await object.releasePushLock(held as string);
+    expect(
+      (await api("DELETE", f, "/branches/topic", f.writer.token)).status,
+    ).toBe(204);
   });
 });

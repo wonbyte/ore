@@ -17,11 +17,10 @@
 // that only refs Artifacts actually updated become push events.
 
 import { reconcileImport } from "../catalog/imports";
-import type { RepoObject } from "../artifacts/repo-object";
 import type { Catalog } from "../catalog/catalog";
 import type { RepoRecord } from "../catalog/model";
 import { HttpError, unauthorized } from "../errors";
-import type { PushEvent } from "../events/push";
+import { pushEventsFor } from "../events/push";
 import {
   concatBytes,
   encodePkt,
@@ -51,6 +50,7 @@ import {
 } from "./receive";
 import { prepend, skipBytes } from "./streams";
 import {
+  acquirePushLock,
   applyRefCommand,
   upstreamFetch,
   upstreamToken,
@@ -432,11 +432,10 @@ async function forwardPush(
 // PUSH_LOCK_TTL_MS, long enough for Artifacts' 64 MiB push cap on a slow
 // link, and the lock is renewed for PUSH_LOCK_VERIFY_MS once the upload is
 // done. A Worker that dies holding the lock blocks protected pushes for at
-// most the remaining TTL. A second push waits PUSH_LOCK_WAIT_MS for the
-// lock before being refused with a retry hint.
+// most the remaining TTL. A second push waits PUSH_LOCK_WAIT_MS (in
+// upstream.ts) for the lock before being refused with a retry hint.
 const PUSH_LOCK_TTL_MS = 5 * 60_000;
 const PUSH_LOCK_VERIFY_MS = 60_000;
-const PUSH_LOCK_WAIT_MS = 10_000;
 // A status report is one line per ref plus progress; anything larger is
 // not a report the proxy will vouch for.
 const MAX_REPORT_BYTES = 1024 * 1024;
@@ -473,7 +472,9 @@ async function guardedReceivePack(
   // The lock matters only when a verdict may lead to a revert; a push
   // that only needs its report completed goes without one.
   const lock: string | null | undefined =
-    checks.length > 0 ? await acquireWithWait(object) : undefined;
+    checks.length > 0
+      ? await acquirePushLock(object, PUSH_LOCK_TTL_MS)
+      : undefined;
   if (lock === null) {
     await body.cancel();
     const ref = checks[0]?.command.ref ?? "";
@@ -731,18 +732,6 @@ export function clientReportLines(
   return { lines, kept };
 }
 
-async function acquireWithWait(
-  object: DurableObjectStub<RepoObject>,
-): Promise<string | null> {
-  const deadline = Date.now() + PUSH_LOCK_WAIT_MS;
-  for (;;) {
-    const token = await object.acquirePushLock(PUSH_LOCK_TTL_MS);
-    if (token !== null) return token;
-    if (Date.now() >= deadline) return null;
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-}
-
 // Points a ref back at the id it had before the push: an update from the
 // new id to the old one (or a delete, for a ref the push created). True
 // when Artifacts confirms the ref is restored.
@@ -857,22 +846,12 @@ async function recordPush(
   const accepted = new Set(
     parsed.results.filter((result) => result.ok).map((result) => result.ref),
   );
-  const at = new Date().toISOString();
-  const events: PushEvent[] = push.commands
-    .filter((command) => accepted.has(command.ref))
-    .map((command) => ({
-      type: "push",
-      owner: repo.owner,
-      repo: repo.name,
-      generation: repo.generation,
-      by: principal.user.login,
-      at,
-      ref: command.ref,
-      before: command.oldOid,
-      after: command.newOid,
-      kind: command.kind,
-      requestId: deps.logger.requestId,
-    }));
+  const events = pushEventsFor(
+    push.commands.filter((command) => accepted.has(command.ref)),
+    repo,
+    principal.user.login,
+    deps.logger.requestId,
+  );
   deps.logger.info("git.push", {
     owner: repo.owner,
     repo: repo.name,

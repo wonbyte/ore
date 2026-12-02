@@ -4,7 +4,7 @@
 // The proxy and the refs API share these.
 
 import { httpErrorForArtifactsCode } from "../artifacts/errors";
-import type { ArtifactsScope } from "../artifacts/repo-object";
+import type { ArtifactsScope, RepoObject } from "../artifacts/repo-object";
 import type { RepoRecord } from "../catalog/model";
 import { HttpError } from "../errors";
 import type { RequestLogger } from "../log";
@@ -216,3 +216,29 @@ export async function applyRefCommand(
       (report.unpackOk ? "no status for the ref" : report.unpackMessage),
   };
 }
+
+// How long a caller waits for the repository's push lock before giving up
+// with a retry hint.
+export const PUSH_LOCK_WAIT_MS = 10_000;
+
+// Takes the repository's push lock for `ttlMs`, waiting up to
+// PUSH_LOCK_WAIT_MS for another holder; null when it stays busy. Pushes to
+// protected branches hold it while they verify, and so do refs API writes
+// to refs a branch rule covers, so neither sees the other half done.
+export async function acquirePushLock(
+  object: DurableObjectStub<RepoObject>,
+  ttlMs: number,
+): Promise<string | null> {
+  const deadline = Date.now() + PUSH_LOCK_WAIT_MS;
+  for (;;) {
+    const token = await object.acquirePushLock(ttlMs);
+    if (token !== null) return token;
+    if (Date.now() >= deadline) return null;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
+
+// The reason Artifacts gives when a ref no longer has the old id the
+// command named (and, as git does, for a branch aimed at a non-commit,
+// which callers rule out before sending).
+export const STALE_REF_REASON = "failed to update ref";

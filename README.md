@@ -255,7 +255,9 @@ Branches and tags are read from Artifacts with protocol v2 `ls-refs` (the
 binding has no ref listing) and written as one `receive-pack` command with
 an empty packfile, since the target commit already exists. A write goes
 through the same policy as a push: branch rules, tag rules and the
-caller's role, answered with 403 and the reason a push would print. Each
+caller's role, answered with 403 and the reason a push would print. A
+write to a ref that a branch rule covers waits for the repository's push
+lock, as a protected push does. Each
 write becomes a push event, so the history and the queue see it as a push
 by the caller. Creating a ref at a new commit, or moving one, is a job for
 `git push`.

@@ -5,21 +5,24 @@
 // update is one receive-pack command with an empty packfile. Every
 // change becomes a push event, as a push would.
 
-import { httpErrorForArtifacts } from "../artifacts/errors";
+import { artifactsErrorCode, httpErrorForArtifacts } from "../artifacts/errors";
 import type { RepoRecord } from "../catalog/model";
 import { HttpError } from "../errors";
-import type { PushEvent } from "../events/push";
-import { refusedCommands } from "../git/policy";
+import { pushEventsFor } from "../events/push";
+import { refusedCommands, type Role } from "../git/policy";
 import type { RefCommand } from "../git/receive";
 import {
+  branchPatternMatches,
   isValidBranchName,
   isValidOid,
   isValidTagName,
   ZERO_OID,
 } from "../git/refs";
 import {
+  acquirePushLock,
   applyRefCommand,
   listRefs,
+  STALE_REF_REASON,
   upstreamToken,
   type UpstreamRef,
 } from "../git/upstream";
@@ -33,14 +36,20 @@ const PREFIX: Record<Kind, string> = {
   tag: "refs/tags/",
 };
 
+// How long a refs API write may hold the repository's push lock. The
+// write is two small upstream requests; a holder that dies blocks
+// protected pushes for at most this long.
+const REF_WRITE_LOCK_MS = 30_000;
+
 // The branch or tag named in the path, validated as git would validate the
-// ref; a name that could not be a ref is answered 404, since nothing can
-// have that name.
-function refParam(context: ApiContext, kind: Kind): string {
+// ref. On a read or delete, a name that could not be a ref is answered
+// 404, since nothing can have it; on a create it is a bad request.
+function refParam(context: ApiContext, kind: Kind, creating = false): string {
   const name = param(context, kind);
   const valid = kind === "branch" ? isValidBranchName : isValidTagName;
-  if (!valid(name)) throw new HttpError("not_found", `${kind} not found`);
-  return name;
+  if (valid(name)) return name;
+  if (creating) throw new HttpError("unprocessable", `invalid ${kind} name`);
+  throw new HttpError("not_found", `${kind} not found`);
 }
 
 function view(kind: Kind, repo: RepoRecord, ref: UpstreamRef) {
@@ -50,34 +59,69 @@ function view(kind: Kind, repo: RepoRecord, ref: UpstreamRef) {
     : {
         name,
         oid: ref.oid,
-        // The commit the tag names: itself for a lightweight tag, the
-        // peeled object for an annotated one.
+        // What the tag names: itself for a lightweight tag, the peeled
+        // object for an annotated one. Usually a commit, but a tag may
+        // name a tree or a blob.
         target: ref.peeled ?? ref.oid,
         annotated: ref.peeled !== undefined,
       };
 }
 
-// Reads a commit's metadata for a single-ref view; null when the ref
-// points at something that is not a commit (a tree or blob tag).
-async function commitOf(context: ApiContext, repo: RepoRecord, oid: string) {
+type Commit = ArtifactsCommitMetadata;
+
+// A commit's metadata, or null when the object is missing or is not a
+// commit. readCommit throws INTERNAL_ERROR for an object of another type,
+// which is told apart from a storage failure by finding the object as a
+// blob or a tree; only a failure that survives that check is a 502.
+async function commitOrNull(
+  context: ApiContext,
+  repo: RepoRecord,
+  oid: string,
+): Promise<Commit | null> {
   try {
     using artifacts = await context.env.ARTIFACTS.get(repo.artifactsName);
-    return await artifacts.readCommit(oid);
+    try {
+      return await artifacts.readCommit(oid);
+    } catch (error) {
+      if (artifactsErrorCode(error) !== "INTERNAL_ERROR") throw error;
+      if (await isBlobOrTree(artifacts, oid)) return null;
+      throw error;
+    }
   } catch (error) {
     throw httpErrorForArtifacts(error, context.logger);
   }
 }
 
-async function findRef(
+async function isBlobOrTree(
+  artifacts: ArtifactsRepo,
+  oid: string,
+): Promise<boolean> {
+  try {
+    if ((await artifacts.readBlob(oid)) !== null) return true;
+  } catch (error) {
+    // Too large to buffer: it exists, and it is a blob.
+    if (artifactsErrorCode(error) === "MEMORY_LIMIT") return true;
+  }
+  try {
+    return (await artifacts.readTree(oid)) !== null;
+  } catch {
+    return false;
+  }
+}
+
+// Lists the refs named exactly by `names`, picked out of the prefix
+// matches ls-refs returns ("refs/heads/a" also lists "refs/heads/ab").
+async function exactRefs(
   context: ApiContext,
   repo: RepoRecord,
-  fullName: string,
-): Promise<UpstreamRef | null> {
+  names: readonly string[],
+): Promise<Map<string, UpstreamRef>> {
   const token = await upstreamToken(repo, "read", context);
-  // ref-prefix matches prefixes, so "refs/heads/a" also lists
-  // "refs/heads/ab"; the exact name is picked out here.
-  const refs = await listRefs(repo, token, [fullName], context);
-  return refs.find((ref) => ref.name === fullName) ?? null;
+  const refs = await listRefs(repo, token, names, context);
+  const wanted = new Set(names);
+  return new Map(
+    refs.filter((ref) => wanted.has(ref.name)).map((ref) => [ref.name, ref]),
+  );
 }
 
 // ---- reads ----------------------------------------------------------------
@@ -94,16 +138,11 @@ async function list(context: ApiContext, kind: Kind): Promise<Response> {
 
 async function get(context: ApiContext, kind: Kind): Promise<Response> {
   const { repo } = await loadRepo(context, "read");
-  const name = refParam(context, kind);
-  const ref = await findRef(context, repo, `${PREFIX[kind]}${name}`);
-  if (ref === null) throw new HttpError("not_found", `${kind} not found`);
-  const shown = view(kind, repo, ref);
-  const commit = await commitOf(
-    context,
-    repo,
-    kind === "tag" ? (ref.peeled ?? ref.oid) : ref.oid,
-  );
-  return json({ ...shown, commit });
+  const fullName = `${PREFIX[kind]}${refParam(context, kind)}`;
+  const ref = (await exactRefs(context, repo, [fullName])).get(fullName);
+  if (ref === undefined) throw new HttpError("not_found", `${kind} not found`);
+  const commit = await commitOrNull(context, repo, ref.peeled ?? ref.oid);
+  return json({ ...view(kind, repo, ref), commit });
 }
 
 export const listBranches: ApiHandler = (context) => list(context, "branch");
@@ -113,85 +152,67 @@ export const getTag: ApiHandler = (context) => get(context, "tag");
 
 // ---- writes ---------------------------------------------------------------
 
-// The commit a `target` names: a 40-hex id the repository holds, or the
-// name of a branch or tag (an annotated tag resolves to its commit).
-async function resolveTarget(
-  context: ApiContext,
-  repo: RepoRecord,
-  target: unknown,
-): Promise<string> {
-  if (typeof target !== "string" || target.length === 0 || target.length > 256)
-    throw new HttpError(
-      "unprocessable",
-      "target must be a commit id or the name of a branch or tag",
-    );
-  if (isValidOid(target)) {
-    if ((await commitOf(context, repo, target)) === null)
-      throw new HttpError(
-        "unprocessable",
-        "target is not a commit in this repository",
-      );
-    return target;
-  }
-  if (!isValidBranchName(target) && !isValidTagName(target))
-    throw new HttpError(
-      "unprocessable",
-      "target must be a commit id or the name of a branch or tag",
-    );
-  const token = await upstreamToken(repo, "read", context);
-  const refs = await listRefs(
-    repo,
-    token,
-    [`refs/heads/${target}`, `refs/tags/${target}`],
-    context,
-  );
-  const found =
-    refs.find((ref) => ref.name === `refs/heads/${target}`) ??
-    refs.find((ref) => ref.name === `refs/tags/${target}`);
-  if (found === undefined)
-    throw new HttpError(
-      "unprocessable",
-      "target names no branch or tag of this repository",
-    );
-  return found.peeled ?? found.oid;
-}
+const BAD_TARGET = "target must be a commit id or the name of a branch or tag";
 
 // Applies one command as a push by the caller would be applied: refused
-// by the same policy (with 403 and the reason), then sent upstream, then
-// recorded as a push event. A refusal from Artifacts means the ref changed
-// under the caller, which is a conflict to retry.
+// by the same policy (403 with the reason), sent upstream under the push
+// lock when a branch rule covers the ref, then recorded as a push event.
+// Artifacts refusing a command whose target was checked means the ref
+// changed under the caller (409, retry); any other refusal is passed on.
 async function applyAsPush(
   context: ApiContext,
   repo: RepoRecord,
-  role: Parameters<typeof refusedCommands>[1]["role"],
+  role: Role,
   by: string,
   command: RefCommand,
 ): Promise<void> {
   const rules = await context.catalog.getBranchRules(repo);
-  const refused = refusedCommands([command], {
+  const reason = refusedCommands([command], {
     role,
     defaultBranch: repo.defaultBranch,
     rules,
-  });
-  const reason = refused.get(command.ref);
+  }).get(command.ref);
   if (reason !== undefined) throw new HttpError("forbidden", reason);
 
-  const token = await upstreamToken(repo, "write", context);
-  const result = await applyRefCommand(repo, token, command, context);
-  if (!result.ok) {
-    context.logger.info("refs.update_refused", {
-      owner: repo.owner,
-      repo: repo.name,
-      ref: command.ref,
-      reason: result.reason,
-    });
+  // A push to a protected branch verifies after it applies and may revert;
+  // a write in between would make that revert fail. Hold the same lock.
+  const object = context.env.REPO_OBJECT.getByName(repo.artifactsName);
+  const guarded = rules.rules.some((rule) =>
+    branchPatternMatches(rule.pattern, command.ref),
+  );
+  const lock = guarded
+    ? await acquirePushLock(object, REF_WRITE_LOCK_MS)
+    : undefined;
+  if (lock === null)
     throw new HttpError(
       "conflict",
-      `${command.ref} changed while the request ran; retry`,
-      {},
-      result.reason,
+      "another push to a protected branch is in progress; retry",
     );
+  try {
+    const token = await upstreamToken(repo, "write", context);
+    const result = await applyRefCommand(repo, token, command, context);
+    if (!result.ok) {
+      context.logger.info("refs.update_refused", {
+        owner: repo.owner,
+        repo: repo.name,
+        ref: command.ref,
+        reason: result.reason,
+      });
+      if (result.reason === STALE_REF_REASON)
+        throw new HttpError(
+          "conflict",
+          `${command.ref} changed while the request ran; retry`,
+        );
+      throw new HttpError(
+        "unprocessable",
+        `the repository refused the update: ${result.reason}`,
+      );
+    }
+  } finally {
+    if (lock !== undefined)
+      await object.releasePushLock(lock).catch(() => undefined);
   }
+
   context.logger.info("refs.updated", {
     owner: repo.owner,
     repo: repo.name,
@@ -199,23 +220,10 @@ async function applyAsPush(
     ref: command.ref,
     kind: command.kind,
   });
-  const event: PushEvent = {
-    type: "push",
-    owner: repo.owner,
-    repo: repo.name,
-    generation: repo.generation,
-    by,
-    at: new Date().toISOString(),
-    ref: command.ref,
-    before: command.oldOid,
-    after: command.newOid,
-    kind: command.kind,
-    requestId: context.logger.requestId,
-  };
   try {
-    await context.env.REPO_OBJECT.getByName(
-      repo.artifactsName,
-    ).enqueuePushEvents([event]);
+    await object.enqueuePushEvents(
+      pushEventsFor([command], repo, by, context.logger.requestId),
+    );
   } catch (error) {
     // The ref moved upstream; only ore's bookkeeping failed.
     context.logger.error("git.push_record_failed", {
@@ -228,37 +236,61 @@ async function applyAsPush(
 
 async function create(context: ApiContext, kind: Kind): Promise<Response> {
   const { repo, role, principal } = await loadRepo(context, "write");
-  const name = refParam(context, kind);
-  const body = await readJson<{ target?: unknown }>(context.request);
-  const fullName = `${PREFIX[kind]}${name}`;
-  const target = await resolveTarget(context, repo, body.target);
-  if ((await findRef(context, repo, fullName)) !== null)
+  const fullName = `${PREFIX[kind]}${refParam(context, kind, true)}`;
+  const { target } = await readJson<{ target?: unknown }>(context.request);
+  if (typeof target !== "string" || target.length === 0 || target.length > 256)
+    throw new HttpError("unprocessable", BAD_TARGET);
+  const byId = isValidOid(target);
+  if (!byId && !isValidBranchName(target) && !isValidTagName(target))
+    throw new HttpError("unprocessable", BAD_TARGET);
+
+  // One ls-refs answers both questions: does the new ref exist, and what
+  // does a named target point at.
+  const names = byId
+    ? [fullName]
+    : [fullName, `refs/heads/${target}`, `refs/tags/${target}`];
+  const refs = await exactRefs(context, repo, names);
+  if (refs.has(fullName))
     throw new HttpError("conflict", `${kind} already exists`);
-  const command: RefCommand = {
+  let oid = target;
+  if (!byId) {
+    const named =
+      refs.get(`refs/heads/${target}`) ?? refs.get(`refs/tags/${target}`);
+    if (named === undefined)
+      throw new HttpError(
+        "unprocessable",
+        "target names no branch or tag of this repository",
+      );
+    oid = named.peeled ?? named.oid;
+  }
+  const commit = await commitOrNull(context, repo, oid);
+  if (commit === null)
+    throw new HttpError(
+      "unprocessable",
+      "target is not a commit in this repository",
+    );
+
+  await applyAsPush(context, repo, role, principal?.user.login ?? "", {
     ref: fullName,
     oldOid: ZERO_OID,
-    newOid: target,
+    newOid: oid,
     kind: "create",
-  };
-  // loadRepo with "write" never returns an anonymous principal.
-  await applyAsPush(context, repo, role, principal?.user.login ?? "", command);
-  const shown = view(kind, repo, { name: fullName, oid: target });
-  return json({ ...shown, commit: await commitOf(context, repo, target) }, 201);
+  });
+  return json({ ...view(kind, repo, { name: fullName, oid }), commit }, 201);
 }
 
 async function remove(context: ApiContext, kind: Kind): Promise<Response> {
   const { repo, role, principal } = await loadRepo(context, "write");
-  const name = refParam(context, kind);
-  const fullName = `${PREFIX[kind]}${name}`;
-  const current = await findRef(context, repo, fullName);
-  if (current === null) throw new HttpError("not_found", `${kind} not found`);
-  const command: RefCommand = {
+  const fullName = `${PREFIX[kind]}${refParam(context, kind)}`;
+  const current = (await exactRefs(context, repo, [fullName])).get(fullName);
+  if (current === undefined)
+    throw new HttpError("not_found", `${kind} not found`);
+  await applyAsPush(context, repo, role, principal?.user.login ?? "", {
     ref: fullName,
     oldOid: current.oid,
     newOid: ZERO_OID,
     kind: "delete",
-  };
-  await applyAsPush(context, repo, role, principal?.user.login ?? "", command);
+  });
   return noContent();
 }
 
