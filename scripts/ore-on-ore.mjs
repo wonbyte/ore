@@ -1,4 +1,6 @@
-// One-time setup of ore on ore (README, "ore on ore"), run by the
+import { execFileSync } from "node:child_process";
+
+// Setup and sync of ore on ore (README, "ore on ore"), run by the
 // "ore on ore setup" workflow so that every secret stays inside GitHub
 // Actions. Safe to run again: each step checks what is already there.
 //
@@ -9,10 +11,14 @@
 //   3. Adds an admin-only rule for main (keeping any other rules), which
 //      also lets main's runs receive secrets.
 //   4. Sets the deploy step's secrets from this job's environment.
-//   5. Starts a CI run for main and prints its id.
+//   5. Pushes PUSH_SHA (the workflow's commit) to main in ore, so ore holds
+//      what GitHub holds; the push starts a CI run through ore's queue as
+//      any push does. If main already had that commit, starts a run for
+//      main through the API instead.
 //
 // Required environment: ORE_URL, ADMIN_TOKEN, ORE_LOGIN, REPO_NAME,
-// SOURCE_URL and the variables named in DEPLOY_SECRETS.
+// SOURCE_URL, PUSH_SHA and the variables named in DEPLOY_SECRETS. Run from
+// a checkout that has PUSH_SHA and its history.
 
 const DEPLOY_SECRETS = [
   "CLOUDFLARE_API_TOKEN",
@@ -29,6 +35,7 @@ for (const name of [
   "ORE_LOGIN",
   "REPO_NAME",
   "SOURCE_URL",
+  "PUSH_SHA",
   ...DEPLOY_SECRETS,
 ]) {
   if (!env[name]) {
@@ -136,14 +143,54 @@ try {
     console.log(`secret ${name} set`);
   }
 
-  // 5. A run for main's tip.
-  const run = await call("POST", `${repoPath}/ci/runs`, {
-    token,
-    body: { ref: "main" },
-  });
-  if (run.status !== 202 && run.status !== 200) fail("starting a CI run", run);
+  // 5. ore's main brought up to GitHub's commit; the push starts a run.
+  // The token travels in an extra header from git's environment, never on
+  // a command line or in a URL.
+  const remote = `${base}/${login}/${repo}.git`;
+  const header = `Authorization: Basic ${Buffer.from(`x:${token}`).toString("base64")}`;
+  const output = execFileSync(
+    "git",
+    ["push", "--porcelain", remote, `${env.PUSH_SHA}:refs/heads/main`],
+    {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GIT_TERMINAL_PROMPT: "0",
+        GIT_CONFIG_COUNT: "1",
+        GIT_CONFIG_KEY_0: "http.extraHeader",
+        GIT_CONFIG_VALUE_0: header,
+      },
+    },
+  );
+  const pushed = !output.includes("[up to date]");
   console.log(
-    `CI run for ${run.json.ref} at ${run.json.sha}: ${run.json.id ?? "not started"}${run.json.error ? ` (${run.json.error})` : ""}`,
+    pushed
+      ? `pushed ${env.PUSH_SHA} to ${login}/${repo} main`
+      : `${login}/${repo} main is already at ${env.PUSH_SHA}`,
+  );
+
+  let run = null;
+  if (pushed) {
+    // The queue delivers the push within seconds; its run appears then.
+    const until = Date.now() + 120_000;
+    while (run === null && Date.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, 5_000));
+      const runs = await call("GET", `${repoPath}/ci/runs`, { token });
+      run =
+        runs.json?.runs?.find((entry) => entry.sha === env.PUSH_SHA) ?? null;
+    }
+  }
+  if (run === null) {
+    const started = await call("POST", `${repoPath}/ci/runs`, {
+      token,
+      body: { ref: "main" },
+    });
+    if (started.status !== 202 && started.status !== 200)
+      fail("starting a CI run", started);
+    run = started.json;
+  }
+  console.log(
+    `CI run for ${run.ref} at ${run.sha}: ${run.id ?? "not started"}${run.error ? ` (${run.error})` : ""}`,
   );
 } finally {
   const revoked = await call("DELETE", `/api/user/tokens/${issued.json.id}`, {

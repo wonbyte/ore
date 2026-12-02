@@ -1,6 +1,6 @@
-# One-time (re-runnable) setup of ore on ore: imports this repository into
-# ore, makes its main admin-only, copies the deploy secrets into ore and
-# starts the first run. See scripts/ore-on-ore.mjs and the README's
+# Setup and sync of ore on ore: imports this repository into ore if it is
+# not there, makes its main admin-only, copies the deploy secrets into ore,
+# and pushes this commit to ore's main, which starts a run there. See scripts/ore-on-ore.mjs and the README's
 # "ore on ore" section. Started by hand only, in the production
 # environment, so it waits for approval and the secrets never leave
 # GitHub Actions.
@@ -27,6 +27,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The whole history, so the push to ore can send what ore lacks.
+          fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
@@ -36,6 +38,7 @@ jobs:
           ORE_LOGIN: ${{ inputs.login }}
           REPO_NAME: ore
           SOURCE_URL: https://github.com/${{ github.repository }}.git
+          PUSH_SHA: ${{ github.sha }}
           ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

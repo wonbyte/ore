@@ -295,7 +295,9 @@ The quickest way to set it up is the **ore on ore setup** workflow
 (Actions, "Run workflow"): in the `production` environment it mints a
 one-day token with the operator token, imports this repository, makes
 `main` admin-only, copies the six deploy secrets from GitHub into ore,
-starts a run for `main`, and revokes the token (`scripts/ore-on-ore.mjs`).
+pushes the workflow's commit to ore's `main` (which starts a run there),
+and revokes the token (`scripts/ore-on-ore.mjs`). Run it again to bring
+ore's copy up to GitHub's `main`.
 No secret leaves GitHub Actions. By hand, with `ORE_TOKEN` holding an
 admin-scoped personal access token:
 
