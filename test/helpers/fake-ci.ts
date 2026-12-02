@@ -45,6 +45,7 @@ export class FakeCi {
         start.artifactsName,
         start.sha,
         runKind(start.ref),
+        start.steps,
       );
       const created = !this.#runs.has(id);
       if (created)

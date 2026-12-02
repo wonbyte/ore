@@ -75,14 +75,26 @@ export async function sealRunSecrets(
       error: `secrets not set for this repository: ${missing.join(", ")}`,
     };
   const values: Record<string, string> = {};
+  const unreadable: string[] = [];
   for (const name of names) {
-    values[name] = await open(
-      master,
-      "catalog",
-      stored.get(name) as Sealed,
-      catalogContext(repo, name),
-    );
+    try {
+      values[name] = await open(
+        master,
+        "catalog",
+        stored.get(name) as Sealed,
+        catalogContext(repo, name),
+      );
+    } catch {
+      // Sealed under another CI_SECRETS_KEY, or damaged: the run is not
+      // started and says which secrets to set again.
+      unreadable.push(name);
+    }
   }
+  if (unreadable.length > 0)
+    return {
+      ok: false,
+      error: `secrets could not be decrypted (was CI_SECRETS_KEY changed?); set them again: ${unreadable.join(", ")}`,
+    };
   return {
     ok: true,
     sealed: await seal(

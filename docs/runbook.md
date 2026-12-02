@@ -72,8 +72,9 @@ the `ore-ci-production` Worker's logs.
 acknowledges the messages, then starts their runs in the same invocation.
 If that invocation is cut off in between, the pushes are in the history
 but their runs were neither started nor recorded as not started. Start
-them with `POST /api/repos/:owner/:name/ci/runs` (one run per commit and
-ref kind, so a run that did start is returned rather than duplicated).
+them with `POST /api/repos/:owner/:name/ci/runs` (a run that did start
+for the same commit, ref kind and steps is returned rather than
+duplicated).
 
 **Queue backlog or outage.** Pushes keep succeeding. Events wait in each
 repository's Durable Object and are retried; history and `lastPushAt` lag.

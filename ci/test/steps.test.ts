@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { open, runSecretsContext, seal } from "../../src/ci/sealed";
-import { openSecrets, runnerOptions } from "../src/steps";
+import { openSecrets, runnerOptions, STEP_PATH } from "../src/steps";
 
 const KEY = "test-ci-secrets-key-0123456789abcdef";
 const SHA = "a".repeat(40);
@@ -66,12 +66,13 @@ describe("a run's secrets", () => {
       { name: "deploy", run: "deploy", timeoutMinutes: 5, secrets: ["TOKEN"] },
       secrets,
     );
-    expect(deploy.env).toEqual({ TOKEN: "t0p" });
+    expect(deploy.env).toEqual({ PATH: STEP_PATH, TOKEN: "t0p" });
     const test = runnerOptions(
       { name: "test", run: "test", timeoutMinutes: 5 },
       secrets,
     );
-    expect(test.env).toBeUndefined();
+    expect(test.env).toEqual({ PATH: STEP_PATH });
+    expect(STEP_PATH.startsWith("/opt/node/bin:")).toBe(true);
     expect(() =>
       runnerOptions(
         { name: "d", run: "d", timeoutMinutes: 5, secrets: ["MISSING"] },

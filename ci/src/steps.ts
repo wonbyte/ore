@@ -35,6 +35,15 @@ export async function openSecrets(
   ) as Record<string, string>;
 }
 
+// The PATH step commands run with: the base image's PATH (from its image
+// config) with the Node.js 26 that ci/Dockerfile installs first. Set per
+// step so the Sandbox's own processes keep the base image's Node.js.
+// @cloudflare/ci redacts every value of a step's environment from the log
+// previews it reports, so a step that prints its whole PATH sees it
+// redacted there.
+export const STEP_PATH =
+  "/opt/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
 // A step's runner: its command, cache and timeout, and the secrets it
 // names as environment variables (@cloudflare/ci redacts these values from
 // the output previews and failure messages it reports).
@@ -43,7 +52,7 @@ export function runnerOptions(
   secrets: Readonly<Record<string, string>> = {},
 ): RunnerOptions {
   const timeoutMs = spec.timeoutMinutes * 60_000;
-  const env: Record<string, string> = {};
+  const env: Record<string, string> = { PATH: STEP_PATH };
   for (const name of spec.secrets ?? []) {
     const value = secrets[name];
     if (value === undefined)
@@ -53,7 +62,7 @@ export function runnerOptions(
   return {
     name: spec.name,
     command: spec.run,
-    ...(Object.keys(env).length > 0 ? { env } : {}),
+    env,
     ...(spec.cache !== undefined ? { cache: { inputs: [...spec.cache] } } : {}),
     config: {
       retries: { limit: 0, delay: 1_000 },

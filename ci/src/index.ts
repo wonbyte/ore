@@ -30,6 +30,7 @@ async function start(env: Env, run: CiStartRequest): Promise<CiStartResponse> {
     run.artifactsName,
     run.sha,
     runKind(run.ref),
+    run.steps,
   );
   const tag = run.ref.startsWith("refs/tags/");
   const short = run.ref.replace(/^refs\/(heads|tags)\//, "");

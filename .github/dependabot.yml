@@ -12,11 +12,16 @@ updates:
     directory: /ci
     schedule:
       interval: weekly
-  # ore-ci's container base image, pinned by digest in ci/Dockerfile.
+  # ore-ci's container base image, pinned by digest in ci/Dockerfile. The
+  # image's Sandbox version must match the @cloudflare/sandbox SDK that
+  # @cloudflare/ci pins (0.12.1 in @cloudflare/ci 0.2.0), so the image is
+  # never bumped on its own: move both when @cloudflare/ci moves its pin.
   - package-ecosystem: docker
     directory: /ci
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: cloudflare/sandbox
   - package-ecosystem: github-actions
     directory: /
     schedule:

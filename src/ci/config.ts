@@ -206,14 +206,17 @@ function parseSteps(value: unknown): CiConfigStep[] {
     if (step["on"] !== undefined) {
       const on = object(step["on"], `${what}: "on"`);
       only(on, ["branches", "tags"], `${what}: "on"`);
-      spec = {
-        ...spec,
-        branches:
-          on["branches"] === undefined
-            ? []
-            : patterns(on["branches"], "branches"),
-        tags: on["tags"] === undefined ? [] : patterns(on["tags"], "tags"),
-      };
+      const branches =
+        on["branches"] === undefined
+          ? []
+          : patterns(on["branches"], "branches");
+      const tags = on["tags"] === undefined ? [] : patterns(on["tags"], "tags");
+      // A filter naming nothing would silently disable the step.
+      if (branches.length === 0 && tags.length === 0)
+        throw new Invalid(
+          `${what}: "on" must name at least one branch or tag pattern`,
+        );
+      spec = { ...spec, branches, tags };
     }
     return spec;
   });

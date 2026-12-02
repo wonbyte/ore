@@ -1,8 +1,16 @@
-// One run per commit of a repository, for branches and for tags: the
-// Workflow instance id is derived from the namespace, the repository, the
-// commit and whether the ref is a branch or a tag. A second push of the
-// same commit to another branch (or a redelivered event) finds the first
-// run; tagging a commit that ran on a branch starts the tag's own run.
+// The Workflow instance id of a run: derived from the namespace, the
+// repository, the commit, whether the ref is a branch or a tag, and the
+// steps the run executes. So:
+//
+// - a second push of the same commit to a branch that runs the same steps
+//   (or a redelivered event) finds the first run instead of starting one;
+// - tagging a commit that ran on a branch starts the tag's own run;
+// - a ref whose pipeline runs different steps for the same commit (main,
+//   where a deploy step with secrets runs, after a topic branch that ran
+//   only the tests) gets its own run, so the deploy is never skipped.
+
+import type { CiStepSpec } from "../../src/ci/contract";
+
 export type RunKind = "branch" | "tag";
 
 export function runKind(ref: string): RunKind {
@@ -14,11 +22,20 @@ export async function runId(
   artifactsName: string,
   sha: string,
   kind: RunKind,
+  steps: readonly CiStepSpec[],
 ): Promise<string> {
+  // Everything that changes what a step does, in a fixed order.
+  const shape = steps.map((step) => [
+    step.name,
+    step.run,
+    step.timeoutMinutes,
+    step.cache ?? [],
+    step.secrets ?? [],
+  ]);
   const digest = await crypto.subtle.digest(
     "SHA-256",
     new TextEncoder().encode(
-      JSON.stringify([namespace, artifactsName, sha, kind]),
+      JSON.stringify([namespace, artifactsName, sha, kind, shape]),
     ),
   );
   const hex = [...new Uint8Array(digest)]

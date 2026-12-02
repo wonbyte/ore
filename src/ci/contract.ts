@@ -46,9 +46,10 @@ export interface CiStartRequest {
 
 export interface CiStartResponse {
   readonly id: string;
-  // False when the run already existed: there is one run per commit for
-  // branches and one per commit for tags, so a tag pushed on a commit that
-  // ran on a branch gets its own run, but a second branch does not.
+  // False when the run already existed. A run is identified by the
+  // repository, the commit, the ref kind and the steps it executes
+  // (ci/src/run-id.ts): a second branch running the same steps finds the
+  // first run; a tag, or a branch whose steps differ, gets its own.
   readonly created: boolean;
 }
 
