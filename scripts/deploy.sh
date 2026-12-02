@@ -13,6 +13,9 @@
 #   R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY
 #                    an R2 API token for ore-ci's bucket: Sandbox writes
 #                    workspace snapshots between CI steps with it.
+#   CI_SECRETS_KEY   the master key for repositories' CI secrets, set on
+#                    both Workers. Changing it makes every stored secret
+#                    unreadable: they must all be set again.
 #
 # ore-ci (ci/) is deployed first, then ore, whose CI service binding needs
 # ore-ci to exist.
@@ -25,7 +28,7 @@ set -euo pipefail
 
 environment="${1:?usage: scripts/deploy.sh <environment>}"
 
-for secret in STRATADB_TOKEN ADMIN_TOKEN PAT_PEPPER R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY CLOUDFLARE_ACCOUNT_ID; do
+for secret in STRATADB_TOKEN ADMIN_TOKEN PAT_PEPPER CI_SECRETS_KEY R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY CLOUDFLARE_ACCOUNT_ID; do
   if [ -z "${!secret:-}" ]; then
     echo "deploy: the ${secret} secret is not set for the '${environment}' GitHub environment" >&2
     exit 2
@@ -33,6 +36,14 @@ for secret in STRATADB_TOKEN ADMIN_TOKEN PAT_PEPPER R2_ACCESS_KEY_ID R2_SECRET_A
 done
 if [ "${ADMIN_TOKEN}" = "${STRATADB_TOKEN}" ] || [ "${ADMIN_TOKEN}" = "${PAT_PEPPER}" ] || [ "${STRATADB_TOKEN}" = "${PAT_PEPPER}" ]; then
   echo "deploy: STRATADB_TOKEN, ADMIN_TOKEN and PAT_PEPPER must be different values" >&2
+  exit 2
+fi
+if [ "${CI_SECRETS_KEY}" = "${PAT_PEPPER}" ] || [ "${CI_SECRETS_KEY}" = "${ADMIN_TOKEN}" ] || [ "${CI_SECRETS_KEY}" = "${STRATADB_TOKEN}" ]; then
+  echo "deploy: CI_SECRETS_KEY must differ from the other secrets" >&2
+  exit 2
+fi
+if [ "${#CI_SECRETS_KEY}" -lt 32 ]; then
+  echo "deploy: CI_SECRETS_KEY must be at least 32 characters" >&2
   exit 2
 fi
 if [ "${#PAT_PEPPER}" -lt 32 ]; then
@@ -56,6 +67,7 @@ SECRETS_FILE="${secrets_file}" CI_SECRETS_FILE="${ci_secrets_file}" node -e '
       STRATADB_TOKEN: env.STRATADB_TOKEN,
       ADMIN_TOKEN: env.ADMIN_TOKEN,
       PAT_PEPPER: env.PAT_PEPPER,
+      CI_SECRETS_KEY: env.CI_SECRETS_KEY,
     })
   );
   writeFileSync(
@@ -63,6 +75,7 @@ SECRETS_FILE="${secrets_file}" CI_SECRETS_FILE="${ci_secrets_file}" node -e '
     JSON.stringify({
       R2_ACCESS_KEY_ID: env.R2_ACCESS_KEY_ID,
       R2_SECRET_ACCESS_KEY: env.R2_SECRET_ACCESS_KEY,
+      CI_SECRETS_KEY: env.CI_SECRETS_KEY,
     })
   );
 '

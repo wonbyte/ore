@@ -3,5 +3,10 @@
   "compilerOptions": {
     "types": ["../worker-configuration.d.ts", "node"]
   },
-  "include": [".", "../src", "../../src/ci/contract.ts"]
+  "include": [
+    ".",
+    "../src",
+    "../../src/ci/contract.ts",
+    "../../src/ci/config.ts"
+  ]
 }

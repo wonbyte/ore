@@ -1,0 +1,385 @@
+// CI secrets: the admin-only API, per-step filters and secrets in the
+// pipeline file, and which runs receive secrets. ore-ci is the fake in
+// test/helpers/fake-ci.ts; what ore sent it is opened here with the test
+// key to check the values arrive sealed for the right run.
+
+import { env, runDurableObjectAlarm } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { artifactsRepoName } from "../src/catalog/model";
+import { parseCiConfig, stepsFor } from "../src/ci/config";
+import type { CiStartRequest } from "../src/ci/contract";
+import { open, runSecretsContext } from "../src/ci/sealed";
+import { secretsAllowedFor } from "../src/ci/secrets";
+import {
+  basic,
+  call,
+  createRepo,
+  createUser,
+  waitFor,
+  type TestUser,
+} from "./helpers/api";
+import { blob, commit, tree, type GitObject } from "./helpers/git-objects";
+import { pushBody, ZERO, type PushCommand } from "./helpers/push";
+
+const PIPELINE = JSON.stringify({
+  on: { branches: ["*"], tags: ["*"] },
+  steps: [
+    { name: "test", run: "npm test" },
+    {
+      name: "deploy",
+      run: "npx wrangler deploy",
+      on: { branches: ["main"], tags: ["release/*"] },
+      secrets: ["DEPLOY_TOKEN"],
+    },
+  ],
+});
+
+async function commitWith(config: string, message: string) {
+  const file = await blob(config);
+  const dir = await tree([{ mode: "100644", name: "ci.json", oid: file.oid }]);
+  const root = await tree([{ mode: "40000", name: ".ore", oid: dir.oid }]);
+  const head = await commit({ tree: root.oid, message });
+  return { oid: head.oid, objects: [file, dir, root, head] as GitObject[] };
+}
+
+async function push(
+  user: TestUser,
+  owner: string,
+  name: string,
+  commands: PushCommand[],
+  objects: GitObject[],
+): Promise<void> {
+  const response = await call(
+    "POST",
+    `/${owner}/${name}.git/git-receive-pack`,
+    {
+      headers: {
+        authorization: basic(user.token),
+        "content-type": "application/x-git-receive-pack-request",
+      },
+      rawBody: await pushBody(commands, objects, "report-status"),
+    },
+  );
+  const text = new TextDecoder().decode(await response.arrayBuffer());
+  if (!text.includes("unpack ok")) throw new Error(`push failed: ${text}`);
+}
+
+async function deliver(owner: string, name: string): Promise<void> {
+  await runDurableObjectAlarm(
+    env.REPO_OBJECT.getByName(artifactsRepoName(owner, name)),
+  );
+}
+
+interface RunView {
+  id: string | null;
+  ref: string;
+  status: string;
+  error?: string;
+}
+
+async function runsEventually(
+  user: TestUser,
+  owner: string,
+  name: string,
+  count: number,
+): Promise<RunView[]> {
+  return waitFor(async () => {
+    const response = await call("GET", `/api/repos/${owner}/${name}/ci/runs`, {
+      token: user.token,
+    });
+    const { runs } = (await response.json()) as { runs: RunView[] };
+    return runs.length >= count ? runs : undefined;
+  });
+}
+
+async function started(sha: string): Promise<CiStartRequest[]> {
+  const all = (await (
+    await env.CI.fetch("http://ci/__test/started")
+  ).json()) as CiStartRequest[];
+  return all.filter((request) => request.sha === sha);
+}
+
+function secretsApi(owner: string, name: string, secret = "") {
+  return `/api/repos/${owner}/${name}/ci/secrets${secret === "" ? "" : `/${secret}`}`;
+}
+
+describe("the pipeline file's step filters and secrets", () => {
+  it("parses step filters and secret names, and drops steps a ref skips", () => {
+    const result = parseCiConfig(PIPELINE);
+    if (!result.ok) throw new Error(result.error);
+    expect(stepsFor(result.config, "refs/heads/topic")).toEqual([
+      { name: "test", run: "npm test", timeoutMinutes: 15 },
+    ]);
+    expect(stepsFor(result.config, "refs/heads/main")).toEqual([
+      { name: "test", run: "npm test", timeoutMinutes: 15 },
+      {
+        name: "deploy",
+        run: "npx wrangler deploy",
+        timeoutMinutes: 15,
+        secrets: ["DEPLOY_TOKEN"],
+      },
+    ]);
+    expect(
+      stepsFor(result.config, "refs/tags/release/1").map((step) => step.name),
+    ).toEqual(["test", "deploy"]);
+    expect(
+      stepsFor(result.config, "refs/tags/v1").map((step) => step.name),
+    ).toEqual(["test"]);
+  });
+
+  it("refuses bad secret names and step filters", () => {
+    for (const [secrets, reason] of [
+      [["lower"], '"secrets" holds environment variable names'],
+      [["PATH"], '"secrets" holds environment variable names'],
+      [["ORE_X"], '"secrets" holds environment variable names'],
+      [[], '"secrets" must be a list of 1 to 20 names'],
+    ] as const) {
+      const result = parseCiConfig(
+        JSON.stringify({ steps: [{ name: "s", run: "x", secrets }] }),
+      );
+      expect(!result.ok && result.error).toContain(reason);
+    }
+    const badOn = parseCiConfig(
+      JSON.stringify({ steps: [{ name: "s", run: "x", on: { branch: [] } }] }),
+    );
+    expect(!badOn.ok && badOn.error).toContain('unknown field "branch"');
+  });
+
+  it("allows secrets only for refs an admin-only rule covers", () => {
+    const rules = {
+      rules: [
+        { pattern: "main", requiredRole: "admin" as const },
+        { pattern: "dev" },
+      ],
+      tagRules: [{ pattern: "release/*", requiredRole: "admin" as const }],
+    };
+    expect(secretsAllowedFor(rules, "refs/heads/main")).toBe(true);
+    expect(secretsAllowedFor(rules, "refs/heads/dev")).toBe(false);
+    expect(secretsAllowedFor(rules, "refs/heads/topic")).toBe(false);
+    expect(secretsAllowedFor(rules, "refs/tags/release/1")).toBe(true);
+    expect(secretsAllowedFor(rules, "refs/tags/v1")).toBe(false);
+  });
+});
+
+describe("the secrets API", () => {
+  it("lets admins set, list and delete secrets, never showing a value", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const set = await call(
+      "PUT",
+      secretsApi(owner.login, name, "DEPLOY_TOKEN"),
+      {
+        token: owner.token,
+        body: { value: "s3cret-value" },
+      },
+    );
+    expect(set.status).toBe(204);
+    const list = await call("GET", secretsApi(owner.login, name), {
+      token: owner.token,
+    });
+    const text = await list.text();
+    expect(text).not.toContain("s3cret-value");
+    const body = JSON.parse(text) as {
+      secrets: { name: string; updatedBy: string; updatedAt: string }[];
+    };
+    expect(body.secrets).toMatchObject([
+      { name: "DEPLOY_TOKEN", updatedBy: owner.login },
+    ]);
+    expect(
+      (
+        await call("DELETE", secretsApi(owner.login, name, "DEPLOY_TOKEN"), {
+          token: owner.token,
+        })
+      ).status,
+    ).toBe(204);
+    expect(
+      (
+        await call("DELETE", secretsApi(owner.login, name, "DEPLOY_TOKEN"), {
+          token: owner.token,
+        })
+      ).status,
+    ).toBe(404);
+  });
+
+  it("refuses writers, bad names and oversized values", async () => {
+    const owner = await createUser();
+    const writer = await createUser();
+    const name = await createRepo(owner);
+    await call(
+      "PUT",
+      `/api/repos/${owner.login}/${name}/collaborators/${writer.login}`,
+      {
+        token: owner.token,
+        body: { role: "write" },
+      },
+    );
+    expect(
+      (
+        await call("GET", secretsApi(owner.login, name), {
+          token: writer.token,
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await call("PUT", secretsApi(owner.login, name, "X"), {
+          token: writer.token,
+          body: { value: "v" },
+        })
+      ).status,
+    ).toBe(403);
+    for (const secret of ["lower", "PATH", "ORE_X"]) {
+      expect(
+        (
+          await call("PUT", secretsApi(owner.login, name, secret), {
+            token: owner.token,
+            body: { value: "v" },
+          })
+        ).status,
+      ).toBe(422);
+    }
+    expect(
+      (
+        await call("PUT", secretsApi(owner.login, name, "BIG"), {
+          token: owner.token,
+          body: { value: "x".repeat(16 * 1024 + 1) },
+        })
+      ).status,
+    ).toBe(422);
+  });
+});
+
+describe("secrets in runs", () => {
+  it("leaves the secret step out where its filter excludes the ref", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const head = await commitWith(PIPELINE, "topic");
+    await push(
+      owner,
+      owner.login,
+      name,
+      [{ ref: "refs/heads/topic", oldOid: ZERO, newOid: head.oid }],
+      head.objects,
+    );
+    await deliver(owner.login, name);
+    const [run] = await runsEventually(owner, owner.login, name, 1);
+    expect(run?.status).toBe("queued");
+    const [request] = await started(head.oid);
+    expect(request?.steps.map((step) => step.name)).toEqual(["test"]);
+    expect(request?.secrets).toBeUndefined();
+  });
+
+  it("does not start a run with secrets for a ref writers can push to", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    await call("PUT", secretsApi(owner.login, name, "DEPLOY_TOKEN"), {
+      token: owner.token,
+      body: { value: "v" },
+    });
+    const head = await commitWith(PIPELINE, "unprotected");
+    await push(
+      owner,
+      owner.login,
+      name,
+      [{ ref: "refs/heads/main", oldOid: ZERO, newOid: head.oid }],
+      head.objects,
+    );
+    await deliver(owner.login, name);
+    const [run] = await runsEventually(owner, owner.login, name, 1);
+    expect(run).toMatchObject({
+      id: null,
+      status: "not_started",
+      error:
+        "steps use secrets (DEPLOY_TOKEN), which only runs for refs that a rule restricts to admins receive",
+    });
+    expect(await started(head.oid)).toEqual([]);
+  });
+
+  it("does not start a run whose secrets are not set", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    await call("PUT", `/api/repos/${owner.login}/${name}/branch-rules`, {
+      token: owner.token,
+      body: { rules: [{ pattern: "main", requiredRole: "admin" }] },
+    });
+    const head = await commitWith(PIPELINE, "missing");
+    await push(
+      owner,
+      owner.login,
+      name,
+      [{ ref: "refs/heads/main", oldOid: ZERO, newOid: head.oid }],
+      head.objects,
+    );
+    await deliver(owner.login, name);
+    const [run] = await runsEventually(owner, owner.login, name, 1);
+    expect(run).toMatchObject({
+      status: "not_started",
+      error: "secrets not set for this repository: DEPLOY_TOKEN",
+    });
+  });
+
+  it("seals the secrets for the run on an admin-only branch", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    await call("PUT", `/api/repos/${owner.login}/${name}/branch-rules`, {
+      token: owner.token,
+      body: { rules: [{ pattern: "main", requiredRole: "admin" }] },
+    });
+    await call("PUT", secretsApi(owner.login, name, "DEPLOY_TOKEN"), {
+      token: owner.token,
+      body: { value: "t0p-s3cret" },
+    });
+    const head = await commitWith(PIPELINE, "deploy");
+    await push(
+      owner,
+      owner.login,
+      name,
+      [{ ref: "refs/heads/main", oldOid: ZERO, newOid: head.oid }],
+      head.objects,
+    );
+    await deliver(owner.login, name);
+    const [run] = await runsEventually(owner, owner.login, name, 1);
+    expect(run?.status).toBe("queued");
+    const [request] = await started(head.oid);
+    expect(request?.steps.map((step) => step.name)).toEqual(["test", "deploy"]);
+    expect(JSON.stringify(request)).not.toContain("t0p-s3cret");
+    const artifactsName = artifactsRepoName(owner.login, name);
+    const opened = await open(
+      env.CI_SECRETS_KEY,
+      "run",
+      request?.secrets as { iv: string; data: string },
+      runSecretsContext(artifactsName, head.oid, "refs/heads/main"),
+    );
+    expect(JSON.parse(opened)).toEqual({ DEPLOY_TOKEN: "t0p-s3cret" });
+  });
+
+  it("answers 422 when no step runs on the requested ref", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const head = await commitWith(
+      JSON.stringify({
+        steps: [{ name: "deploy", run: "x", on: { branches: ["main"] } }],
+      }),
+      "only-main",
+    );
+    await push(
+      owner,
+      owner.login,
+      name,
+      [{ ref: "refs/heads/topic", oldOid: ZERO, newOid: head.oid }],
+      head.objects,
+    );
+    const response = await call(
+      "POST",
+      `/api/repos/${owner.login}/${name}/ci/runs`,
+      {
+        token: owner.token,
+        body: { ref: "topic" },
+      },
+    );
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({
+      reason: "no step of the pipeline runs on refs/heads/topic",
+    });
+  });
+});

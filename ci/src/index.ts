@@ -47,7 +47,13 @@ async function start(env: Env, run: CiStartRequest): Promise<CiStartResponse> {
     ref: run.ref,
     ...(tag ? { tag: short } : { branch: short }),
     actor: run.by,
-    ore: { owner: run.owner, name: run.name, by: run.by, steps: run.steps },
+    ore: {
+      owner: run.owner,
+      name: run.name,
+      by: run.by,
+      steps: run.steps,
+      ...(run.secrets !== undefined ? { secrets: run.secrets } : {}),
+    },
   };
   const result = await env.CI_WORKFLOW.createBatch({
     instances: [{ id, params }],

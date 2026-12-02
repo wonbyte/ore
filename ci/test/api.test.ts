@@ -130,6 +130,19 @@ describe("starting runs", () => {
         ...request,
         steps: [{ name: "ok", run: "x", timeoutMinutes: 1, cache: [] }],
       },
+      // Secrets named without sealed values, or with a reserved name.
+      {
+        ...request,
+        steps: [
+          { name: "ok", run: "x", timeoutMinutes: 1, secrets: ["TOKEN"] },
+        ],
+      },
+      {
+        ...request,
+        steps: [{ name: "ok", run: "x", timeoutMinutes: 1, secrets: ["PATH"] }],
+        secrets: { iv: "a", data: "b" },
+      },
+      { ...request, secrets: { iv: 1, data: "b" } },
       {
         ...request,
         steps: [

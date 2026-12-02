@@ -11,7 +11,7 @@
 #   Repository secrets     CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID
 #   Repository variable    RUNNER (optional; the self-hosted runner label)
 #   Environment "production"  secrets STRATADB_TOKEN, ADMIN_TOKEN,
-#                             PAT_PEPPER, R2_ACCESS_KEY_ID and
+#                             PAT_PEPPER, CI_SECRETS_KEY, R2_ACCESS_KEY_ID and
 #                             R2_SECRET_ACCESS_KEY, variable WORKER_URL,
 #                             and required reviewers for the approval step
 #
@@ -69,6 +69,7 @@ jobs:
           STRATADB_TOKEN: ${{ secrets.STRATADB_TOKEN }}
           ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
           PAT_PEPPER: ${{ secrets.PAT_PEPPER }}
+          CI_SECRETS_KEY: ${{ secrets.CI_SECRETS_KEY }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 

@@ -16,6 +16,7 @@ import { FakeStrataDb } from "./test/helpers/fake-stratadb.ts";
 process.env["STRATADB_TOKEN"] = "test-stratadb-token";
 process.env["ADMIN_TOKEN"] = "test-admin-token";
 process.env["PAT_PEPPER"] = "test-pat-pepper";
+process.env["CI_SECRETS_KEY"] = "test-ci-secrets-key-0123456789abcdef";
 
 const fake = new FakeStrataDb("test-stratadb-token");
 const ci = new FakeCi();

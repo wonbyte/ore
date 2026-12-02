@@ -55,11 +55,12 @@
     // the clone URL from it. Not a secret. Set per environment.
     "CLOUDFLARE_ACCOUNT_ID": "00000000000000000000000000000000",
   },
-  // Sandbox writes workspace snapshots to R2 over its S3 API with these
+  // Sandbox writes workspace snapshots to R2 over its S3 API with the R2
   // keys (an R2 API token scoped to the bucket). Locally, without FUSE,
   // it uses the bucket binding instead and the keys are not read.
+  // CI_SECRETS_KEY is ore's: it opens the secrets ore seals into a run.
   "secrets": {
-    "required": ["R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY"],
+    "required": ["R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "CI_SECRETS_KEY"],
   },
   "env": {
     "production": {
@@ -96,7 +97,11 @@
         "CLOUDFLARE_ACCOUNT_ID": "00000000000000000000000000000000",
       },
       "secrets": {
-        "required": ["R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY"],
+        "required": [
+          "R2_ACCESS_KEY_ID",
+          "R2_SECRET_ACCESS_KEY",
+          "CI_SECRETS_KEY",
+        ],
       },
     },
   },

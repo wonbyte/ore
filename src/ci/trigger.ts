@@ -16,7 +16,9 @@ import {
   ciRunsOn,
   MAX_CI_CONFIG_BYTES,
   parseCiConfig,
+  stepsFor,
 } from "./config";
+import { sealRunSecrets } from "./secrets";
 
 export interface RunRequest {
   readonly sha: string;
@@ -28,7 +30,7 @@ export interface RunRequest {
 export type RunOutcome =
   | { readonly kind: "started" | "existing"; readonly record: CiRunRecord }
   | { readonly kind: "invalid" | "failed"; readonly record: CiRunRecord }
-  | { readonly kind: "no_config" | "filtered" };
+  | { readonly kind: "no_config" | "filtered" | "no_steps" };
 
 // Reads the pipeline at `run.sha` and starts it. With `respectFilters`, a
 // ref the pipeline's "on" does not name is skipped (pushes); without it
@@ -78,6 +80,23 @@ export async function startRun(
   }
   if (respectFilters && !ciRunsOn(parsed.config, run.ref))
     return { kind: "filtered" };
+  // Steps with their own "on" that excludes this ref are left out; a
+  // pipeline with none left has nothing to run here.
+  const steps = stepsFor(parsed.config, run.ref);
+  if (steps.length === 0) return { kind: "no_steps" };
+  const secrets = await sealRunSecrets(
+    catalog,
+    env.CI_SECRETS_KEY,
+    repo,
+    steps,
+    run.ref,
+    run.sha,
+  );
+  if (!secrets.ok) {
+    const record: CiRunRecord = { ...base, id: null, error: secrets.error };
+    await catalog.recordCiRun(repo, record);
+    return { kind: "invalid", record };
+  }
 
   try {
     const started = await new CiClient(env.CI).start({
@@ -87,7 +106,8 @@ export async function startRun(
       sha: run.sha,
       ref: run.ref,
       by: run.by,
-      steps: parsed.config.steps,
+      steps,
+      ...(secrets.sealed !== undefined ? { secrets: secrets.sealed } : {}),
     });
     const record: CiRunRecord = { ...base, id: started.id };
     await catalog.recordCiRun(repo, record);

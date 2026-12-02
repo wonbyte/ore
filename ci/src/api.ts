@@ -6,6 +6,8 @@
 import {
   CI_RUN_ID,
   CI_STEP_NAME,
+  isValidSecretName,
+  MAX_CI_STEP_SECRETS,
   MAX_CI_CACHE_PATHS,
   MAX_CI_RUN_CHARS,
   MAX_CI_STEPS,
@@ -157,11 +159,28 @@ function parseStart(value: unknown): CiStartRequest {
           step.cache.length > MAX_CI_CACHE_PATHS ||
           !step.cache.every(
             (path: unknown) => typeof path === "string" && path !== "",
-          )))
+          ))) ||
+      (step.secrets !== undefined &&
+        (!Array.isArray(step.secrets) ||
+          step.secrets.length === 0 ||
+          step.secrets.length > MAX_CI_STEP_SECRETS ||
+          !step.secrets.every(
+            (name: unknown) =>
+              typeof name === "string" && isValidSecretName(name),
+          ) ||
+          body.secrets === undefined))
     )
       throw new BadRequest("malformed step in start request");
     names.add(step.name);
   }
+  if (
+    body.secrets !== undefined &&
+    (typeof body.secrets !== "object" ||
+      body.secrets === null ||
+      typeof body.secrets.iv !== "string" ||
+      typeof body.secrets.data !== "string")
+  )
+    throw new BadRequest("malformed secrets in start request");
   return body as CiStartRequest;
 }
 

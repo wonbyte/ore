@@ -4,20 +4,31 @@
 //     "on": { "branches": ["main", "release/*"], "tags": ["stable/*"] },
 //     "steps": [
 //       { "name": "install", "run": "npm ci", "cache": ["package-lock.json"] },
-//       { "name": "test", "run": "npm test", "timeoutMinutes": 20 }
+//       { "name": "test", "run": "npm test", "timeoutMinutes": 20 },
+//       {
+//         "name": "deploy",
+//         "run": "npx wrangler deploy",
+//         "on": { "branches": ["main"] },
+//         "secrets": ["CLOUDFLARE_API_TOKEN"]
+//       }
 //     ]
 //   }
 //
 // Steps run in order in one workspace (each starts from what the previous
 // one left). `on` says which pushes start a run: branch and tag patterns
 // with the syntax of branch rules ("main", "release/*", "*"). Without
-// `on`, every branch runs and no tag does. Unknown fields are refused, so
+// `on`, every branch runs and no tag does. A step may have its own `on`,
+// narrowing where it runs (a deploy step on main only), and may name
+// repository secrets it receives as environment variables; see secrets.ts
+// for which runs may have them. Unknown fields are refused, so
 // a typo ("step", "timeout") is an error rather than silently ignored.
 
 import { isValidBranchPattern, tagPatternMatches } from "../git/refs";
 import { branchPatternMatches } from "../git/refs";
 import {
   CI_STEP_NAME,
+  isValidSecretName,
+  MAX_CI_STEP_SECRETS,
   MAX_CI_CACHE_PATHS,
   MAX_CI_RUN_CHARS,
   MAX_CI_STEPS,
@@ -37,10 +48,17 @@ export const CI_CONFIG_PATH = ".ore/ci.json";
 export const MAX_CI_CONFIG_BYTES = 64 * 1024;
 export const DEFAULT_CI_TIMEOUT_MINUTES = 15;
 
+// A step as written: the spec ore-ci runs, plus the step's own filters.
+// Absent filters mean the step runs wherever the pipeline does.
+export interface CiConfigStep extends CiStepSpec {
+  readonly branches?: readonly string[];
+  readonly tags?: readonly string[];
+}
+
 export interface CiConfig {
   readonly branches: readonly string[];
   readonly tags: readonly string[];
-  readonly steps: readonly CiStepSpec[];
+  readonly steps: readonly CiConfigStep[];
 }
 
 export type CiConfigResult =
@@ -78,12 +96,30 @@ export function parseCiConfig(text: string): CiConfigResult {
 
 // Whether a push to `ref` starts a run under this pipeline.
 export function ciRunsOn(config: CiConfig, ref: string): boolean {
+  return refMatches(config.branches, config.tags, ref);
+}
+
+// The steps a run for `ref` executes, as ore-ci receives them: steps whose
+// own filters exclude the ref are left out.
+export function stepsFor(config: CiConfig, ref: string): CiStepSpec[] {
+  return config.steps
+    .filter(
+      (step) =>
+        (step.branches === undefined && step.tags === undefined) ||
+        refMatches(step.branches ?? [], step.tags ?? [], ref),
+    )
+    .map(({ branches: _branches, tags: _tags, ...spec }) => spec);
+}
+
+function refMatches(
+  branches: readonly string[],
+  tags: readonly string[],
+  ref: string,
+): boolean {
   if (ref.startsWith("refs/heads/"))
-    return config.branches.some((pattern) =>
-      branchPatternMatches(pattern, ref),
-    );
+    return branches.some((pattern) => branchPatternMatches(pattern, ref));
   if (ref.startsWith("refs/tags/"))
-    return config.tags.some((pattern) => tagPatternMatches(pattern, ref));
+    return tags.some((pattern) => tagPatternMatches(pattern, ref));
   return false;
 }
 
@@ -120,7 +156,7 @@ function patterns(value: unknown, what: string): string[] {
   });
 }
 
-function parseSteps(value: unknown): CiStepSpec[] {
+function parseSteps(value: unknown): CiConfigStep[] {
   if (
     !Array.isArray(value) ||
     value.length === 0 ||
@@ -131,7 +167,11 @@ function parseSteps(value: unknown): CiStepSpec[] {
   return value.map((raw, index) => {
     const what = `step ${index + 1}`;
     const step = object(raw, what);
-    only(step, ["name", "run", "cache", "timeoutMinutes"], what);
+    only(
+      step,
+      ["name", "run", "cache", "timeoutMinutes", "on", "secrets"],
+      what,
+    );
     const name = step["name"];
     if (typeof name !== "string" || !CI_STEP_NAME.test(name))
       throw new Invalid(
@@ -158,9 +198,24 @@ function parseSteps(value: unknown): CiStepSpec[] {
       throw new Invalid(
         `${what}: "timeoutMinutes" must be a whole number from 1 to ${MAX_CI_TIMEOUT_MINUTES}`,
       );
-    const spec: CiStepSpec = { name, run, timeoutMinutes: timeout };
-    if (step["cache"] === undefined) return spec;
-    return { ...spec, cache: cachePaths(step["cache"], what) };
+    let spec: CiConfigStep = { name, run, timeoutMinutes: timeout };
+    if (step["cache"] !== undefined)
+      spec = { ...spec, cache: cachePaths(step["cache"], what) };
+    if (step["secrets"] !== undefined)
+      spec = { ...spec, secrets: secretNames(step["secrets"], what) };
+    if (step["on"] !== undefined) {
+      const on = object(step["on"], `${what}: "on"`);
+      only(on, ["branches", "tags"], `${what}: "on"`);
+      spec = {
+        ...spec,
+        branches:
+          on["branches"] === undefined
+            ? []
+            : patterns(on["branches"], "branches"),
+        tags: on["tags"] === undefined ? [] : patterns(on["tags"], "tags"),
+      };
+    }
+    return spec;
   });
 }
 
@@ -186,4 +241,24 @@ function cachePaths(value: unknown, what: string): string[] {
       );
     return path;
   });
+}
+
+function secretNames(value: unknown, what: string): string[] {
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    value.length > MAX_CI_STEP_SECRETS
+  )
+    throw new Invalid(
+      `${what}: "secrets" must be a list of 1 to ${MAX_CI_STEP_SECRETS} names`,
+    );
+  const names = new Set<string>();
+  for (const name of value) {
+    if (typeof name !== "string" || !isValidSecretName(name))
+      throw new Invalid(
+        `${what}: "secrets" holds environment variable names (A-Z, 0-9, _), not reserved ones`,
+      );
+    names.add(name);
+  }
+  return [...names];
 }

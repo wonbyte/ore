@@ -60,7 +60,7 @@ fi
 # API_TOKEN stratadb checks.
 printf 'API_TOKEN=e2e-stratadb-token\nADMIN_TOKEN=e2e-stratadb-admin\n' > "${stratadb_dir}/.dev.vars"
 ore_vars="${work}/ore.dev.vars"
-printf 'STRATADB_TOKEN=e2e-stratadb-token\nADMIN_TOKEN=e2e-ore-admin\nPAT_PEPPER=e2e-pepper-0123456789abcdef0123456789\n' > "${ore_vars}"
+printf 'STRATADB_TOKEN=e2e-stratadb-token\nADMIN_TOKEN=e2e-ore-admin\nPAT_PEPPER=e2e-pepper-0123456789abcdef0123456789\nCI_SECRETS_KEY=e2e-ci-secrets-key-0123456789abcdef\n' > "${ore_vars}"
 
 # -- start both Workers in one dev session ----------------------------------
 say "starting wrangler dev on port ${port}"
