@@ -238,7 +238,19 @@ export async function acquirePushLock(
   }
 }
 
-// The reason Artifacts gives when a ref no longer has the old id the
-// command named (and, as git does, for a branch aimed at a non-commit,
-// which callers rule out before sending).
-export const STALE_REF_REASON = "failed to update ref";
+// The reasons git's receive-pack gives when a ref is not where the command
+// said it was: a stale old id, a create of a ref that now exists, a delete
+// of one that is gone. Older git reports all of these (and a branch aimed
+// at a non-commit, which callers rule out before sending) as "failed to
+// update ref"; git 2.4x and later name the transaction error. Artifacts
+// runs some git version behind its remote, so all of them are accepted.
+const STALE_REF_REASONS = new Set([
+  "failed to update ref",
+  "incorrect old value provided",
+  "reference already exists",
+  "reference does not exist",
+]);
+
+export function isStaleRefRefusal(reason: string): boolean {
+  return STALE_REF_REASONS.has(reason);
+}

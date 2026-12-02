@@ -22,7 +22,7 @@ import {
   acquirePushLock,
   applyRefCommand,
   listRefs,
-  STALE_REF_REASON,
+  isStaleRefRefusal,
   upstreamToken,
   type UpstreamRef,
 } from "../git/upstream";
@@ -198,7 +198,7 @@ async function applyAsPush(
         ref: command.ref,
         reason: result.reason,
       });
-      if (result.reason === STALE_REF_REASON)
+      if (isStaleRefRefusal(result.reason))
         throw new HttpError(
           "conflict",
           `${command.ref} changed while the request ran; retry`,

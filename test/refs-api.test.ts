@@ -5,7 +5,7 @@ import { env, runDurableObjectAlarm } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { artifactsRepoName } from "../src/catalog/model";
 import { isValidTagName } from "../src/git/refs";
-import { applyRefCommand } from "../src/git/upstream";
+import { applyRefCommand, isStaleRefRefusal } from "../src/git/upstream";
 import { requestLogger } from "../src/log";
 import {
   basic,
@@ -452,7 +452,11 @@ describe("targets and refusals that are not policy", () => {
         logger: requestLogger("test"),
       },
     );
-    expect(result).toEqual({ ok: false, reason: "failed to update ref" });
+    // git 2.43 says "failed to update ref", 2.56 "incorrect old value
+    // provided"; either is a conflict for the API.
+    expect(result.ok).toBe(false);
+    expect(!result.ok && isStaleRefRefusal(result.reason)).toBe(true);
+    expect(isStaleRefRefusal("missing necessary objects")).toBe(false);
   });
 
   it("waits for the push lock on refs a branch rule covers", async () => {
