@@ -291,8 +291,13 @@ catalog token and `CI_SECRETS_KEY` included, so it can read any
 repository's secrets. That is why secrets only reach refs restricted to
 admins: on this repository, `main` must allow admins alone.
 
-Set it up once, with `ORE_TOKEN` holding an admin-scoped personal access
-token:
+The quickest way to set it up is the **ore on ore setup** workflow
+(Actions, "Run workflow"): in the `production` environment it mints a
+one-day token with the operator token, imports this repository, makes
+`main` admin-only, copies the six deploy secrets from GitHub into ore,
+starts a run for `main`, and revokes the token (`scripts/ore-on-ore.mjs`).
+No secret leaves GitHub Actions. By hand, with `ORE_TOKEN` holding an
+admin-scoped personal access token:
 
 1. Import the repository (it lands under the token's owner, here `greg`):
 
