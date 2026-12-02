@@ -4,9 +4,11 @@
 # Python and Node.js 22; the step's own commands install anything else.
 FROM docker.io/cloudflare/sandbox:0.12.1@sha256:ea9b35e61c800eddbc4450fad333e5dd26033a06f7d36624388b0711bef9f8c5
 
-# Node.js 26, the LTS line ore itself targets (.nvmrc), first on PATH for
-# steps. It goes to its own directory instead of replacing the base
-# image's Node.js, which the Sandbox's own processes may rely on. The
+# Node.js 26, the LTS line ore itself targets (.nvmrc). It goes to its own
+# directory and the container's PATH is left alone: the Sandbox's own
+# processes (its JavaScript executor pools among them) keep the base
+# image's Node.js, and ore-ci puts /opt/node/bin first on PATH for step
+# commands only (ci/src/steps.ts). The
 # tarball is checked against the SHA-256 from nodejs.org's SHASUMS256.txt
 # for this release; Dependabot updates the base image above, not this
 # version, so bump both lines together.
@@ -20,4 +22,3 @@ RUN set -eux; \
     tar -xzf /tmp/node.tar.gz -C /opt/node --strip-components=1 --no-same-owner; \
     rm /tmp/node.tar.gz; \
     /opt/node/bin/node --version | grep -qx "v${NODE_VERSION}"
-ENV PATH="/opt/node/bin:${PATH}"

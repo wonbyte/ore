@@ -353,14 +353,32 @@ describe("restarting runs", () => {
 });
 
 describe("run ids", () => {
-  it("are stable per repository, commit and ref kind, and valid ids", async () => {
-    const a = await runId("ore", "greg--hello", SHA, "branch");
-    expect(a).toBe(await runId("ore", "greg--hello", SHA, "branch"));
-    expect(a).not.toBe(await runId("ore", "greg--hello", SHA, "tag"));
-    expect(a).not.toBe(await runId("ore", "greg--other", SHA, "branch"));
-    expect(a).not.toBe(await runId("ore-dev", "greg--hello", SHA, "branch"));
+  const test = [{ name: "test", run: "npm test", timeoutMinutes: 15 }];
+  const deploy = [
+    ...test,
+    { name: "deploy", run: "deploy", timeoutMinutes: 15, secrets: ["TOKEN"] },
+  ];
+  it("are stable per repository, commit, ref kind and steps", async () => {
+    const a = await runId("ore", "greg--hello", SHA, "branch", test);
+    expect(a).toBe(await runId("ore", "greg--hello", SHA, "branch", test));
+    expect(a).not.toBe(await runId("ore", "greg--hello", SHA, "tag", test));
+    expect(a).not.toBe(await runId("ore", "greg--other", SHA, "branch", test));
+    expect(a).not.toBe(
+      await runId("ore-dev", "greg--hello", SHA, "branch", test),
+    );
     expect(a).toMatch(/^ci-ore-[0-9a-f]{48}$/);
     expect(runKind("refs/tags/v1")).toBe("tag");
     expect(runKind("refs/heads/main")).toBe("branch");
+  });
+
+  it("differ when the steps differ, so main's deploy is never skipped", async () => {
+    const topic = await runId("ore", "greg--hello", SHA, "branch", test);
+    expect(topic).not.toBe(
+      await runId("ore", "greg--hello", SHA, "branch", deploy),
+    );
+    const changed = [{ ...test[0]!, run: "npm run test:all" }];
+    expect(topic).not.toBe(
+      await runId("ore", "greg--hello", SHA, "branch", changed),
+    );
   });
 });

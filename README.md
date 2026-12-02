@@ -246,11 +246,13 @@ step receives as environment variables.
    branch-rule pattern syntax (a name, `prefix/*` or `*`); without it every
    branch runs and no tag does. Deletes start nothing.
 2. ore validates the file (unknown fields are errors) and asks `ore-ci`,
-   over a service binding, to start a run. There is one run per commit for
-   branches and one per commit for tags: the run id comes from the
-   repository, the commit and the ref kind. The same commit pushed to a
-   second branch, or a redelivered queue message, finds the first run;
-   tagging a commit that ran on `main` starts the tag's own run.
+   over a service binding, to start a run. The run id comes from the
+   repository, the commit, the ref kind (branch or tag) and the steps the
+   run executes. The same commit pushed to a second branch that runs the
+   same steps, or a redelivered queue message, finds the first run.
+   Tagging a commit that ran on a branch starts the tag's own run, and so
+   does `main` when its steps differ: a commit tested on a topic branch
+   still runs its main-only deploy step once `main` points at it.
    At most four runs execute at once (the Workflow's concurrency limit,
    equal to the container cap); more wait in the Workflows queue.
 3. `ore-ci` runs the steps in order with `@cloudflare/ci`. Each step is a
@@ -277,8 +279,9 @@ step receives as environment variables.
 ore's own pipeline is `.ore/ci.json` in this repository: install (cached
 on both lockfiles), `npm run check`, and `scripts/e2e.sh`. The runner image
 (`ci/Dockerfile`) adds Node.js 26 to Cloudflare's Sandbox image, which
-ships Node.js 22. To run it, import this repository into ore and push to
-both remotes:
+ships Node.js 22; step commands run with it first on `PATH`, while the
+Sandbox's own processes keep the base image's Node.js. To run it, import
+this repository into ore and push to both remotes:
 
 ```sh
 curl -X POST https://git.wonbyte.dev/api/repos/import -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' -d '{"name":"ore","source":{"url":"https://github.com/wonbyte/ore.git"}}'

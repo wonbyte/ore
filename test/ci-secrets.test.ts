@@ -8,8 +8,13 @@ import { describe, expect, it } from "vitest";
 import { artifactsRepoName } from "../src/catalog/model";
 import { parseCiConfig, stepsFor } from "../src/ci/config";
 import type { CiStartRequest } from "../src/ci/contract";
-import { open, runSecretsContext } from "../src/ci/sealed";
-import { secretsAllowedFor } from "../src/ci/secrets";
+import { open, runSecretsContext, seal } from "../src/ci/sealed";
+import type { Catalog } from "../src/catalog/catalog";
+import {
+  catalogContext,
+  sealRunSecrets,
+  secretsAllowedFor,
+} from "../src/ci/secrets";
 import {
   basic,
   call,
@@ -139,6 +144,12 @@ describe("the pipeline file's step filters and secrets", () => {
       );
       expect(!result.ok && result.error).toContain(reason);
     }
+    const emptyOn = parseCiConfig(
+      JSON.stringify({ steps: [{ name: "s", run: "x", on: {} }] }),
+    );
+    expect(!emptyOn.ok && emptyOn.error).toContain(
+      'step 1: "on" must name at least one branch or tag pattern',
+    );
     const badOn = parseCiConfig(
       JSON.stringify({ steps: [{ name: "s", run: "x", on: { branch: [] } }] }),
     );
@@ -158,6 +169,64 @@ describe("the pipeline file's step filters and secrets", () => {
     expect(secretsAllowedFor(rules, "refs/heads/topic")).toBe(false);
     expect(secretsAllowedFor(rules, "refs/tags/release/1")).toBe(true);
     expect(secretsAllowedFor(rules, "refs/tags/v1")).toBe(false);
+  });
+});
+
+describe("opening stored secrets for a run", () => {
+  it("reports secrets sealed under another key instead of throwing", async () => {
+    const repo = {
+      owner: "greg",
+      name: "hello",
+      generation: "g1",
+      artifactsName: "greg--hello",
+    };
+    const oldKey = "an-old-ci-secrets-key-0123456789abcdef";
+    const sealed = await seal(
+      oldKey,
+      "catalog",
+      "v",
+      catalogContext(repo, "DEPLOY_TOKEN"),
+    );
+    const catalog = {
+      getBranchRules: async () => ({
+        rules: [{ pattern: "main", requiredRole: "admin" as const }],
+      }),
+      readCiSecrets: async () => new Map([["DEPLOY_TOKEN", sealed]]),
+    } as unknown as Catalog;
+    const steps = [
+      {
+        name: "deploy",
+        run: "x",
+        timeoutMinutes: 5,
+        secrets: ["DEPLOY_TOKEN"],
+      },
+    ];
+    const result = await sealRunSecrets(
+      catalog,
+      env.CI_SECRETS_KEY,
+      repo,
+      steps,
+      "refs/heads/main",
+      "a".repeat(40),
+    );
+    expect(result).toEqual({
+      ok: false,
+      error:
+        "secrets could not be decrypted (was CI_SECRETS_KEY changed?); set them again: DEPLOY_TOKEN",
+    });
+    // The same value under the right key opens.
+    expect(
+      (
+        await sealRunSecrets(
+          catalog,
+          oldKey,
+          repo,
+          steps,
+          "refs/heads/main",
+          "a".repeat(40),
+        )
+      ).ok,
+    ).toBe(true);
   });
 });
 
@@ -351,6 +420,48 @@ describe("secrets in runs", () => {
       runSecretsContext(artifactsName, head.oid, "refs/heads/main"),
     );
     expect(JSON.parse(opened)).toEqual({ DEPLOY_TOKEN: "t0p-s3cret" });
+  });
+
+  it("deploys from main a commit that already ran on a topic branch", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    await call("PUT", `/api/repos/${owner.login}/${name}/branch-rules`, {
+      token: owner.token,
+      body: { rules: [{ pattern: "main", requiredRole: "admin" }] },
+    });
+    await call("PUT", secretsApi(owner.login, name, "DEPLOY_TOKEN"), {
+      token: owner.token,
+      body: { value: "v" },
+    });
+    const head = await commitWith(PIPELINE, "promote");
+    await push(
+      owner,
+      owner.login,
+      name,
+      [{ ref: "refs/heads/topic", oldOid: ZERO, newOid: head.oid }],
+      head.objects,
+    );
+    await deliver(owner.login, name);
+    await runsEventually(owner, owner.login, name, 1);
+    // main now points at the same commit: its run has the deploy step.
+    await push(
+      owner,
+      owner.login,
+      name,
+      [{ ref: "refs/heads/main", oldOid: ZERO, newOid: head.oid }],
+      [],
+    );
+    await deliver(owner.login, name);
+    const runs = await runsEventually(owner, owner.login, name, 2);
+    expect(runs.map((run) => run.ref)).toEqual([
+      "refs/heads/main",
+      "refs/heads/topic",
+    ]);
+    expect(runs[0]?.id).not.toBe(runs[1]?.id);
+    const requests = await started(head.oid);
+    expect(
+      requests.map((request) => request.steps.map((step) => step.name)),
+    ).toEqual([["test"], ["test", "deploy"]]);
   });
 
   it("answers 422 when no step runs on the requested ref", async () => {
