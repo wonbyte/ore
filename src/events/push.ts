@@ -43,3 +43,37 @@ export function isPushEvent(value: unknown): value is PushEvent {
     typeof event["requestId"] === "string"
   );
 }
+
+// The events for ref commands that took effect, as one push by `by`. The
+// proxy and the refs API both build events this way, so a consumer cannot
+// tell where a change came from beyond the request id.
+export function pushEventsFor(
+  commands: readonly {
+    readonly ref: string;
+    readonly oldOid: string;
+    readonly newOid: string;
+    readonly kind: PushEvent["kind"];
+  }[],
+  repo: {
+    readonly owner: string;
+    readonly name: string;
+    readonly generation: string;
+  },
+  by: string,
+  requestId: string,
+): PushEvent[] {
+  const at = new Date().toISOString();
+  return commands.map((command) => ({
+    type: "push",
+    owner: repo.owner,
+    repo: repo.name,
+    generation: repo.generation,
+    by,
+    at,
+    ref: command.ref,
+    before: command.oldOid,
+    after: command.newOid,
+    kind: command.kind,
+    requestId,
+  }));
+}

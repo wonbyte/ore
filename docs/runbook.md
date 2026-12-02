@@ -28,7 +28,7 @@ secrets are never logged. Events worth alerting on:
 | `artifacts.storage_missing`    | The catalog knows a repository whose Artifacts storage is gone; the client got 502 "repository storage is missing"                                                                                          | See "An orphaned catalog entry" below                                                                                                                                              |
 | `artifacts.failed`             | An Artifacts call failed with an unexpected code                                                                                                                                                            | Read `code` and `detail`                                                                                                                                                           |
 | `git.push_refused`             | Policy refused the refs under `refs` (reasons under `reasons`) before forwarding; with `atomic` the whole push was refused. Named `git.push_rejected`, with single `ref`/`reason` fields, before 2026-12-02 | Expected; the client saw the reasons in its status report. Update saved queries for the old name                                                                                   |
-| `refs.update_refused`          | A refs API write was refused by Artifacts, usually because the ref changed under the caller; the client got 409                                                                                             | Expected under concurrent writes; repeats mean a stuck ref, compare `git ls-remote` with the API                                                                                   |
+| `refs.update_refused`          | A refs API write was refused by Artifacts after policy passed. `failed to update ref` means the ref changed under the caller (client got 409); any other reason was passed on as 422                        | Expected under concurrent writes; repeated 422s with an unusual reason are worth reading                                                                                           |
 | `git.push_record_failed`       | The push succeeded but handing its events to the outbox failed                                                                                                                                              | The history misses that push; nothing is lost upstream                                                                                                                             |
 | `outbox.send_failed`           | The outbox could not deliver to the queue; it retries with backoff up to five minutes apart                                                                                                                 | Check the queue exists and is healthy; events wait durably in the Durable Object                                                                                                   |
 | `events.record_failed`         | The consumer could not write push history                                                                                                                                                                   | Messages retry (5 times) then land in the dead-letter queue                                                                                                                        |
@@ -153,8 +153,11 @@ it for at most that long, then it clears by itself.
 - A refs API write (branch or tag created or deleted) is one receive-pack
   command sent to Artifacts with an empty packfile and the ref's current id
   as the old value. It appears in the push history and on the queue as a
-  push by the caller. It takes no push lock: it cannot rewrite history, so
-  nothing needs verifying after the fact.
+  push by the caller. A write to a ref that a branch rule covers takes the
+  repository's push lock (30 s), so it cannot land between a protected
+  push and its revert; while a push holds the lock, the write waits up to
+  10 s and then answers 409 with a retry hint. A target must be a commit:
+  a blob, a tree, or a tag naming one is refused with 422.
 - Listing branches or tags reads at most 4 MiB of `ls-refs` output; a
   repository with more refs than that is answered 422 by the list routes
   (git itself is unaffected).
