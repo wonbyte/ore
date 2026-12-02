@@ -35,6 +35,27 @@ const MAX_ERROR_CHARS = 2_000;
 
 const stepKey = (runId: string, step: string) => `runs/${runId}/steps/${step}`;
 const logKey = (runId: string, step: string) => `runs/${runId}/logs/${step}`;
+const restartedKey = (runId: string) => `runs/${runId}/restarted-at`;
+
+// When a run is restarted, records from earlier attempts stay in the
+// bucket (the lifecycle rule removes them) and are hidden: only steps that
+// started at or after the latest restart belong to the current attempt.
+// Nothing is deleted, so a restart that fails loses no records.
+export async function markRestart(
+  bucket: RecordBucket,
+  runId: string,
+  at: Date,
+): Promise<void> {
+  await bucket.put(restartedKey(runId), at.toISOString());
+}
+
+async function restartedAt(
+  bucket: RecordBucket,
+  runId: string,
+): Promise<string> {
+  const object = await bucket.get(restartedKey(runId));
+  return object === null ? "" : (await object.text()).trim();
+}
 
 export async function recordStepStart(
   bucket: RecordBucket,
@@ -75,12 +96,15 @@ export async function recordStepEnd(
   ]);
 }
 
-// Every step record of a run, in the order the steps started.
+// The current attempt's step records, in the order the steps started.
 export async function listSteps(
   bucket: RecordBucket,
   runId: string,
 ): Promise<CiStepRecord[]> {
-  const keys = await listKeys(bucket, `runs/${runId}/steps/`);
+  const [keys, since] = await Promise.all([
+    listKeys(bucket, `runs/${runId}/steps/`),
+    restartedAt(bucket, runId),
+  ]);
   const records = await Promise.all(
     keys.map(async (key) => {
       const object = await bucket.get(key);
@@ -90,28 +114,28 @@ export async function listSteps(
     }),
   );
   return records
-    .filter((record): record is CiStepRecord => record !== null)
+    .filter(
+      (record): record is CiStepRecord =>
+        record !== null && record.startedAt >= since,
+    )
     .sort((a, b) => (a.startedAt < b.startedAt ? -1 : 1));
 }
 
+// A step's log, if the step belongs to the current attempt and finished.
 export async function readStepLog(
   bucket: RecordBucket,
   runId: string,
   step: string,
 ): Promise<string | null> {
+  const [record, since] = await Promise.all([
+    bucket.get(stepKey(runId, step)),
+    restartedAt(bucket, runId),
+  ]);
+  if (record === null) return null;
+  const parsed = JSON.parse(await record.text()) as CiStepRecord;
+  if (parsed.startedAt < since || parsed.status === "running") return null;
   const object = await bucket.get(logKey(runId, step));
   return object === null ? null : object.text();
-}
-
-// Drops a run's records before it is restarted, so the new attempt's steps
-// are not mixed with the old ones.
-export async function clearRun(
-  bucket: RecordBucket,
-  runId: string,
-): Promise<void> {
-  const keys = await listKeys(bucket, `runs/${runId}/`);
-  for (let offset = 0; offset < keys.length; offset += 1000)
-    await bucket.delete(keys.slice(offset, offset + 1000));
 }
 
 async function listKeys(

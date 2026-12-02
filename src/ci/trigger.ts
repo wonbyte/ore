@@ -11,7 +11,12 @@ import type { CiRunRecord, RepoRecord } from "../catalog/model";
 import type { PushEvent } from "../events/push";
 import type { RequestLogger } from "../log";
 import { CiClient } from "./client";
-import { CI_CONFIG_PATH, ciRunsOn, parseCiConfig } from "./config";
+import {
+  CI_CONFIG_PATH,
+  ciRunsOn,
+  MAX_CI_CONFIG_BYTES,
+  parseCiConfig,
+} from "./config";
 
 export interface RunRequest {
   readonly sha: string;
@@ -37,13 +42,17 @@ export async function startRun(
   respectFilters: boolean,
 ): Promise<RunOutcome> {
   let text: string | null;
+  let tooLarge = false;
   try {
     using artifacts = await env.ARTIFACTS.get(repo.artifactsName);
     const file = await artifacts.readFile({
       ref: run.sha,
       path: CI_CONFIG_PATH,
     });
-    text = file === null ? null : await file.text();
+    // A file over the cap is refused without reading it: Artifacts allows
+    // files up to 32 MiB, and the queue consumer should not buffer them.
+    tooLarge = file !== null && file.size > MAX_CI_CONFIG_BYTES;
+    text = file === null ? null : tooLarge ? "" : await file.text();
   } catch (error) {
     throw httpErrorForArtifacts(error, logger);
   }
@@ -56,7 +65,12 @@ export async function startRun(
     sha: run.sha,
     trigger: run.trigger,
   };
-  const parsed = parseCiConfig(text);
+  const parsed = tooLarge
+    ? ({
+        ok: false,
+        error: `${CI_CONFIG_PATH}: larger than ${MAX_CI_CONFIG_BYTES} bytes`,
+      } as const)
+    : parseCiConfig(text);
   if (!parsed.ok) {
     const record: CiRunRecord = { ...base, id: null, error: parsed.error };
     await catalog.recordCiRun(repo, record);
@@ -108,8 +122,9 @@ export async function startRun(
 }
 
 // The runs a batch of pushes to one repository asks for: one per commit
-// that a branch or tag now points at (deletes start nothing, and a commit
-// pushed to two refs runs once, for the newest of them). Failures are
+// that a branch now points at and one per commit a tag now points at
+// (deletes start nothing; a commit pushed to two branches runs once, for
+// the newest of them). Failures are
 // logged and recorded, never thrown: the pushes are already recorded, and
 // retrying the queue message would record them twice.
 export async function startRunsForPushes(

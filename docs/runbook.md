@@ -67,6 +67,13 @@ ore-ci cannot answer. A run whose steps all fail at container start, or
 fail to snapshot, usually means the R2 keys or the bucket are wrong: check
 the `ore-ci-production` Worker's logs.
 
+**A run missing after a push.** The consumer records a batch's pushes,
+acknowledges the messages, then starts their runs in the same invocation.
+If that invocation is cut off in between, the pushes are in the history
+but their runs were neither started nor recorded as not started. Start
+them with `POST /api/repos/:owner/:name/ci/runs` (one run per commit and
+ref kind, so a run that did start is returned rather than duplicated).
+
 **Queue backlog or outage.** Pushes keep succeeding. Events wait in each
 repository's Durable Object and are retried; history and `lastPushAt` lag.
 Messages that the consumer could not process sit in the dead-letter queue
@@ -183,6 +190,11 @@ it for at most that long, then it clears by itself.
   negotiation probe gets a packfile instead of an acknowledgments section.
   The push itself is unaffected. Seen with git 2.43 against the local
   simulator; verify against production Artifacts.
+- ore-ci keeps step records and logs in R2 under `runs/<id>/`. A restart
+  hides the earlier attempt's records rather than deleting them; the
+  bucket's lifecycle rule removes everything under `runs/` after 14 days,
+  a week after Workflows forgets the run (the API then shows it as
+  `expired`).
 - Push events are delivered at least once. A consumer of the queue must
   tolerate duplicates; ore's own history consumer may record a push twice
   after a retry.

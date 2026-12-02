@@ -16,15 +16,25 @@
 
 import { isValidBranchPattern, tagPatternMatches } from "../git/refs";
 import { branchPatternMatches } from "../git/refs";
-import { CI_STEP_NAME, type CiStepSpec } from "./contract";
+import {
+  CI_STEP_NAME,
+  MAX_CI_CACHE_PATHS,
+  MAX_CI_RUN_CHARS,
+  MAX_CI_STEPS,
+  MAX_CI_TIMEOUT_MINUTES,
+  type CiStepSpec,
+} from "./contract";
+
+export {
+  MAX_CI_CACHE_PATHS,
+  MAX_CI_RUN_CHARS,
+  MAX_CI_STEPS,
+  MAX_CI_TIMEOUT_MINUTES,
+};
 
 export const CI_CONFIG_PATH = ".ore/ci.json";
 
 export const MAX_CI_CONFIG_BYTES = 64 * 1024;
-export const MAX_CI_STEPS = 20;
-export const MAX_CI_RUN_CHARS = 8 * 1024;
-export const MAX_CI_CACHE_PATHS = 10;
-export const MAX_CI_TIMEOUT_MINUTES = 60;
 export const DEFAULT_CI_TIMEOUT_MINUTES = 15;
 
 export interface CiConfig {

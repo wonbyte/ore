@@ -236,9 +236,13 @@ A repository opts in with `.ore/ci.json` at the root of a commit:
    branch-rule pattern syntax (a name, `prefix/*` or `*`); without it every
    branch runs and no tag does. Deletes start nothing.
 2. ore validates the file (unknown fields are errors) and asks `ore-ci`,
-   over a service binding, to start a run. There is one run per commit:
-   the run id comes from the repository and the commit, so the same commit
-   pushed to two refs, or a redelivered queue message, finds the first run.
+   over a service binding, to start a run. There is one run per commit for
+   branches and one per commit for tags: the run id comes from the
+   repository, the commit and the ref kind. The same commit pushed to a
+   second branch, or a redelivered queue message, finds the first run;
+   tagging a commit that ran on `main` starts the tag's own run.
+   At most four runs execute at once (the Workflow's concurrency limit,
+   equal to the container cap); more wait in the Workflows queue.
 3. `ore-ci` runs the steps in order with `@cloudflare/ci`. Each step is a
    Workflow step whose command runs in a Sandbox container, starting from
    the workspace the previous step left. A step with `cache` inputs reuses
@@ -292,7 +296,7 @@ route means an admin-scoped token is required.
 | `POST /api/repos/:owner/:name/ci/runs`                      | write        | `{ ref }`: run the pipeline at the tip of a branch or tag, whatever its `on` says; 202, or 200 with the existing run if the commit already ran |
 | `GET /api/repos/:owner/:name/ci/runs/:id`                   | read         | one run with its steps (`status`, `durationMs`, `cacheHit`, `error`)                                                                           |
 | `GET /api/repos/:owner/:name/ci/runs/:id/steps/:step/log`   | read         | the tail of a step's output, as a download                                                                                                     |
-| `POST /api/repos/:owner/:name/ci/runs/:id/rerun`            | write        | run the same commit again from the first step                                                                                                  |
+| `POST /api/repos/:owner/:name/ci/runs/:id/rerun`            | write        | run the same commit again from the first step; 409 while the run is queued or running                                                          |
 | `GET /api/repos/:owner/:name/commits?ref=&limit=`           | read         | first-parent history from Artifacts                                                                                                            |
 | `GET /api/repos/:owner/:name/contents/<path>?ref=`          | read         | file bytes, always as a download (see below)                                                                                                   |
 | `GET /<owner>/<name>.git/info/refs?service=`                | git          | ref advertisement (v1 or v2)                                                                                                                   |
@@ -324,23 +328,23 @@ with their own type, and everything else (SVG included) as
 
 ## Limits
 
-| Limit                                              | Value                                       | Source                                                          |
-| -------------------------------------------------- | ------------------------------------------- | --------------------------------------------------------------- |
-| Storage per repository                             | 1 GB                                        | Artifacts (repositories created on or after 2026-09-29)         |
-| Storage per account                                | 1 TB, raisable                              | Artifacts                                                       |
-| Push size                                          | 64 MiB per push, 50,000 objects             | Artifacts                                                       |
-| File size                                          | 32 MiB                                      | Artifacts                                                       |
-| Requests                                           | 2,000 per 10 s per repository               | Artifacts                                                       |
-| Push command section                               | 1 MiB, 10,000 ref updates, 100 push options | ore                                                             |
-| Repositories per owner                             | 900                                         | ore, to keep the owner's list under stratadb's 64 KiB value cap |
-| Organisation members, collaborators per repository | 750 each                                    | ore, same reason                                                |
-| Tokens per user                                    | 100                                         | ore                                                             |
-| Push history                                       | 50 entries and 60,000 bytes                 | ore                                                             |
-| CI run history                                     | 50 runs and 60,000 bytes                    | ore                                                             |
-| CI pipeline                                        | 64 KiB, 20 steps, 8,192-character commands  | ore                                                             |
-| CI step timeout                                    | 1 to 60 minutes (default 15)                | ore                                                             |
-| CI steps running at once                           | 4 containers (`standard-1`)                 | ore-ci, `max_instances` in `ci/wrangler.jsonc`                  |
-| CI step log kept                                   | last ~28 KB of stdout and of stderr         | `@cloudflare/ci`                                                |
+| Limit                                              | Value                                           | Source                                                          |
+| -------------------------------------------------- | ----------------------------------------------- | --------------------------------------------------------------- |
+| Storage per repository                             | 1 GB                                            | Artifacts (repositories created on or after 2026-09-29)         |
+| Storage per account                                | 1 TB, raisable                                  | Artifacts                                                       |
+| Push size                                          | 64 MiB per push, 50,000 objects                 | Artifacts                                                       |
+| File size                                          | 32 MiB                                          | Artifacts                                                       |
+| Requests                                           | 2,000 per 10 s per repository                   | Artifacts                                                       |
+| Push command section                               | 1 MiB, 10,000 ref updates, 100 push options     | ore                                                             |
+| Repositories per owner                             | 900                                             | ore, to keep the owner's list under stratadb's 64 KiB value cap |
+| Organisation members, collaborators per repository | 750 each                                        | ore, same reason                                                |
+| Tokens per user                                    | 100                                             | ore                                                             |
+| Push history                                       | 50 entries and 60,000 bytes                     | ore                                                             |
+| CI run history                                     | 50 runs and 60,000 bytes                        | ore                                                             |
+| CI pipeline                                        | 64 KiB, 20 steps, 8,192-character commands      | ore                                                             |
+| CI step timeout                                    | 1 to 60 minutes (default 15)                    | ore                                                             |
+| CI runs executing at once                          | 4 (more queue), one `standard-1` container each | ore-ci: Workflow `concurrency.limit` and `max_instances`        |
+| CI step log kept                                   | last ~28 KB of stdout and of stderr             | `@cloudflare/ci`                                                |
 
 Not supported: SSH, Git LFS, signed pushes (`push-cert`), partial clone
 (`filter`), the dumb HTTP protocol, and push over protocol v2 (git itself
@@ -421,10 +425,16 @@ npx wrangler queues create ore-push-events-production
 npx wrangler queues create ore-push-events-production-dlq
 ```
 
-and ore-ci's bucket:
+and ore-ci's bucket, with a rule that removes step records and logs
+after Workflows has forgotten their runs (it keeps finished instances for
+7 days):
 
 ```sh
 npx wrangler r2 bucket create ore-ci-production
+```
+
+```sh
+npx wrangler r2 bucket lifecycle add ore-ci-production expire-runs runs/ --expire-days 14
 ```
 
 Artifacts and Containers require the Workers Paid plan. The Artifacts

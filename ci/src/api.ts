@@ -6,6 +6,10 @@
 import {
   CI_RUN_ID,
   CI_STEP_NAME,
+  MAX_CI_CACHE_PATHS,
+  MAX_CI_RUN_CHARS,
+  MAX_CI_STEPS,
+  MAX_CI_TIMEOUT_MINUTES,
   MAX_STATUS_IDS,
   type CiRunStatus,
   type CiRunSummary,
@@ -13,7 +17,12 @@ import {
   type CiStartRequest,
   type CiStartResponse,
 } from "../../src/ci/contract";
-import { clearRun, listSteps, readStepLog, type RecordBucket } from "./records";
+import {
+  listSteps,
+  markRestart,
+  readStepLog,
+  type RecordBucket,
+} from "./records";
 
 // The instance state Workflows reports (InstanceStatus["status"]).
 export type WorkflowState =
@@ -71,8 +80,14 @@ export async function handle(
       if (request.method !== "POST") return error(405, "POST only");
       const instance = await deps.instance(id);
       if (instance === null) return error(404, "no such run");
-      await clearRun(deps.bucket, id);
+      // Restarting a run mid-step would leave that step's container
+      // writing into the new attempt: only a finished run restarts.
+      const status = runStatus((await instance.status()).status);
+      if (status === "queued" || status === "running")
+        return error(409, "the run has not finished");
+      const at = new Date();
       await instance.restart();
+      await markRestart(deps.bucket, id, at);
       return json({ id, created: false } satisfies CiStartResponse, 202);
     }
     if (parts.length === 5 && parts[2] === "steps" && parts[4] === "log") {
@@ -117,21 +132,35 @@ function parseStart(value: unknown): CiStartRequest {
     typeof body.ref !== "string" ||
     !/^refs\/(heads|tags)\/./.test(body.ref) ||
     !Array.isArray(body.steps) ||
-    body.steps.length === 0
+    body.steps.length === 0 ||
+    body.steps.length > MAX_CI_STEPS
   )
     throw new BadRequest("malformed start request");
+  const names = new Set<string>();
   for (const step of body.steps) {
     if (
       typeof step !== "object" ||
       step === null ||
       typeof step.name !== "string" ||
       !CI_STEP_NAME.test(step.name) ||
+      names.has(step.name) ||
       typeof step.run !== "string" ||
       step.run === "" ||
+      step.run.length > MAX_CI_RUN_CHARS ||
       typeof step.timeoutMinutes !== "number" ||
-      !(step.timeoutMinutes > 0)
+      !Number.isInteger(step.timeoutMinutes) ||
+      step.timeoutMinutes < 1 ||
+      step.timeoutMinutes > MAX_CI_TIMEOUT_MINUTES ||
+      (step.cache !== undefined &&
+        (!Array.isArray(step.cache) ||
+          step.cache.length === 0 ||
+          step.cache.length > MAX_CI_CACHE_PATHS ||
+          !step.cache.every(
+            (path: unknown) => typeof path === "string" && path !== "",
+          )))
     )
       throw new BadRequest("malformed step in start request");
+    names.add(step.name);
   }
   return body as CiStartRequest;
 }

@@ -340,6 +340,54 @@ describe("runs started by pushes", () => {
     expect(await runs(owner, owner.login, name)).toHaveLength(1);
   });
 
+  it("runs a tag pushed on a commit that already ran on a branch", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const head = await commitWith(PIPELINE, "release");
+    await push(
+      owner,
+      owner.login,
+      name,
+      [{ ref: "refs/heads/main", oldOid: ZERO, newOid: head.oid }],
+      head.objects,
+    );
+    await deliver(owner.login, name);
+    await runsEventually(owner, owner.login, name, 1);
+    await push(
+      owner,
+      owner.login,
+      name,
+      [{ ref: "refs/tags/v1.0", oldOid: ZERO, newOid: head.oid }],
+      [],
+    );
+    await deliver(owner.login, name);
+    const found = await runsEventually(owner, owner.login, name, 2);
+    expect(found.map((run) => run.ref)).toEqual([
+      "refs/tags/v1.0",
+      "refs/heads/main",
+    ]);
+    expect(found[0]?.id).not.toBe(found[1]?.id);
+  });
+
+  it("refuses a pipeline file over the cap without reading it", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const head = await commitWith(" ".repeat(70_000), "huge");
+    await push(
+      owner,
+      owner.login,
+      name,
+      [{ ref: "refs/heads/main", oldOid: ZERO, newOid: head.oid }],
+      head.objects,
+    );
+    await deliver(owner.login, name);
+    const [run] = await runsEventually(owner, owner.login, name, 1);
+    expect(run).toMatchObject({
+      status: "not_started",
+      error: ".ore/ci.json: larger than 65536 bytes",
+    });
+  });
+
   it("records an invalid pipeline as a run that did not start", async () => {
     const owner = await createUser();
     const name = await createRepo(owner);
@@ -546,12 +594,18 @@ describe("the runs API", () => {
     ).toBe(403);
   });
 
-  it("re-runs a run", async () => {
+  it("re-runs a finished run, and refuses while it is running", async () => {
     const { owner, reader, name, id } = await repoWithRun();
     const base = `/api/repos/${owner.login}/${name}/ci/runs/${id}`;
     expect(
       (await call("POST", `${base}/rerun`, { token: reader.token })).status,
     ).toBe(403);
+    const busy = await call("POST", `${base}/rerun`, { token: owner.token });
+    expect(busy.status).toBe(409);
+    expect(await busy.json()).toMatchObject({
+      reason: "the run has not finished; re-run it once it has",
+    });
+    await control(`runs/${id}`, { status: "failed" });
     const response = await call("POST", `${base}/rerun`, {
       token: owner.token,
     });
