@@ -16,7 +16,6 @@ import {
   isValidLogin,
   isValidName,
   type CollaboratorRole,
-  type ImportSource,
   type OrgRole,
   type RepoRecord,
   type UserRecord,
@@ -42,6 +41,7 @@ import {
   type Principal,
 } from "../auth/principal";
 import { json, noContent, readJson } from "../http";
+import { reconcileImport } from "../catalog/imports";
 import type { RequestLogger } from "../log";
 import type { RouteParams } from "./router";
 
@@ -195,66 +195,6 @@ function repoView(
       : {}),
     yourRole: role,
   };
-}
-
-// Moves an importing repository on, by asking Artifacts whether its copy
-// has finished: a handle means ready, IMPORT_IN_PROGRESS means not yet,
-// anything else means the import failed and the storage is gone. Safe to
-// call from any read; concurrent calls converge on the same state.
-export async function reconcileImport(
-  env: Env,
-  catalog: Catalog,
-  repo: RepoRecord,
-  logger: RequestLogger,
-): Promise<RepoRecord> {
-  if (repo.state !== "importing") return repo;
-  let info: ArtifactsRepoInfo;
-  try {
-    using handle = await env.ARTIFACTS.get(repo.artifactsName);
-    info = await handle.info();
-  } catch (error) {
-    const code = artifactsErrorCode(error);
-    if (code === "IMPORT_IN_PROGRESS" || code === "CREATE_IN_PROGRESS")
-      return repo;
-    const failure =
-      code === "NOT_FOUND"
-        ? "the import did not complete; the source may be too large or unreachable"
-        : `storage failed: ${code ?? "unknown"}`;
-    logger.error("repo.import_failed", {
-      owner: repo.owner,
-      repo: repo.name,
-      code,
-      message: errorMessage(error),
-    });
-    return catalog.updateRepo(repo.owner, repo.name, (current) =>
-      current.state === "importing" && current.generation === repo.generation
-        ? {
-            ...current,
-            state: "import_failed",
-            importSource: {
-              ...(current.importSource as ImportSource),
-              failure,
-            },
-          }
-        : current,
-    );
-  }
-  logger.info("repo.import_ready", {
-    owner: repo.owner,
-    repo: repo.name,
-    defaultBranch: info.defaultBranch,
-  });
-  return catalog.updateRepo(repo.owner, repo.name, (current) =>
-    current.state === "importing" && current.generation === repo.generation
-      ? {
-          ...current,
-          state: "active",
-          defaultBranch: info.defaultBranch,
-          artifactsId: info.id,
-          artifactsRemote: info.remote,
-        }
-      : current,
-  );
 }
 
 function patView(pat: PatRecord): Record<string, unknown> {
@@ -971,6 +911,14 @@ export const importRepo: ApiHandler = async (context) => {
     repo,
     context.logger,
   );
+  if (current.state === "import_failed") {
+    // The storage was gone before the first check; the record stays so the
+    // failure is visible, and a DELETE frees the name.
+    throw new HttpError(
+      "upstream_error",
+      `import failed: ${current.importSource?.failure ?? "unknown"}`,
+    );
+  }
   return json(
     repoView(current, context.env, "admin"),
     current.state === "importing" ? 202 : 201,
@@ -1018,7 +966,7 @@ export const updateRepo: ApiHandler = async (context) => {
     access.repo.name,
     (current) => {
       if (
-        current.state !== "active" ||
+        current.state === "deleting" ||
         current.generation !== access.repo.generation
       )
         throw new HttpError("not_found", "repository not found");
@@ -1088,7 +1036,19 @@ export const listOwnerRepos: ApiHandler = async (context) => {
   const names = await context.catalog.listRepos(owner);
   const views = await mapLimited(names, 6, async (name) => {
     const repo = await context.catalog.getRepo(owner, name);
-    if (repo === null || repo.state !== "active") return null;
+    if (repo === null || repo.state === "deleting") return null;
+    // Importing and failed imports are listed for their admins only, so an
+    // owner can find a stuck or failed import without knowing its name.
+    if (repo.state !== "active") {
+      const asActive: RepoRecord = { ...repo, state: "active" };
+      const adminRole = effectiveRole(
+        principal,
+        await context.catalog.resolveRole(asActive, principal?.user ?? null),
+      );
+      return roleAtLeast(adminRole, "admin")
+        ? repoView(repo, context.env, adminRole)
+        : null;
+    }
     const role = effectiveRole(
       principal,
       await context.catalog.resolveRole(repo, principal?.user ?? null),
