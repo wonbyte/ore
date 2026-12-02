@@ -12,7 +12,7 @@ import {
   recordStepStart,
   type RecordBucket,
 } from "../src/records";
-import { runId } from "../src/run-id";
+import { runId, runKind } from "../src/run-id";
 
 class FakeBucket implements RecordBucket {
   readonly objects = new Map<string, string>();
@@ -120,6 +120,31 @@ describe("starting runs", () => {
         steps: [{ name: "Bad Name", run: "x", timeoutMinutes: 1 }],
       },
       { ...request, steps: [{ name: "ok", run: "", timeoutMinutes: 1 }] },
+      { ...request, steps: [{ name: "ok", run: "x", timeoutMinutes: 61 }] },
+      { ...request, steps: [{ name: "ok", run: "x", timeoutMinutes: 1.5 }] },
+      {
+        ...request,
+        steps: [{ name: "ok", run: "x".repeat(8193), timeoutMinutes: 1 }],
+      },
+      {
+        ...request,
+        steps: [{ name: "ok", run: "x", timeoutMinutes: 1, cache: [] }],
+      },
+      {
+        ...request,
+        steps: [
+          { name: "ok", run: "x", timeoutMinutes: 1 },
+          { name: "ok", run: "y", timeoutMinutes: 1 },
+        ],
+      },
+      {
+        ...request,
+        steps: Array.from({ length: 21 }, (_, index) => ({
+          name: `s${index}`,
+          run: "x",
+          timeoutMinutes: 1,
+        })),
+      },
       null,
     ]) {
       expect((await call("POST", "/runs", bad)).status).toBe(400);
@@ -237,25 +262,92 @@ describe("reading runs", () => {
 });
 
 describe("restarting runs", () => {
-  it("clears the old step records, across pages, then restarts", async () => {
+  it("refuses while the run is queued or running", async () => {
+    const { call, instances } = setup();
+    for (const state of ["queued", "running", "waiting"] as const) {
+      const instance = new FakeInstance(state);
+      instances.set(ID, instance);
+      expect((await call("POST", `/runs/${ID}/restart`)).status).toBe(409);
+      expect(instance.restarts).toBe(0);
+    }
+  });
+
+  it("restarts a finished run and hides the earlier attempt's records", async () => {
     const { call, instances, bucket } = setup();
     const instance = new FakeInstance("errored", "x");
     instances.set(ID, instance);
-    for (const step of ["a", "b", "c"]) await recordStepStart(bucket, ID, step);
-    await bucket.put("runs/ci-ore-other/steps/a", "{}");
+    await recordStepStart(bucket, ID, "test", new Date("2026-12-02T00:00:00Z"));
+    await recordStepEnd(
+      bucket,
+      ID,
+      "test",
+      "failed",
+      {
+        cacheHit: false,
+        durationMs: 1000,
+        logs: { stdout: "old", stderr: "" },
+      },
+      new Date("2026-12-02T00:00:01Z"),
+    );
     const response = await call("POST", `/runs/${ID}/restart`);
     expect(response.status).toBe(202);
     expect(instance.restarts).toBe(1);
-    expect([...bucket.objects.keys()]).toEqual(["runs/ci-ore-other/steps/a"]);
+    // Nothing was deleted: the old records stay, hidden.
+    expect(bucket.objects.has(`runs/${ID}/steps/test`)).toBe(true);
+    instance.state = "running";
+    expect(
+      (
+        (await (await call("GET", `/runs/${ID}`)).json()) as {
+          steps: unknown[];
+        }
+      ).steps,
+    ).toEqual([]);
+    expect((await call("GET", `/runs/${ID}/steps/test/log`)).status).toBe(404);
+    // The new attempt's step shows, and its log once it has finished.
+    await recordStepStart(bucket, ID, "test");
+    expect((await call("GET", `/runs/${ID}/steps/test/log`)).status).toBe(404);
+    await recordStepEnd(bucket, ID, "test", "passed", {
+      cacheHit: false,
+      durationMs: 0,
+      logs: { stdout: "new", stderr: "" },
+    });
+    const view = (await (await call("GET", `/runs/${ID}`)).json()) as {
+      steps: { name: string; status: string }[];
+    };
+    expect(view.steps).toMatchObject([{ name: "test", status: "passed" }]);
+    expect(
+      await (await call("GET", `/runs/${ID}/steps/test/log`)).text(),
+    ).toContain("new");
+  });
+
+  it("keeps the records when the restart itself fails", async () => {
+    const { call, instances, bucket } = setup();
+    const instance = new FakeInstance("errored", "x");
+    instance.restart = async () => {
+      throw new Error("Workflows is down");
+    };
+    instances.set(ID, instance);
+    await recordStepStart(bucket, ID, "test");
+    expect((await call("POST", `/runs/${ID}/restart`)).status).toBe(500);
+    expect(
+      (
+        (await (await call("GET", `/runs/${ID}`)).json()) as {
+          steps: unknown[];
+        }
+      ).steps,
+    ).toHaveLength(1);
   });
 });
 
 describe("run ids", () => {
-  it("are stable per repository and commit, and valid ids", async () => {
-    const a = await runId("ore", "greg--hello", SHA);
-    expect(a).toBe(await runId("ore", "greg--hello", SHA));
-    expect(a).not.toBe(await runId("ore", "greg--other", SHA));
-    expect(a).not.toBe(await runId("ore-dev", "greg--hello", SHA));
+  it("are stable per repository, commit and ref kind, and valid ids", async () => {
+    const a = await runId("ore", "greg--hello", SHA, "branch");
+    expect(a).toBe(await runId("ore", "greg--hello", SHA, "branch"));
+    expect(a).not.toBe(await runId("ore", "greg--hello", SHA, "tag"));
+    expect(a).not.toBe(await runId("ore", "greg--other", SHA, "branch"));
+    expect(a).not.toBe(await runId("ore-dev", "greg--hello", SHA, "branch"));
     expect(a).toMatch(/^ci-ore-[0-9a-f]{48}$/);
+    expect(runKind("refs/tags/v1")).toBe("tag");
+    expect(runKind("refs/heads/main")).toBe("branch");
   });
 });

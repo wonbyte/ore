@@ -19,13 +19,22 @@
   // One Workflow instance per commit; each step is a Workflow step that
   // runs its command in a Sandbox container.
   "workflows": [
-    { "name": "ore-ci", "binding": "CI_WORKFLOW", "class_name": "OreCI" },
+    {
+      "name": "ore-ci",
+      "binding": "CI_WORKFLOW",
+      "class_name": "OreCI",
+      // A run uses one container at a time (its steps run in order), so
+      // this matches the containers' max_instances: runs beyond it queue
+      // in Workflows instead of failing to get a container.
+      "concurrency": { "limit": 4 },
+    },
   ],
   "containers": [
     {
       "class_name": "CiSandbox",
       "image": "./Dockerfile",
-      // At most this many steps run at once across every repository.
+      // At most this many steps run at once across every repository; keep
+      // it equal to the Workflow's concurrency limit.
       "max_instances": 4,
       "instance_type": "standard-1",
     },
@@ -63,6 +72,7 @@
           "name": "ore-ci-production",
           "binding": "CI_WORKFLOW",
           "class_name": "OreCI",
+          "concurrency": { "limit": 4 },
         },
       ],
       "containers": [

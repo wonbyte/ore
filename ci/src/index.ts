@@ -5,7 +5,7 @@
 import { CiSandbox } from "@cloudflare/ci/worker";
 import type { CiStartRequest, CiStartResponse } from "../../src/ci/contract";
 import { handle, type RunInstance } from "./api";
-import { runId } from "./run-id";
+import { runId, runKind } from "./run-id";
 import type { OreParams } from "./pipeline";
 
 export { CiSandbox };
@@ -25,7 +25,12 @@ export default {
 } satisfies ExportedHandler<Env>;
 
 async function start(env: Env, run: CiStartRequest): Promise<CiStartResponse> {
-  const id = await runId(env.ARTIFACTS_NAMESPACE, run.artifactsName, run.sha);
+  const id = await runId(
+    env.ARTIFACTS_NAMESPACE,
+    run.artifactsName,
+    run.sha,
+    runKind(run.ref),
+  );
   const tag = run.ref.startsWith("refs/tags/");
   const short = run.ref.replace(/^refs\/(heads|tags)\//, "");
   const params: OreParams = {
@@ -56,8 +61,12 @@ async function start(env: Env, run: CiStartRequest): Promise<CiStartResponse> {
 async function instance(env: Env, id: string): Promise<RunInstance | null> {
   try {
     return await env.CI_WORKFLOW.get(id);
-  } catch {
-    // get() rejects for an id Workflows does not know.
-    return null;
+  } catch (error) {
+    // An id Workflows does not know (never created, or past its retention)
+    // rejects with "instance.not_found". Anything else is a failure to
+    // report, not a missing run.
+    if (error instanceof Error && error.message.includes("instance.not_found"))
+      return null;
+    throw error;
   }
 }

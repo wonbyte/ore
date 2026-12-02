@@ -15,7 +15,7 @@ import type {
   CiStartRequest,
   CiStepRecord,
 } from "../../src/ci/contract";
-import { runId } from "../../ci/src/run-id";
+import { runId, runKind } from "../../ci/src/run-id";
 
 interface Run {
   status: CiRunStatus;
@@ -40,7 +40,12 @@ export class FakeCi {
     if (parts.length === 1 && request.method === "POST") {
       const start = (await request.json()) as CiStartRequest;
       this.#started.push(start);
-      const id = await runId("ore-dev", start.artifactsName, start.sha);
+      const id = await runId(
+        "ore-dev",
+        start.artifactsName,
+        start.sha,
+        runKind(start.ref),
+      );
       const created = !this.#runs.has(id);
       if (created)
         this.#runs.set(id, {
@@ -75,6 +80,8 @@ export class FakeCi {
       return json(view);
     }
     if (parts[2] === "restart") {
+      if (run.status === "queued" || run.status === "running")
+        return json({ error: "the run has not finished" }, 409);
       run.restarts++;
       run.status = "queued";
       run.steps = [];

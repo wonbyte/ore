@@ -57,6 +57,17 @@ export class CiClient {
 
   async restart(id: string): Promise<void> {
     const response = await this.#call("POST", `/runs/${id}/restart`);
+    if (response.status === 409) {
+      await response.body?.cancel();
+      throw new HttpError(
+        "conflict",
+        "the run has not finished; re-run it once it has",
+      );
+    }
+    if (response.status === 404) {
+      await response.body?.cancel();
+      throw new HttpError("not_found", "run not found");
+    }
     await (await expectOk(response, "restart a run")).body?.cancel();
   }
 

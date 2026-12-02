@@ -11,7 +11,8 @@
 //   POST /runs/status                  { ids } -> { runs: CiRunSummary[] }
 //   GET  /runs/:id                     -> CiRunView
 //   GET  /runs/:id/steps/:step/log     -> text/plain (tail of stdout, stderr)
-//   POST /runs/:id/restart             -> CiStartResponse
+//   POST /runs/:id/restart             -> CiStartResponse; 409 while the run
+//                                         is queued or running
 
 // One step of a pipeline, as validated by ore from .ore/ci.json.
 export interface CiStepSpec {
@@ -38,7 +39,9 @@ export interface CiStartRequest {
 
 export interface CiStartResponse {
   readonly id: string;
-  // False when a run for this commit already existed (one run per commit).
+  // False when the run already existed: there is one run per commit for
+  // branches and one per commit for tags, so a tag pushed on a commit that
+  // ran on a branch gets its own run, but a second branch does not.
   readonly created: boolean;
 }
 
@@ -78,3 +81,10 @@ export const CI_RUN_ID = /^ci-[a-z0-9-]{1,120}$/;
 export const CI_STEP_NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 
 export const MAX_STATUS_IDS = 50;
+
+// Pipeline bounds. ore enforces them when it reads .ore/ci.json; ore-ci
+// checks them again at its boundary.
+export const MAX_CI_STEPS = 20;
+export const MAX_CI_RUN_CHARS = 8 * 1024;
+export const MAX_CI_CACHE_PATHS = 10;
+export const MAX_CI_TIMEOUT_MINUTES = 60;
