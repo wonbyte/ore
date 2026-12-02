@@ -33,7 +33,7 @@
         "PAT_PEPPER",
         "CI_SECRETS_KEY"
       ],
-      "timeoutMinutes": 15
+      "timeoutMinutes": 4
     },
     {
       "name": "smoke",
@@ -41,7 +41,8 @@
       "on": {
         "branches": ["main"]
       },
-      "timeoutMinutes": 10
+      "timeoutMinutes": 3,
+      "fresh": true
     }
   ]
 }

@@ -144,6 +144,20 @@ describe("the pipeline file's step filters and secrets", () => {
       );
       expect(!result.ok && result.error).toContain(reason);
     }
+    const fresh = parseCiConfig(
+      JSON.stringify({ steps: [{ name: "s", run: "x", fresh: true }] }),
+    );
+    expect(fresh.ok && fresh.config.steps[0]).toMatchObject({ fresh: true });
+    const notFresh = parseCiConfig(
+      JSON.stringify({ steps: [{ name: "s", run: "x", fresh: false }] }),
+    );
+    expect(notFresh.ok && notFresh.config.steps[0]?.fresh).toBeUndefined();
+    const badFresh = parseCiConfig(
+      JSON.stringify({ steps: [{ name: "s", run: "x", fresh: "yes" }] }),
+    );
+    expect(!badFresh.ok && badFresh.error).toContain(
+      '"fresh" must be true or false',
+    );
     const emptyOn = parseCiConfig(
       JSON.stringify({ steps: [{ name: "s", run: "x", on: {} }] }),
     );

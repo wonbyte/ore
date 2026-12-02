@@ -65,8 +65,10 @@ export class OreCI extends CIWorkflow<CloudflareArtifacts, Bindings> {
     let previous: CiRunnerResult | undefined;
     for (const spec of steps) {
       const options = runnerOptions(spec, secrets);
+      // A fresh step, like the first, starts from a clean checkout; later
+      // steps chain from whichever step ran last.
       previous =
-        previous === undefined
+        previous === undefined || spec.fresh === true
           ? await ci.runner(options)
           : await previous.runner(options);
     }
