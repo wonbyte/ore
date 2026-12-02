@@ -17,7 +17,7 @@
 // that only refs Artifacts actually updated become push events.
 
 import { httpErrorForArtifactsCode } from "../artifacts/errors";
-import { reconcileImport } from "../api/handlers";
+import { reconcileImport } from "../catalog/imports";
 import type { ArtifactsScope } from "../artifacts/repo-object";
 import type { Catalog } from "../catalog/catalog";
 import type { RepoRecord } from "../catalog/model";

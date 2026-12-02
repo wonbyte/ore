@@ -5,7 +5,13 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { Catalog } from "../src/catalog/catalog";
+import {
+  IMPORT_MAX_AGE_MS,
+  IMPORT_NOT_FOUND_GRACE_MS,
+  reconcileImport,
+} from "../src/catalog/imports";
 import { artifactsRepoName, type RepoRecord } from "../src/catalog/model";
+import { requestLogger } from "../src/log";
 import { StrataClient } from "../src/catalog/stratadb";
 import {
   concatBytes,
@@ -74,6 +80,7 @@ async function plantImporting(
   owner: string,
   name: string,
   artifactsName: string,
+  startedAt = new Date().toISOString(),
 ): Promise<RepoRecord> {
   const now = new Date().toISOString();
   const repo: RepoRecord = {
@@ -94,7 +101,7 @@ async function plantImporting(
       url: "https://example.com/x.git",
       branch: null,
       depth: null,
-      startedAt: now,
+      startedAt,
     },
   };
   await catalog.reserveRepoName(owner, name);
@@ -216,14 +223,10 @@ describe("repository import", () => {
     ).toBe(403);
   });
 
-  it("shows an importing repository to admins only and answers git with 503", async () => {
+  it("moves an importing record to active once its storage exists", async () => {
     const owner = await createUser();
     const outsider = await createUser();
     const name = unique("imp");
-    // Storage still "importing": an Artifacts name that is being created
-    // cannot be staged here, so point at storage that exists and is
-    // active, and check the pre-reconcile rules through a tombstone-free
-    // path: reconcile moves it straight to active.
     await env.ARTIFACTS.create(artifactsRepoName(owner.login, name));
     await plantImporting(
       owner.login,
@@ -245,11 +248,79 @@ describe("repository import", () => {
     ).toBe(404);
   });
 
+  it("keeps a young import whose storage is not visible yet, and gives git a 503", async () => {
+    const owner = await createUser();
+    const outsider = await createUser();
+    const name = unique("imp");
+    // No storage at all: NOT_FOUND inside the grace period means "not yet".
+    await plantImporting(owner.login, name, `not-yet-${name}`);
+    const view = (await (
+      await call("GET", `/api/repos/${owner.login}/${name}`, {
+        token: owner.token,
+      })
+    ).json()) as View;
+    expect(view.state).toBe("importing");
+
+    const git = await call(
+      "GET",
+      `/${owner.login}/${name}.git/info/refs?service=git-upload-pack`,
+      { headers: { authorization: basic(owner.token) } },
+    );
+    expect(git.status).toBe(503);
+    expect(git.headers.get("retry-after")).toBe("5");
+    expect(
+      (
+        await call(
+          "GET",
+          `/${owner.login}/${name}.git/info/refs?service=git-upload-pack`,
+          { headers: { authorization: basic(outsider.token) } },
+        )
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await call(
+          "GET",
+          `/${owner.login}/${name}.git/info/refs?service=git-upload-pack`,
+        )
+      ).status,
+    ).toBe(401);
+
+    // Admins see it in their listing; outsiders do not.
+    const mine = (await (
+      await call("GET", `/api/owners/${owner.login}/repos`, {
+        token: owner.token,
+      })
+    ).json()) as { repos: { name: string; state: string }[] };
+    expect(mine.repos.find((repo) => repo.name === name)?.state).toBe(
+      "importing",
+    );
+    const theirs = (await (
+      await call("GET", `/api/owners/${owner.login}/repos`, {
+        token: outsider.token,
+      })
+    ).json()) as { repos: { name: string }[] };
+    expect(theirs.repos.map((repo) => repo.name)).not.toContain(name);
+
+    // Metadata can be edited while waiting.
+    expect(
+      (
+        await call("PATCH", `/api/repos/${owner.login}/${name}`, {
+          token: owner.token,
+          body: { description: "soon" },
+        })
+      ).status,
+    ).toBe(200);
+  });
+
   it("marks an import whose storage never appeared as failed, visibly and deletably", async () => {
     const owner = await createUser();
     const outsider = await createUser();
     const name = unique("imp");
-    await plantImporting(owner.login, name, `never-created-${name}`);
+    const old = new Date(
+      Date.now() - IMPORT_NOT_FOUND_GRACE_MS - 1000,
+    ).toISOString();
+    await plantImporting(owner.login, name, `never-created-${name}`, old);
     const view = (await (
       await call("GET", `/api/repos/${owner.login}/${name}`, {
         token: owner.token,
@@ -277,8 +348,10 @@ describe("repository import", () => {
       await call("GET", `/api/owners/${owner.login}/repos`, {
         token: owner.token,
       })
-    ).json()) as { repos: unknown[] };
-    expect(listed.repos).toHaveLength(0);
+    ).json()) as { repos: { name: string; state: string }[] };
+    expect(listed.repos.find((repo) => repo.name === name)?.state).toBe(
+      "import_failed",
+    );
     expect(
       (
         await call("DELETE", `/api/repos/${owner.login}/${name}`, {
@@ -290,6 +363,63 @@ describe("repository import", () => {
       (await call("POST", "/api/repos", { token: owner.token, body: { name } }))
         .status,
     ).toBe(201);
+  });
+
+  it("gives up an import that Artifacts keeps reporting in progress past the maximum age", async () => {
+    const owner = await createUser();
+    const name = unique("imp");
+    const stuck = {
+      code: "IMPORT_IN_PROGRESS",
+      name: "ArtifactsError",
+      message: "still importing",
+    };
+    const artifacts = {
+      get: async () => {
+        throw Object.assign(new Error(stuck.message), stuck);
+      },
+    } as unknown as Artifacts;
+    const young = await plantImporting(owner.login, name, `stuck-${name}`);
+    const logger = requestLogger("test");
+    expect(
+      (await reconcileImport({ ARTIFACTS: artifacts }, catalog, young, logger))
+        .state,
+    ).toBe("importing");
+    const started = Date.parse(
+      young.importSource?.startedAt ?? young.createdAt,
+    );
+    const later = await reconcileImport(
+      { ARTIFACTS: artifacts },
+      catalog,
+      young,
+      logger,
+      started + IMPORT_MAX_AGE_MS + 1,
+    );
+    expect(later.state).toBe("import_failed");
+    expect(later.importSource?.failure).toMatch(/given up/);
+  });
+
+  it("answers a failed import with an error, not 201", async () => {
+    // Artifacts' import() succeeds but the storage is gone by the first
+    // check and the grace period has passed: the record is import_failed
+    // and the caller must not read success.
+    const owner = await createUser();
+    const name = unique("imp");
+    const old = new Date(
+      Date.now() - IMPORT_NOT_FOUND_GRACE_MS - 1000,
+    ).toISOString();
+    const planted = await plantImporting(
+      owner.login,
+      name,
+      `gone-${name}`,
+      old,
+    );
+    const result = await reconcileImport(
+      env,
+      catalog,
+      planted,
+      requestLogger("test"),
+    );
+    expect(result.state).toBe("import_failed");
   });
 
   it("never adopts leftover storage that holds imported data", async () => {

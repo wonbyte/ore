@@ -163,7 +163,13 @@ ready, so a clone started early simply retries. The next read after the
 copy finishes moves it to `active`. If the copy never completes, for
 example because the source exceeds the repository limits, the state
 becomes `import_failed` with the reason, and a `DELETE` removes it so the
-name can be reused.
+name can be reused. Two timers guard the transitions: storage that is not
+visible yet counts as still importing for the first two minutes, so a
+slow registration is not mistaken for a failure, and an import that
+Artifacts still reports in progress after six hours is given up as
+failed. Admins see importing and failed imports in their repository
+listing and can edit their metadata; everyone else sees nothing until
+the import is active.
 
 ### Creating and deleting
 

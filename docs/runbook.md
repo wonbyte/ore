@@ -107,15 +107,21 @@ and content routes answer 502 "repository storage is missing" and log
 `artifacts.storage_missing`. `DELETE /api/repos/:owner/:name` removes the
 entry; it tolerates the missing Artifacts repository.
 
-**An import that never finishes.** A repository stays `importing` only
-while Artifacts answers `IMPORT_IN_PROGRESS` for its storage. The next
-read after Artifacts drops the import (for example a source over 1 GB or
-a file over 32 MiB) moves it to `import_failed`, logs `repo.import_failed`
-with the Artifacts code, and the API shows the failure to its admins. The
-owner deletes it with `DELETE /api/repos/:owner/:name`, which frees the
-name. If Artifacts keeps the storage but it never becomes ready, delete
-the storage by hand (`npx wrangler artifacts repos delete <owner>--<name>`)
-and the next read marks the import failed.
+**An import that never finishes.** A repository stays `importing` while
+Artifacts answers `IMPORT_IN_PROGRESS` for its storage, for at most six
+hours (`IMPORT_MAX_AGE_MS` in `src/catalog/imports.ts`); storage that is
+not found at all counts as importing for the first two minutes
+(`IMPORT_NOT_FOUND_GRACE_MS`), because Artifacts may register it a moment
+after the import call returns. Past those, or when Artifacts drops the
+import (for example a source over 1 GB or a file over 32 MiB), the next
+read moves the record to `import_failed`, logs `repo.import_failed` with
+the Artifacts code and the age, and the API shows the failure to its
+admins, in GET and in their repository listing. The owner deletes it with
+`DELETE /api/repos/:owner/:name`, which frees the name. If the storage is
+still there after a given-up import, delete it by hand
+(`npx wrangler artifacts repos delete <owner>--<name>`) before the name
+is imported again; create and import both refuse to adopt storage that
+has a source.
 
 **A repository stuck in `deleting`.** The Artifacts delete failed. Repeat
 the DELETE as the owner or a site admin; it resumes from the Artifacts
