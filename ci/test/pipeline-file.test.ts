@@ -4,19 +4,42 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { parseCiConfig } from "../../src/ci/config";
+import { parseCiConfig, stepsFor } from "../../src/ci/config";
 
 describe("ore's own .ore/ci.json", () => {
-  it("is a valid pipeline that runs on every branch", () => {
-    const here = dirname(fileURLToPath(import.meta.url));
-    const text = readFileSync(join(here, "../../.ore/ci.json"), "utf8");
-    const result = parseCiConfig(text);
-    if (!result.ok) throw new Error(result.error);
-    expect(result.config.steps.map((step) => step.name)).toEqual([
-      "install",
-      "check",
-      "e2e",
+  const here = dirname(fileURLToPath(import.meta.url));
+  const result = parseCiConfig(
+    readFileSync(join(here, "../../.ore/ci.json"), "utf8"),
+  );
+  if (!result.ok) throw new Error(result.error);
+  const { config } = result;
+
+  it("tests every branch and deploys only from main", () => {
+    expect(config.branches).toEqual(["*"]);
+    expect(
+      stepsFor(config, "refs/heads/topic").map((step) => step.name),
+    ).toEqual(["install", "check", "e2e"]);
+    expect(
+      stepsFor(config, "refs/heads/main").map((step) => step.name),
+    ).toEqual(["install", "check", "e2e", "deploy", "smoke"]);
+  });
+
+  it("deploys the ore Worker alone, with only the secrets that needs", () => {
+    const deploy = config.steps.find((step) => step.name === "deploy");
+    expect(deploy?.run).toBe("scripts/deploy.sh production --ore-only");
+    expect([...(deploy?.secrets ?? [])].sort()).toEqual([
+      "ADMIN_TOKEN",
+      "CI_SECRETS_KEY",
+      "CLOUDFLARE_ACCOUNT_ID",
+      "CLOUDFLARE_API_TOKEN",
+      "PAT_PEPPER",
+      "STRATADB_TOKEN",
     ]);
-    expect(result.config.branches).toEqual(["*"]);
+    // No other step receives a secret.
+    expect(
+      config.steps
+        .filter((step) => step.secrets !== undefined)
+        .map((step) => step.name),
+    ).toEqual(["deploy"]);
   });
 });
