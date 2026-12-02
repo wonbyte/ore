@@ -14,7 +14,12 @@ FROM docker.io/cloudflare/sandbox:0.12.1@sha256:ea9b35e61c800eddbc4450fad333e5dd
 # version, so bump both lines together.
 ARG NODE_VERSION=26.14.0
 ARG NODE_SHA256=a7fa9204c3f21869de0e3e6658ad8fbd119ade99de373d5791c3b72a7f34341c
+# Node.js 26's Linux binaries link against libatomic.so.1, which the base
+# image (Ubuntu) does not ship; the first build failed without it.
 RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends libatomic1; \
+    rm -rf /var/lib/apt/lists/*; \
     curl -fsSL --retry 3 -o /tmp/node.tar.gz \
       "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.gz"; \
     echo "${NODE_SHA256}  /tmp/node.tar.gz" | sha256sum -c -; \
