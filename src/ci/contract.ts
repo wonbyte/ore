@@ -29,6 +29,11 @@ export interface CiStepSpec {
   // a one-hour read-only token for the repository (the mirror step clones
   // with it). Only steps ore writes itself ask for it.
   readonly sourceControl?: boolean;
+  // When true the step starts from a clean checkout of the commit instead
+  // of restoring the workspace the previous step left. For steps that need
+  // nothing a previous step built; it skips a restore of the whole
+  // workspace, which the Sandbox layer has been seen to hang on.
+  readonly fresh?: boolean;
 }
 
 export interface CiStartRequest {

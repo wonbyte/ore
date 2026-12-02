@@ -20,7 +20,8 @@
 // `on`, every branch runs and no tag does. A step may have its own `on`,
 // narrowing where it runs (a deploy step on main only), and may name
 // repository secrets it receives as environment variables; see secrets.ts
-// for which runs may have them. Unknown fields are refused, so
+// for which runs may have them. A step with "fresh": true starts from a
+// clean checkout instead of the previous step's workspace. Unknown fields are refused, so
 // a typo ("step", "timeout") is an error rather than silently ignored.
 
 import { isValidBranchPattern, tagPatternMatches } from "../git/refs";
@@ -169,7 +170,7 @@ function parseSteps(value: unknown): CiConfigStep[] {
     const step = object(raw, what);
     only(
       step,
-      ["name", "run", "cache", "timeoutMinutes", "on", "secrets"],
+      ["name", "run", "cache", "timeoutMinutes", "on", "secrets", "fresh"],
       what,
     );
     const name = step["name"];
@@ -201,6 +202,11 @@ function parseSteps(value: unknown): CiConfigStep[] {
     let spec: CiConfigStep = { name, run, timeoutMinutes: timeout };
     if (step["cache"] !== undefined)
       spec = { ...spec, cache: cachePaths(step["cache"], what) };
+    if (step["fresh"] !== undefined) {
+      if (typeof step["fresh"] !== "boolean")
+        throw new Invalid(`${what}: "fresh" must be true or false`);
+      if (step["fresh"]) spec = { ...spec, fresh: true };
+    }
     if (step["secrets"] !== undefined)
       spec = { ...spec, secrets: secretNames(step["secrets"], what) };
     if (step["on"] !== undefined) {

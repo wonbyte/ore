@@ -69,6 +69,19 @@ ore-ci cannot answer. A run whose steps all fail at container start, or
 fail to snapshot, usually means the R2 keys or the bucket are wrong: check
 the `ore-ci-production` Worker's logs.
 
+**A CI step that hangs.** Two hangs have been seen inside the Sandbox
+layer, about once per run, in any step. (1) The restore of the previous
+step's workspace (about 190 MB for ore's own pipeline) never returns: the
+last ore-ci log line is `sandbox.exec success test -c /dev/fuse` and no
+`backup.restore` follows. (2) The command runs, but the wait for its exit
+is cut off minutes later; the Workers runtime cancels the Workflow
+invocation as hung and the step's error is "WritableStream RPC stub was
+disposed without calling close()". Each step is retried once, which has
+absorbed every hang so far; a hang costs the step's timeout. Keep
+`timeoutMinutes` close to what a step needs, and give steps that need
+nothing a previous step built `"fresh": true` (no restore). The cause is
+in @cloudflare/ci or the Sandbox SDK and is not yet known.
+
 **A run missing after a push.** The consumer records a batch's pushes,
 acknowledges the messages, then starts their runs in the same invocation.
 If that invocation is cut off in between, the pushes are in the history

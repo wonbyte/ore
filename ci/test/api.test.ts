@@ -146,6 +146,10 @@ describe("starting runs", () => {
       { ...request, key: "bad key" },
       {
         ...request,
+        steps: [{ name: "ok", run: "x", timeoutMinutes: 1, fresh: "yes" }],
+      },
+      {
+        ...request,
         steps: [
           { name: "ok", run: "x", timeoutMinutes: 1, sourceControl: "yes" },
         ],
@@ -395,6 +399,14 @@ describe("run ids", () => {
     expect(one).toBe(
       await runId("ore", "greg--hello", SHA, "branch", test, "push-1"),
     );
+  });
+
+  it("differ when a step starts fresh", async () => {
+    const chained = await runId("ore", "greg--hello", SHA, "branch", test);
+    const fresh = await runId("ore", "greg--hello", SHA, "branch", [
+      { ...test[0]!, fresh: true },
+    ]);
+    expect(fresh).not.toBe(chained);
   });
 
   it("differ when the steps differ, so main's deploy is never skipped", async () => {

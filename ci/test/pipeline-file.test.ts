@@ -24,6 +24,13 @@ describe("ore's own .ore/ci.json", () => {
     ).toEqual(["install", "check", "e2e", "deploy", "smoke"]);
   });
 
+  it("keeps deploy and smoke short, and smoke off the previous workspace", () => {
+    const byName = new Map(config.steps.map((step) => [step.name, step]));
+    expect(byName.get("deploy")?.timeoutMinutes).toBeLessThanOrEqual(5);
+    expect(byName.get("smoke")).toMatchObject({ fresh: true });
+    expect(byName.get("smoke")?.timeoutMinutes).toBeLessThanOrEqual(5);
+  });
+
   it("deploys the ore Worker alone, with only the secrets that needs", () => {
     const deploy = config.steps.find((step) => step.name === "deploy");
     expect(deploy?.run).toBe("scripts/deploy.sh production --ore-only");

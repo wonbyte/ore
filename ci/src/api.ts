@@ -171,7 +171,8 @@ function parseStart(value: unknown): CiStartRequest {
           ) ||
           body.secrets === undefined)) ||
       (step.sourceControl !== undefined &&
-        typeof step.sourceControl !== "boolean")
+        typeof step.sourceControl !== "boolean") ||
+      (step.fresh !== undefined && typeof step.fresh !== "boolean")
     )
       throw new BadRequest("malformed step in start request");
     names.add(step.name);

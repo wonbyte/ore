@@ -238,7 +238,9 @@ A repository opts in with `.ore/ci.json` at the root of a commit:
 
 A step's own `on` narrows where it runs (the deploy above runs on `main`
 only; elsewhere the run skips it). `secrets` names repository secrets the
-step receives as environment variables.
+step receives as environment variables. `"fresh": true` starts a step from
+a clean checkout instead of the previous step's workspace, for steps that
+need nothing an earlier step built.
 
 1. The push queue's consumer records a push, then reads `.ore/ci.json` at
    each commit a branch or tag now points at. The file at that commit
