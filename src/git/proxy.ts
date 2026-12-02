@@ -16,14 +16,12 @@
 // byte goes upstream, and its status report is parsed on the way back so
 // that only refs Artifacts actually updated become push events.
 
-import { httpErrorForArtifactsCode } from "../artifacts/errors";
 import { reconcileImport } from "../catalog/imports";
-import type { ArtifactsScope, RepoObject } from "../artifacts/repo-object";
+import type { RepoObject } from "../artifacts/repo-object";
 import type { Catalog } from "../catalog/catalog";
 import type { RepoRecord } from "../catalog/model";
 import { HttpError, unauthorized } from "../errors";
 import type { PushEvent } from "../events/push";
-import type { RequestLogger } from "../log";
 import {
   concatBytes,
   encodePkt,
@@ -34,8 +32,8 @@ import {
   sidebandFrames,
 } from "../pktline";
 import { authenticate, effectiveRole, type Principal } from "../auth/principal";
+import type { RequestLogger } from "../log";
 import { isAncestor, MAX_ANCESTRY_COMMITS, type Ancestry } from "./ancestry";
-import { emptyPackfile } from "./pack";
 import {
   fastForwardChecks,
   refusedCommands,
@@ -52,6 +50,12 @@ import {
   type RefCommand,
 } from "./receive";
 import { prepend, skipBytes } from "./streams";
+import {
+  applyRefCommand,
+  upstreamFetch,
+  upstreamToken,
+  type UpstreamDeps,
+} from "./upstream";
 
 export type GitService = "git-upload-pack" | "git-receive-pack";
 
@@ -77,11 +81,8 @@ export function matchGitRoute(pathname: string): GitRoute | null {
   };
 }
 
-interface ProxyDeps {
-  readonly env: Env;
-  readonly ctx: ExecutionContext;
+interface ProxyDeps extends UpstreamDeps {
   readonly catalog: Catalog;
-  readonly logger: RequestLogger;
 }
 
 const GIT_RESPONSE_HEADERS: Readonly<Record<string, string>> = {
@@ -186,20 +187,6 @@ export async function handleGit(
   return receivePack(request, repo, principal, role, deps);
 }
 
-// A token from the repository's Durable Object, or the mapped Artifacts
-// error (for example 503 while the repository is still being created).
-async function upstreamToken(
-  repo: RepoRecord,
-  scope: ArtifactsScope,
-  deps: ProxyDeps,
-): Promise<string> {
-  const result = await deps.env.REPO_OBJECT.getByName(
-    repo.artifactsName,
-  ).getToken(repo.artifactsName, scope);
-  if (result.ok) return result.token;
-  throw httpErrorForArtifactsCode(result.code, deps.logger, result.message);
-}
-
 // Headers that carry protocol meaning end to end. Everything else from the
 // client (cookies, its Authorization header) stops here.
 const FORWARDED_REQUEST_HEADERS = [
@@ -219,42 +206,6 @@ function upstreamHeaders(request: Request, token: string): Headers {
   headers.set("authorization", `Bearer ${token}`);
   headers.set("user-agent", "ore/0.1");
   return headers;
-}
-
-async function upstreamFetch(
-  url: string,
-  init: RequestInit,
-  repo: RepoRecord,
-  deps: ProxyDeps,
-): Promise<Response> {
-  let upstream: Response;
-  try {
-    upstream = await fetch(url, init);
-  } catch (error) {
-    throw new HttpError(
-      "upstream_error",
-      "repository storage unreachable",
-      {},
-      error instanceof Error ? error.message : String(error),
-    );
-  }
-  if (upstream.status === 401 || upstream.status === 403) {
-    // The token ore holds was refused: it was revoked out of band or the
-    // repository was replaced. Drop the cache so the next request mints.
-    await upstream.body?.cancel();
-    deps.ctx.waitUntil(
-      deps.env.REPO_OBJECT.getByName(repo.artifactsName).clearTokens(),
-    );
-    deps.logger.error("git.upstream_rejected_token", {
-      status: upstream.status,
-      artifactsName: repo.artifactsName,
-    });
-    throw new HttpError(
-      "upstream_error",
-      "repository storage refused ore's credentials",
-    );
-  }
-  return upstream;
 }
 
 async function forward(
@@ -793,8 +744,7 @@ async function acquireWithWait(
 }
 
 // Points a ref back at the id it had before the push: an update from the
-// new id to the old one (or a delete, for a ref the push created), with
-// an empty packfile because every object already exists upstream. True
+// new id to the old one (or a delete, for a ref the push created). True
 // when Artifacts confirms the ref is restored.
 async function revertRef(
   repo: RepoRecord,
@@ -802,56 +752,20 @@ async function revertRef(
   command: RefCommand,
   deps: ProxyDeps,
 ): Promise<boolean> {
-  const body = concatBytes([
-    encodePkt(
-      `${command.newOid} ${command.oldOid} ${command.ref}\0report-status\n`,
-    ),
-    FLUSH_PKT,
-    await emptyPackfile(),
-  ]);
-  const headers = new Headers({
-    authorization: `Bearer ${token}`,
-    "content-type": "application/x-git-receive-pack-request",
-    "user-agent": "ore/0.1",
-  });
-  try {
-    const response = await upstreamFetch(
-      `${repo.artifactsRemote}/git-receive-pack`,
-      { method: "POST", headers, body },
-      repo,
-      deps,
-    );
-    if (response.status !== 200 || response.body === null) {
-      await response.body?.cancel();
-      deps.logger.error("git.revert_failed", {
-        owner: repo.owner,
-        repo: repo.name,
-        ref: command.ref,
-        status: response.status,
-      });
-      return false;
-    }
-    const report = await parsePushReport(response.body, false);
-    const ok = report.results.some(
-      (result) => result.ref === command.ref && result.ok,
-    );
-    if (!ok)
-      deps.logger.error("git.revert_failed", {
-        owner: repo.owner,
-        repo: repo.name,
-        ref: command.ref,
-        report: report.results,
-      });
-    return ok;
-  } catch (error) {
+  const result = await applyRefCommand(
+    repo,
+    token,
+    { ...command, oldOid: command.newOid, newOid: command.oldOid },
+    deps,
+  );
+  if (!result.ok)
     deps.logger.error("git.revert_failed", {
       owner: repo.owner,
       repo: repo.name,
       ref: command.ref,
-      message: error instanceof Error ? error.message : String(error),
+      reason: result.reason,
     });
-    return false;
-  }
+  return result.ok;
 }
 
 type SidebandMode = "none" | "classic" | "64k";

@@ -232,6 +232,13 @@ route means an admin-scoped token is required.
 | `GET`/`PUT /api/repos/:owner/:name/branch-rules`            | read / admin | `{ rules: [{ pattern, requiredRole?, allowDelete?, allowForcePush? }], tagRules?: [{ pattern, requiredRole?, allowUpdate?, allowDelete? }] }` |
 | `GET /api/repos/:owner/:name/collaborators`                 | admin        | the collaborators and their roles                                                                                                             |
 | `PUT`/`DELETE /api/repos/:owner/:name/collaborators/:login` | admin        | `{ role: "read" \| "write" \| "admin" }`                                                                                                      |
+| `GET /api/repos/:owner/:name/branches`                      | read         | `{ defaultBranch, branches: [{ name, oid, default }] }`, sorted by name                                                                       |
+| `GET /api/repos/:owner/:name/branches/<branch>`             | read         | one branch with its commit                                                                                                                    |
+| `PUT /api/repos/:owner/:name/branches/<branch>`             | write        | `{ target }`: create the branch at a commit id or at the commit a branch or tag names; 409 if it exists                                       |
+| `DELETE /api/repos/:owner/:name/branches/<branch>`          | write        | delete the branch (never the default branch)                                                                                                  |
+| `GET /api/repos/:owner/:name/tags`                          | read         | `{ tags: [{ name, oid, target, annotated }] }`; `target` is the commit an annotated tag points at                                             |
+| `GET /api/repos/:owner/:name/tags/<tag>`                    | read         | one tag with its commit                                                                                                                       |
+| `PUT`/`DELETE /api/repos/:owner/:name/tags/<tag>`           | write        | `{ target }`: create a lightweight tag at a commit; delete a tag                                                                              |
 | `GET /api/repos/:owner/:name/pushes`                        | read         | the most recent accepted ref updates (up to 50)                                                                                               |
 | `GET /api/repos/:owner/:name/commits?ref=&limit=`           | read         | first-parent history from Artifacts                                                                                                           |
 | `GET /api/repos/:owner/:name/contents/<path>?ref=`          | read         | file bytes, always as a download (see below)                                                                                                  |
@@ -243,6 +250,15 @@ A rule pattern is a name (`main`, `v1.0`), a prefix with one trailing
 wildcard (`release/*`) or `*`. A branch rule refuses deletes and force
 pushes unless `allowDelete` or `allowForcePush` says otherwise; a tag rule
 refuses moves and deletes unless `allowUpdate` or `allowDelete` does.
+
+Branches and tags are read from Artifacts with protocol v2 `ls-refs` (the
+binding has no ref listing) and written as one `receive-pack` command with
+an empty packfile, since the target commit already exists. A write goes
+through the same policy as a push: branch rules, tag rules and the
+caller's role, answered with 403 and the reason a push would print. Each
+write becomes a push event, so the history and the queue see it as a push
+by the caller. Creating a ref at a new commit, or moving one, is a job for
+`git push`.
 
 Repository files are attacker-controlled, so the contents route never
 serves anything a browser would run on ore's domain: it sends
@@ -371,6 +387,8 @@ created implicitly by the first repository.
 | `src/artifacts/repo-object.ts`                  | Durable Object: token cache and push-event outbox              |
 | `src/artifacts/errors.ts`                       | Artifacts error codes to HTTP errors                           |
 | `src/api/handlers.ts`, `routes.ts`, `router.ts` | The control plane                                              |
+| `src/api/refs.ts`                               | The refs API (branches and tags)                               |
+| `src/git/upstream.ts`                           | Artifacts over smart HTTP: tokens, ls-refs, single-ref updates |
 | `src/events/push.ts`, `consumer.ts`             | Push events and their consumer                                 |
 | `src/http.ts`, `errors.ts`, `log.ts`            | Responses, errors, structured logs                             |
 | `test/helpers/fake-stratadb.ts`                 | In-memory stratadb for the suite                               |
@@ -387,7 +405,7 @@ created implicitly by the first repository.
 | 2    | Repository import from public HTTPS remotes via Artifacts `import()`                                        | done    |
 | 2b   | Force-push protection (verify after apply, revert on violation) and tag rules                               | done    |
 | 2c   | Per-ref rejection for pushes refused before forwarding                                                      | done    |
-| 2d   | Refs API                                                                                                    | planned |
+| 2d   | Refs API: branches and tags listed, created and deleted through the control plane                           | done    |
 | 3    | ore-native CI: `@cloudflare/ci` Workflows driven by the push queue, replacing ember's GitHub coupling       | planned |
 | 4    | Pull requests, issues, code review, web UI                                                                  | planned |
 | 5    | OAuth login, SSH keys (needs an inbound TCP path such as Spectrum), Git LFS                                 | planned |
