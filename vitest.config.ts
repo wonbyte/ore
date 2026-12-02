@@ -37,6 +37,8 @@ export default defineConfig({
     include: ["test/**/*.test.ts"],
     // A push through the proxy into the Artifacts simulator takes a few
     // round trips; the default 5 seconds is tight on a small CI machine.
-    testTimeout: 30_000,
+    // 60 seconds: the suite also runs in ore's own CI containers, where a
+    // push of 900 refs took longer than 30 on half a vCPU.
+    testTimeout: 60_000,
   },
 });

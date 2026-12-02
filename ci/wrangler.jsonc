@@ -36,7 +36,11 @@
       // At most this many steps run at once across every repository; keep
       // it equal to the Workflow's concurrency limit.
       "max_instances": 4,
-      "instance_type": "standard-1",
+      // 2 vCPU, 8 GiB, 16 GB disk. On standard-1 (1/2 vCPU) ore's own test
+      // suite took five minutes and one test timed out; containers bill
+      // for what they hold while running, so a faster type costs about
+      // the same per run.
+      "instance_type": "standard-3",
     },
   ],
   "durable_objects": {
@@ -81,7 +85,7 @@
           "class_name": "CiSandbox",
           "image": "./Dockerfile",
           "max_instances": 4,
-          "instance_type": "standard-1",
+          "instance_type": "standard-3",
         },
       ],
       "durable_objects": {
