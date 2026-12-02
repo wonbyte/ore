@@ -8,7 +8,13 @@ import { artifactsRepoName } from "../src/catalog/model";
 import { decodeText, PktReader } from "../src/pktline";
 import { basic, call, createRepo, createUser, waitFor } from "./helpers/api";
 import { simpleCommit } from "./helpers/git-objects";
-import { gzip, pushBody, ZERO, type PushCommand } from "./helpers/push";
+import {
+  gzip,
+  pushBody,
+  ZERO,
+  type PushBodyOptions,
+  type PushCommand,
+} from "./helpers/push";
 import type { GitObject } from "./helpers/git-objects";
 
 async function reportLines(response: Response): Promise<string[]> {
@@ -72,9 +78,18 @@ async function push(
   token: string,
   commands: PushCommand[],
   objects: GitObject[],
-  options: { capabilities?: string; gzipped?: boolean } = {},
+  options: {
+    capabilities?: string;
+    gzipped?: boolean;
+    body?: PushBodyOptions;
+  } = {},
 ) {
-  let body = await pushBody(commands, objects, options.capabilities);
+  let body = await pushBody(
+    commands,
+    objects,
+    options.capabilities,
+    options.body,
+  );
   const headers: Record<string, string> = {
     authorization: basic(token),
     "content-type": "application/x-git-receive-pack-request",
@@ -148,6 +163,34 @@ describe("partial pushes", () => {
       "unpack ok",
       "ok refs/heads/topic",
       "ng refs/heads/main protected branch (main) requires admin access",
+    ]);
+    expect(await tipOf(owner.login, name, "topic")).toBe(topic.commitOid);
+  });
+
+  // Push options are not covered here: Artifacts does not advertise
+  // push-options, so a client never sends them; the re-encoding of the
+  // options section is covered by the round-trip test in receive.test.ts.
+  it("re-emits shallow lines ahead of the rewritten command section", async () => {
+    const { owner, writer, name } = await setup();
+    const main = await simpleCommit("m", "1", "main");
+    const topic = await simpleCommit("t", "1", "topic");
+    const result = await push(
+      owner.login,
+      name,
+      writer.token,
+      [
+        { ref: "refs/heads/main", oldOid: ZERO, newOid: main.commitOid },
+        { ref: "refs/heads/topic", oldOid: ZERO, newOid: topic.commitOid },
+      ],
+      [...main.objects, ...topic.objects],
+      // A shallow boundary of the client's clone, which is not one of the
+      // pushed commits (git refuses a ref that points at a shallow commit).
+      { body: { shallow: ["c".repeat(40)] } },
+    );
+    expect(result.lines).toEqual([
+      "unpack ok",
+      "ng refs/heads/main protected branch (main) requires admin access",
+      "ok refs/heads/topic",
     ]);
     expect(await tipOf(owner.login, name, "topic")).toBe(topic.commitOid);
   });

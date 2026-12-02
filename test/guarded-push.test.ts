@@ -222,8 +222,8 @@ describe("clientReportLines", () => {
       new Map(),
     );
     expect(silent.lines.slice(1)).toEqual([
-      "ng refs/heads/main no status from the repository storage",
-      "ng refs/heads/release/1 no status from the repository storage",
+      "ng refs/heads/main no status from the repository storage; the update may have been applied",
+      "ng refs/heads/release/1 no status from the repository storage; the update may have been applied",
     ]);
   });
 });

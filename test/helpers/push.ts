@@ -13,14 +13,25 @@ export interface PushCommand {
   readonly newOid: string;
 }
 
+export interface PushBodyOptions {
+  // Object ids for "shallow" lines sent ahead of the commands.
+  readonly shallow?: readonly string[];
+}
+
 export async function pushBody(
   commands: readonly PushCommand[],
   objects: readonly GitObject[],
   capabilities = "report-status side-band-64k agent=ore-test",
+  options: PushBodyOptions = {},
 ): Promise<Uint8Array> {
-  const lines: Uint8Array[] = commands.map((command, index) =>
-    encodePkt(
-      `${command.oldOid} ${command.newOid} ${command.ref}${index === 0 ? `\0${capabilities}` : ""}\n`,
+  const lines: Uint8Array[] = (options.shallow ?? []).map((oid) =>
+    encodePkt(`shallow ${oid}\n`),
+  );
+  commands.forEach((command, index) =>
+    lines.push(
+      encodePkt(
+        `${command.oldOid} ${command.newOid} ${command.ref}${index === 0 ? `\0${capabilities}` : ""}\n`,
+      ),
     ),
   );
   lines.push(FLUSH_PKT);

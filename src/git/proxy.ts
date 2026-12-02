@@ -520,12 +520,14 @@ async function guardedReceivePack(
       repo: repo.name,
       ref,
     });
-    const busy = new Map(
-      push.commands.map((command) => [
+    // The refs policy refused keep their own reasons; the rest are busy.
+    const busy = new Map([
+      ...forwarded.map((command): [string, string] => [
         command.ref,
         "another push to a protected branch is in progress; retry",
       ]),
-    );
+      ...refused,
+    ]);
     return reportResponse(rejectionReport(push, busy, sideband));
   }
 
@@ -747,7 +749,7 @@ export function clientReportLines(
       lines.push(`ng ${command.ref} ${why}${warning}`);
     } else if (result === undefined) {
       lines.push(
-        `ng ${command.ref} ${violations.get(command.ref) ?? "no status from the repository storage"}`,
+        `ng ${command.ref} ${violations.get(command.ref) ?? "no status from the repository storage; the update may have been applied"}`,
       );
     } else if (result.ok) {
       lines.push(`ok ${command.ref}`);
