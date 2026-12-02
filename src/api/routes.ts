@@ -2,6 +2,7 @@
 // src/index.ts) because they share the "/<owner>/<repo>" shape.
 
 import * as h from "./handlers";
+import * as refs from "./refs";
 import { Router } from "./router";
 
 export function buildRouter(): Router<h.ApiHandler> {
@@ -36,6 +37,18 @@ export function buildRouter(): Router<h.ApiHandler> {
       "/api/repos/:owner/:name/collaborators/:login",
       h.removeCollaborator,
     )
+    .add("GET", "/api/repos/:owner/:name/branches", refs.listBranches)
+    .add("GET", "/api/repos/:owner/:name/branches/*branch", refs.getBranch)
+    .add("PUT", "/api/repos/:owner/:name/branches/*branch", refs.createBranch)
+    .add(
+      "DELETE",
+      "/api/repos/:owner/:name/branches/*branch",
+      refs.deleteBranch,
+    )
+    .add("GET", "/api/repos/:owner/:name/tags", refs.listTags)
+    .add("GET", "/api/repos/:owner/:name/tags/*tag", refs.getTag)
+    .add("PUT", "/api/repos/:owner/:name/tags/*tag", refs.createTag)
+    .add("DELETE", "/api/repos/:owner/:name/tags/*tag", refs.deleteTag)
     .add("GET", "/api/repos/:owner/:name/pushes", h.listPushes)
     .add("GET", "/api/repos/:owner/:name/commits", h.listCommits)
     .add("GET", "/api/repos/:owner/:name/contents/*path", h.getContents);

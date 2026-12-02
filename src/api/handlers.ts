@@ -92,14 +92,14 @@ function loginParam(context: ApiContext): string {
   return login;
 }
 
-function param(context: ApiContext, name: string): string {
+export function param(context: ApiContext, name: string): string {
   const value = context.params[name];
   if (value === undefined)
     throw new HttpError("internal", `route parameter ${name} missing`);
   return value;
 }
 
-interface RepoAccess {
+export interface RepoAccess {
   readonly principal: Principal | null;
   readonly repo: RepoRecord;
   readonly role: Role;
@@ -111,7 +111,7 @@ interface RepoAccess {
 // being deleted is invisible to everyone, except to the delete route
 // itself (`allowDeleting`), which must be able to finish an interrupted
 // delete.
-async function loadRepo(
+export async function loadRepo(
   context: ApiContext,
   required: Role,
   allowDeleting = false,

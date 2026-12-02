@@ -28,6 +28,7 @@ secrets are never logged. Events worth alerting on:
 | `artifacts.storage_missing`    | The catalog knows a repository whose Artifacts storage is gone; the client got 502 "repository storage is missing"                                                                                          | See "An orphaned catalog entry" below                                                                                                                                              |
 | `artifacts.failed`             | An Artifacts call failed with an unexpected code                                                                                                                                                            | Read `code` and `detail`                                                                                                                                                           |
 | `git.push_refused`             | Policy refused the refs under `refs` (reasons under `reasons`) before forwarding; with `atomic` the whole push was refused. Named `git.push_rejected`, with single `ref`/`reason` fields, before 2026-12-02 | Expected; the client saw the reasons in its status report. Update saved queries for the old name                                                                                   |
+| `refs.update_refused`          | A refs API write was refused by Artifacts, usually because the ref changed under the caller; the client got 409                                                                                             | Expected under concurrent writes; repeats mean a stuck ref, compare `git ls-remote` with the API                                                                                   |
 | `git.push_record_failed`       | The push succeeded but handing its events to the outbox failed                                                                                                                                              | The history misses that push; nothing is lost upstream                                                                                                                             |
 | `outbox.send_failed`           | The outbox could not deliver to the queue; it retries with backoff up to five minutes apart                                                                                                                 | Check the queue exists and is healthy; events wait durably in the Durable Object                                                                                                   |
 | `events.record_failed`         | The consumer could not write push history                                                                                                                                                                   | Messages retry (5 times) then land in the dead-letter queue                                                                                                                        |
@@ -149,6 +150,14 @@ it for at most that long, then it clears by itself.
 
 ## Known behaviour
 
+- A refs API write (branch or tag created or deleted) is one receive-pack
+  command sent to Artifacts with an empty packfile and the ref's current id
+  as the old value. It appears in the push history and on the queue as a
+  push by the caller. It takes no push lock: it cannot rewrite history, so
+  nothing needs verifying after the fact.
+- Listing branches or tags reads at most 4 MiB of `ls-refs` output; a
+  repository with more refs than that is answered 422 by the list routes
+  (git itself is unaffected).
 - `git push` with `push.negotiate=true` prints
   `fatal: expected 'acknowledgments', received 'packfile'` followed by
   `warning: push negotiation failed; proceeding anyway with push`. The

@@ -30,6 +30,16 @@ export function isValidBranchName(name: string): boolean {
   );
 }
 
+// Tag names as users type them ("v1.0"), without the refs/tags/ prefix.
+export function isValidTagName(name: string): boolean {
+  return (
+    name.length > 0 &&
+    name.length < 256 &&
+    !name.startsWith("refs/") &&
+    isValidRefName(`refs/tags/${name}`)
+  );
+}
+
 export const ZERO_OID = "0".repeat(40);
 
 // Artifacts repositories use SHA-1 object names, so a 40 hex digit id is

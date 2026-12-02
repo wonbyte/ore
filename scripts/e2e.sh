@@ -272,4 +272,22 @@ contains "$(git "${git_auth[@]}" ls-remote "${clone_url}" refs/heads/partial)" "
 [ "$(git "${git_auth[@]}" ls-remote "${clone_url}" refs/heads/main | cut -f1)" = "${before}" ] || fail "the refused ref of a partial push moved"
 git reset --quiet --hard "${before}"
 
+# -- the refs API against the same repository --------------------------------
+say "creating and deleting a branch through the API"
+head_oid="$(git rev-parse HEAD)"
+created="$(probe -X PUT "${base}/api/repos/${login}/hello/branches/api/made" -H "Authorization: Bearer ${write_token}" \
+  -H 'content-type: application/json' -d "{\"target\":\"${head_oid}\"}")"
+contains "${created}" "\"oid\":\"${head_oid}\"" || { printf '%s\n' "${created}"; fail "branch not created through the API"; }
+contains "$(git "${git_auth[@]}" ls-remote "${clone_url}" refs/heads/api/made)" "${head_oid}" || fail "git does not see the API-made branch"
+branches="$(probe "${base}/api/repos/${login}/hello/branches" -H "Authorization: Bearer ${token}")"
+contains "${branches}" '"name":"api/made"' || fail "branch list misses the API-made branch"
+contains "${branches}" '"name":"main","oid":"' || fail "branch list misses main"
+tags="$(probe "${base}/api/repos/${login}/hello/tags" -H "Authorization: Bearer ${token}")"
+contains "${tags}" '"name":"v0.0.1"' || fail "tag list misses v0.0.1"
+refused="$(curl -s --max-time 5 -o /dev/null -w '%{http_code}' -X DELETE "${base}/api/repos/${login}/hello/branches/main" -H "Authorization: Bearer ${token}")"
+[ "${refused}" = "403" ] || fail "deleting the default branch answered ${refused}, not 403"
+deleted="$(curl -s --max-time 5 -o /dev/null -w '%{http_code}' -X DELETE "${base}/api/repos/${login}/hello/branches/api/made" -H "Authorization: Bearer ${write_token}")"
+[ "${deleted}" = "204" ] || fail "deleting the API-made branch answered ${deleted}"
+[ -z "$(git "${git_auth[@]}" ls-remote "${clone_url}" refs/heads/api/made)" ] || fail "API-deleted branch still exists"
+
 say "e2e passed"
