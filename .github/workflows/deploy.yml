@@ -7,8 +7,12 @@
 # longer runs on every push. It runs only:
 #
 #   - on a push to main that changes what ore-ci is built from (ci/ and
-#     the two files it imports from src/ci). ore-ci's container image needs
-#     Docker, which ore's CI steps do not have, so GitHub builds it;
+#     the two files it imports from src/ci), or the pipeline file parser
+#     (src/ci/config.ts). ore-ci's container image needs Docker, which
+#     ore's CI steps do not have, so GitHub builds it; and a new parser
+#     must be live before ore reads a pipeline file that uses it. These
+#     paths must match DEPLOYED_BY_GITHUB in ore-on-ore.yml. After the
+#     deploy, the sync job pushes the commit to ore;
 #   - by hand ("Run workflow"), to redeploy or deploy both Workers when
 #     ore's own pipeline cannot.
 #
@@ -39,6 +43,7 @@ on:
       - "ci/**"
       - "src/ci/contract.ts"
       - "src/ci/sealed.ts"
+      - "src/ci/config.ts"
   # Adds a "Run workflow" button, for deploying by hand.
   workflow_dispatch:
 
@@ -93,3 +98,13 @@ jobs:
         run: node scripts/smoke.mjs
         env:
           SMOKE_URL: ${{ vars.WORKER_URL }}
+
+  # Bring ore's copy up to this commit once the new version is live, so
+  # ore's pipeline runs against it (for these commits the push-triggered
+  # sync steps aside; see ore-on-ore.yml).
+  sync:
+    needs: production
+    uses: ./.github/workflows/ore-on-ore.yml
+    with:
+      after_deploy: true
+    secrets: inherit
