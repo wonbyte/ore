@@ -25,6 +25,10 @@ export interface CiStepSpec {
   // Names of repository secrets this step receives as environment
   // variables; their values travel sealed in CiStartRequest.secrets.
   readonly secrets?: readonly string[];
+  // When true the step also receives ARTIFACTS_REMOTE and ARTIFACTS_TOKEN,
+  // a one-hour read-only token for the repository (the mirror step clones
+  // with it). Only steps ore writes itself ask for it.
+  readonly sourceControl?: boolean;
 }
 
 export interface CiStartRequest {
@@ -42,6 +46,9 @@ export interface CiStartRequest {
   // with sealed.ts ("run" purpose, runSecretsContext). Absent when no
   // step names a secret.
   readonly secrets?: { readonly iv: string; readonly data: string };
+  // Extra identity for runs that are not one-per-commit: a mirror run is
+  // one per push, keyed by the push's request id.
+  readonly key?: string;
 }
 
 export interface CiStartResponse {
@@ -89,6 +96,8 @@ export const CI_RUN_ID = /^ci-[a-z0-9-]{1,120}$/;
 export const CI_STEP_NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 
 export const MAX_STATUS_IDS = 50;
+
+export const CI_RUN_KEY = /^[A-Za-z0-9._:-]{1,100}$/;
 
 // Pipeline bounds. ore enforces them when it reads .ore/ci.json; ore-ci
 // checks them again at its boundary.

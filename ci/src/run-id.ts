@@ -23,6 +23,9 @@ export async function runId(
   sha: string,
   kind: RunKind,
   steps: readonly CiStepSpec[],
+  // Extra identity for runs that are not one per commit (a mirror run is
+  // one per push).
+  key?: string,
 ): Promise<string> {
   // Everything that changes what a step does, in a fixed order.
   const shape = steps.map((step) => [
@@ -31,11 +34,16 @@ export async function runId(
     step.timeoutMinutes,
     step.cache ?? [],
     step.secrets ?? [],
+    step.sourceControl === true,
   ]);
   const digest = await crypto.subtle.digest(
     "SHA-256",
     new TextEncoder().encode(
-      JSON.stringify([namespace, artifactsName, sha, kind, shape]),
+      JSON.stringify(
+        key === undefined
+          ? [namespace, artifactsName, sha, kind, shape]
+          : [namespace, artifactsName, sha, kind, shape, key],
+      ),
     ),
   );
   const hex = [...new Uint8Array(digest)]

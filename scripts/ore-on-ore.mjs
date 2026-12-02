@@ -11,6 +11,10 @@ import { execFileSync } from "node:child_process";
 //   3. Adds an admin-only rule for main (keeping any other rules), which
 //      also lets main's runs receive secrets.
 //   4. Sets the deploy step's secrets from this job's environment.
+//   4b. With MIRROR_TOKEN set (a GitHub token that may push to SOURCE_URL),
+//      stores it as the repository secret GITHUB_MIRROR_TOKEN and sets the
+//      repository's mirror to SOURCE_URL, so pushes to ore are copied back
+//      to GitHub.
 //   5. Pushes PUSH_SHA (the workflow's commit) to main in ore, so ore holds
 //      what GitHub holds; the push starts a CI run through ore's queue as
 //      any push does. If main already had that commit, starts a run for
@@ -154,6 +158,27 @@ try {
     });
     if (set.status !== 204) fail(`setting secret ${name}`, set);
     console.log(`secret ${name} set`);
+  }
+
+  // 4b. The mirror back to GitHub, when a token for it is given.
+  if (env.MIRROR_TOKEN) {
+    const token_ = await call(
+      "PUT",
+      `${repoPath}/ci/secrets/GITHUB_MIRROR_TOKEN`,
+      {
+        token,
+        body: { value: env.MIRROR_TOKEN },
+      },
+    );
+    if (token_.status !== 204) fail("setting the mirror token", token_);
+    const mirror = await call("PUT", `${repoPath}/mirror`, {
+      token,
+      body: { url: env.SOURCE_URL, tokenSecret: "GITHUB_MIRROR_TOKEN" },
+    });
+    if (mirror.status !== 200) fail("setting the mirror", mirror);
+    console.log(`mirror set to ${env.SOURCE_URL}`);
+  } else {
+    console.log("no MIRROR_TOKEN: mirror left as it is");
   }
 
   // 5. ore's main brought up to GitHub's commit; the push starts a run.

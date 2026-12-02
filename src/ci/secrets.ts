@@ -67,6 +67,20 @@ export async function sealRunSecrets(
       ok: false,
       error: `steps use secrets (${names.join(", ")}), which only runs for refs that a rule restricts to admins receive`,
     };
+  return sealSecrets(catalog, master, repo, names, ref, sha);
+}
+
+// The named secrets, opened from the catalog and sealed for one run, with
+// no check of which ref may have them. Only for steps ore writes itself
+// (the mirror), whose command no pushed commit can change.
+export async function sealSecrets(
+  catalog: Catalog,
+  master: string,
+  repo: RepoRef & { readonly artifactsName: string },
+  names: readonly string[],
+  ref: string,
+  sha: string,
+): Promise<RunSecrets> {
   const stored = await catalog.readCiSecrets(repo, names);
   const missing = names.filter((name) => !stored.has(name));
   if (missing.length > 0)

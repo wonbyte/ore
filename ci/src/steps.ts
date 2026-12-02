@@ -83,6 +83,7 @@ export function runnerOptions(
   return {
     name: spec.name,
     command: boundedCommand(spec.run),
+    ...(spec.sourceControl === true ? { sourceControlCredentials: true } : {}),
     env,
     ...(spec.cache !== undefined ? { cache: { inputs: [...spec.cache] } } : {}),
     config: {

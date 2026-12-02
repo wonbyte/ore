@@ -18,6 +18,7 @@
 //   {ore:repo:<owner>/<name>}:<generation>:ci-runs        CiRunRecord[] (newest first, bounded)
 //   {ore:repo:<owner>/<name>}:<generation>:ci-secrets     CiSecretIndex (name -> metadata)
 //   {ore:repo:<owner>/<name>}:<generation>:ci-secret:<n>  Sealed (AES-GCM, src/ci/sealed.ts)
+//   {ore:repo:<owner>/<name>}:<generation>:mirror         MirrorConfig
 //
 // The generation is a random id minted when a repository is created. Every
 // per-repository record other than the metadata lives under it, so a
@@ -129,7 +130,7 @@ export interface CiRunRecord {
   readonly by: string;
   readonly ref: string;
   readonly sha: string;
-  readonly trigger: "push" | "api";
+  readonly trigger: "push" | "api" | "mirror";
   readonly error?: string;
 }
 
@@ -140,6 +141,15 @@ export interface CiSecretIndex {
     readonly updatedAt: string;
     readonly updatedBy: string;
   };
+}
+
+// Where pushes to a repository are copied (src/ci/mirror.ts): an HTTPS
+// git remote and the name of the repository secret holding its token.
+export interface MirrorConfig {
+  readonly url: string;
+  readonly tokenSecret: string;
+  readonly updatedAt: string;
+  readonly updatedBy: string;
 }
 
 export const MAX_CI_SECRETS = 50;
@@ -182,6 +192,8 @@ export const keys = {
     `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:ci-secrets`,
   repoCiSecret: (repo: RepoRef, secret: string) =>
     `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:ci-secret:${secret}`,
+  repoMirror: (repo: RepoRef) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:mirror`,
 } as const;
 
 // The three fields that address one incarnation of a repository.

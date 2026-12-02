@@ -29,6 +29,7 @@ import {
   type OwnerRecord,
   type CiRunRecord,
   type CiSecretIndex,
+  type MirrorConfig,
   MAX_CI_SECRETS,
   type PushRecord,
   type RepoRecord,
@@ -721,6 +722,51 @@ export class Catalog {
           { key: indexKey, value: JSON.stringify(rest) },
           { key: keys.repoCiSecret(repo, name), delete: true },
         ],
+      );
+      return true;
+    });
+  }
+
+  // ---- mirror -------------------------------------------------------------
+
+  async getMirror(repo: RepoRef): Promise<MirrorConfig | null> {
+    return (
+      parse<MirrorConfig>(await this.#db.get(keys.repoMirror(repo)))?.value ??
+      null
+    );
+  }
+
+  async setMirror(repo: RepoRef, mirror: MirrorConfig): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const metaKey = keys.repoMeta(repo.owner, repo.name);
+      const mirrorKey = keys.repoMirror(repo);
+      const [rawMeta, rawMirror] = await Promise.all([
+        this.#db.get(metaKey),
+        this.#db.get(mirrorKey),
+      ]);
+      const meta = parse<RepoRecord>(rawMeta);
+      if (meta === null || meta.value.generation !== repo.generation)
+        throw new HttpError("not_found", "repository not found");
+      const current = parse<MirrorConfig>(rawMirror);
+      await this.#db.commit(
+        [
+          { key: metaKey, version: meta.version },
+          { key: mirrorKey, version: current?.version ?? null },
+        ],
+        [{ key: mirrorKey, value: JSON.stringify(mirror) }],
+      );
+    });
+  }
+
+  // False when no mirror was set.
+  async deleteMirror(repo: RepoRef): Promise<boolean> {
+    return withRetry(RETRIES, async () => {
+      const mirrorKey = keys.repoMirror(repo);
+      const current = parse<MirrorConfig>(await this.#db.get(mirrorKey));
+      if (current === null) return false;
+      await this.#db.commit(
+        [{ key: mirrorKey, version: current.version }],
+        [{ key: mirrorKey, delete: true }],
       );
       return true;
     });

@@ -51,6 +51,7 @@ export class FakeCi {
         start.sha,
         runKind(start.ref),
         start.steps,
+        start.key,
       );
       const created = !this.#runs.has(id);
       if (created)

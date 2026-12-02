@@ -17,6 +17,7 @@ import {
   MAX_STATUS_IDS,
   type CiRunSummary,
 } from "../ci/contract";
+import { mirrorUrlProblem } from "../ci/mirror";
 import { seal } from "../ci/sealed";
 import { catalogContext } from "../ci/secrets";
 import { startRun } from "../ci/trigger";
@@ -241,6 +242,69 @@ export const deleteSecret: ApiHandler = async (context) => {
     owner: repo.owner,
     repo: repo.name,
     name,
+  });
+  return noContent();
+};
+
+// ---- mirror -----------------------------------------------------------------
+
+export const getMirror: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "admin");
+  const mirror = await context.catalog.getMirror(repo);
+  if (mirror === null) throw new HttpError("not_found", "no mirror is set");
+  return json(mirror);
+};
+
+// { url, tokenSecret }: the remote and the name of the repository secret
+// holding a token that may push to it. The secret must already be set.
+export const putMirror: ApiHandler = async (context) => {
+  const { repo, principal } = await loadRepo(context, "admin");
+  const body = await readJson<{ url?: unknown; tokenSecret?: unknown }>(
+    context.request,
+  );
+  if (typeof body.url !== "string")
+    throw new HttpError(
+      "unprocessable",
+      "url must be an https URL of a git remote",
+    );
+  const problem = mirrorUrlProblem(body.url);
+  if (problem !== null) throw new HttpError("unprocessable", problem);
+  if (
+    typeof body.tokenSecret !== "string" ||
+    !isValidSecretName(body.tokenSecret)
+  )
+    throw new HttpError(
+      "unprocessable",
+      "tokenSecret must name a repository secret",
+    );
+  const secrets = await context.catalog.listCiSecrets(repo);
+  if (secrets[body.tokenSecret] === undefined)
+    throw new HttpError(
+      "unprocessable",
+      `set the secret ${body.tokenSecret} before the mirror that uses it`,
+    );
+  const mirror = {
+    url: body.url,
+    tokenSecret: body.tokenSecret,
+    updatedAt: new Date().toISOString(),
+    updatedBy: principal?.user.login ?? "",
+  };
+  await context.catalog.setMirror(repo, mirror);
+  context.logger.info("ci.mirror_set", {
+    owner: repo.owner,
+    repo: repo.name,
+    url: mirror.url,
+  });
+  return json(mirror);
+};
+
+export const deleteMirror: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "admin");
+  if (!(await context.catalog.deleteMirror(repo)))
+    throw new HttpError("not_found", "no mirror is set");
+  context.logger.info("ci.mirror_deleted", {
+    owner: repo.owner,
+    repo: repo.name,
   });
   return noContent();
 };
