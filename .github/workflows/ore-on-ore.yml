@@ -1,9 +1,9 @@
 # Setup and sync of ore on ore: imports this repository into ore if it is
 # not there, makes its main admin-only, copies the deploy secrets into ore,
-# and pushes this commit to ore's main, which starts a run there. See scripts/ore-on-ore.mjs and the README's
-# "ore on ore" section. Started by hand only, in the production
-# environment, so it waits for approval and the secrets never leave
-# GitHub Actions.
+# and pushes main's commit to ore's main, which starts a run there. See
+# scripts/ore-on-ore.mjs and the README's "ore on ore" section. Started by
+# hand only, in the production environment, so it waits for approval (when
+# reviewers are required) and the secrets never leave GitHub Actions.
 
 name: ore on ore setup
 
@@ -18,8 +18,16 @@ on:
 permissions:
   contents: read
 
+# One sync at a time: two would race on the push and the secrets.
+concurrency:
+  group: ore-on-ore
+  cancel-in-progress: false
+
 jobs:
   setup:
+    # Only main is synced: started from another branch, the workflow would
+    # otherwise push that branch's commit to ore's main, which deploys it.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: production
@@ -39,6 +47,7 @@ jobs:
           REPO_NAME: ore
           SOURCE_URL: https://github.com/${{ github.repository }}.git
           PUSH_SHA: ${{ github.sha }}
+          PUSH_REF: ${{ github.ref }}
           ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

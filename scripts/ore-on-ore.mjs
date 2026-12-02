@@ -36,12 +36,25 @@ for (const name of [
   "REPO_NAME",
   "SOURCE_URL",
   "PUSH_SHA",
+  "PUSH_REF",
   ...DEPLOY_SECRETS,
 ]) {
   if (!env[name]) {
     console.error(`ore-on-ore: ${name} is not set`);
     process.exit(2);
   }
+}
+// Only GitHub's main is pushed to ore's main (the workflow checks this
+// too): anything else there would be deployed by ore's pipeline.
+if (env.PUSH_REF !== "refs/heads/main") {
+  console.error(
+    `ore-on-ore: refusing to sync ${env.PUSH_REF}; run it from main`,
+  );
+  process.exit(2);
+}
+if (!/^[0-9a-f]{40}$/.test(env.PUSH_SHA)) {
+  console.error("ore-on-ore: PUSH_SHA is not a commit id");
+  process.exit(2);
 }
 const base = env.ORE_URL.replace(/\/$/, "");
 const login = env.ORE_LOGIN;
@@ -148,20 +161,30 @@ try {
   // a command line or in a URL.
   const remote = `${base}/${login}/${repo}.git`;
   const header = `Authorization: Basic ${Buffer.from(`x:${token}`).toString("base64")}`;
-  const output = execFileSync(
-    "git",
-    ["push", "--porcelain", remote, `${env.PUSH_SHA}:refs/heads/main`],
-    {
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        GIT_TERMINAL_PROMPT: "0",
-        GIT_CONFIG_COUNT: "1",
-        GIT_CONFIG_KEY_0: "http.extraHeader",
-        GIT_CONFIG_VALUE_0: header,
+  let output;
+  try {
+    output = execFileSync(
+      "git",
+      ["push", "--porcelain", remote, `${env.PUSH_SHA}:refs/heads/main`],
+      {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        env: {
+          ...process.env,
+          GIT_TERMINAL_PROMPT: "0",
+          GIT_CONFIG_COUNT: "1",
+          GIT_CONFIG_KEY_0: "http.extraHeader",
+          GIT_CONFIG_VALUE_0: header,
+        },
       },
-    },
-  );
+    );
+  } catch (error) {
+    // git's own report: the refused ref and its reason, such as a main in
+    // ore that has commits GitHub lacks. It never holds the header.
+    console.error(`ore-on-ore: pushing ${env.PUSH_SHA} to ore's main failed`);
+    console.error(String(error.stdout ?? "") + String(error.stderr ?? ""));
+    throw new Error("push");
+  }
   const pushed = !output.includes("[up to date]");
   console.log(
     pushed
