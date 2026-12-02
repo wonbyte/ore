@@ -27,6 +27,7 @@ secrets are never logged. Events worth alerting on:
 | `git.upstream_rejected_token`  | Artifacts refused the cached token                                                                                              | The cache is dropped automatically; if it repeats, a token was revoked out of band or the Artifacts repository was replaced. Compare `artifactsName` in the catalog with Artifacts |
 | `artifacts.storage_missing`    | The catalog knows a repository whose Artifacts storage is gone; the client got 502 "repository storage is missing"              | See "An orphaned catalog entry" below                                                                                                                                              |
 | `artifacts.failed`             | An Artifacts call failed with an unexpected code                                                                                | Read `code` and `detail`                                                                                                                                                           |
+| `git.push_refused`             | Policy refused the refs under `refs` (reasons under `reasons`) before forwarding; with `atomic` the whole push was refused      | Expected; the client saw the reasons in its status report                                                                                                                          |
 | `git.push_record_failed`       | The push succeeded but handing its events to the outbox failed                                                                  | The history misses that push; nothing is lost upstream                                                                                                                             |
 | `outbox.send_failed`           | The outbox could not deliver to the queue; it retries with backoff up to five minutes apart                                     | Check the queue exists and is healthy; events wait durably in the Durable Object                                                                                                   |
 | `events.record_failed`         | The consumer could not write push history                                                                                       | Messages retry (5 times) then land in the dead-letter queue                                                                                                                        |
@@ -161,10 +162,12 @@ it for at most that long, then it clears by itself.
 - A non-atomic push with some refs refused by policy still applies the
   others: the proxy forwards a rewritten command section with the original
   packfile. The packfile may carry objects only the refused refs needed;
-  Artifacts keeps them as unreachable objects, as git does. An atomic
-  push, or one whose every ref is refused, is refused whole. A force push
-  caught after forwarding reverts only the offending refs, unless the push
-  was atomic.
+  Artifacts keeps them as unreachable objects, as git does. The rewritten
+  body goes upstream decoded and without a content-length (chunked), unlike
+  an untouched push, which is forwarded byte for byte; a 411 or 413 that
+  only partial pushes hit points here. An atomic push, or one whose every
+  ref is refused, is refused whole. A force push caught after forwarding
+  reverts only the offending refs, unless the push was atomic.
 - Force-push protection verifies after Artifacts has applied the update,
   so a reader can see the rewritten tip for a few hundred milliseconds
   before the revert. Pushes to protected branches of one repository are
