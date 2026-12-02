@@ -259,4 +259,17 @@ git "${git_auth[@]}" push --quiet --force origin HEAD:refs/heads/scratch
 git "${git_auth[@]}" push --quiet --force origin HEAD~0:refs/heads/scratch
 git reset --quiet --hard "${before}"
 
+# -- a partial push: one ref refused, the other applied ----------------------
+say "pushing two refs where one is refused"
+probe -X PUT "${base}/api/repos/${login}/hello/branch-rules" -H "Authorization: Bearer ${token}" \
+  -H 'content-type: application/json' -d '{"rules":[{"pattern":"main","requiredRole":"admin"}]}' > /dev/null
+printf 'partial\n' >> README.md && git commit --quiet -am "partial"
+if output="$(git "${write_auth[@]}" push origin HEAD:refs/heads/main HEAD:refs/heads/partial 2>&1)"; then
+  fail "push with a refused ref reported success"
+fi
+contains "${output}" 'requires admin access' || { printf '%s\n' "${output}" | tail -6; fail "refused ref not reported"; }
+contains "$(git "${git_auth[@]}" ls-remote "${clone_url}" refs/heads/partial)" "$(git rev-parse HEAD)" || fail "the allowed ref of a partial push was not applied"
+[ "$(git "${git_auth[@]}" ls-remote "${clone_url}" refs/heads/main | cut -f1)" = "${before}" ] || fail "the refused ref of a partial push moved"
+git reset --quiet --hard "${before}"
+
 say "e2e passed"

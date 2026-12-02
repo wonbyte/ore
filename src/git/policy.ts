@@ -82,66 +82,66 @@ export interface PolicyRejection {
 // server and are a common way to smuggle objects past branch rules.
 const WRITABLE_PREFIXES = ["refs/heads/", "refs/tags/", "refs/notes/"];
 
+// The first refused command, or null: the whole-push view of the policy.
 export function evaluatePush(
   commands: readonly RefCommand[],
   input: PolicyInput,
 ): PolicyRejection | null {
+  const refused = refusedCommands(commands, input);
+  const first = refused.entries().next();
+  return first.done ? null : { ref: first.value[0], reason: first.value[1] };
+}
+
+// Every refused command with its reason, so a non-atomic push can go on
+// without them. A caller below write access has every command refused.
+export function refusedCommands(
+  commands: readonly RefCommand[],
+  input: PolicyInput,
+): Map<string, string> {
+  const refused = new Map<string, string>();
   if (!roleAtLeast(input.role, "write")) {
-    return { ref: commands[0]?.ref ?? "", reason: "write access required" };
+    for (const command of commands)
+      refused.set(command.ref, "write access required");
+    return refused;
   }
   for (const command of commands) {
-    if (!WRITABLE_PREFIXES.some((prefix) => command.ref.startsWith(prefix))) {
-      return {
-        ref: command.ref,
-        reason: "only refs/heads, refs/tags and refs/notes may be pushed",
-      };
+    const reason = refuseCommand(command, input);
+    if (reason !== null) refused.set(command.ref, reason);
+  }
+  return refused;
+}
+
+function refuseCommand(command: RefCommand, input: PolicyInput): string | null {
+  if (!WRITABLE_PREFIXES.some((prefix) => command.ref.startsWith(prefix))) {
+    return "only refs/heads, refs/tags and refs/notes may be pushed";
+  }
+  if (
+    command.kind === "delete" &&
+    command.ref === `refs/heads/${input.defaultBranch}`
+  ) {
+    return "the default branch cannot be deleted";
+  }
+  for (const rule of input.rules.rules) {
+    if (!branchPatternMatches(rule.pattern, command.ref)) continue;
+    if (command.kind === "delete" && !(rule.allowDelete ?? false)) {
+      return `protected branch (${rule.pattern}) cannot be deleted`;
     }
-    if (
-      command.kind === "delete" &&
-      command.ref === `refs/heads/${input.defaultBranch}`
-    ) {
-      return {
-        ref: command.ref,
-        reason: "the default branch cannot be deleted",
-      };
+    const required: Role = rule.requiredRole ?? "write";
+    if (!roleAtLeast(input.role, required)) {
+      return `protected branch (${rule.pattern}) requires ${required} access`;
     }
-    for (const rule of input.rules.rules) {
-      if (!branchPatternMatches(rule.pattern, command.ref)) continue;
-      if (command.kind === "delete" && !(rule.allowDelete ?? false)) {
-        return {
-          ref: command.ref,
-          reason: `protected branch (${rule.pattern}) cannot be deleted`,
-        };
-      }
-      const required: Role = rule.requiredRole ?? "write";
-      if (!roleAtLeast(input.role, required)) {
-        return {
-          ref: command.ref,
-          reason: `protected branch (${rule.pattern}) requires ${required} access`,
-        };
-      }
+  }
+  for (const rule of input.rules.tagRules ?? []) {
+    if (!tagPatternMatches(rule.pattern, command.ref)) continue;
+    const required: Role = rule.requiredRole ?? "write";
+    if (!roleAtLeast(input.role, required)) {
+      return `protected tag (${rule.pattern}) requires ${required} access`;
     }
-    for (const rule of input.rules.tagRules ?? []) {
-      if (!tagPatternMatches(rule.pattern, command.ref)) continue;
-      const required: Role = rule.requiredRole ?? "write";
-      if (!roleAtLeast(input.role, required)) {
-        return {
-          ref: command.ref,
-          reason: `protected tag (${rule.pattern}) requires ${required} access`,
-        };
-      }
-      if (command.kind === "update" && !(rule.allowUpdate ?? false)) {
-        return {
-          ref: command.ref,
-          reason: `protected tag (${rule.pattern}) cannot be moved`,
-        };
-      }
-      if (command.kind === "delete" && !(rule.allowDelete ?? false)) {
-        return {
-          ref: command.ref,
-          reason: `protected tag (${rule.pattern}) cannot be deleted`,
-        };
-      }
+    if (command.kind === "update" && !(rule.allowUpdate ?? false)) {
+      return `protected tag (${rule.pattern}) cannot be moved`;
+    }
+    if (command.kind === "delete" && !(rule.allowDelete ?? false)) {
+      return `protected tag (${rule.pattern}) cannot be deleted`;
     }
   }
   return null;

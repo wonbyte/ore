@@ -85,12 +85,14 @@ flowchart LR
    write access, protected patterns may demand admin, deletes are refused
    unless a rule allows them, the default branch can never be deleted, and
    only `refs/heads`, `refs/tags` and `refs/notes` may be written.
-5. A refused push is answered with a status report, not an HTTP error, so
-   git prints the reason beside the ref:
+5. A refused ref is answered in the status report, not with an HTTP
+   error, so git prints the reason beside it:
    `! [remote rejected] main -> main (protected branch (main) requires admin access)`.
-   The report is split across as many side-band packets as it needs. A
-   refusal covers every ref in the push, because one packfile carries the
-   objects for all of them.
+   The other refs of the push still go through: the proxy rewrites the
+   command section to hold only the allowed ones and streams the original
+   packfile behind it (objects for the refused refs ride along unused). An
+   atomic push, or one whose every ref is refused, is refused whole. The
+   report is split across as many side-band packets as it needs.
 6. An allowed push is forwarded with an Artifacts write token. The status
    report Artifacts returns is streamed to the client and parsed from a
    `tee()` copy: every `ok refs/...` line becomes a push event, handed to
@@ -384,7 +386,8 @@ created implicitly by the first repository.
 | 1    | Git hosting over smart HTTP on Artifacts, PATs, users, orgs, repositories, branch rules, push events, CI/CD | done    |
 | 2    | Repository import from public HTTPS remotes via Artifacts `import()`                                        | done    |
 | 2b   | Force-push protection (verify after apply, revert on violation) and tag rules                               | done    |
-| 2c   | Per-ref rejection for pushes refused before forwarding, refs API                                            | planned |
+| 2c   | Per-ref rejection for pushes refused before forwarding                                                      | done    |
+| 2d   | Refs API                                                                                                    | planned |
 | 3    | ore-native CI: `@cloudflare/ci` Workflows driven by the push queue, replacing ember's GitHub coupling       | planned |
 | 4    | Pull requests, issues, code review, web UI                                                                  | planned |
 | 5    | OAuth login, SSH keys (needs an inbound TCP path such as Spectrum), Git LFS                                 | planned |

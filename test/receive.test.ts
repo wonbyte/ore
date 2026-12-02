@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { HttpError } from "../src/errors";
 import {
+  encodeCommandSection,
   MAX_COMMANDS,
   MAX_PUSH_OPTIONS,
   parsePushReport,
@@ -264,5 +265,51 @@ describe("push report parsing", () => {
     );
     expect(report.unpackOk).toBe(false);
     expect(report.results).toEqual([]);
+  });
+});
+
+describe("command section re-encoding", () => {
+  it("round-trips commands, capabilities, shallow lines and push options", async () => {
+    const original = concatBytes([
+      encodePkt(`shallow ${A}\n`),
+      encodePkt(
+        `${A} ${B} refs/heads/main\0report-status side-band-64k push-options\n`,
+      ),
+      encodePkt(`${ZERO} ${B} refs/heads/topic\n`),
+      encodePkt(`${A} ${ZERO} refs/heads/old\n`),
+      FLUSH_PKT,
+      encodePkt("ci.skip\n"),
+      FLUSH_PKT,
+    ]);
+    const push = await parsePush(original);
+    expect(push.shallow).toEqual([A]);
+    expect(encodeCommandSection(push, push.commands)).toEqual(original);
+
+    // Dropping the first command moves the capabilities to the new first.
+    const subset = encodeCommandSection(push, push.commands.slice(1));
+    const reparsed = await parsePush(subset);
+    expect(reparsed.commands.map((command) => command.ref)).toEqual([
+      "refs/heads/topic",
+      "refs/heads/old",
+    ]);
+    expect(reparsed.capabilities).toEqual(push.capabilities);
+    expect(reparsed.pushOptions).toEqual(["ci.skip"]);
+    expect(reparsed.shallow).toEqual([A]);
+  });
+
+  it("omits the options section when the client did not negotiate it", async () => {
+    const push = await parsePush(
+      concatBytes([
+        encodePkt(`${A} ${B} refs/heads/main\0report-status\n`),
+        FLUSH_PKT,
+      ]),
+    );
+    const encoded = encodeCommandSection(push, push.commands);
+    expect(encoded).toEqual(
+      concatBytes([
+        encodePkt(`${A} ${B} refs/heads/main\0report-status\n`),
+        FLUSH_PKT,
+      ]),
+    );
   });
 });
