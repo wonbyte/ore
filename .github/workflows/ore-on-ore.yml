@@ -6,7 +6,10 @@
 # It runs on every push to main, so a pull request merged on GitHub
 # reaches ore and is deployed by ore's pipeline. When ore's mirror pushes
 # ore's own changes back here, ore already has the commit and the sync
-# starts nothing new. It can also be started by hand. See
+# starts nothing new. It can also be started by hand. A push that changes
+# a path the Deploy workflow deploys (DEPLOYED_BY_GITHUB below) is left to
+# Deploy, which calls this workflow after the new version is live; synced
+# earlier, ore's old version would run the commit. See
 # scripts/ore-on-ore.mjs and the README's "ore on ore" section. The
 # secrets never leave GitHub Actions.
 
@@ -15,6 +18,12 @@ name: ore on ore setup
 on:
   push:
     branches: [main]
+  workflow_call:
+    inputs:
+      after_deploy:
+        description: Called by the Deploy workflow after it deployed
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       login:
@@ -44,10 +53,26 @@ jobs:
           persist-credentials: false
           # The whole history, so the push to ore can send what ore lacks.
           fetch-depth: 0
+      # A push the Deploy workflow also handles is synced by Deploy, after
+      # it deployed. Same paths as the Deploy workflow's push filter.
+      - name: Leave commits that GitHub deploys to the Deploy workflow
+        id: gate
+        if: github.event_name == 'push' && inputs.after_deploy != true
+        env:
+          BEFORE: ${{ github.event.before }}
+          DEPLOYED_BY_GITHUB: '^(ci/|src/ci/(contract|sealed|config)\.ts$)'
+        run: |
+          if [ -n "${BEFORE}" ] && [ "${BEFORE}" != "0000000000000000000000000000000000000000" ] \
+            && git diff --name-only "${BEFORE}" "${GITHUB_SHA}" | grep -qE "${DEPLOYED_BY_GITHUB}"; then
+            echo "Deploy handles this commit and syncs it after deploying."
+            echo "skip=true" >> "${GITHUB_OUTPUT}"
+          fi
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.gate.outputs.skip != 'true'
         with:
           node-version-file: .nvmrc
       - run: node scripts/ore-on-ore.mjs
+        if: steps.gate.outputs.skip != 'true'
         env:
           ORE_URL: ${{ vars.WORKER_URL }}
           # Pushes carry no inputs.
