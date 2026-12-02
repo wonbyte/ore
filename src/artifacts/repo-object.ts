@@ -143,6 +143,20 @@ export class RepoObject extends DurableObject<Env> {
     return lock.token;
   }
 
+  // Extends a held lock. The holder calls this once its upload is done,
+  // so the verification that follows is covered however long the upload
+  // took; a token that no longer holds the lock gets false.
+  async renewPushLock(token: string, ttlMs: number): Promise<boolean> {
+    const current = await this.ctx.storage.get<PushLock>("push-lock");
+    if (current?.token !== token || current.expiresAt <= Date.now())
+      return false;
+    await this.ctx.storage.put<PushLock>("push-lock", {
+      token,
+      expiresAt: Date.now() + ttlMs,
+    });
+    return true;
+  }
+
   async releasePushLock(token: string): Promise<void> {
     const current = await this.ctx.storage.get<PushLock>("push-lock");
     if (current?.token === token) await this.ctx.storage.delete("push-lock");

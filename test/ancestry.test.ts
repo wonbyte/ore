@@ -40,15 +40,15 @@ describe("ancestry", () => {
     expect(await isAncestor(g, "c", "b")).toBe("not_ancestor");
   });
 
-  it("answers unknown past the limit or at a missing commit", async () => {
+  it("answers limit past the limit and unreadable at a missing commit", async () => {
     const edges: Record<string, string[]> = { root: [] };
     for (let i = 1; i <= 50; i++)
       edges[`c${i}`] = [i === 1 ? "root" : `c${i - 1}`];
     const g = graph(edges);
-    expect(await isAncestor(g, "root", "c50", 10)).toBe("unknown");
+    expect(await isAncestor(g, "root", "c50", 10)).toBe("limit");
     expect(await isAncestor(g, "root", "c50", 100)).toBe("ancestor");
     expect(await isAncestor(graph({ top: ["gone"] }), "x", "top")).toBe(
-      "unknown",
+      "unreadable",
     );
   });
 
