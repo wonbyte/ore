@@ -44,6 +44,12 @@ interface CachedToken {
   readonly expiresAt: number;
 }
 
+interface PushLock {
+  readonly token: string;
+  // Unix milliseconds.
+  readonly expiresAt: number;
+}
+
 interface OutboxState {
   readonly attempts: number;
 }
@@ -114,6 +120,32 @@ export class RepoObject extends DurableObject<Env> {
   // the repository is being deleted.
   async clearTokens(): Promise<void> {
     await this.ctx.storage.delete(["token:read", "token:write"]);
+  }
+
+  // ---- push lock ---------------------------------------------------------
+
+  // Pushes that update a protected branch are checked after Artifacts has
+  // applied them and reverted when they were not fast-forwards. Two such
+  // pushes to one repository must not interleave, or one could revert on
+  // top of the other, so each takes this lock for the duration. The lock
+  // expires on its own, so a Worker that dies holding it delays the next
+  // push by at most ttlMs. Both operations are single storage calls, which
+  // hold the object's input gate, so acquire is atomic.
+  async acquirePushLock(ttlMs: number): Promise<string | null> {
+    const current = await this.ctx.storage.get<PushLock>("push-lock");
+    const now = Date.now();
+    if (current !== undefined && current.expiresAt > now) return null;
+    const lock: PushLock = {
+      token: crypto.randomUUID(),
+      expiresAt: now + ttlMs,
+    };
+    await this.ctx.storage.put("push-lock", lock);
+    return lock.token;
+  }
+
+  async releasePushLock(token: string): Promise<void> {
+    const current = await this.ctx.storage.get<PushLock>("push-lock");
+    if (current?.token === token) await this.ctx.storage.delete("push-lock");
   }
 
   // ---- push-event outbox -----------------------------------------------

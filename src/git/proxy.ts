@@ -18,7 +18,7 @@
 
 import { httpErrorForArtifactsCode } from "../artifacts/errors";
 import { reconcileImport } from "../catalog/imports";
-import type { ArtifactsScope } from "../artifacts/repo-object";
+import type { ArtifactsScope, RepoObject } from "../artifacts/repo-object";
 import type { Catalog } from "../catalog/catalog";
 import type { RepoRecord } from "../catalog/model";
 import { HttpError, unauthorized } from "../errors";
@@ -34,11 +34,21 @@ import {
   sidebandFrames,
 } from "../pktline";
 import { authenticate, effectiveRole, type Principal } from "../auth/principal";
-import { evaluatePush, roleAtLeast, type Role } from "./policy";
+import { isAncestor, MAX_ANCESTRY_COMMITS } from "./ancestry";
+import { emptyPackfile } from "./pack";
+import {
+  evaluatePush,
+  fastForwardChecks,
+  roleAtLeast,
+  type FastForwardCheck,
+  type Role,
+} from "./policy";
 import {
   parsePushReport,
   parseReceivePackBody,
+  type PushReport,
   type PushRequest,
+  type RefCommand,
 } from "./receive";
 
 export type GitService = "git-upload-pack" | "git-receive-pack";
@@ -311,13 +321,7 @@ async function receivePack(
       // git's postBuffer probe (see ReceivePackBody). The caller is already
       // authenticated and authorised for write, which is all the probe asks.
       await forwardBranch.cancel();
-      return new Response(null, {
-        status: 200,
-        headers: {
-          ...GIT_RESPONSE_HEADERS,
-          "content-type": "application/x-git-receive-pack-result",
-        },
-      });
+      return reportResponse(null);
     }
     push = body.push;
   } catch (error) {
@@ -349,31 +353,58 @@ async function receivePack(
     // A status report, not an HTTP error: git then prints the reason next
     // to the ref ("! [remote rejected] main -> main (reason)") instead of
     // a bare "error: 403".
-    return new Response(
+    return reportResponse(
       rejectionReport(push, rejection.ref, rejection.reason, sideband),
-      {
-        status: 200,
-        headers: {
-          ...GIT_RESPONSE_HEADERS,
-          "content-type": "application/x-git-receive-pack-result",
-        },
-      },
     );
   }
 
+  const checks = fastForwardChecks(push.commands, rules);
   const token = await upstreamToken(repo, "write", deps).catch(
     async (error: unknown) => {
       await forwardBranch.cancel();
       throw error;
     },
   );
+
+  // Updates to protected branches are verified after Artifacts applies
+  // them, under the repository's push lock, with the report held back
+  // until the verdict is known. Everything else streams straight through.
+  if (checks.length > 0) {
+    return guardedReceivePack(
+      request,
+      repo,
+      principal,
+      push,
+      checks,
+      sideband,
+      token,
+      forwardBranch,
+      deps,
+    );
+  }
+
+  const upstream = await forwardPush(request, repo, token, forwardBranch, deps);
+  // The client gets the report as Artifacts wrote it; a copy is parsed in
+  // the background to learn which refs really changed.
+  const [toClient, toParse] = upstream.body.tee();
+  deps.ctx.waitUntil(
+    parsePushReport(toParse, sideband !== "none")
+      .then((parsed) => recordPush(parsed, push, repo, principal, deps))
+      .catch((error: unknown) => logRecordFailure(error, repo, deps)),
+  );
+  return passThrough(upstream, toClient);
+}
+
+async function forwardPush(
+  request: Request,
+  repo: RepoRecord,
+  token: string,
+  body: ReadableStream<Uint8Array>,
+  deps: ProxyDeps,
+): Promise<Response & { body: ReadableStream<Uint8Array> }> {
   const upstream = await upstreamFetch(
     `${repo.artifactsRemote}/git-receive-pack`,
-    {
-      method: "POST",
-      headers: upstreamHeaders(request, token),
-      body: forwardBranch,
-    },
+    { method: "POST", headers: upstreamHeaders(request, token), body },
     repo,
     deps,
   );
@@ -386,94 +417,335 @@ async function receivePack(
       `Artifacts answered ${upstream.status}`,
     );
   }
+  return upstream as Response & { body: ReadableStream<Uint8Array> };
+}
 
-  // The client gets the report as Artifacts wrote it; a copy is parsed in
-  // the background to learn which refs really changed.
-  const [toClient, toParse] = upstream.body.tee();
-  deps.ctx.waitUntil(
-    recordPush(toParse, push, repo, principal, sideband !== "none", deps),
-  );
-  return passThrough(upstream, toClient);
+// How long a push may hold the repository's lock, and how long a second
+// push waits for it before being refused with a retry hint.
+const PUSH_LOCK_TTL_MS = 60_000;
+const PUSH_LOCK_WAIT_MS = 10_000;
+
+// The guarded path for pushes that update protected branches:
+//
+//   1. take the repository's push lock, so no other such push interleaves;
+//   2. forward the push and hold its status report;
+//   3. for each accepted protected update, walk the new tip's ancestry
+//      through Artifacts to confirm the old tip is behind it;
+//   4. revert every update that was not a fast-forward (every accepted
+//      ref, for an atomic push) by pointing the ref back at its old id;
+//   5. send the client the report with those refs marked refused.
+//
+// Between steps 2 and 4 a reader can observe the force-pushed tip; that
+// window is the cost of verifying after the fact, and is a few hundred
+// milliseconds for an ordinary push.
+async function guardedReceivePack(
+  request: Request,
+  repo: RepoRecord,
+  principal: Principal,
+  push: PushRequest,
+  checks: readonly FastForwardCheck[],
+  sideband: SidebandMode,
+  token: string,
+  body: ReadableStream<Uint8Array>,
+  deps: ProxyDeps,
+): Promise<Response> {
+  const object = deps.env.REPO_OBJECT.getByName(repo.artifactsName);
+  const lock = await acquireWithWait(object);
+  if (lock === null) {
+    await body.cancel();
+    const ref = checks[0]?.command.ref ?? "";
+    deps.logger.info("git.push_lock_busy", {
+      owner: repo.owner,
+      repo: repo.name,
+      ref,
+    });
+    return reportResponse(
+      rejectionReport(
+        push,
+        ref,
+        "another push to a protected branch is in progress; retry",
+        sideband,
+      ),
+    );
+  }
+
+  try {
+    const upstream = await forwardPush(request, repo, token, body, deps);
+    // The report is small (one line per ref plus progress); buffering it is
+    // what lets the verdict change it before the client sees it.
+    const reportBytes = new Uint8Array(await upstream.arrayBuffer());
+    const parsed = await parsePushReport(
+      new Blob([reportBytes]).stream(),
+      sideband !== "none",
+    );
+    const accepted = new Set(
+      parsed.results.filter((result) => result.ok).map((result) => result.ref),
+    );
+
+    // Verify each accepted protected update.
+    const violations = new Map<string, string>();
+    using handle = await deps.env.ARTIFACTS.get(repo.artifactsName);
+    for (const check of checks) {
+      if (!accepted.has(check.command.ref)) continue;
+      const verdict = await isAncestor(
+        handle,
+        check.command.oldOid,
+        check.command.newOid,
+      );
+      if (verdict === "ancestor") continue;
+      violations.set(
+        check.command.ref,
+        verdict === "not_ancestor"
+          ? `force push to protected branch (${check.pattern}) refused`
+          : `fast-forward could not be verified within ${MAX_ANCESTRY_COMMITS} commits on protected branch (${check.pattern})`,
+      );
+    }
+
+    if (violations.size === 0) {
+      deps.ctx.waitUntil(
+        recordPush(parsed, push, repo, principal, deps).catch(
+          (error: unknown) => logRecordFailure(error, repo, deps),
+        ),
+      );
+      return reportResponse(reportBytes);
+    }
+
+    // Revert. An atomic push is all or nothing, so every accepted ref goes
+    // back; otherwise only the violating ones.
+    const atomic = push.capabilities.includes("atomic");
+    const toRevert = push.commands.filter(
+      (command) =>
+        accepted.has(command.ref) && (atomic || violations.has(command.ref)),
+    );
+    const restored = new Map<string, boolean>();
+    for (const command of toRevert) {
+      restored.set(command.ref, await revertRef(repo, token, command, deps));
+    }
+    deps.logger.info("git.force_push_reverted", {
+      owner: repo.owner,
+      repo: repo.name,
+      by: principal.user.login,
+      refs: [...violations.keys()],
+      reverted: [...restored.entries()]
+        .filter(([, ok]) => ok)
+        .map(([ref]) => ref),
+      failed: [...restored.entries()]
+        .filter(([, ok]) => !ok)
+        .map(([ref]) => ref),
+    });
+
+    // The report the client sees: Artifacts' verdict per ref, with the
+    // reverted refs marked refused and the reason beside them.
+    const lines: string[] = [`unpack ${parsed.unpackMessage}`];
+    const kept: string[] = [];
+    for (const command of push.commands) {
+      const result = parsed.results.find(
+        (candidate) => candidate.ref === command.ref,
+      );
+      if (result === undefined) continue;
+      if (restored.has(command.ref)) {
+        const why =
+          violations.get(command.ref) ??
+          "reverted with the other refs of this atomic push";
+        const warning =
+          restored.get(command.ref) === true
+            ? ""
+            : "; WARNING: the ref could not be restored, contact an operator";
+        lines.push(`ng ${command.ref} ${why}${warning}`);
+      } else if (result.ok) {
+        lines.push(`ok ${command.ref}`);
+        kept.push(command.ref);
+      } else {
+        lines.push(`ng ${command.ref} ${result.reason ?? "rejected"}`);
+      }
+    }
+    const keptReport: PushReport = {
+      ...parsed,
+      results: parsed.results.filter(
+        (result) => result.ok && kept.includes(result.ref),
+      ),
+    };
+    deps.ctx.waitUntil(
+      recordPush(keptReport, push, repo, principal, deps).catch(
+        (error: unknown) => logRecordFailure(error, repo, deps),
+      ),
+    );
+    return reportResponse(frameReport(lines, sideband));
+  } finally {
+    await object.releasePushLock(lock).catch(() => undefined);
+  }
+}
+
+async function acquireWithWait(
+  object: DurableObjectStub<RepoObject>,
+): Promise<string | null> {
+  const deadline = Date.now() + PUSH_LOCK_WAIT_MS;
+  for (;;) {
+    const token = await object.acquirePushLock(PUSH_LOCK_TTL_MS);
+    if (token !== null) return token;
+    if (Date.now() >= deadline) return null;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
+
+// Points a ref back at the id it had before the push: an update from the
+// new id to the old one (or a delete, for a ref the push created), with
+// an empty packfile because every object already exists upstream. True
+// when Artifacts confirms the ref is restored.
+async function revertRef(
+  repo: RepoRecord,
+  token: string,
+  command: RefCommand,
+  deps: ProxyDeps,
+): Promise<boolean> {
+  const body = concatBytes([
+    encodePkt(
+      `${command.newOid} ${command.oldOid} ${command.ref}\0report-status\n`,
+    ),
+    FLUSH_PKT,
+    await emptyPackfile(),
+  ]);
+  try {
+    const response = await fetch(`${repo.artifactsRemote}/git-receive-pack`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/x-git-receive-pack-request",
+        "user-agent": "ore/0.1",
+      },
+      body,
+    });
+    if (response.status !== 200 || response.body === null) {
+      await response.body?.cancel();
+      deps.logger.error("git.revert_failed", {
+        owner: repo.owner,
+        repo: repo.name,
+        ref: command.ref,
+        status: response.status,
+      });
+      return false;
+    }
+    const report = await parsePushReport(response.body, false);
+    const ok = report.results.some(
+      (result) => result.ref === command.ref && result.ok,
+    );
+    if (!ok)
+      deps.logger.error("git.revert_failed", {
+        owner: repo.owner,
+        repo: repo.name,
+        ref: command.ref,
+        report: report.results,
+      });
+    return ok;
+  } catch (error) {
+    deps.logger.error("git.revert_failed", {
+      owner: repo.owner,
+      repo: repo.name,
+      ref: command.ref,
+      message: error instanceof Error ? error.message : String(error),
+    });
+    return false;
+  }
 }
 
 type SidebandMode = "none" | "classic" | "64k";
 
-// The report for a refused push. Every command is refused: the push is
-// all or nothing, because the packfile cannot be split between the refs.
+function reportResponse(body: Uint8Array | null): Response {
+  return new Response(body, {
+    status: 200,
+    headers: {
+      ...GIT_RESPONSE_HEADERS,
+      "content-type": "application/x-git-receive-pack-result",
+    },
+  });
+}
+
+// Frames status-report lines for the client: plain pkt-lines, or band-1
+// side-band packets of the negotiated size when the client asked for them.
+function frameReport(
+  lines: readonly string[],
+  sideband: SidebandMode,
+): Uint8Array {
+  const report = concatBytes([
+    ...lines.map((line) => encodePkt(`${line}\n`)),
+    FLUSH_PKT,
+  ]);
+  if (sideband === "none") return report;
+  const maxPayload =
+    sideband === "64k" ? SIDEBAND_64K_MAX_PAYLOAD : SIDEBAND_MAX_PAYLOAD;
+  return concatBytes([sidebandFrames(1, report, maxPayload), FLUSH_PKT]);
+}
+
+// The report for a push refused before forwarding. Every command is
+// refused: the push is all or nothing, because the packfile cannot be
+// split between the refs.
 export function rejectionReport(
   push: PushRequest,
   ref: string,
   reason: string,
   sideband: SidebandMode,
 ): Uint8Array {
-  const lines: Uint8Array[] = [encodePkt("unpack ok\n")];
+  const lines = ["unpack ok"];
   for (const command of push.commands) {
-    const why =
-      command.ref === ref
-        ? reason
-        : "rejected with the other refs of this push";
-    lines.push(encodePkt(`ng ${command.ref} ${why}\n`));
+    lines.push(
+      `ng ${command.ref} ${command.ref === ref ? reason : "rejected with the other refs of this push"}`,
+    );
   }
-  lines.push(FLUSH_PKT);
-  const report = concatBytes(lines);
-  if (sideband === "none") return report;
-  // The report is band-1 data, split into as many side-band packets as the
-  // negotiated packet size needs, then the outer flush.
-  const maxPayload =
-    sideband === "64k" ? SIDEBAND_64K_MAX_PAYLOAD : SIDEBAND_MAX_PAYLOAD;
-  return concatBytes([sidebandFrames(1, report, maxPayload), FLUSH_PKT]);
+  return frameReport(lines, sideband);
 }
 
+// Turns the refs a report confirmed into push events, handed to the
+// repository's Durable Object outbox (one RPC that returns once they are
+// durable; delivery to the queue happens from its alarm).
 async function recordPush(
-  report: ReadableStream<Uint8Array>,
+  parsed: PushReport,
   push: PushRequest,
   repo: RepoRecord,
   principal: Principal,
-  sideband: boolean,
   deps: ProxyDeps,
 ): Promise<void> {
-  try {
-    const parsed = await parsePushReport(report, sideband);
-    const accepted = new Set(
-      parsed.results.filter((result) => result.ok).map((result) => result.ref),
-    );
-    const at = new Date().toISOString();
-    const events: PushEvent[] = push.commands
-      .filter((command) => accepted.has(command.ref))
-      .map((command) => ({
-        type: "push",
-        owner: repo.owner,
-        repo: repo.name,
-        generation: repo.generation,
-        by: principal.user.login,
-        at,
-        ref: command.ref,
-        before: command.oldOid,
-        after: command.newOid,
-        kind: command.kind,
-        requestId: deps.logger.requestId,
-      }));
-    deps.logger.info("git.push", {
+  const accepted = new Set(
+    parsed.results.filter((result) => result.ok).map((result) => result.ref),
+  );
+  const at = new Date().toISOString();
+  const events: PushEvent[] = push.commands
+    .filter((command) => accepted.has(command.ref))
+    .map((command) => ({
+      type: "push",
       owner: repo.owner,
       repo: repo.name,
+      generation: repo.generation,
       by: principal.user.login,
-      unpack: parsed.unpackMessage,
-      accepted: events.length,
-      rejected: parsed.results.length - events.length,
-    });
-    // One RPC that returns once the events are durable in the repository's
-    // Durable Object; delivery to the queue, with retries, happens from
-    // its alarm, outside this request's lifetime.
-    if (events.length > 0)
-      await deps.env.REPO_OBJECT.getByName(
-        repo.artifactsName,
-      ).enqueuePushEvents(events);
-  } catch (error) {
-    // The push itself succeeded upstream; only ore's bookkeeping failed.
-    deps.logger.error("git.push_record_failed", {
-      owner: repo.owner,
-      repo: repo.name,
-      message: error instanceof Error ? error.message : String(error),
-    });
-  }
+      at,
+      ref: command.ref,
+      before: command.oldOid,
+      after: command.newOid,
+      kind: command.kind,
+      requestId: deps.logger.requestId,
+    }));
+  deps.logger.info("git.push", {
+    owner: repo.owner,
+    repo: repo.name,
+    by: principal.user.login,
+    unpack: parsed.unpackMessage,
+    accepted: events.length,
+    rejected: parsed.results.length - events.length,
+  });
+  if (events.length > 0)
+    await deps.env.REPO_OBJECT.getByName(repo.artifactsName).enqueuePushEvents(
+      events,
+    );
+}
+
+function logRecordFailure(
+  error: unknown,
+  repo: RepoRecord,
+  deps: ProxyDeps,
+): void {
+  // The push itself succeeded upstream; only ore's bookkeeping failed.
+  deps.logger.error("git.push_record_failed", {
+    owner: repo.owner,
+    repo: repo.name,
+    message: error instanceof Error ? error.message : String(error),
+  });
 }

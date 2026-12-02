@@ -1,10 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { evaluatePush, minRole, roleAtLeast } from "../src/git/policy";
+import {
+  evaluatePush,
+  fastForwardChecks,
+  minRole,
+  roleAtLeast,
+} from "../src/git/policy";
 import {
   branchPatternMatches,
   isValidBranchName,
   isValidBranchPattern,
   isValidRefName,
+  tagPatternMatches,
   ZERO_OID,
 } from "../src/git/refs";
 import type { RefCommand } from "../src/git/receive";
@@ -153,5 +159,111 @@ describe("push policy", () => {
         role: "admin",
       }),
     ).toMatchObject({ reason: /cannot be deleted/ });
+  });
+});
+
+describe("force-push and tag policy", () => {
+  const A = "a".repeat(40);
+  const B = "b".repeat(40);
+  const Z = "0".repeat(40);
+  const command = (
+    ref: string,
+    oldOid: string,
+    newOid: string,
+  ): RefCommand => ({
+    ref,
+    oldOid,
+    newOid,
+    kind: oldOid === Z ? "create" : newOid === Z ? "delete" : "update",
+  });
+
+  it("asks for a fast-forward check only on protected branch updates", () => {
+    const rules = {
+      rules: [
+        { pattern: "main" },
+        { pattern: "release/*", allowForcePush: true },
+      ],
+    };
+    const checks = fastForwardChecks(
+      [
+        command("refs/heads/main", A, B),
+        command("refs/heads/main2", A, B),
+        command("refs/heads/release/1", A, B),
+        command("refs/heads/new", Z, B),
+        command("refs/tags/v1", A, B),
+      ],
+      rules,
+    );
+    expect(checks.map((check) => check.command.ref)).toEqual([
+      "refs/heads/main",
+    ]);
+    expect(checks[0]?.pattern).toBe("main");
+  });
+
+  it("protects tags: create by role, no moves or deletes unless allowed", () => {
+    const immutable = {
+      defaultBranch: "main",
+      rules: { rules: [], tagRules: [{ pattern: "*" }] },
+    };
+    expect(
+      evaluatePush([command("refs/tags/v1", Z, A)], {
+        ...immutable,
+        role: "write",
+      }),
+    ).toBeNull();
+    expect(
+      evaluatePush([command("refs/tags/v1", A, B)], {
+        ...immutable,
+        role: "admin",
+      }),
+    ).toMatchObject({ reason: /cannot be moved/ });
+    expect(
+      evaluatePush([command("refs/tags/v1", A, Z)], {
+        ...immutable,
+        role: "admin",
+      }),
+    ).toMatchObject({ reason: /cannot be deleted/ });
+    const relaxed = {
+      defaultBranch: "main",
+      rules: {
+        rules: [],
+        tagRules: [
+          {
+            pattern: "release/*",
+            allowUpdate: true,
+            allowDelete: true,
+            requiredRole: "admin" as const,
+          },
+        ],
+      },
+    };
+    expect(
+      evaluatePush([command("refs/tags/release/1", A, B)], {
+        ...relaxed,
+        role: "write",
+      }),
+    ).toMatchObject({ reason: /requires admin/ });
+    expect(
+      evaluatePush(
+        [
+          command("refs/tags/release/1", A, B),
+          command("refs/tags/release/2", A, Z),
+        ],
+        { ...relaxed, role: "admin" },
+      ),
+    ).toBeNull();
+    // Tags outside any rule stay free.
+    expect(
+      evaluatePush([command("refs/tags/scratch", A, Z)], {
+        ...relaxed,
+        role: "write",
+      }),
+    ).toBeNull();
+  });
+
+  it("matches tag patterns like branch patterns", () => {
+    expect(tagPatternMatches("v1.0", "refs/tags/v1.0")).toBe(true);
+    expect(tagPatternMatches("release/*", "refs/tags/release/2")).toBe(true);
+    expect(tagPatternMatches("*", "refs/heads/main")).toBe(false);
   });
 });
