@@ -225,7 +225,11 @@ try {
       await new Promise((resolve) => setTimeout(resolve, 5_000));
       const runs = await call("GET", `${repoPath}/ci/runs`, { token });
       run =
-        runs.json?.runs?.find((entry) => entry.sha === env.PUSH_SHA) ?? null;
+        runs.json?.runs?.find(
+          // The push also starts a mirror run for the same commit; the CI
+          // run is the one to report.
+          (entry) => entry.sha === env.PUSH_SHA && entry.trigger !== "mirror",
+        ) ?? null;
     }
   }
   if (run === null) {
