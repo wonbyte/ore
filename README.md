@@ -506,10 +506,20 @@ its container image, Workflow and R2 bucket `ore-ci-production`. The
 deploy builds the container image with Docker, so the runner needs it
 (GitHub-hosted runners have it).
 
-Every push to `main` runs `.github/workflows/deploy.yml`: the gate, then a
-deploy that waits for approval, then a read-only smoke test. By hand,
-`npm run deploy` runs the same `scripts/deploy.sh production`, which needs
-the environment variables it lists.
+ore deploys itself. Every push to `main` on GitHub runs the **ore on ore
+setup** workflow, which pushes the commit to `greg/ore` on ore; ore's own
+pipeline there tests it and deploys the ore Worker
+(`scripts/deploy.sh production --ore-only`), and ore's mirror copies
+pushes made on ore back to GitHub. A pull request merged on GitHub is
+therefore deployed by ore a few minutes later.
+
+GitHub still deploys `ore-ci`, whose container image needs Docker:
+`.github/workflows/deploy.yml` runs on a push to `main` that changes
+`ci/`, `src/ci/contract.ts` or `src/ci/sealed.ts` (the gate, then a
+deploy that waits for approval, then a read-only smoke test), and by hand
+from the Actions tab to deploy both Workers. By hand from a machine,
+`npm run deploy` runs the same `scripts/deploy.sh production`, which
+needs the environment variables it lists.
 
 ### One-time setup
 

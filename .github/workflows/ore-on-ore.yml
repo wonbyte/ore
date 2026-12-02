@@ -1,13 +1,20 @@
 # Setup and sync of ore on ore: imports this repository into ore if it is
-# not there, makes its main admin-only, copies the deploy secrets into ore,
-# and pushes main's commit to ore's main, which starts a run there. See
-# scripts/ore-on-ore.mjs and the README's "ore on ore" section. Started by
-# hand only, in the production environment, so it waits for approval (when
-# reviewers are required) and the secrets never leave GitHub Actions.
+# not there, makes its main admin-only, copies the deploy secrets (and the
+# GitHub mirror token) into ore, and pushes main's commit to ore's main,
+# which starts ore's pipeline there: tests, then the deploy.
+#
+# It runs on every push to main, so a pull request merged on GitHub
+# reaches ore and is deployed by ore's pipeline. When ore's mirror pushes
+# ore's own changes back here, ore already has the commit and the sync
+# starts nothing new. It can also be started by hand. See
+# scripts/ore-on-ore.mjs and the README's "ore on ore" section. The
+# secrets never leave GitHub Actions.
 
 name: ore on ore setup
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       login:
@@ -43,7 +50,8 @@ jobs:
       - run: node scripts/ore-on-ore.mjs
         env:
           ORE_URL: ${{ vars.WORKER_URL }}
-          ORE_LOGIN: ${{ inputs.login }}
+          # Pushes carry no inputs.
+          ORE_LOGIN: ${{ inputs.login || 'greg' }}
           REPO_NAME: ore
           SOURCE_URL: https://github.com/${{ github.repository }}.git
           PUSH_SHA: ${{ github.sha }}

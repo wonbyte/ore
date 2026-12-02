@@ -1,6 +1,16 @@
-# Deploys every push to main:
+# Deploys ore-ci and ore from GitHub:
 #
 #   check  ->  production (after approval)  ->  read-only smoke test
+#
+# ore deploys itself from its own pipeline on ore (.ore/ci.json, deploy
+# step: scripts/deploy.sh production --ore-only), so this workflow no
+# longer runs on every push. It runs only:
+#
+#   - on a push to main that changes what ore-ci is built from (ci/ and
+#     the two files it imports from src/ci). ore-ci's container image needs
+#     Docker, which ore's CI steps do not have, so GitHub builds it;
+#   - by hand ("Run workflow"), to redeploy or deploy both Workers when
+#     ore's own pipeline cannot.
 #
 # There is no staging environment. The gate (which runs the whole test
 # suite inside the real Workers runtime, then a real git client against a
@@ -24,7 +34,12 @@ name: Deploy
 on:
   push:
     branches: [main]
-  # Adds a "Run workflow" button, for re-deploying without a new commit.
+    # Only what ore-ci is built from; everything else deploys from ore.
+    paths:
+      - "ci/**"
+      - "src/ci/contract.ts"
+      - "src/ci/sealed.ts"
+  # Adds a "Run workflow" button, for deploying by hand.
   workflow_dispatch:
 
 # One deployment at a time. A deploy that has started is never cancelled.
