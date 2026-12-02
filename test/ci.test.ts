@@ -413,7 +413,8 @@ describe("runs started by pushes", () => {
     const owner = await createUser();
     const name = await createRepo(owner);
     const head = await commitWith(PIPELINE, "outage");
-    await control("outage", { down: true });
+    const artifactsName = artifactsRepoName(owner.login, name);
+    await control("outage", { down: true, artifactsName });
     try {
       await push(
         owner,
@@ -430,7 +431,7 @@ describe("runs started by pushes", () => {
         error: "CI could not be reached; start the run again through the API",
       });
     } finally {
-      await control("outage", { down: false });
+      await control("outage", { down: false, artifactsName });
     }
     // Starting it again through the API works once ore-ci is back.
     const response = await call(
@@ -618,7 +619,8 @@ describe("the runs API", () => {
 
   it("still lists runs, as unknown, while ore-ci cannot answer", async () => {
     const { owner, name } = await repoWithRun();
-    await control("outage", { down: true });
+    const artifactsName = artifactsRepoName(owner.login, name);
+    await control("outage", { down: true, artifactsName });
     try {
       const [run] = await runs(owner, owner.login, name);
       expect(run?.status).toBe("unknown");
@@ -634,7 +636,7 @@ describe("the runs API", () => {
         ).status,
       ).toBe(502);
     } finally {
-      await control("outage", { down: false });
+      await control("outage", { down: false, artifactsName });
     }
   });
 });

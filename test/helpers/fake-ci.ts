@@ -6,7 +6,10 @@
 // Tests steer it through routes of its own under /__test/:
 //   GET  /__test/started            every start request, oldest first
 //   POST /__test/runs/<id>          { status, error?, steps?, logs? }
-//   POST /__test/outage             { down: boolean } -> every route 503s
+//   POST /__test/outage             { down, artifactsName } -> every route
+//                                   touching that repository 503s. Scoped to
+//                                   one repository because the fake is shared
+//                                   by test files running in parallel.
 //   GET  /__test/restarts/<id>      { count }
 
 import type {
@@ -18,6 +21,7 @@ import type {
 import { runId, runKind } from "../../ci/src/run-id";
 
 interface Run {
+  artifactsName: string;
   status: CiRunStatus;
   error?: string;
   steps: CiStepRecord[];
@@ -28,17 +32,18 @@ interface Run {
 export class FakeCi {
   readonly #runs = new Map<string, Run>();
   readonly #started: CiStartRequest[] = [];
-  #down = false;
+  readonly #down = new Set<string>();
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const parts = url.pathname.split("/").filter((part) => part.length > 0);
     if (parts[0] === "__test") return this.#control(request, parts);
-    if (this.#down) return json({ error: "down" }, 503);
     if (parts[0] !== "runs") return json({ error: "no route" }, 404);
 
     if (parts.length === 1 && request.method === "POST") {
       const start = (await request.json()) as CiStartRequest;
+      if (this.#down.has(start.artifactsName))
+        return json({ error: "down" }, 503);
       this.#started.push(start);
       const id = await runId(
         "ore-dev",
@@ -50,6 +55,7 @@ export class FakeCi {
       const created = !this.#runs.has(id);
       if (created)
         this.#runs.set(id, {
+          artifactsName: start.artifactsName,
           status: "queued",
           steps: [],
           logs: {},
@@ -59,6 +65,8 @@ export class FakeCi {
     }
     if (parts[1] === "status" && request.method === "POST") {
       const { ids } = (await request.json()) as { ids: string[] };
+      if (ids.some((id) => this.#isDown(this.#runs.get(id))))
+        return json({ error: "down" }, 503);
       return json({
         runs: ids.map((id) => {
           const run = this.#runs.get(id);
@@ -70,6 +78,7 @@ export class FakeCi {
       });
     }
     const run = this.#runs.get(parts[1] ?? "");
+    if (this.#isDown(run)) return json({ error: "down" }, 503);
     if (run === undefined) return json({ error: "no such run" }, 404);
     if (parts.length === 2) {
       const view: CiRunView = {
@@ -97,11 +106,20 @@ export class FakeCi {
     return json({ error: "no route" }, 404);
   }
 
+  #isDown(run: Run | undefined): boolean {
+    return run !== undefined && this.#down.has(run.artifactsName);
+  }
+
   async #control(request: Request, parts: string[]): Promise<Response> {
     if (parts[1] === "started") return json(this.#started);
     if (parts[1] === "outage") {
-      this.#down = ((await request.json()) as { down: boolean }).down;
-      return json({ down: this.#down });
+      const { down, artifactsName } = (await request.json()) as {
+        down: boolean;
+        artifactsName: string;
+      };
+      if (down) this.#down.add(artifactsName);
+      else this.#down.delete(artifactsName);
+      return json({ down, artifactsName });
     }
     const run = this.#runs.get(parts[2] ?? "");
     if (run === undefined) return json({ error: "no such run" }, 404);
