@@ -259,7 +259,9 @@ step receives as environment variables.
    Workflow step whose command runs in a Sandbox container, starting from
    the workspace the previous step left. A step with `cache` inputs reuses
    an earlier snapshot when those files are unchanged and skips its
-   command. Steps are not retried, and a failing step fails the run.
+   command. A step is retried once, since the container layer
+   occasionally hangs on its own; a step that fails twice fails the run,
+   so steps must be safe to repeat.
 4. Containers clone the commit with a one-hour, read-only Artifacts token.
    A step receives only the secrets it names, and only in a run for a ref
    that a branch or tag rule restricts to admins (`requiredRole: "admin"`).

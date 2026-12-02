@@ -87,7 +87,12 @@ export function runnerOptions(
     env,
     ...(spec.cache !== undefined ? { cache: { inputs: [...spec.cache] } } : {}),
     config: {
-      retries: { limit: 0, delay: 1_000 },
+      // One retry: the Sandbox layer occasionally hangs on its own (a
+      // workspace restore that never returns, a process stream cut off),
+      // and a single hang should not fail a run. A command that really
+      // fails runs twice before the run fails. Steps must be safe to
+      // repeat; ore's own are.
+      retries: { limit: 1, delay: 15_000, backoff: "constant" },
       timeout: timeoutMs + STEP_MARGIN_MS,
       commandTimeoutMs: timeoutMs,
       snapshotRetentionSeconds: SNAPSHOT_RETENTION_SECONDS,
