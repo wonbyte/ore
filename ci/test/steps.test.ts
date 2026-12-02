@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { open, runSecretsContext, seal } from "../../src/ci/sealed";
-import { openSecrets, runnerOptions, STEP_PATH } from "../src/steps";
+import {
+  boundedCommand,
+  openSecrets,
+  runnerOptions,
+  STEP_OUTPUT_BYTES,
+  STEP_PATH,
+} from "../src/steps";
 
 const KEY = "test-ci-secrets-key-0123456789abcdef";
 const SHA = "a".repeat(40);
@@ -90,7 +96,7 @@ describe("a run's secrets", () => {
     });
     expect(options).toMatchObject({
       name: "install",
-      command: "npm ci",
+      command: boundedCommand("npm ci"),
       cache: { inputs: ["package-lock.json"] },
       config: {
         retries: { limit: 0 },
@@ -98,5 +104,31 @@ describe("a run's secrets", () => {
         timeout: 660_000,
       },
     });
+  });
+});
+
+describe("bounded step output", () => {
+  const sh = async (script: string) => {
+    const { spawnSync } = await import("node:child_process");
+    return spawnSync("sh", ["-c", `(${script})`], { encoding: "utf8" });
+  };
+
+  it("prints only the tail of a large output, keeping the exit status", async () => {
+    const big = await sh(
+      boundedCommand(
+        `head -c ${STEP_OUTPUT_BYTES * 3} /dev/zero | tr '\\0' x; echo; echo the-end`,
+      ),
+    );
+    expect(big.status).toBe(0);
+    expect(big.stdout.length).toBe(STEP_OUTPUT_BYTES);
+    expect(big.stdout.trimEnd().endsWith("the-end")).toBe(true);
+  });
+
+  it("keeps stderr, failures and an exit inside the command", async () => {
+    const failed = await sh(boundedCommand("echo out; echo err >&2; exit 3"));
+    expect(failed.status).toBe(3);
+    expect(failed.stdout).toBe("out\nerr\n");
+    const multiline = await sh(boundedCommand("echo one\necho two"));
+    expect(multiline.stdout).toBe("one\ntwo\n");
   });
 });

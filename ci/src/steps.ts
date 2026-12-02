@@ -44,6 +44,27 @@ export async function openSecrets(
 export const STEP_PATH =
   "/opt/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
+// The most output a step returns, in bytes. @cloudflare/ci hands a step's
+// logs back as a string up to 300,000 bytes per stream and as a stream
+// beyond that, and Workflows cannot store a stream as a step's result: the
+// step then fails after its command succeeded ("WritableStream RPC stub was
+// disposed without calling close()"), as ore's own test suite did. Each
+// command's output therefore goes to a file, and only its tail is printed.
+export const STEP_OUTPUT_BYTES = 250_000;
+
+// The command a step runs: its own, in a subshell (so an `exit` inside it
+// still reaches the tail), with stdout and stderr together in a file, then
+// the tail of that file, then the command's exit status.
+export function boundedCommand(run: string): string {
+  return [
+    `( ${run}`,
+    `) > /tmp/ore-step-output 2>&1`,
+    `ore_status=$?`,
+    `tail -c ${STEP_OUTPUT_BYTES} /tmp/ore-step-output`,
+    `exit $ore_status`,
+  ].join("\n");
+}
+
 // A step's runner: its command, cache and timeout, and the secrets it
 // names as environment variables (@cloudflare/ci redacts these values from
 // the output previews and failure messages it reports).
@@ -61,7 +82,7 @@ export function runnerOptions(
   }
   return {
     name: spec.name,
-    command: spec.run,
+    command: boundedCommand(spec.run),
     env,
     ...(spec.cache !== undefined ? { cache: { inputs: [...spec.cache] } } : {}),
     config: {

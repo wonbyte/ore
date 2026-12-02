@@ -271,7 +271,8 @@ step receives as environment variables.
    the run's parameters, and opened by ore-ci only when the steps run; the
    values ore-ci reports in step logs are redacted.
 5. `ore-ci` records each step's start, outcome and the tail of its output
-   in R2, which the API serves. A run that could not start (an invalid
+   (stdout and stderr together; a step prints at most its last 250 KB) in
+   R2, which the API serves. A run that could not start (an invalid
    file, `ore-ci` unreachable) is still recorded, with the reason.
 
 ### ore on ore
