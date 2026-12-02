@@ -158,10 +158,13 @@ it for at most that long, then it clears by itself.
 - Push events are delivered at least once. A consumer of the queue must
   tolerate duplicates; ore's own history consumer may record a push twice
   after a retry.
-- A push refused before forwarding refuses every ref in it, as with
-  `--atomic`, because one packfile carries the objects for all of them. A
-  force push caught after forwarding reverts only the offending refs,
-  unless the push was atomic.
+- A non-atomic push with some refs refused by policy still applies the
+  others: the proxy forwards a rewritten command section with the original
+  packfile. The packfile may carry objects only the refused refs needed;
+  Artifacts keeps them as unreachable objects, as git does. An atomic
+  push, or one whose every ref is refused, is refused whole. A force push
+  caught after forwarding reverts only the offending refs, unless the push
+  was atomic.
 - Force-push protection verifies after Artifacts has applied the update,
   so a reader can see the rewritten tip for a few hundred milliseconds
   before the revert. Pushes to protected branches of one repository are

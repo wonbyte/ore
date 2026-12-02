@@ -3,6 +3,7 @@ import {
   evaluatePush,
   fastForwardChecks,
   minRole,
+  refusedCommands,
   roleAtLeast,
 } from "../src/git/policy";
 import {
@@ -301,5 +302,36 @@ describe("force-push rule precedence", () => {
       ],
     };
     expect(fastForwardChecks([update], allAllow)).toEqual([]);
+  });
+});
+
+describe("per-command refusals", () => {
+  const A = "a".repeat(40);
+  const B = "b".repeat(40);
+  const Z = "0".repeat(40);
+  it("names every refused command with its own reason", () => {
+    const rules = {
+      rules: [{ pattern: "main", requiredRole: "admin" as const }],
+    };
+    const refused = refusedCommands(
+      [
+        { ref: "refs/heads/main", oldOid: A, newOid: B, kind: "update" },
+        { ref: "refs/heads/topic", oldOid: Z, newOid: B, kind: "create" },
+        { ref: "refs/pull/1", oldOid: Z, newOid: B, kind: "create" },
+      ],
+      { role: "write", defaultBranch: "main", rules },
+    );
+    expect([...refused.entries()]).toEqual([
+      ["refs/heads/main", "protected branch (main) requires admin access"],
+      [
+        "refs/pull/1",
+        "only refs/heads, refs/tags and refs/notes may be pushed",
+      ],
+    ]);
+    const reader = refusedCommands(
+      [{ ref: "refs/heads/topic", oldOid: Z, newOid: B, kind: "create" }],
+      { role: "read", defaultBranch: "main", rules },
+    );
+    expect([...reader.values()]).toEqual(["write access required"]);
   });
 });

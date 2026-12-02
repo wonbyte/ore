@@ -156,6 +156,7 @@ describe("clientReportLines", () => {
     commands: checks.map((check) => check.command),
     capabilities: ["report-status"],
     pushOptions: [],
+    shallow: [],
   };
   const parsed: PushReport = {
     unpackOk: true,

@@ -37,19 +37,21 @@ import { authenticate, effectiveRole, type Principal } from "../auth/principal";
 import { isAncestor, MAX_ANCESTRY_COMMITS, type Ancestry } from "./ancestry";
 import { emptyPackfile } from "./pack";
 import {
-  evaluatePush,
   fastForwardChecks,
+  refusedCommands,
   roleAtLeast,
   type FastForwardCheck,
   type Role,
 } from "./policy";
 import {
+  encodeCommandSection,
   parsePushReport,
   parseReceivePackBody,
   type PushReport,
   type PushRequest,
   type RefCommand,
 } from "./receive";
+import { prepend, skipBytes } from "./streams";
 
 export type GitService = "git-upload-pack" | "git-receive-pack";
 
@@ -263,9 +265,12 @@ async function forward(
   body: ReadableStream<Uint8Array> | null,
   deps: ProxyDeps,
 ): Promise<Response> {
+  const headers = upstreamHeaders(request, token);
+  if (request.method === "POST")
+    headers.set("content-type", "application/x-git-upload-pack-request");
   const upstream = await upstreamFetch(
     `${repo.artifactsRemote}/${suffix}`,
-    { method: request.method, headers: upstreamHeaders(request, token), body },
+    { method: request.method, headers, body },
     repo,
     deps,
   );
@@ -315,6 +320,7 @@ async function receivePack(
 
   const reader = new PktReader(inspect);
   let push: PushRequest;
+  let headBytes = 0;
   try {
     const body = await parseReceivePackBody(reader);
     if (body.kind === "probe") {
@@ -324,6 +330,9 @@ async function receivePack(
       return reportResponse(null);
     }
     push = body.push;
+    // Where the packfile starts in the (decoded) body: everything before
+    // it is the command section the proxy may rewrite.
+    headBytes = reader.consumed;
   } catch (error) {
     await forwardBranch.cancel();
     throw error;
@@ -335,55 +344,84 @@ async function receivePack(
     : push.capabilities.includes("side-band")
       ? "classic"
       : "none";
+  const atomic = push.capabilities.includes("atomic");
 
   const rules = await deps.catalog.getBranchRules(repo);
-  const rejection = evaluatePush(push.commands, {
+  const refused = refusedCommands(push.commands, {
     role,
     defaultBranch: repo.defaultBranch,
     rules,
   });
-  if (rejection !== null) {
-    await forwardBranch.cancel();
-    deps.logger.info("git.push_rejected", {
+  if (refused.size > 0) {
+    deps.logger.info("git.push_refused", {
       owner: repo.owner,
       repo: repo.name,
-      ref: rejection.ref,
-      reason: rejection.reason,
+      refs: [...refused.keys()],
+      reasons: [...refused.values()],
+      atomic,
     });
+  }
+  // Nothing may go upstream when every ref is refused, or when any ref is
+  // refused in an atomic push (all or nothing, as the client asked).
+  if (refused.size === push.commands.length || (atomic && refused.size > 0)) {
+    await forwardBranch.cancel();
     // A status report, not an HTTP error: git then prints the reason next
     // to the ref ("! [remote rejected] main -> main (reason)") instead of
     // a bare "error: 403".
-    return reportResponse(
-      rejectionReport(push, rejection.ref, rejection.reason, sideband),
-    );
+    return reportResponse(rejectionReport(push, refused, sideband));
   }
 
-  const checks = fastForwardChecks(push.commands, rules);
+  // The commands that go upstream. When some were refused, the body is
+  // rewritten: a new command section with only these, then the original
+  // packfile, which may carry objects for the refused refs too; git keeps
+  // unreachable objects and so does Artifacts.
+  const forwarded = push.commands.filter(
+    (command) => !refused.has(command.ref),
+  );
+  let body: ReadableStream<Uint8Array> = forwardBranch;
+  let rewritten = false;
+  if (refused.size > 0) {
+    const decoded =
+      encoding === "gzip" || encoding === "x-gzip"
+        ? forwardBranch.pipeThrough(new DecompressionStream("gzip"))
+        : forwardBranch;
+    body = prepend(
+      encodeCommandSection(push, forwarded),
+      decoded.pipeThrough(skipBytes(headBytes)),
+    );
+    rewritten = true;
+  }
+
+  const checks = fastForwardChecks(forwarded, rules);
   const token = await upstreamToken(repo, "write", deps).catch(
     async (error: unknown) => {
-      await forwardBranch.cancel();
+      await body.cancel();
       throw error;
     },
   );
 
   // Updates to protected branches are verified after Artifacts applies
-  // them, under the repository's push lock, with the report held back
-  // until the verdict is known. Everything else streams straight through.
-  if (checks.length > 0) {
+  // them, under the repository's push lock, and a push with refused refs
+  // needs its report completed; both hold the report back until the
+  // verdict is known. Everything else streams straight through.
+  if (checks.length > 0 || refused.size > 0) {
     return guardedReceivePack(
       request,
       repo,
       principal,
       push,
+      forwarded,
       checks,
+      refused,
       sideband,
       token,
-      forwardBranch,
+      body,
+      rewritten,
       deps,
     );
   }
 
-  const upstream = await forwardPush(request, repo, token, forwardBranch, deps);
+  const upstream = await forwardPush(request, repo, token, body, false, deps);
   // The client gets the report as Artifacts wrote it; a copy is parsed in
   // the background to learn which refs really changed.
   const [toClient, toParse] = upstream.body.tee();
@@ -400,11 +438,21 @@ async function forwardPush(
   repo: RepoRecord,
   token: string,
   body: ReadableStream<Uint8Array>,
+  rewritten: boolean,
   deps: ProxyDeps,
 ): Promise<Response & { body: ReadableStream<Uint8Array> }> {
+  const headers = upstreamHeaders(request, token);
+  // The media type is the protocol's, whatever the client sent.
+  headers.set("content-type", "application/x-git-receive-pack-request");
+  if (rewritten) {
+    // The body is no longer the client's bytes: it is decoded and its
+    // length has changed.
+    headers.delete("content-encoding");
+    headers.delete("content-length");
+  }
   const upstream = await upstreamFetch(
     `${repo.artifactsRemote}/git-receive-pack`,
-    { method: "POST", headers: upstreamHeaders(request, token), body },
+    { method: "POST", headers, body },
     repo,
     deps,
   );
@@ -452,14 +500,18 @@ async function guardedReceivePack(
   repo: RepoRecord,
   principal: Principal,
   push: PushRequest,
+  forwarded: readonly RefCommand[],
   checks: readonly FastForwardCheck[],
+  refused: ReadonlyMap<string, string>,
   sideband: SidebandMode,
   token: string,
   body: ReadableStream<Uint8Array>,
+  rewritten: boolean,
   deps: ProxyDeps,
 ): Promise<Response> {
   const object = deps.env.REPO_OBJECT.getByName(repo.artifactsName);
-  const lock = await acquireWithWait(object);
+  // The lock matters only when a verdict may lead to a revert.
+  const lock = checks.length > 0 ? await acquireWithWait(object) : "";
   if (lock === null) {
     await body.cancel();
     const ref = checks[0]?.command.ref ?? "";
@@ -468,20 +520,29 @@ async function guardedReceivePack(
       repo: repo.name,
       ref,
     });
-    return reportResponse(
-      rejectionReport(
-        push,
-        ref,
+    const busy = new Map(
+      push.commands.map((command) => [
+        command.ref,
         "another push to a protected branch is in progress; retry",
-        sideband,
-      ),
+      ]),
     );
+    return reportResponse(rejectionReport(push, busy, sideband));
   }
 
   try {
-    const upstream = await forwardPush(request, repo, token, body, deps);
+    const upstream = await forwardPush(
+      request,
+      repo,
+      token,
+      body,
+      rewritten,
+      deps,
+    );
     // The upload is over; cover the verification however long it took.
-    if (!(await object.renewPushLock(lock, PUSH_LOCK_VERIFY_MS))) {
+    if (
+      lock !== "" &&
+      !(await object.renewPushLock(lock, PUSH_LOCK_VERIFY_MS))
+    ) {
       deps.logger.warn("git.push_lock_expired", {
         owner: repo.owner,
         repo: repo.name,
@@ -510,7 +571,7 @@ async function guardedReceivePack(
       accepted,
       deps.logger,
     );
-    if (reportBytes !== null && violations.size === 0) {
+    if (reportBytes !== null && violations.size === 0 && refused.size === 0) {
       deps.ctx.waitUntil(
         recordPush(parsed, push, repo, principal, deps).catch(
           (error: unknown) => logRecordFailure(error, repo, deps),
@@ -531,7 +592,7 @@ async function guardedReceivePack(
     // Revert. An atomic push is all or nothing, so every accepted ref goes
     // back; otherwise only the violating ones.
     const atomic = push.capabilities.includes("atomic");
-    const toRevert = push.commands.filter(
+    const toRevert = forwarded.filter(
       (command) =>
         (reportBytes === null
           ? violations.has(command.ref)
@@ -542,24 +603,26 @@ async function guardedReceivePack(
     for (const command of toRevert) {
       restored.set(command.ref, await revertRef(repo, token, command, deps));
     }
-    deps.logger.info("git.force_push_reverted", {
-      owner: repo.owner,
-      repo: repo.name,
-      by: principal.user.login,
-      refs: [...violations.keys()],
-      reverted: [...restored.entries()]
-        .filter(([, ok]) => ok)
-        .map(([ref]) => ref),
-      failed: [...restored.entries()]
-        .filter(([, ok]) => !ok)
-        .map(([ref]) => ref),
-    });
+    if (violations.size > 0)
+      deps.logger.info("git.force_push_reverted", {
+        owner: repo.owner,
+        repo: repo.name,
+        by: principal.user.login,
+        refs: [...violations.keys()],
+        reverted: [...restored.entries()]
+          .filter(([, ok]) => ok)
+          .map(([ref]) => ref),
+        failed: [...restored.entries()]
+          .filter(([, ok]) => !ok)
+          .map(([ref]) => ref),
+      });
 
     const { lines, kept } = clientReportLines(
       push,
       parsed,
       violations,
       restored,
+      refused,
     );
     const keptReport: PushReport = {
       ...parsed,
@@ -574,7 +637,7 @@ async function guardedReceivePack(
     );
     return reportResponse(frameReport(lines, sideband));
   } finally {
-    await object.releasePushLock(lock).catch(() => undefined);
+    if (lock !== "") await object.releasePushLock(lock).catch(() => undefined);
   }
 }
 
@@ -661,6 +724,7 @@ export function clientReportLines(
   parsed: PushReport,
   violations: ReadonlyMap<string, string>,
   restored: ReadonlyMap<string, boolean>,
+  refused: ReadonlyMap<string, string> = new Map(),
 ): { lines: string[]; kept: string[] } {
   const lines: string[] = [`unpack ${parsed.unpackMessage}`];
   const kept: string[] = [];
@@ -668,7 +732,11 @@ export function clientReportLines(
     const result = parsed.results.find(
       (candidate) => candidate.ref === command.ref,
     );
-    if (restored.has(command.ref)) {
+    const refusal = refused.get(command.ref);
+    if (refusal !== undefined) {
+      // Never forwarded: refused by policy before the push went upstream.
+      lines.push(`ng ${command.ref} ${refusal}`);
+    } else if (restored.has(command.ref)) {
       const why =
         violations.get(command.ref) ??
         "reverted with the other refs of this atomic push";
@@ -793,19 +861,18 @@ function frameReport(
   return concatBytes([sidebandFrames(1, report, maxPayload), FLUSH_PKT]);
 }
 
-// The report for a push refused before forwarding. Every command is
-// refused: the push is all or nothing, because the packfile cannot be
-// split between the refs.
+// The report for a push refused before forwarding: each ref with its own
+// reason, or, when it was refused only because the push was atomic or
+// every ref was refused, the reason that it went with the others.
 export function rejectionReport(
   push: PushRequest,
-  ref: string,
-  reason: string,
+  refused: ReadonlyMap<string, string>,
   sideband: SidebandMode,
 ): Uint8Array {
   const lines = ["unpack ok"];
   for (const command of push.commands) {
     lines.push(
-      `ng ${command.ref} ${command.ref === ref ? reason : "rejected with the other refs of this push"}`,
+      `ng ${command.ref} ${refused.get(command.ref) ?? "rejected with the other refs of this push"}`,
     );
   }
   return frameReport(lines, sideband);

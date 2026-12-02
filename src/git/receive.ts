@@ -9,7 +9,10 @@
 
 import { HttpError } from "../errors";
 import {
+  concatBytes,
   decodeText,
+  encodePkt,
+  FLUSH_PKT,
   PktLineError,
   PktReader,
   splitSideband,
@@ -31,6 +34,41 @@ export interface PushRequest {
   // Lines from `git push --push-option`; present only when the client
   // advertised the push-options capability.
   readonly pushOptions: readonly string[];
+  // Object ids from the client's "shallow" lines, in order. They matter to
+  // the server's connectivity check and are re-emitted when the command
+  // section is rewritten.
+  readonly shallow: readonly string[];
+}
+
+// Rebuilds the head of a receive-pack body (everything before the
+// packfile) for a subset of the original commands: the shallow lines, the
+// commands with the capability list on the first, the flush, and the push
+// options when the client sent them. A body made of this plus the
+// original packfile is what the proxy forwards when it drops refused refs
+// from a non-atomic push.
+export function encodeCommandSection(
+  push: PushRequest,
+  commands: readonly RefCommand[],
+): Uint8Array {
+  const parts: Uint8Array[] = [];
+  for (const oid of push.shallow) parts.push(encodePkt(`shallow ${oid}\n`));
+  commands.forEach((command, index) => {
+    const capabilities =
+      index === 0 && push.capabilities.length > 0
+        ? `\0${push.capabilities.join(" ")}`
+        : "";
+    parts.push(
+      encodePkt(
+        `${command.oldOid} ${command.newOid} ${command.ref}${capabilities}\n`,
+      ),
+    );
+  });
+  parts.push(FLUSH_PKT);
+  if (push.capabilities.includes("push-options")) {
+    for (const option of push.pushOptions) parts.push(encodePkt(`${option}\n`));
+    parts.push(FLUSH_PKT);
+  }
+  return concatBytes(parts);
 }
 
 // What a receive-pack body can be: a push, or git's probe.
@@ -87,7 +125,7 @@ export async function parseReceivePackBody(
   const seen = new Set<string>();
   let capabilities: string[] = [];
   let first = true;
-  let sawShallow = false;
+  const shallow: string[] = [];
 
   for (;;) {
     const pkt = await nextPkt(reader);
@@ -108,10 +146,11 @@ export async function parseReceivePackBody(
     // the commands. They matter to the server's connectivity check, not to
     // policy, so they are forwarded and otherwise ignored.
     if (line.startsWith("shallow ")) {
-      if (!first || !isValidOid(line.slice("shallow ".length))) {
+      const oid = line.slice("shallow ".length);
+      if (!first || !isValidOid(oid)) {
         throw new HttpError("bad_request", "invalid shallow line in push");
       }
-      sawShallow = true;
+      shallow.push(oid);
       continue;
     }
 
@@ -161,7 +200,7 @@ export async function parseReceivePackBody(
     // Exactly "0000" and nothing after it is git's probe. Anything else
     // that names no ref is a malformed push.
     const after = await nextPkt(reader);
-    if (!sawShallow && after.kind === "eof") return { kind: "probe" };
+    if (shallow.length === 0 && after.kind === "eof") return { kind: "probe" };
     throw new HttpError("bad_request", "push carries no ref update commands");
   }
 
@@ -178,7 +217,10 @@ export async function parseReceivePackBody(
     }
   }
 
-  return { kind: "push", push: { commands, capabilities, pushOptions } };
+  return {
+    kind: "push",
+    push: { commands, capabilities, pushOptions, shallow },
+  };
 }
 
 function parseCommand(text: string): RefCommand {
