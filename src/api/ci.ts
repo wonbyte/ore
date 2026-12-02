@@ -4,17 +4,24 @@
 // the catalog keeps which runs belong to which repository, so a run id is
 // only ever looked up under the repository that owns it.
 
-import type { CiRunRecord, RepoRecord } from "../catalog/model";
+import {
+  MAX_CI_SECRET_BYTES,
+  type CiRunRecord,
+  type RepoRecord,
+} from "../catalog/model";
 import { CiClient } from "../ci/client";
 import {
   CI_RUN_ID,
   CI_STEP_NAME,
+  isValidSecretName,
   MAX_STATUS_IDS,
   type CiRunSummary,
 } from "../ci/contract";
+import { seal } from "../ci/sealed";
+import { catalogContext } from "../ci/secrets";
 import { startRun } from "../ci/trigger";
 import { HttpError } from "../errors";
-import { json, readJson } from "../http";
+import { json, noContent, readJson } from "../http";
 import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
 import { resolveRefName } from "./refs";
 
@@ -145,6 +152,11 @@ export const startRunForRef: ApiHandler = async (context) => {
       );
     case "failed":
       throw new HttpError("upstream_error", "CI is unavailable");
+    case "no_steps":
+      throw new HttpError(
+        "unprocessable",
+        `no step of the pipeline runs on ${resolved.ref}`,
+      );
     case "filtered":
       // startRun ignores "on" here, so this cannot happen.
       throw new HttpError("internal", "run filtered unexpectedly");
@@ -161,4 +173,74 @@ export const rerun: ApiHandler = async (context) => {
     run: record.id,
   });
   return json({ ...record, status: "queued" }, 202);
+};
+
+// ---- secrets ----------------------------------------------------------------
+
+function secretParam(context: ApiContext): string {
+  const name = param(context, "secret");
+  if (!isValidSecretName(name))
+    throw new HttpError(
+      "unprocessable",
+      "a secret name is an environment variable name (A-Z, 0-9, _), not a reserved one",
+    );
+  return name;
+}
+
+// Names and metadata only: a value is never returned once set.
+export const listSecrets: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "admin");
+  const index = await context.catalog.listCiSecrets(repo);
+  return json({
+    secrets: Object.entries(index)
+      .map(([name, meta]) => ({ name, ...meta }))
+      .sort((a, b) => (a.name < b.name ? -1 : 1)),
+  });
+};
+
+export const putSecret: ApiHandler = async (context) => {
+  const { repo, principal } = await loadRepo(context, "admin");
+  const name = secretParam(context);
+  const { value } = await readJson<{ value?: unknown }>(context.request);
+  if (
+    typeof value !== "string" ||
+    value === "" ||
+    new TextEncoder().encode(value).byteLength > MAX_CI_SECRET_BYTES
+  )
+    throw new HttpError(
+      "unprocessable",
+      `value must be a non-empty string of at most ${MAX_CI_SECRET_BYTES} bytes`,
+    );
+  const sealed = await seal(
+    context.env.CI_SECRETS_KEY,
+    "catalog",
+    value,
+    catalogContext(repo, name),
+  );
+  await context.catalog.putCiSecret(
+    repo,
+    name,
+    sealed,
+    principal?.user.login ?? "",
+  );
+  // The name only; never the value.
+  context.logger.info("ci.secret_set", {
+    owner: repo.owner,
+    repo: repo.name,
+    name,
+  });
+  return noContent();
+};
+
+export const deleteSecret: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "admin");
+  const name = secretParam(context);
+  if (!(await context.catalog.deleteCiSecret(repo, name)))
+    throw new HttpError("not_found", "secret not found");
+  context.logger.info("ci.secret_deleted", {
+    owner: repo.owner,
+    repo: repo.name,
+    name,
+  });
+  return noContent();
 };

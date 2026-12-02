@@ -15,11 +15,12 @@ import type {
   CiRunnerResult,
   CloudflareArtifacts,
 } from "@cloudflare/ci";
-import type { CiBindings, RunnerOptions } from "@cloudflare/ci/worker";
+import type { CiBindings } from "@cloudflare/ci/worker";
 import type { SourceControlAdapter } from "@cloudflare/ci/worker/source-control";
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
-import type { CiStepSpec } from "../../src/ci/contract";
+import type { CiStartRequest, CiStepSpec } from "../../src/ci/contract";
 import { recordStepEnd, recordStepStart } from "./records";
+import { openSecrets, runnerOptions } from "./steps";
 
 // @cloudflare/ci's runtime contract plus this Worker's own bindings. Its
 // CF_TOKEN is read only by steps that ask for Cloudflare credentials,
@@ -32,18 +33,13 @@ export interface OreRun {
   readonly name: string;
   readonly by: string;
   readonly steps: readonly CiStepSpec[];
+  // Sealed by ore; opened here, never stored opened.
+  readonly secrets?: CiStartRequest["secrets"];
 }
 
 export type OreParams = CiParams<CloudflareArtifacts> & {
   readonly ore: OreRun;
 };
-
-// How long a step's workspace snapshot stays restorable: long enough to
-// restart a run the next day, short enough not to pile up in R2.
-const SNAPSHOT_RETENTION_SECONDS = 7 * 24 * 60 * 60;
-// The Workflow step outlives the command by this much, so a command that
-// times out is reported as such instead of the step being cut off.
-const STEP_MARGIN_MS = 60_000;
 
 export class OreCI extends CIWorkflow<CloudflareArtifacts, Bindings> {
   static override getProvider(): SourceControlAdapter {
@@ -55,31 +51,27 @@ export class OreCI extends CIWorkflow<CloudflareArtifacts, Bindings> {
     _step: WorkflowStep,
     ci: CiContext,
   ): Promise<void> {
-    const { steps } = (event.payload as OreParams).ore;
+    const payload = event.payload as OreParams;
+    const { steps } = payload.ore;
+    // Opened outside any Workflow step, so the values are never part of a
+    // step's persisted output; this runs again on every replay instead.
+    const secrets = await openSecrets(this.env.CI_SECRETS_KEY, {
+      repo: payload.repo,
+      sha: payload.sha,
+      ref: payload.ref,
+      ...(payload.ore.secrets !== undefined
+        ? { secrets: payload.ore.secrets }
+        : {}),
+    });
     let previous: CiRunnerResult | undefined;
     for (const spec of steps) {
-      const options = runnerOptions(spec);
+      const options = runnerOptions(spec, secrets);
       previous =
         previous === undefined
           ? await ci.runner(options)
           : await previous.runner(options);
     }
   }
-}
-
-export function runnerOptions(spec: CiStepSpec): RunnerOptions {
-  const timeoutMs = spec.timeoutMinutes * 60_000;
-  return {
-    name: spec.name,
-    command: spec.run,
-    ...(spec.cache !== undefined ? { cache: { inputs: [...spec.cache] } } : {}),
-    config: {
-      retries: { limit: 0, delay: 1_000 },
-      timeout: timeoutMs + STEP_MARGIN_MS,
-      commandTimeoutMs: timeoutMs,
-      snapshotRetentionSeconds: SNAPSHOT_RETENTION_SECONDS,
-    },
-  };
 }
 
 // The Artifacts provider, with each step's start and outcome written to

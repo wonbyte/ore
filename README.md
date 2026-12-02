@@ -225,10 +225,20 @@ A repository opts in with `.ore/ci.json` at the root of a commit:
   "on": { "branches": ["main", "release/*"], "tags": ["stable/*"] },
   "steps": [
     { "name": "install", "run": "npm ci", "cache": ["package-lock.json"] },
-    { "name": "test", "run": "npm test", "timeoutMinutes": 20 }
+    { "name": "test", "run": "npm test", "timeoutMinutes": 20 },
+    {
+      "name": "deploy",
+      "run": "npx wrangler deploy",
+      "on": { "branches": ["main"] },
+      "secrets": ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"]
+    }
   ]
 }
 ```
+
+A step's own `on` narrows where it runs (the deploy above runs on `main`
+only; elsewhere the run skips it). `secrets` names repository secrets the
+step receives as environment variables.
 
 1. The push queue's consumer records a push, then reads `.ore/ci.json` at
    each commit a branch or tag now points at. The file at that commit
@@ -249,11 +259,38 @@ A repository opts in with `.ore/ci.json` at the root of a commit:
    an earlier snapshot when those files are unchanged and skips its
    command. Steps are not retried, and a failing step fails the run.
 4. Containers clone the commit with a one-hour, read-only Artifacts token.
-   No secret or deploy credential is given to a step: pipelines run code
-   from anyone with write access.
+   A step receives only the secrets it names, and only in a run for a ref
+   that a branch or tag rule restricts to admins (`requiredRole: "admin"`).
+   A pipeline runs whatever code the commit holds, so anyone who can push
+   to a ref could make a step reveal its secrets; on an admin-only ref,
+   those people are the admins who manage the secrets anyway. A run for
+   another ref whose steps name secrets is not started, and says why.
+   Secrets are sealed with AES-256-GCM at rest in the catalog and again in
+   the run's parameters, and opened by ore-ci only when the steps run; the
+   values ore-ci reports in step logs are redacted.
 5. `ore-ci` records each step's start, outcome and the tail of its output
    in R2, which the API serves. A run that could not start (an invalid
    file, `ore-ci` unreachable) is still recorded, with the reason.
+
+### ore on ore
+
+ore's own pipeline is `.ore/ci.json` in this repository: install (cached
+on both lockfiles), `npm run check`, and `scripts/e2e.sh`. The runner image
+(`ci/Dockerfile`) adds Node.js 26 to Cloudflare's Sandbox image, which
+ships Node.js 22. To run it, import this repository into ore and push to
+both remotes:
+
+```sh
+curl -X POST https://git.wonbyte.dev/api/repos/import -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' -d '{"name":"ore","source":{"url":"https://github.com/wonbyte/ore.git"}}'
+```
+
+```sh
+git remote add ore https://git.wonbyte.dev/greg/ore.git
+```
+
+```sh
+git push ore main
+```
 
 ## API reference
 
@@ -297,6 +334,8 @@ route means an admin-scoped token is required.
 | `GET /api/repos/:owner/:name/ci/runs/:id`                   | read         | one run with its steps (`status`, `durationMs`, `cacheHit`, `error`)                                                                           |
 | `GET /api/repos/:owner/:name/ci/runs/:id/steps/:step/log`   | read         | the tail of a step's output, as a download                                                                                                     |
 | `POST /api/repos/:owner/:name/ci/runs/:id/rerun`            | write        | run the same commit again from the first step; 409 while the run is queued or running                                                          |
+| `GET /api/repos/:owner/:name/ci/secrets`                    | admin        | the repository's secret names, who set each and when; never a value                                                                            |
+| `PUT`/`DELETE /api/repos/:owner/:name/ci/secrets/:name`     | admin        | `{ value }` (up to 16 KiB): set or replace a secret; delete it                                                                                 |
 | `GET /api/repos/:owner/:name/commits?ref=&limit=`           | read         | first-parent history from Artifacts                                                                                                            |
 | `GET /api/repos/:owner/:name/contents/<path>?ref=`          | read         | file bytes, always as a download (see below)                                                                                                   |
 | `GET /<owner>/<name>.git/info/refs?service=`                | git          | ref advertisement (v1 or v2)                                                                                                                   |
@@ -345,6 +384,7 @@ with their own type, and everything else (SVG included) as
 | CI step timeout                                    | 1 to 60 minutes (default 15)                    | ore                                                             |
 | CI runs executing at once                          | 4 (more queue), one `standard-1` container each | ore-ci: Workflow `concurrency.limit` and `max_instances`        |
 | CI step log kept                                   | last ~28 KB of stdout and of stderr             | `@cloudflare/ci`                                                |
+| CI secrets                                         | 50 per repository, 16 KiB each, 20 per step     | ore                                                             |
 
 Not supported: SSH, Git LFS, signed pushes (`push-cert`), partial clone
 (`filter`), the dumb HTTP protocol, and push over protocol v2 (git itself
@@ -410,6 +450,7 @@ the environment variables it lists.
 | Environment `production`, secret   | `STRATADB_TOKEN`        | stratadb production's `API_TOKEN`                                                                                                          |
 | Environment `production`, secret   | `ADMIN_TOKEN`           | `openssl rand -hex 32`                                                                                                                     |
 | Environment `production`, secret   | `PAT_PEPPER`            | a different `openssl rand -hex 32`; changing it invalidates every token                                                                    |
+| Environment `production`, secret   | `CI_SECRETS_KEY`        | another `openssl rand -hex 32`; changing it makes every stored CI secret unreadable                                                        |
 | Environment `production`, secret   | `R2_ACCESS_KEY_ID`      | an R2 API token's access key id, Object Read & Write on the bucket `ore-ci-production` only                                                |
 | Environment `production`, secret   | `R2_SECRET_ACCESS_KEY`  | the same token's secret access key                                                                                                         |
 | Environment `production`, variable | `WORKER_URL`            | `https://git.wonbyte.dev`                                                                                                                  |
@@ -458,6 +499,7 @@ read for the ore-ci deploy.
 | `src/index.ts`                                  | Worker entry: git routes first, then the API; queue handler    |
 | `src/ci/config.ts`                              | The `.ore/ci.json` format and its validation                   |
 | `src/ci/trigger.ts`, `client.ts`, `contract.ts` | Starting runs, the ore-ci client and the shared contract       |
+| `src/ci/secrets.ts`, `sealed.ts`                | Which runs get secrets; AES-GCM sealing shared with ore-ci     |
 | `src/api/ci.ts`                                 | The CI runs API                                                |
 | `ci/src/pipeline.ts`                            | ore-ci's Workflow: the steps, in order, in Sandbox containers  |
 | `ci/src/api.ts`, `records.ts`                   | ore-ci's internal routes and step records in R2                |

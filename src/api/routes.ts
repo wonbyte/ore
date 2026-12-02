@@ -59,6 +59,13 @@ export function buildRouter(): Router<h.ApiHandler> {
       "/api/repos/:owner/:name/ci/runs/:run/steps/:step/log",
       ci.getStepLog,
     )
+    .add("GET", "/api/repos/:owner/:name/ci/secrets", ci.listSecrets)
+    .add("PUT", "/api/repos/:owner/:name/ci/secrets/:secret", ci.putSecret)
+    .add(
+      "DELETE",
+      "/api/repos/:owner/:name/ci/secrets/:secret",
+      ci.deleteSecret,
+    )
     .add("GET", "/api/repos/:owner/:name/pushes", h.listPushes)
     .add("GET", "/api/repos/:owner/:name/commits", h.listCommits)
     .add("GET", "/api/repos/:owner/:name/contents/*path", h.getContents);

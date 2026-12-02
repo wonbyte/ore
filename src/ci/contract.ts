@@ -22,6 +22,9 @@ export interface CiStepSpec {
   // for this step: unchanged inputs skip the command.
   readonly cache?: readonly string[];
   readonly timeoutMinutes: number;
+  // Names of repository secrets this step receives as environment
+  // variables; their values travel sealed in CiStartRequest.secrets.
+  readonly secrets?: readonly string[];
 }
 
 export interface CiStartRequest {
@@ -35,6 +38,10 @@ export interface CiStartRequest {
   readonly ref: string;
   readonly by: string;
   readonly steps: readonly CiStepSpec[];
+  // The secrets the steps name, as a JSON object of name to value sealed
+  // with sealed.ts ("run" purpose, runSecretsContext). Absent when no
+  // step names a secret.
+  readonly secrets?: { readonly iv: string; readonly data: string };
 }
 
 export interface CiStartResponse {
@@ -88,3 +95,27 @@ export const MAX_CI_STEPS = 20;
 export const MAX_CI_RUN_CHARS = 8 * 1024;
 export const MAX_CI_CACHE_PATHS = 10;
 export const MAX_CI_TIMEOUT_MINUTES = 60;
+
+// Secret names are environment variable names. Names the runner sets
+// itself, and the ORE_ prefix (kept for ore's own use), are refused.
+export const CI_SECRET_NAME = /^[A-Z_][A-Z0-9_]{0,63}$/;
+export const RESERVED_CI_SECRET_NAMES: ReadonlySet<string> = new Set([
+  "CI",
+  "HOME",
+  "PATH",
+  "PWD",
+  "SHELL",
+  "USER",
+  "SOURCE_CONTROL_TOKEN",
+  "ARTIFACTS_REMOTE",
+  "ARTIFACTS_TOKEN",
+]);
+export const MAX_CI_STEP_SECRETS = 20;
+
+export function isValidSecretName(name: string): boolean {
+  return (
+    CI_SECRET_NAME.test(name) &&
+    !RESERVED_CI_SECRET_NAMES.has(name) &&
+    !name.startsWith("ORE_")
+  );
+}

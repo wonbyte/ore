@@ -3,3 +3,4 @@
 STRATADB_TOKEN=local-dev-token
 ADMIN_TOKEN=local-admin-token
 PAT_PEPPER=local-pat-pepper
+CI_SECRETS_KEY=local-ci-secrets-key-0123456789abcdef

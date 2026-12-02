@@ -10,6 +10,7 @@ import { HttpError } from "../errors";
 import type { BranchRules, Role } from "../git/policy";
 import { isValidBranchPattern } from "../git/refs";
 import type { PatRecord } from "../auth/pat";
+import type { Sealed } from "../ci/sealed";
 import {
   keys,
   MAX_COLLABORATORS,
@@ -27,6 +28,8 @@ import {
   type OrgRole,
   type OwnerRecord,
   type CiRunRecord,
+  type CiSecretIndex,
+  MAX_CI_SECRETS,
   type PushRecord,
   type RepoRecord,
   type RepoRef,
@@ -629,6 +632,98 @@ export class Catalog {
       parse<CiRunRecord[]>(await this.#db.get(keys.repoCiRuns(repo)))?.value ??
       []
     );
+  }
+
+  // ---- CI secrets -----------------------------------------------------------
+
+  async listCiSecrets(repo: RepoRef): Promise<CiSecretIndex> {
+    return (
+      parse<CiSecretIndex>(await this.#db.get(keys.repoCiSecrets(repo)))
+        ?.value ?? {}
+    );
+  }
+
+  // The sealed values of the named secrets that exist.
+  async readCiSecrets(
+    repo: RepoRef,
+    names: readonly string[],
+  ): Promise<Map<string, Sealed>> {
+    const values = await Promise.all(
+      names.map(async (name) => {
+        const sealed = parse<Sealed>(
+          await this.#db.get(keys.repoCiSecret(repo, name)),
+        );
+        return [name, sealed?.value] as const;
+      }),
+    );
+    return new Map(
+      values.filter(
+        (entry): entry is readonly [string, Sealed] => entry[1] !== undefined,
+      ),
+    );
+  }
+
+  // Sets one secret: its sealed value and its index entry, in one
+  // transaction under the repository's hash tag.
+  async putCiSecret(
+    repo: RepoRef,
+    name: string,
+    sealed: Sealed,
+    by: string,
+  ): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const metaKey = keys.repoMeta(repo.owner, repo.name);
+      const indexKey = keys.repoCiSecrets(repo);
+      const [rawMeta, rawIndex] = await Promise.all([
+        this.#db.get(metaKey),
+        this.#db.get(indexKey),
+      ]);
+      const meta = parse<RepoRecord>(rawMeta);
+      if (meta === null || meta.value.generation !== repo.generation)
+        throw new HttpError("not_found", "repository not found");
+      const index = parse<CiSecretIndex>(rawIndex);
+      const current = index?.value ?? {};
+      if (
+        current[name] === undefined &&
+        Object.keys(current).length >= MAX_CI_SECRETS
+      )
+        throw new HttpError(
+          "unprocessable",
+          `a repository holds at most ${MAX_CI_SECRETS} secrets`,
+        );
+      const next: CiSecretIndex = {
+        ...current,
+        [name]: { updatedAt: new Date().toISOString(), updatedBy: by },
+      };
+      await this.#db.commit(
+        [
+          { key: metaKey, version: meta.version },
+          { key: indexKey, version: index?.version ?? null },
+        ],
+        [
+          { key: indexKey, value: JSON.stringify(next) },
+          { key: keys.repoCiSecret(repo, name), value: JSON.stringify(sealed) },
+        ],
+      );
+    });
+  }
+
+  // Removes one secret; false when it did not exist.
+  async deleteCiSecret(repo: RepoRef, name: string): Promise<boolean> {
+    return withRetry(RETRIES, async () => {
+      const indexKey = keys.repoCiSecrets(repo);
+      const index = parse<CiSecretIndex>(await this.#db.get(indexKey));
+      if (index === null || index.value[name] === undefined) return false;
+      const { [name]: _removed, ...rest } = index.value;
+      await this.#db.commit(
+        [{ key: indexKey, version: index.version }],
+        [
+          { key: indexKey, value: JSON.stringify(rest) },
+          { key: keys.repoCiSecret(repo, name), delete: true },
+        ],
+      );
+      return true;
+    });
   }
 
   async listPushes(repo: RepoRef): Promise<PushRecord[]> {

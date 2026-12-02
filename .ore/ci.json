@@ -1,0 +1,23 @@
+{
+  "on": {
+    "branches": ["*"]
+  },
+  "steps": [
+    {
+      "name": "install",
+      "run": "npm ci && npm ci --prefix ci",
+      "cache": ["package-lock.json", "ci/package-lock.json"],
+      "timeoutMinutes": 15
+    },
+    {
+      "name": "check",
+      "run": "node --version && npm run check",
+      "timeoutMinutes": 30
+    },
+    {
+      "name": "e2e",
+      "run": "scripts/e2e.sh",
+      "timeoutMinutes": 20
+    }
+  ]
+}

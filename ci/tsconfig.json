@@ -11,5 +11,5 @@
     // node:path, imported by @cloudflare/ci under nodejs_compat.
     "types": ["./worker-configuration.d.ts", "node"]
   },
-  "include": ["src", "../src/ci/contract.ts"]
+  "include": ["src", "../src/ci/contract.ts", "../src/ci/sealed.ts"]
 }

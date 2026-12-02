@@ -74,8 +74,15 @@
   //   STRATADB_TOKEN  bearer token for the catalog (stratadb's API_TOKEN)
   //   ADMIN_TOKEN     bearer token for the operator routes (/admin)
   //   PAT_PEPPER      HMAC key under which personal access tokens are hashed
+  //   CI_SECRETS_KEY  master key for CI secrets (src/ci/sealed.ts); ore-ci
+  //                   has the same value to open a run's secrets
   "secrets": {
-    "required": ["STRATADB_TOKEN", "ADMIN_TOKEN", "PAT_PEPPER"],
+    "required": [
+      "STRATADB_TOKEN",
+      "ADMIN_TOKEN",
+      "PAT_PEPPER",
+      "CI_SECRETS_KEY",
+    ],
   },
   // Bindings, vars and secrets are not inherited by environments, so they
   // are repeated in each one.
@@ -111,7 +118,12 @@
         "ARTIFACTS_TOKEN_TTL_SECONDS": "3600",
       },
       "secrets": {
-        "required": ["STRATADB_TOKEN", "ADMIN_TOKEN", "PAT_PEPPER"],
+        "required": [
+          "STRATADB_TOKEN",
+          "ADMIN_TOKEN",
+          "PAT_PEPPER",
+          "CI_SECRETS_KEY",
+        ],
       },
     },
   },

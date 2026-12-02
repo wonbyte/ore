@@ -16,6 +16,8 @@
 //   {ore:repo:<owner>/<name>}:<generation>:collaborators  Collaborators (login -> role)
 //   {ore:repo:<owner>/<name>}:<generation>:pushes         PushRecord[] (newest first, bounded)
 //   {ore:repo:<owner>/<name>}:<generation>:ci-runs        CiRunRecord[] (newest first, bounded)
+//   {ore:repo:<owner>/<name>}:<generation>:ci-secrets     CiSecretIndex (name -> metadata)
+//   {ore:repo:<owner>/<name>}:<generation>:ci-secret:<n>  Sealed (AES-GCM, src/ci/sealed.ts)
 //
 // The generation is a random id minted when a repository is created. Every
 // per-repository record other than the metadata lives under it, so a
@@ -131,6 +133,18 @@ export interface CiRunRecord {
   readonly error?: string;
 }
 
+// The names of a repository's CI secrets, with who set each and when. The
+// values are separate records, sealed; this index never holds a value.
+export interface CiSecretIndex {
+  readonly [name: string]: {
+    readonly updatedAt: string;
+    readonly updatedBy: string;
+  };
+}
+
+export const MAX_CI_SECRETS = 50;
+export const MAX_CI_SECRET_BYTES = 16 * 1024;
+
 // Names are at most 63 characters, so a list entry is at most 66 bytes of
 // JSON and a map entry at most 76: these bounds keep every record under
 // stratadb's value cap.
@@ -164,6 +178,10 @@ export const keys = {
     `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:pushes`,
   repoCiRuns: (repo: RepoRef) =>
     `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:ci-runs`,
+  repoCiSecrets: (repo: RepoRef) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:ci-secrets`,
+  repoCiSecret: (repo: RepoRef, secret: string) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:ci-secret:${secret}`,
 } as const;
 
 // The three fields that address one incarnation of a repository.
