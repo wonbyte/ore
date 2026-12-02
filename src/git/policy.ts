@@ -154,7 +154,10 @@ export interface FastForwardCheck {
 }
 
 // The updates that must be fast-forwards: updates (not creates, not
-// deletes) to branches matched by a rule that does not allow force pushes.
+// deletes) to branches matched by any rule that does not allow force
+// pushes. As everywhere in this module, when several rules match the
+// strictest wins: a broad "*" rule with allowForcePush does not switch
+// protection off for a narrower rule without it.
 export function fastForwardChecks(
   commands: readonly RefCommand[],
   rules: BranchRules,
@@ -162,12 +165,20 @@ export function fastForwardChecks(
   const checks: FastForwardCheck[] = [];
   for (const command of commands) {
     if (command.kind !== "update") continue;
-    const rule = rules.rules.find(
+    const strict = rules.rules.filter(
       (candidate) =>
         branchPatternMatches(candidate.pattern, command.ref) &&
         !(candidate.allowForcePush ?? false),
     );
-    if (rule !== undefined) checks.push({ command, pattern: rule.pattern });
+    if (strict.length > 0) {
+      // Prefer the most specific pattern in the message: an exact name
+      // over a prefix over "*".
+      const named =
+        strict.find((rule) => !rule.pattern.endsWith("*")) ??
+        strict.find((rule) => rule.pattern !== "*") ??
+        strict[0];
+      if (named !== undefined) checks.push({ command, pattern: named.pattern });
+    }
   }
   return checks;
 }

@@ -34,7 +34,7 @@ import {
   sidebandFrames,
 } from "../pktline";
 import { authenticate, effectiveRole, type Principal } from "../auth/principal";
-import { isAncestor, MAX_ANCESTRY_COMMITS } from "./ancestry";
+import { isAncestor, MAX_ANCESTRY_COMMITS, type Ancestry } from "./ancestry";
 import { emptyPackfile } from "./pack";
 import {
   evaluatePush,
@@ -420,10 +420,18 @@ async function forwardPush(
   return upstream as Response & { body: ReadableStream<Uint8Array> };
 }
 
-// How long a push may hold the repository's lock, and how long a second
-// push waits for it before being refused with a retry hint.
-const PUSH_LOCK_TTL_MS = 60_000;
+// How long a push may hold the repository's lock: the upload phase gets
+// PUSH_LOCK_TTL_MS, long enough for Artifacts' 64 MiB push cap on a slow
+// link, and the lock is renewed for PUSH_LOCK_VERIFY_MS once the upload is
+// done. A Worker that dies holding the lock blocks protected pushes for at
+// most the remaining TTL. A second push waits PUSH_LOCK_WAIT_MS for the
+// lock before being refused with a retry hint.
+const PUSH_LOCK_TTL_MS = 5 * 60_000;
+const PUSH_LOCK_VERIFY_MS = 60_000;
 const PUSH_LOCK_WAIT_MS = 10_000;
+// A status report is one line per ref plus progress; anything larger is
+// not a report the proxy will vouch for.
+const MAX_REPORT_BYTES = 1024 * 1024;
 
 // The guarded path for pushes that update protected branches:
 //
@@ -431,8 +439,9 @@ const PUSH_LOCK_WAIT_MS = 10_000;
 //   2. forward the push and hold its status report;
 //   3. for each accepted protected update, walk the new tip's ancestry
 //      through Artifacts to confirm the old tip is behind it;
-//   4. revert every update that was not a fast-forward (every accepted
-//      ref, for an atomic push) by pointing the ref back at its old id;
+//   4. revert every update that was not a fast-forward, or could not be
+//      verified (every accepted ref, for an atomic push), by pointing the
+//      ref back at its old id;
 //   5. send the client the report with those refs marked refused.
 //
 // Between steps 2 and 4 a reader can observe the force-pushed tip; that
@@ -471,37 +480,37 @@ async function guardedReceivePack(
 
   try {
     const upstream = await forwardPush(request, repo, token, body, deps);
-    // The report is small (one line per ref plus progress); buffering it is
-    // what lets the verdict change it before the client sees it.
-    const reportBytes = new Uint8Array(await upstream.arrayBuffer());
-    const parsed = await parsePushReport(
-      new Blob([reportBytes]).stream(),
-      sideband !== "none",
-    );
+    // The upload is over; cover the verification however long it took.
+    if (!(await object.renewPushLock(lock, PUSH_LOCK_VERIFY_MS))) {
+      deps.logger.warn("git.push_lock_expired", {
+        owner: repo.owner,
+        repo: repo.name,
+      });
+    }
+    const reportBytes = await readBounded(upstream.body, MAX_REPORT_BYTES);
+    const parsed =
+      reportBytes === null
+        ? {
+            unpackOk: false,
+            unpackMessage: "report too large to verify",
+            results: [],
+          }
+        : await parsePushReport(
+            new Blob([reportBytes]).stream(),
+            sideband !== "none",
+          );
     const accepted = new Set(
       parsed.results.filter((result) => result.ok).map((result) => result.ref),
     );
 
-    // Verify each accepted protected update.
-    const violations = new Map<string, string>();
-    using handle = await deps.env.ARTIFACTS.get(repo.artifactsName);
-    for (const check of checks) {
-      if (!accepted.has(check.command.ref)) continue;
-      const verdict = await isAncestor(
-        handle,
-        check.command.oldOid,
-        check.command.newOid,
-      );
-      if (verdict === "ancestor") continue;
-      violations.set(
-        check.command.ref,
-        verdict === "not_ancestor"
-          ? `force push to protected branch (${check.pattern}) refused`
-          : `fast-forward could not be verified within ${MAX_ANCESTRY_COMMITS} commits on protected branch (${check.pattern})`,
-      );
-    }
-
-    if (violations.size === 0) {
+    const violations = await verifyProtectedUpdates(
+      deps.env.ARTIFACTS,
+      repo,
+      checks,
+      accepted,
+      deps.logger,
+    );
+    if (reportBytes !== null && violations.size === 0) {
       deps.ctx.waitUntil(
         recordPush(parsed, push, repo, principal, deps).catch(
           (error: unknown) => logRecordFailure(error, repo, deps),
@@ -509,13 +518,25 @@ async function guardedReceivePack(
       );
       return reportResponse(reportBytes);
     }
+    if (reportBytes === null) {
+      // Nothing can be trusted: revert every protected update the push
+      // may have applied, and say why.
+      for (const check of checks)
+        violations.set(
+          check.command.ref,
+          "the storage's status report could not be read; the update was reverted",
+        );
+    }
 
     // Revert. An atomic push is all or nothing, so every accepted ref goes
     // back; otherwise only the violating ones.
     const atomic = push.capabilities.includes("atomic");
     const toRevert = push.commands.filter(
       (command) =>
-        accepted.has(command.ref) && (atomic || violations.has(command.ref)),
+        (reportBytes === null
+          ? violations.has(command.ref)
+          : accepted.has(command.ref)) &&
+        (atomic || violations.has(command.ref)),
     );
     const restored = new Map<string, boolean>();
     for (const command of toRevert) {
@@ -534,31 +555,12 @@ async function guardedReceivePack(
         .map(([ref]) => ref),
     });
 
-    // The report the client sees: Artifacts' verdict per ref, with the
-    // reverted refs marked refused and the reason beside them.
-    const lines: string[] = [`unpack ${parsed.unpackMessage}`];
-    const kept: string[] = [];
-    for (const command of push.commands) {
-      const result = parsed.results.find(
-        (candidate) => candidate.ref === command.ref,
-      );
-      if (result === undefined) continue;
-      if (restored.has(command.ref)) {
-        const why =
-          violations.get(command.ref) ??
-          "reverted with the other refs of this atomic push";
-        const warning =
-          restored.get(command.ref) === true
-            ? ""
-            : "; WARNING: the ref could not be restored, contact an operator";
-        lines.push(`ng ${command.ref} ${why}${warning}`);
-      } else if (result.ok) {
-        lines.push(`ok ${command.ref}`);
-        kept.push(command.ref);
-      } else {
-        lines.push(`ng ${command.ref} ${result.reason ?? "rejected"}`);
-      }
-    }
+    const { lines, kept } = clientReportLines(
+      push,
+      parsed,
+      violations,
+      restored,
+    );
     const keptReport: PushReport = {
       ...parsed,
       results: parsed.results.filter(
@@ -574,6 +576,119 @@ async function guardedReceivePack(
   } finally {
     await object.releasePushLock(lock).catch(() => undefined);
   }
+}
+
+// Reads a whole body, or null once it exceeds `limit` bytes.
+async function readBounded(
+  stream: ReadableStream<Uint8Array>,
+  limit: number,
+): Promise<Uint8Array | null> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limit) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  return concatBytes(chunks);
+}
+
+// Checks each accepted protected update and returns the refs that must be
+// reverted with the reason the client will see. Fails closed: an error
+// while reading commits counts as "not verified", never as "fine".
+export async function verifyProtectedUpdates(
+  artifacts: Pick<Artifacts, "get">,
+  repo: Pick<RepoRecord, "owner" | "name" | "artifactsName">,
+  checks: readonly FastForwardCheck[],
+  accepted: ReadonlySet<string>,
+  logger: RequestLogger,
+): Promise<Map<string, string>> {
+  const violations = new Map<string, string>();
+  const pending = checks.filter((check) => accepted.has(check.command.ref));
+  if (pending.length === 0) return violations;
+  try {
+    using handle = await artifacts.get(repo.artifactsName);
+    for (const check of pending) {
+      const verdict = await isAncestor(
+        handle,
+        check.command.oldOid,
+        check.command.newOid,
+      );
+      const reason = verdictReason(verdict, check.pattern);
+      if (reason !== null) violations.set(check.command.ref, reason);
+    }
+  } catch (error) {
+    logger.error("git.verify_failed", {
+      owner: repo.owner,
+      repo: repo.name,
+      message: error instanceof Error ? error.message : String(error),
+    });
+    for (const check of pending) {
+      if (!violations.has(check.command.ref)) {
+        violations.set(
+          check.command.ref,
+          `fast-forward could not be verified on protected branch (${check.pattern}); the update was reverted, retry`,
+        );
+      }
+    }
+  }
+  return violations;
+}
+
+function verdictReason(verdict: Ancestry, pattern: string): string | null {
+  switch (verdict) {
+    case "ancestor":
+      return null;
+    case "not_ancestor":
+      return `force push to protected branch (${pattern}) refused`;
+    case "limit":
+      return `fast-forward could not be verified within ${MAX_ANCESTRY_COMMITS} commits on protected branch (${pattern}); allow force pushes on the rule for this push`;
+    case "unreadable":
+      return `a commit on protected branch (${pattern}) could not be read, so the update was reverted`;
+  }
+}
+
+// The report the client sees after a revert: Artifacts' verdict per ref,
+// with the reverted refs marked refused and the reason beside them.
+export function clientReportLines(
+  push: PushRequest,
+  parsed: PushReport,
+  violations: ReadonlyMap<string, string>,
+  restored: ReadonlyMap<string, boolean>,
+): { lines: string[]; kept: string[] } {
+  const lines: string[] = [`unpack ${parsed.unpackMessage}`];
+  const kept: string[] = [];
+  for (const command of push.commands) {
+    const result = parsed.results.find(
+      (candidate) => candidate.ref === command.ref,
+    );
+    if (restored.has(command.ref)) {
+      const why =
+        violations.get(command.ref) ??
+        "reverted with the other refs of this atomic push";
+      const warning =
+        restored.get(command.ref) === true
+          ? ""
+          : "; WARNING: the ref could not be restored, contact an operator";
+      lines.push(`ng ${command.ref} ${why}${warning}`);
+    } else if (result === undefined) {
+      lines.push(
+        `ng ${command.ref} ${violations.get(command.ref) ?? "no status from the repository storage"}`,
+      );
+    } else if (result.ok) {
+      lines.push(`ok ${command.ref}`);
+      kept.push(command.ref);
+    } else {
+      lines.push(`ng ${command.ref} ${result.reason ?? "rejected"}`);
+    }
+  }
+  return { lines, kept };
 }
 
 async function acquireWithWait(
@@ -605,16 +720,18 @@ async function revertRef(
     FLUSH_PKT,
     await emptyPackfile(),
   ]);
+  const headers = new Headers({
+    authorization: `Bearer ${token}`,
+    "content-type": "application/x-git-receive-pack-request",
+    "user-agent": "ore/0.1",
+  });
   try {
-    const response = await fetch(`${repo.artifactsRemote}/git-receive-pack`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/x-git-receive-pack-request",
-        "user-agent": "ore/0.1",
-      },
-      body,
-    });
+    const response = await upstreamFetch(
+      `${repo.artifactsRemote}/git-receive-pack`,
+      { method: "POST", headers, body },
+      repo,
+      deps,
+    );
     if (response.status !== 200 || response.body === null) {
       await response.body?.cancel();
       deps.logger.error("git.revert_failed", {

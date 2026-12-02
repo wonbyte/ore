@@ -107,8 +107,10 @@ walks the new tip's parents through Artifacts until it meets the old tip
 (at most 1,000 commits). If it does not, the ref is pointed back at the
 old tip with an empty packfile, and the client's report says
 `! [remote rejected] main -> main (force push to protected branch (main) refused)`.
-For an atomic push every ref goes back; otherwise only the offending
-ones. Between applying and reverting, a reader can see the rewritten tip
+An update whose history cannot be verified, because Artifacts failed
+mid-walk or a commit could not be read, is reverted too and the client
+told to retry. For an atomic push every ref goes back; otherwise only
+the offending ones. Between applying and reverting, a reader can see the rewritten tip
 for a few hundred milliseconds; that window is the price of verifying
 after the fact. Pushes that add more than 1,000 commits above a protected
 tip cannot be verified and are refused; set `allowForcePush` on the rule

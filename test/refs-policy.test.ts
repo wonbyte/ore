@@ -267,3 +267,39 @@ describe("force-push and tag policy", () => {
     expect(tagPatternMatches("*", "refs/heads/main")).toBe(false);
   });
 });
+
+describe("force-push rule precedence", () => {
+  const A = "a".repeat(40);
+  const B = "b".repeat(40);
+  const update: RefCommand = {
+    ref: "refs/heads/main",
+    oldOid: A,
+    newOid: B,
+    kind: "update",
+  };
+
+  it("lets the strictest matching rule win and names the most specific one", () => {
+    const broadFirst = {
+      rules: [{ pattern: "*", allowForcePush: true }, { pattern: "main" }],
+    };
+    expect(
+      fastForwardChecks([update], broadFirst).map((check) => check.pattern),
+    ).toEqual(["main"]);
+    const prefixOnly = {
+      rules: [{ pattern: "*", allowForcePush: true }, { pattern: "release/*" }],
+    };
+    expect(
+      fastForwardChecks(
+        [{ ...update, ref: "refs/heads/release/1" }],
+        prefixOnly,
+      ).map((check) => check.pattern),
+    ).toEqual(["release/*"]);
+    const allAllow = {
+      rules: [
+        { pattern: "*", allowForcePush: true },
+        { pattern: "main", allowForcePush: true },
+      ],
+    };
+    expect(fastForwardChecks([update], allAllow)).toEqual([]);
+  });
+});
