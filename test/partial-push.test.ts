@@ -195,6 +195,40 @@ describe("partial pushes", () => {
     expect(await tipOf(owner.login, name, "topic")).toBe(topic.commitOid);
   });
 
+  it("forwards no packfile when every allowed ref is a delete", async () => {
+    const { owner, writer, name } = await setup();
+    const topic = await simpleCommit("t", "1", "topic");
+    expect(
+      (
+        await push(
+          owner.login,
+          name,
+          writer.token,
+          [{ ref: "refs/heads/topic", oldOid: ZERO, newOid: topic.commitOid }],
+          topic.objects,
+        )
+      ).lines,
+    ).toEqual(["unpack ok", "ok refs/heads/topic"]);
+    const main = await simpleCommit("m", "1", "main");
+    const result = await push(
+      owner.login,
+      name,
+      writer.token,
+      [
+        { ref: "refs/heads/main", oldOid: ZERO, newOid: main.commitOid },
+        { ref: "refs/heads/topic", oldOid: topic.commitOid, newOid: ZERO },
+      ],
+      main.objects,
+      { capabilities: "report-status side-band-64k delete-refs" },
+    );
+    expect(result.lines).toEqual([
+      "unpack ok",
+      "ng refs/heads/main protected branch (main) requires admin access",
+      "ok refs/heads/topic",
+    ]);
+    expect(await tipOf(owner.login, name, "topic")).toBeNull();
+  });
+
   it("keeps an atomic push all or nothing", async () => {
     const { owner, writer, name } = await setup();
     const main = await simpleCommit("m", "1", "main");

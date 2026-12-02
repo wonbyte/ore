@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  evaluatePush,
   fastForwardChecks,
   minRole,
   refusedCommands,
@@ -15,6 +14,15 @@ import {
   ZERO_OID,
 } from "../src/git/refs";
 import type { RefCommand } from "../src/git/receive";
+
+// The first refused command of a push, or null: what git shows first.
+function firstRefusal(
+  commands: readonly RefCommand[],
+  input: Parameters<typeof refusedCommands>[1],
+): { ref: string; reason: string } | null {
+  const first = refusedCommands(commands, input).entries().next();
+  return first.done ? null : { ref: first.value[0], reason: first.value[1] };
+}
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -81,13 +89,13 @@ describe("push policy", () => {
 
   it("requires write access", () => {
     expect(
-      evaluatePush([cmd("refs/heads/x", ZERO_OID, A)], {
+      firstRefusal([cmd("refs/heads/x", ZERO_OID, A)], {
         ...base,
         role: "read",
       }),
     ).toMatchObject({ reason: /write access/ });
     expect(
-      evaluatePush([cmd("refs/heads/x", ZERO_OID, A)], {
+      firstRefusal([cmd("refs/heads/x", ZERO_OID, A)], {
         ...base,
         role: "write",
       }),
@@ -96,13 +104,13 @@ describe("push policy", () => {
 
   it("refuses refs outside heads, tags and notes", () => {
     expect(
-      evaluatePush([cmd("refs/pull/1/head", ZERO_OID, A)], {
+      firstRefusal([cmd("refs/pull/1/head", ZERO_OID, A)], {
         ...base,
         role: "admin",
       }),
     ).toMatchObject({ ref: "refs/pull/1/head" });
     expect(
-      evaluatePush([cmd("refs/notes/commits", ZERO_OID, A)], {
+      firstRefusal([cmd("refs/notes/commits", ZERO_OID, A)], {
         ...base,
         role: "write",
       }),
@@ -111,7 +119,7 @@ describe("push policy", () => {
 
   it("never lets the default branch be deleted", () => {
     expect(
-      evaluatePush([cmd("refs/heads/main", A, ZERO_OID)], {
+      firstRefusal([cmd("refs/heads/main", A, ZERO_OID)], {
         ...base,
         role: "admin",
       }),
@@ -126,35 +134,35 @@ describe("push policy", () => {
       ],
     };
     expect(
-      evaluatePush([cmd("refs/heads/main", A, B)], {
+      firstRefusal([cmd("refs/heads/main", A, B)], {
         defaultBranch: "main",
         rules,
         role: "write",
       }),
     ).toMatchObject({ reason: /requires admin/ });
     expect(
-      evaluatePush([cmd("refs/heads/main", A, B)], {
+      firstRefusal([cmd("refs/heads/main", A, B)], {
         defaultBranch: "main",
         rules,
         role: "admin",
       }),
     ).toBeNull();
     expect(
-      evaluatePush([cmd("refs/heads/release/1", A, ZERO_OID)], {
+      firstRefusal([cmd("refs/heads/release/1", A, ZERO_OID)], {
         defaultBranch: "main",
         rules,
         role: "write",
       }),
     ).toBeNull();
     expect(
-      evaluatePush(
+      firstRefusal(
         [cmd("refs/heads/release/1", A, B), cmd("refs/heads/topic", A, B)],
         { defaultBranch: "main", rules, role: "write" },
       ),
     ).toBeNull();
     const protectedTopic = { rules: [{ pattern: "topic" }] };
     expect(
-      evaluatePush([cmd("refs/heads/topic", A, ZERO_OID)], {
+      firstRefusal([cmd("refs/heads/topic", A, ZERO_OID)], {
         defaultBranch: "main",
         rules: protectedTopic,
         role: "admin",
@@ -207,19 +215,19 @@ describe("force-push and tag policy", () => {
       rules: { rules: [], tagRules: [{ pattern: "*" }] },
     };
     expect(
-      evaluatePush([command("refs/tags/v1", Z, A)], {
+      firstRefusal([command("refs/tags/v1", Z, A)], {
         ...immutable,
         role: "write",
       }),
     ).toBeNull();
     expect(
-      evaluatePush([command("refs/tags/v1", A, B)], {
+      firstRefusal([command("refs/tags/v1", A, B)], {
         ...immutable,
         role: "admin",
       }),
     ).toMatchObject({ reason: /cannot be moved/ });
     expect(
-      evaluatePush([command("refs/tags/v1", A, Z)], {
+      firstRefusal([command("refs/tags/v1", A, Z)], {
         ...immutable,
         role: "admin",
       }),
@@ -239,13 +247,13 @@ describe("force-push and tag policy", () => {
       },
     };
     expect(
-      evaluatePush([command("refs/tags/release/1", A, B)], {
+      firstRefusal([command("refs/tags/release/1", A, B)], {
         ...relaxed,
         role: "write",
       }),
     ).toMatchObject({ reason: /requires admin/ });
     expect(
-      evaluatePush(
+      firstRefusal(
         [
           command("refs/tags/release/1", A, B),
           command("refs/tags/release/2", A, Z),
@@ -255,7 +263,7 @@ describe("force-push and tag policy", () => {
     ).toBeNull();
     // Tags outside any rule stay free.
     expect(
-      evaluatePush([command("refs/tags/scratch", A, Z)], {
+      firstRefusal([command("refs/tags/scratch", A, Z)], {
         ...relaxed,
         role: "write",
       }),
