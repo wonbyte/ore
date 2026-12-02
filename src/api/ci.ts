@@ -1,0 +1,164 @@
+// CI through the control plane: a repository's run history with live
+// statuses, one run with its steps, a step's log, starting a run for a
+// branch or tag, and re-running a run. Runs themselves live in ore-ci;
+// the catalog keeps which runs belong to which repository, so a run id is
+// only ever looked up under the repository that owns it.
+
+import type { CiRunRecord, RepoRecord } from "../catalog/model";
+import { CiClient } from "../ci/client";
+import {
+  CI_RUN_ID,
+  CI_STEP_NAME,
+  MAX_STATUS_IDS,
+  type CiRunSummary,
+} from "../ci/contract";
+import { startRun } from "../ci/trigger";
+import { HttpError } from "../errors";
+import { json, readJson } from "../http";
+import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
+import { resolveRefName } from "./refs";
+
+function client(context: ApiContext): CiClient {
+  return new CiClient(context.env.CI);
+}
+
+// The run named in the path, if this repository owns it.
+async function ownedRun(
+  context: ApiContext,
+  repo: RepoRecord,
+): Promise<CiRunRecord & { id: string }> {
+  const id = param(context, "run");
+  if (!CI_RUN_ID.test(id)) throw new HttpError("not_found", "run not found");
+  const record = (await context.catalog.listCiRuns(repo)).find(
+    (entry) => entry.id === id,
+  );
+  if (record === undefined || record.id === null)
+    throw new HttpError("not_found", "run not found");
+  return { ...record, id: record.id };
+}
+
+export const listRuns: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "read");
+  const records = await context.catalog.listCiRuns(repo);
+  const ids = records
+    .map((record) => record.id)
+    .filter((id): id is string => id !== null)
+    .slice(0, MAX_STATUS_IDS);
+  let statuses = new Map<string, CiRunSummary>();
+  try {
+    statuses = await client(context).statuses(ids);
+  } catch (error) {
+    // The history is still worth showing when ore-ci cannot answer.
+    context.logger.warn("ci.status_unavailable", {
+      owner: repo.owner,
+      repo: repo.name,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+  return json({
+    runs: records.map((record) => {
+      if (record.id === null) return { ...record, status: "not_started" };
+      const summary = statuses.get(record.id);
+      return {
+        ...record,
+        status: summary?.status ?? "unknown",
+        ...(summary?.error !== undefined ? { failure: summary.error } : {}),
+      };
+    }),
+  });
+};
+
+export const getRun: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "read");
+  const record = await ownedRun(context, repo);
+  const view = await client(context).run(record.id);
+  if (view === null)
+    // Workflows keeps finished runs only for its retention period.
+    return json({ ...record, status: "expired", steps: [] });
+  return json({
+    ...record,
+    status: view.status,
+    ...(view.error !== undefined ? { failure: view.error } : {}),
+    steps: view.steps,
+  });
+};
+
+export const getStepLog: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "read");
+  const record = await ownedRun(context, repo);
+  const step = param(context, "step");
+  if (!CI_STEP_NAME.test(step))
+    throw new HttpError("not_found", "no log for that step");
+  const log = await client(context).log(record.id, step);
+  if (log === null) throw new HttpError("not_found", "no log for that step");
+  // Output of commands from the repository: attacker-controlled text, so
+  // served like repository contents (never rendered on ore's domain).
+  return new Response(log, {
+    headers: {
+      "content-type": "text/plain; charset=utf-8",
+      "content-disposition": "attachment",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    },
+  });
+};
+
+// Starts the pipeline at the tip of a branch or tag, whatever its "on"
+// says. One run per commit: if the commit already ran, that run is
+// returned (200) instead of a new one (202).
+export const startRunForRef: ApiHandler = async (context) => {
+  const { repo, principal } = await loadRepo(context, "write");
+  const { ref } = await readJson<{ ref?: unknown }>(context.request);
+  if (typeof ref !== "string" || ref === "")
+    throw new HttpError("unprocessable", "ref must be a branch or tag name");
+  const resolved = await resolveRefName(context, repo, ref);
+  if (resolved === null)
+    throw new HttpError("unprocessable", "ref names no branch or tag");
+  const outcome = await startRun(
+    context.env,
+    context.catalog,
+    context.logger,
+    repo,
+    {
+      sha: resolved.oid,
+      ref: resolved.ref,
+      by: principal?.user.login ?? "",
+      trigger: "api",
+    },
+    false,
+  );
+  switch (outcome.kind) {
+    case "started":
+      return json(outcome.record, 202);
+    case "existing":
+      return json(outcome.record, 200);
+    case "no_config":
+      throw new HttpError(
+        "unprocessable",
+        `there is no .ore/ci.json at ${resolved.ref}`,
+      );
+    case "invalid":
+      throw new HttpError(
+        "unprocessable",
+        outcome.record.error ?? "invalid pipeline",
+      );
+    case "failed":
+      throw new HttpError("upstream_error", "CI is unavailable");
+    case "filtered":
+      // startRun ignores "on" here, so this cannot happen.
+      throw new HttpError("internal", "run filtered unexpectedly");
+  }
+};
+
+export const rerun: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "write");
+  const record = await ownedRun(context, repo);
+  await client(context).restart(record.id);
+  context.logger.info("ci.run_restarted", {
+    owner: repo.owner,
+    repo: repo.name,
+    run: record.id,
+  });
+  return json({ ...record, status: "queued" }, 202);
+};

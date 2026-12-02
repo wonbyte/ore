@@ -1,6 +1,7 @@
 // The route table. Git routes are matched before this table (see
 // src/index.ts) because they share the "/<owner>/<repo>" shape.
 
+import * as ci from "./ci";
 import * as h from "./handlers";
 import * as refs from "./refs";
 import { Router } from "./router";
@@ -49,6 +50,15 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("GET", "/api/repos/:owner/:name/tags/*tag", refs.getTag)
     .add("PUT", "/api/repos/:owner/:name/tags/*tag", refs.createTag)
     .add("DELETE", "/api/repos/:owner/:name/tags/*tag", refs.deleteTag)
+    .add("GET", "/api/repos/:owner/:name/ci/runs", ci.listRuns)
+    .add("POST", "/api/repos/:owner/:name/ci/runs", ci.startRunForRef)
+    .add("GET", "/api/repos/:owner/:name/ci/runs/:run", ci.getRun)
+    .add("POST", "/api/repos/:owner/:name/ci/runs/:run/rerun", ci.rerun)
+    .add(
+      "GET",
+      "/api/repos/:owner/:name/ci/runs/:run/steps/:step/log",
+      ci.getStepLog,
+    )
     .add("GET", "/api/repos/:owner/:name/pushes", h.listPushes)
     .add("GET", "/api/repos/:owner/:name/commits", h.listCommits)
     .add("GET", "/api/repos/:owner/:name/contents/*path", h.getContents);

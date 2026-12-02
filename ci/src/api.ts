@@ -1,0 +1,203 @@
+// ore-ci's HTTP surface, reached only through ore's service binding (the
+// Worker has no route and no workers.dev address). The handler is written
+// against small interfaces so the tests can drive it without Workflows or
+// containers; src/index.ts supplies the real bindings.
+
+import {
+  CI_RUN_ID,
+  CI_STEP_NAME,
+  MAX_STATUS_IDS,
+  type CiRunStatus,
+  type CiRunSummary,
+  type CiRunView,
+  type CiStartRequest,
+  type CiStartResponse,
+} from "../../src/ci/contract";
+import { clearRun, listSteps, readStepLog, type RecordBucket } from "./records";
+
+// The instance state Workflows reports (InstanceStatus["status"]).
+export type WorkflowState =
+  | "queued"
+  | "running"
+  | "paused"
+  | "errored"
+  | "terminated"
+  | "complete"
+  | "waiting"
+  | "waitingForPause"
+  | "rollingBack"
+  | "unknown";
+
+export interface RunInstance {
+  status(): Promise<{ status: WorkflowState; error?: { message: string } }>;
+  restart(): Promise<void>;
+}
+
+export interface ApiDeps {
+  readonly bucket: RecordBucket;
+  // Starts the run for a commit, or finds the one that exists.
+  start(request: CiStartRequest): Promise<CiStartResponse>;
+  // The instance for a run id, or null when Workflows does not know it.
+  instance(id: string): Promise<RunInstance | null>;
+}
+
+export async function handle(
+  request: Request,
+  deps: ApiDeps,
+): Promise<Response> {
+  const url = new URL(request.url);
+  const parts = url.pathname.split("/").filter((part) => part.length > 0);
+  try {
+    if (parts[0] !== "runs") return error(404, "no such route");
+    if (parts.length === 1 && request.method === "POST")
+      return json(await deps.start(parseStart(await request.json())), 202);
+    if (parts.length === 2 && parts[1] === "status") {
+      if (request.method !== "POST") return error(405, "POST only");
+      return json({ runs: await statuses(deps, await request.json()) });
+    }
+    const id = parts[1];
+    if (id === undefined || !CI_RUN_ID.test(id))
+      return error(404, "no such run");
+    if (parts.length === 2 && request.method === "GET") {
+      const summary = await summarize(deps, id);
+      if (summary === null) return error(404, "no such run");
+      const view: CiRunView = {
+        ...summary,
+        steps: await listSteps(deps.bucket, id),
+      };
+      return json(view);
+    }
+    if (parts.length === 3 && parts[2] === "restart") {
+      if (request.method !== "POST") return error(405, "POST only");
+      const instance = await deps.instance(id);
+      if (instance === null) return error(404, "no such run");
+      await clearRun(deps.bucket, id);
+      await instance.restart();
+      return json({ id, created: false } satisfies CiStartResponse, 202);
+    }
+    if (parts.length === 5 && parts[2] === "steps" && parts[4] === "log") {
+      const step = parts[3] ?? "";
+      if (!CI_STEP_NAME.test(step)) return error(404, "no such step");
+      const log = await readStepLog(deps.bucket, id, step);
+      if (log === null) return error(404, "no log for that step");
+      return new Response(log, {
+        headers: { "content-type": "text/plain; charset=utf-8" },
+      });
+    }
+    return error(404, "no such route");
+  } catch (cause) {
+    if (cause instanceof BadRequest) return error(400, cause.message);
+    console.error(
+      JSON.stringify({
+        level: "error",
+        event: "ci.api_failed",
+        message: cause instanceof Error ? cause.message : String(cause),
+      }),
+    );
+    return error(500, "ore-ci failed");
+  }
+}
+
+class BadRequest extends Error {}
+
+// The request is ore's, which validated the pipeline already; this is a
+// second check at the boundary, not the place users see errors.
+function parseStart(value: unknown): CiStartRequest {
+  const body = value as Partial<CiStartRequest> | null;
+  const text = (field: unknown) => typeof field === "string" && field !== "";
+  if (
+    body === null ||
+    typeof body !== "object" ||
+    !text(body.artifactsName) ||
+    !text(body.owner) ||
+    !text(body.name) ||
+    !text(body.by) ||
+    typeof body.sha !== "string" ||
+    !/^[0-9a-f]{40}$/.test(body.sha) ||
+    typeof body.ref !== "string" ||
+    !/^refs\/(heads|tags)\/./.test(body.ref) ||
+    !Array.isArray(body.steps) ||
+    body.steps.length === 0
+  )
+    throw new BadRequest("malformed start request");
+  for (const step of body.steps) {
+    if (
+      typeof step !== "object" ||
+      step === null ||
+      typeof step.name !== "string" ||
+      !CI_STEP_NAME.test(step.name) ||
+      typeof step.run !== "string" ||
+      step.run === "" ||
+      typeof step.timeoutMinutes !== "number" ||
+      !(step.timeoutMinutes > 0)
+    )
+      throw new BadRequest("malformed step in start request");
+  }
+  return body as CiStartRequest;
+}
+
+async function statuses(
+  deps: ApiDeps,
+  value: unknown,
+): Promise<CiRunSummary[]> {
+  const ids = (value as { ids?: unknown } | null)?.ids;
+  if (
+    !Array.isArray(ids) ||
+    ids.length > MAX_STATUS_IDS ||
+    !ids.every((id) => typeof id === "string" && CI_RUN_ID.test(id))
+  )
+    throw new BadRequest(`ids must be up to ${MAX_STATUS_IDS} run ids`);
+  const found = await Promise.all(
+    ids.map(
+      async (id: string) =>
+        (await summarize(deps, id)) ?? { id, status: "unknown" as const },
+    ),
+  );
+  return found;
+}
+
+async function summarize(
+  deps: ApiDeps,
+  id: string,
+): Promise<CiRunSummary | null> {
+  const instance = await deps.instance(id);
+  if (instance === null) return null;
+  const state = await instance.status();
+  const status = runStatus(state.status);
+  return status === "failed" && state.error !== undefined
+    ? { id, status, error: state.error.message }
+    : { id, status };
+}
+
+export function runStatus(state: WorkflowState): CiRunStatus {
+  switch (state) {
+    case "complete":
+      return "passed";
+    case "errored":
+      return "failed";
+    case "terminated":
+      return "cancelled";
+    case "queued":
+      return "queued";
+    case "running":
+    case "waiting":
+    case "paused":
+    case "waitingForPause":
+    // Workflows reports a compensating rollback before the final state.
+    case "rollingBack":
+      return "running";
+    case "unknown":
+      return "unknown";
+  }
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function error(status: number, reason: string): Response {
+  return json({ error: reason }, status);
+}

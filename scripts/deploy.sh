@@ -10,6 +10,12 @@
 #   ADMIN_TOKEN      the bearer token for the operator routes (/admin)
 #   PAT_PEPPER       the HMAC key personal access tokens are hashed with.
 #                    Changing it invalidates every existing token.
+#   R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY
+#                    an R2 API token for ore-ci's bucket: Sandbox writes
+#                    workspace snapshots between CI steps with it.
+#
+# ore-ci (ci/) is deployed first, then ore, whose CI service binding needs
+# ore-ci to exist.
 #
 # Why the secrets travel with the deploy: `wrangler deploy --secrets-file`
 # uploads them together with the code, so a brand-new environment is never
@@ -19,7 +25,7 @@ set -euo pipefail
 
 environment="${1:?usage: scripts/deploy.sh <environment>}"
 
-for secret in STRATADB_TOKEN ADMIN_TOKEN PAT_PEPPER; do
+for secret in STRATADB_TOKEN ADMIN_TOKEN PAT_PEPPER R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY CLOUDFLARE_ACCOUNT_ID; do
   if [ -z "${!secret:-}" ]; then
     echo "deploy: the ${secret} secret is not set for the '${environment}' GitHub environment" >&2
     exit 2
@@ -38,19 +44,36 @@ fi
 # when the deploy fails. Node writes it so the value never appears in a
 # command line or in the job log.
 secrets_file="$(mktemp)"
-trap 'rm -f "${secrets_file}"' EXIT
-chmod 600 "${secrets_file}"
-SECRETS_FILE="${secrets_file}" node -e '
+ci_secrets_file="$(mktemp)"
+trap 'rm -f "${secrets_file}" "${ci_secrets_file}"' EXIT
+chmod 600 "${secrets_file}" "${ci_secrets_file}"
+SECRETS_FILE="${secrets_file}" CI_SECRETS_FILE="${ci_secrets_file}" node -e '
   const { writeFileSync } = require("node:fs");
+  const env = process.env;
   writeFileSync(
-    process.env.SECRETS_FILE,
+    env.SECRETS_FILE,
     JSON.stringify({
-      STRATADB_TOKEN: process.env.STRATADB_TOKEN,
-      ADMIN_TOKEN: process.env.ADMIN_TOKEN,
-      PAT_PEPPER: process.env.PAT_PEPPER,
+      STRATADB_TOKEN: env.STRATADB_TOKEN,
+      ADMIN_TOKEN: env.ADMIN_TOKEN,
+      PAT_PEPPER: env.PAT_PEPPER,
+    })
+  );
+  writeFileSync(
+    env.CI_SECRETS_FILE,
+    JSON.stringify({
+      R2_ACCESS_KEY_ID: env.R2_ACCESS_KEY_ID,
+      R2_SECRET_ACCESS_KEY: env.R2_SECRET_ACCESS_KEY,
     })
   );
 '
+
+# ore-ci builds its clone URLs from the account id, which is passed as a
+# var here rather than written into ci/wrangler.jsonc.
+(
+  cd ci
+  npx wrangler deploy --env "${environment}" --secrets-file "${ci_secrets_file}" \
+    --var "CLOUDFLARE_ACCOUNT_ID:${CLOUDFLARE_ACCOUNT_ID}"
+)
 
 # Always `wrangler deploy`: the configuration declares the Durable Object
 # class in `exports`, which `wrangler versions upload` and gradual rollouts

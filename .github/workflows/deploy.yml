@@ -10,9 +10,14 @@
 # One-time setup (see README.md, "Deploying"):
 #   Repository secrets     CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID
 #   Repository variable    RUNNER (optional; the self-hosted runner label)
-#   Environment "production"  secrets STRATADB_TOKEN, ADMIN_TOKEN and
-#                             PAT_PEPPER, variable WORKER_URL, and
-#                             required reviewers for the approval step
+#   Environment "production"  secrets STRATADB_TOKEN, ADMIN_TOKEN,
+#                             PAT_PEPPER, R2_ACCESS_KEY_ID and
+#                             R2_SECRET_ACCESS_KEY, variable WORKER_URL,
+#                             and required reviewers for the approval step
+#
+# The job deploys ore-ci (ci/) first, then ore: ore's CI service binding
+# needs ore-ci to exist. Building ore-ci's container image needs Docker,
+# which GitHub-hosted runners have; a self-hosted runner must too.
 
 name: Deploy
 
@@ -37,7 +42,8 @@ jobs:
   production:
     needs: check
     runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 15
+    # Building and pushing ore-ci's container image adds a few minutes.
+    timeout-minutes: 25
     # With required reviewers on this environment, GitHub pauses here until
     # someone approves.
     environment: production
@@ -49,7 +55,11 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            ci/package-lock.json
       - run: npm ci
+      - run: npm ci --prefix ci
 
       - name: Deploy to production
         run: scripts/deploy.sh production
@@ -59,6 +69,8 @@ jobs:
           STRATADB_TOKEN: ${{ secrets.STRATADB_TOKEN }}
           ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
           PAT_PEPPER: ${{ secrets.PAT_PEPPER }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
       # Liveness and the error shape. No data is ever written to production.
       - name: Smoke test production (read-only)

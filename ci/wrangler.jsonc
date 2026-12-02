@@ -1,0 +1,93 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // ore-ci runs repository pipelines for ore. ore starts runs and reads
+  // their status over a service binding; this Worker has no public route.
+  // The top level is local development; production is "env.production".
+  "name": "ore-ci",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-30",
+  // @cloudflare/ci imports Node.js built-ins (node:path) and requires it.
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  // The same namespace as ore's: runs clone the repository with a
+  // short-lived read token minted here.
+  "artifacts": [
+    { "binding": "ARTIFACTS", "namespace": "ore-dev", "remote": false },
+  ],
+  // One Workflow instance per commit; each step is a Workflow step that
+  // runs its command in a Sandbox container.
+  "workflows": [
+    { "name": "ore-ci", "binding": "CI_WORKFLOW", "class_name": "OreCI" },
+  ],
+  "containers": [
+    {
+      "class_name": "CiSandbox",
+      "image": "./Dockerfile",
+      // At most this many steps run at once across every repository.
+      "max_instances": 4,
+      "instance_type": "standard-1",
+    },
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "SANDBOX", "class_name": "CiSandbox" }],
+  },
+  "exports": {
+    "CiSandbox": { "type": "durable-object", "storage": "sqlite" },
+  },
+  // Workspace snapshots between steps, and ore-ci's step records and logs
+  // (runs/<id>/...).
+  "r2_buckets": [{ "binding": "BACKUP_BUCKET", "bucket_name": "ore-ci-dev" }],
+  "vars": {
+    "ARTIFACTS_NAMESPACE": "ore-dev",
+    "BACKUP_BUCKET_NAME": "ore-ci-dev",
+    // The account that owns the Artifacts namespace; @cloudflare/ci builds
+    // the clone URL from it. Not a secret. Set per environment.
+    "CLOUDFLARE_ACCOUNT_ID": "00000000000000000000000000000000",
+  },
+  // Sandbox writes workspace snapshots to R2 over its S3 API with these
+  // keys (an R2 API token scoped to the bucket). Locally, without FUSE,
+  // it uses the bucket binding instead and the keys are not read.
+  "secrets": {
+    "required": ["R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY"],
+  },
+  "env": {
+    "production": {
+      "name": "ore-ci-production",
+      "workers_dev": false,
+      "preview_urls": false,
+      "artifacts": [{ "binding": "ARTIFACTS", "namespace": "ore" }],
+      "workflows": [
+        {
+          "name": "ore-ci-production",
+          "binding": "CI_WORKFLOW",
+          "class_name": "OreCI",
+        },
+      ],
+      "containers": [
+        {
+          "class_name": "CiSandbox",
+          "image": "./Dockerfile",
+          "max_instances": 4,
+          "instance_type": "standard-1",
+        },
+      ],
+      "durable_objects": {
+        "bindings": [{ "name": "SANDBOX", "class_name": "CiSandbox" }],
+      },
+      "r2_buckets": [
+        { "binding": "BACKUP_BUCKET", "bucket_name": "ore-ci-production" },
+      ],
+      "vars": {
+        "ARTIFACTS_NAMESPACE": "ore",
+        "BACKUP_BUCKET_NAME": "ore-ci-production",
+        // Filled in by scripts/deploy.sh from CLOUDFLARE_ACCOUNT_ID.
+        "CLOUDFLARE_ACCOUNT_ID": "00000000000000000000000000000000",
+      },
+      "secrets": {
+        "required": ["R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY"],
+      },
+    },
+  },
+}

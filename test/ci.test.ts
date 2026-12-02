@@ -1,0 +1,586 @@
+// ore-native CI from ore's side: the pipeline file, runs started from the
+// push queue, and the API over runs. ore-ci is the fake in
+// test/helpers/fake-ci.ts behind the CI binding.
+
+import { env, runDurableObjectAlarm } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { artifactsRepoName } from "../src/catalog/model";
+import { ciRunsOn, parseCiConfig } from "../src/ci/config";
+import type { CiStartRequest } from "../src/ci/contract";
+import {
+  basic,
+  call,
+  createRepo,
+  createUser,
+  waitFor,
+  type TestUser,
+} from "./helpers/api";
+import { blob, commit, tree, type GitObject } from "./helpers/git-objects";
+import { pushBody, ZERO, type PushCommand } from "./helpers/push";
+
+const PIPELINE = JSON.stringify({
+  on: { branches: ["main", "release/*"], tags: ["v1.0", "stable/*"] },
+  steps: [
+    { name: "install", run: "npm ci", cache: ["package-lock.json"] },
+    { name: "test", run: "npm test", timeoutMinutes: 20 },
+  ],
+});
+
+// A commit whose tree holds README and, when given, .ore/ci.json.
+async function commitWith(
+  config: string | null,
+  message: string,
+  parent?: string,
+): Promise<{ oid: string; objects: GitObject[] }> {
+  const readme = await blob(`readme ${message}\n`);
+  const objects: GitObject[] = [readme];
+  const entries: { mode: "100644" | "40000"; name: string; oid: string }[] = [];
+  if (config !== null) {
+    const file = await blob(config);
+    const dir = await tree([
+      { mode: "100644", name: "ci.json", oid: file.oid },
+    ]);
+    objects.push(file, dir);
+    entries.push({ mode: "40000", name: ".ore", oid: dir.oid });
+  }
+  entries.push({ mode: "100644", name: "README", oid: readme.oid });
+  const root = await tree(entries);
+  const head = await commit({
+    tree: root.oid,
+    message,
+    ...(parent !== undefined ? { parents: [parent] } : {}),
+  });
+  objects.push(root, head);
+  return { oid: head.oid, objects };
+}
+
+async function push(
+  user: TestUser,
+  owner: string,
+  name: string,
+  commands: PushCommand[],
+  objects: GitObject[],
+): Promise<void> {
+  const response = await call(
+    "POST",
+    `/${owner}/${name}.git/git-receive-pack`,
+    {
+      headers: {
+        authorization: basic(user.token),
+        "content-type": "application/x-git-receive-pack-request",
+      },
+      rawBody: await pushBody(commands, objects, "report-status"),
+    },
+  );
+  const text = new TextDecoder().decode(await response.arrayBuffer());
+  if (response.status !== 200 || !text.includes("unpack ok"))
+    throw new Error(`push failed: ${response.status} ${text}`);
+}
+
+// Delivers the repository's outbox to the queue, whose consumer records
+// the pushes and starts runs.
+async function deliver(owner: string, name: string): Promise<void> {
+  await runDurableObjectAlarm(
+    env.REPO_OBJECT.getByName(artifactsRepoName(owner, name)),
+  );
+}
+
+interface RunView {
+  id: string | null;
+  ref: string;
+  sha: string;
+  by: string;
+  trigger: string;
+  status: string;
+  error?: string;
+  failure?: string;
+}
+
+async function runs(user: TestUser, owner: string, name: string) {
+  const response = await call("GET", `/api/repos/${owner}/${name}/ci/runs`, {
+    token: user.token,
+  });
+  expect(response.status).toBe(200);
+  return ((await response.json()) as { runs: RunView[] }).runs;
+}
+
+async function runsEventually(
+  user: TestUser,
+  owner: string,
+  name: string,
+  count: number,
+): Promise<RunView[]> {
+  return waitFor(async () => {
+    const found = await runs(user, owner, name);
+    return found.length >= count ? found : undefined;
+  });
+}
+
+async function started(): Promise<CiStartRequest[]> {
+  return (await (
+    await env.CI.fetch("http://ci/__test/started")
+  ).json()) as CiStartRequest[];
+}
+
+async function control(path: string, body: unknown): Promise<void> {
+  await env.CI.fetch(`http://ci/__test/${path}`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+describe("the pipeline file", () => {
+  it("parses steps with defaults and filters", () => {
+    const result = parseCiConfig(PIPELINE);
+    expect(result).toEqual({
+      ok: true,
+      config: {
+        branches: ["main", "release/*"],
+        tags: ["v1.0", "stable/*"],
+        steps: [
+          {
+            name: "install",
+            run: "npm ci",
+            timeoutMinutes: 15,
+            cache: ["package-lock.json"],
+          },
+          { name: "test", run: "npm test", timeoutMinutes: 20 },
+        ],
+      },
+    });
+    const minimal = parseCiConfig('{"steps":[{"name":"t","run":"true"}]}');
+    expect(minimal.ok && minimal.config.branches).toEqual(["*"]);
+    expect(minimal.ok && minimal.config.tags).toEqual([]);
+  });
+
+  it("says what is wrong with an invalid file", () => {
+    const cases: [string, string][] = [
+      ["{", "not valid JSON"],
+      ["[]", "the file must be an object"],
+      ['{"steps":[]}', '"steps" must be a list of 1 to 20 steps'],
+      ['{"step":[]}', 'unknown field "step" in the file'],
+      [
+        '{"steps":[{"name":"t","run":"x","timeout":5}]}',
+        'unknown field "timeout" in step 1',
+      ],
+      ['{"steps":[{"name":"T","run":"x"}]}', 'step 1: "name" must be'],
+      [
+        '{"steps":[{"name":"t","run":"x"},{"name":"t","run":"y"}]}',
+        'step 2: duplicate name "t"',
+      ],
+      ['{"steps":[{"name":"t","run":" "}]}', 'step 1: "run" must be a command'],
+      [
+        '{"steps":[{"name":"t","run":"x","timeoutMinutes":61}]}',
+        '"timeoutMinutes" must be',
+      ],
+      [
+        '{"steps":[{"name":"t","run":"x","cache":["../x"]}]}',
+        '"cache" paths are relative',
+      ],
+      [
+        '{"on":{"branches":["a b"]},"steps":[{"name":"t","run":"x"}]}',
+        '"on.branches" patterns',
+      ],
+      [
+        `{"steps":[{"name":"t","run":"${"x".repeat(70_000)}"}]}`,
+        "larger than 65536 bytes",
+      ],
+    ];
+    for (const [text, reason] of cases) {
+      const result = parseCiConfig(text);
+      expect(result.ok).toBe(false);
+      expect(!result.ok && result.error).toContain(reason);
+      expect(!result.ok && result.error.startsWith(".ore/ci.json: ")).toBe(
+        true,
+      );
+    }
+  });
+
+  it("matches refs against the filters", () => {
+    const result = parseCiConfig(PIPELINE);
+    if (!result.ok) throw new Error(result.error);
+    expect(ciRunsOn(result.config, "refs/heads/main")).toBe(true);
+    expect(ciRunsOn(result.config, "refs/heads/release/1.2")).toBe(true);
+    expect(ciRunsOn(result.config, "refs/heads/topic")).toBe(false);
+    expect(ciRunsOn(result.config, "refs/tags/v1.0")).toBe(true);
+    expect(ciRunsOn(result.config, "refs/tags/stable/2")).toBe(true);
+    expect(ciRunsOn(result.config, "refs/tags/x1")).toBe(false);
+    expect(ciRunsOn(result.config, "refs/notes/commits")).toBe(false);
+  });
+});
+
+describe("runs started by pushes", () => {
+  it("starts the pipeline for a push to a branch it names", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const head = await commitWith(PIPELINE, "first");
+    await push(
+      owner,
+      owner.login,
+      name,
+      [{ ref: "refs/heads/main", oldOid: ZERO, newOid: head.oid }],
+      head.objects,
+    );
+    await deliver(owner.login, name);
+    const [run] = await runsEventually(owner, owner.login, name, 1);
+    expect(run).toMatchObject({
+      ref: "refs/heads/main",
+      sha: head.oid,
+      by: owner.login,
+      trigger: "push",
+      status: "queued",
+    });
+    expect(run?.id).toMatch(/^ci-ore-[0-9a-f]{48}$/);
+    const request = (await started()).find((entry) => entry.sha === head.oid);
+    expect(request).toEqual({
+      artifactsName: artifactsRepoName(owner.login, name),
+      owner: owner.login,
+      name,
+      sha: head.oid,
+      ref: "refs/heads/main",
+      by: owner.login,
+      steps: [
+        {
+          name: "install",
+          run: "npm ci",
+          timeoutMinutes: 15,
+          cache: ["package-lock.json"],
+        },
+        { name: "test", run: "npm test", timeoutMinutes: 20 },
+      ],
+    });
+  });
+
+  it("starts nothing without a pipeline, for other branches, or for deletes", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const bare = await commitWith(null, "bare");
+    const piped = await commitWith(PIPELINE, "piped", bare.oid);
+    await push(
+      owner,
+      owner.login,
+      name,
+      [
+        { ref: "refs/heads/main", oldOid: ZERO, newOid: bare.oid },
+        // Not in "on.branches".
+        { ref: "refs/heads/topic", oldOid: ZERO, newOid: piped.oid },
+      ],
+      [...bare.objects, ...piped.objects],
+    );
+    await deliver(owner.login, name);
+    await push(
+      owner,
+      owner.login,
+      name,
+      [{ ref: "refs/heads/topic", oldOid: piped.oid, newOid: ZERO }],
+      [],
+    );
+    await deliver(owner.login, name);
+    // The pushes are recorded; no run was.
+    await waitFor(async () => {
+      const body = (await (
+        await call("GET", `/api/repos/${owner.login}/${name}/pushes`, {
+          token: owner.token,
+        })
+      ).json()) as { pushes: unknown[] };
+      return body.pushes.length >= 3 ? true : undefined;
+    });
+    expect(await runs(owner, owner.login, name)).toEqual([]);
+    expect((await started()).some((entry) => entry.sha === piped.oid)).toBe(
+      false,
+    );
+  });
+
+  it("runs a tag the pipeline names", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const head = await commitWith(PIPELINE, "tagged");
+    await push(
+      owner,
+      owner.login,
+      name,
+      [{ ref: "refs/tags/v1.0", oldOid: ZERO, newOid: head.oid }],
+      head.objects,
+    );
+    await deliver(owner.login, name);
+    const [run] = await runsEventually(owner, owner.login, name, 1);
+    expect(run).toMatchObject({ ref: "refs/tags/v1.0", sha: head.oid });
+  });
+
+  it("runs a commit once when it is pushed to two refs", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const head = await commitWith(PIPELINE, "twice");
+    await push(
+      owner,
+      owner.login,
+      name,
+      [
+        { ref: "refs/heads/main", oldOid: ZERO, newOid: head.oid },
+        { ref: "refs/heads/release/1", oldOid: ZERO, newOid: head.oid },
+      ],
+      head.objects,
+    );
+    await deliver(owner.login, name);
+    await runsEventually(owner, owner.login, name, 1);
+    // A later push of the same commit finds the same run.
+    await push(
+      owner,
+      owner.login,
+      name,
+      [{ ref: "refs/heads/release/2", oldOid: ZERO, newOid: head.oid }],
+      [],
+    );
+    await deliver(owner.login, name);
+    await waitFor(async () =>
+      (await started()).filter((entry) => entry.sha === head.oid).length >= 2
+        ? true
+        : undefined,
+    );
+    expect(await runs(owner, owner.login, name)).toHaveLength(1);
+  });
+
+  it("records an invalid pipeline as a run that did not start", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const head = await commitWith('{"steps":[{"name":"x"}]}', "broken");
+    await push(
+      owner,
+      owner.login,
+      name,
+      [{ ref: "refs/heads/main", oldOid: ZERO, newOid: head.oid }],
+      head.objects,
+    );
+    await deliver(owner.login, name);
+    const [run] = await runsEventually(owner, owner.login, name, 1);
+    expect(run).toMatchObject({
+      id: null,
+      status: "not_started",
+      error:
+        '.ore/ci.json: step 1: "run" must be a command of at most 8192 characters',
+    });
+  });
+
+  it("records a run that could not start while ore-ci is down", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const head = await commitWith(PIPELINE, "outage");
+    await control("outage", { down: true });
+    try {
+      await push(
+        owner,
+        owner.login,
+        name,
+        [{ ref: "refs/heads/main", oldOid: ZERO, newOid: head.oid }],
+        head.objects,
+      );
+      await deliver(owner.login, name);
+      const [run] = await runsEventually(owner, owner.login, name, 1);
+      expect(run).toMatchObject({
+        id: null,
+        status: "not_started",
+        error: "CI could not be reached; start the run again through the API",
+      });
+    } finally {
+      await control("outage", { down: false });
+    }
+    // Starting it again through the API works once ore-ci is back.
+    const response = await call(
+      "POST",
+      `/api/repos/${owner.login}/${name}/ci/runs`,
+      { token: owner.token, body: { ref: "main" } },
+    );
+    expect(response.status).toBe(202);
+    expect(await runs(owner, owner.login, name)).toHaveLength(2);
+  });
+});
+
+describe("the runs API", () => {
+  async function repoWithRun() {
+    const owner = await createUser();
+    const reader = await createUser();
+    const name = await createRepo(owner, undefined, { visibility: "private" });
+    await call(
+      "PUT",
+      `/api/repos/${owner.login}/${name}/collaborators/${reader.login}`,
+      { token: owner.token, body: { role: "read" } },
+    );
+    const head = await commitWith(PIPELINE, "api");
+    await push(
+      owner,
+      owner.login,
+      name,
+      [{ ref: "refs/heads/main", oldOid: ZERO, newOid: head.oid }],
+      head.objects,
+    );
+    await deliver(owner.login, name);
+    const [run] = await runsEventually(owner, owner.login, name, 1);
+    return { owner, reader, name, head, id: run?.id as string };
+  }
+
+  it("shows a run with its steps, its failure and a step log", async () => {
+    const { owner, reader, name, id } = await repoWithRun();
+    await control(`runs/${id}`, {
+      status: "failed",
+      error: "test failed with exit code 1",
+      steps: [
+        {
+          name: "install",
+          status: "passed",
+          startedAt: "2026-12-02T00:00:00.000Z",
+          durationMs: 1000,
+          cacheHit: true,
+        },
+        {
+          name: "test",
+          status: "failed",
+          startedAt: "2026-12-02T00:00:01.000Z",
+          durationMs: 2000,
+          cacheHit: false,
+          error: "test failed with exit code 1",
+        },
+      ],
+      logs: { test: "=== stdout ===\n<script>x</script>\n" },
+    });
+    const base = `/api/repos/${owner.login}/${name}/ci/runs`;
+    const list = await runs(reader, owner.login, name);
+    expect(list[0]).toMatchObject({
+      id,
+      status: "failed",
+      failure: "test failed with exit code 1",
+    });
+    const view = await call("GET", `${base}/${id}`, { token: reader.token });
+    expect(await view.json()).toMatchObject({
+      id,
+      status: "failed",
+      failure: "test failed with exit code 1",
+      steps: [{ name: "install" }, { name: "test", status: "failed" }],
+    });
+    const log = await call("GET", `${base}/${id}/steps/test/log`, {
+      token: reader.token,
+    });
+    expect(log.status).toBe(200);
+    expect(log.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(log.headers.get("content-disposition")).toBe("attachment");
+    expect(log.headers.get("content-security-policy")).toBe(
+      "default-src 'none'; sandbox",
+    );
+    expect(await log.text()).toContain("<script>x</script>");
+    expect(
+      (
+        await call("GET", `${base}/${id}/steps/lint/log`, {
+          token: reader.token,
+        })
+      ).status,
+    ).toBe(404);
+  });
+
+  it("only looks a run up under the repository that owns it", async () => {
+    const first = await repoWithRun();
+    const other = await createUser();
+    const otherName = await createRepo(other);
+    const response = await call(
+      "GET",
+      `/api/repos/${other.login}/${otherName}/ci/runs/${first.id}`,
+      { token: other.token },
+    );
+    expect(response.status).toBe(404);
+    expect(
+      (
+        await call(
+          "GET",
+          `/api/repos/${first.owner.login}/${first.name}/ci/runs/not-a-run`,
+          { token: first.owner.token },
+        )
+      ).status,
+    ).toBe(404);
+    // Outsiders do not learn the private repository exists.
+    expect(
+      (
+        await call(
+          "GET",
+          `/api/repos/${first.owner.login}/${first.name}/ci/runs`,
+          { token: other.token },
+        )
+      ).status,
+    ).toBe(404);
+  });
+
+  it("starts a run for a ref, once per commit, writers only", async () => {
+    const { owner, reader, name, head } = await repoWithRun();
+    const base = `/api/repos/${owner.login}/${name}/ci/runs`;
+    // main's commit already ran (from the push): the same run comes back.
+    const again = await call("POST", base, {
+      token: owner.token,
+      body: { ref: "main" },
+    });
+    expect(again.status).toBe(200);
+    expect(await again.json()).toMatchObject({
+      sha: head.oid,
+      trigger: "push",
+    });
+
+    const bare = await commitWith(null, "bare", head.oid);
+    await push(
+      owner,
+      owner.login,
+      name,
+      [{ ref: "refs/heads/bare", oldOid: ZERO, newOid: bare.oid }],
+      bare.objects,
+    );
+    const noPipeline = await call("POST", base, {
+      token: owner.token,
+      body: { ref: "bare" },
+    });
+    expect(noPipeline.status).toBe(422);
+    expect(await noPipeline.json()).toMatchObject({
+      reason: "there is no .ore/ci.json at refs/heads/bare",
+    });
+    expect(
+      (await call("POST", base, { token: owner.token, body: { ref: "nope" } }))
+        .status,
+    ).toBe(422);
+    expect(
+      (await call("POST", base, { token: reader.token, body: { ref: "main" } }))
+        .status,
+    ).toBe(403);
+  });
+
+  it("re-runs a run", async () => {
+    const { owner, reader, name, id } = await repoWithRun();
+    const base = `/api/repos/${owner.login}/${name}/ci/runs/${id}`;
+    expect(
+      (await call("POST", `${base}/rerun`, { token: reader.token })).status,
+    ).toBe(403);
+    const response = await call("POST", `${base}/rerun`, {
+      token: owner.token,
+    });
+    expect(response.status).toBe(202);
+    const count = (await (
+      await env.CI.fetch(`http://ci/__test/restarts/${id}`)
+    ).json()) as { count: number };
+    expect(count.count).toBe(1);
+  });
+
+  it("still lists runs, as unknown, while ore-ci cannot answer", async () => {
+    const { owner, name } = await repoWithRun();
+    await control("outage", { down: true });
+    try {
+      const [run] = await runs(owner, owner.login, name);
+      expect(run?.status).toBe("unknown");
+      expect(
+        (
+          await call(
+            "GET",
+            `/api/repos/${owner.login}/${name}/ci/runs/${run?.id}`,
+            {
+              token: owner.token,
+            },
+          )
+        ).status,
+      ).toBe(502);
+    } finally {
+      await control("outage", { down: false });
+    }
+  });
+});

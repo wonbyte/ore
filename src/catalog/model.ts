@@ -15,6 +15,7 @@
 //   {ore:repo:<owner>/<name>}:<generation>:rules          BranchRules
 //   {ore:repo:<owner>/<name>}:<generation>:collaborators  Collaborators (login -> role)
 //   {ore:repo:<owner>/<name>}:<generation>:pushes         PushRecord[] (newest first, bounded)
+//   {ore:repo:<owner>/<name>}:<generation>:ci-runs        CiRunRecord[] (newest first, bounded)
 //
 // The generation is a random id minted when a repository is created. Every
 // per-repository record other than the metadata lives under it, so a
@@ -117,6 +118,19 @@ export interface PushRecord {
   readonly kind: "create" | "update" | "delete";
 }
 
+// A CI run ore asked ore-ci for (or tried to): one per commit. `id` is the
+// run's id in ore-ci, null when no run exists because the pipeline file
+// was invalid or ore-ci could not be reached; `error` then says why.
+export interface CiRunRecord {
+  readonly id: string | null;
+  readonly at: string;
+  readonly by: string;
+  readonly ref: string;
+  readonly sha: string;
+  readonly trigger: "push" | "api";
+  readonly error?: string;
+}
+
 // Names are at most 63 characters, so a list entry is at most 66 bytes of
 // JSON and a map entry at most 76: these bounds keep every record under
 // stratadb's value cap.
@@ -127,6 +141,9 @@ export const MAX_PATS_PER_USER = 100;
 export const MAX_PUSH_RECORDS = 50;
 // The push history is also trimmed by size, because ref names can be long.
 export const MAX_PUSH_HISTORY_BYTES = 60_000;
+// The run history follows the same two bounds.
+export const MAX_CI_RUN_RECORDS = 50;
+export const MAX_CI_RUN_HISTORY_BYTES = 60_000;
 
 export type { PatRecord, BranchRules };
 
@@ -145,6 +162,8 @@ export const keys = {
     `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:collaborators`,
   repoPushes: (repo: RepoRef) =>
     `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:pushes`,
+  repoCiRuns: (repo: RepoRef) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:ci-runs`,
 } as const;
 
 // The three fields that address one incarnation of a repository.

@@ -1,0 +1,15 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    // @cloudflare/ci publishes TypeScript source, so its files are checked
+    // with these options too, and it is written without the three below.
+    // TypeScript cannot relax an option for one directory, so ore-ci turns
+    // them off; every other strict option from ../tsconfig.json applies.
+    "exactOptionalPropertyTypes": false,
+    "noImplicitOverride": false,
+    "noUncheckedIndexedAccess": false,
+    // node:path, imported by @cloudflare/ci under nodejs_compat.
+    "types": ["./worker-configuration.d.ts", "node"]
+  },
+  "include": ["src", "../src/ci/contract.ts"]
+}

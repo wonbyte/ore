@@ -24,7 +24,15 @@
   // Internet. Locally, run both Workers in one dev session:
   //   npx wrangler dev -c wrangler.jsonc -c ../stratadb/wrangler.jsonc
   // The tests replace this binding with an in-process fake (vitest.config.ts).
-  "services": [{ "binding": "STRATADB", "service": "stratadb" }],
+  //
+  // ore-ci runs repository pipelines (ci/ in this repository). ore starts
+  // runs from the push queue and reads their status through this binding.
+  // Locally it is reached when both Workers run in one dev session; the
+  // tests replace it with an in-process fake.
+  "services": [
+    { "binding": "STRATADB", "service": "stratadb" },
+    { "binding": "CI", "service": "ore-ci" },
+  ],
   // One Durable Object per repository: it caches the short-lived Artifacts
   // tokens the proxy uses upstream (a burst of fetches mints one token, not
   // one per request) and is the durable outbox for push events.
@@ -33,7 +41,7 @@
   },
   // Every accepted ref update is published here by the repository's
   // Durable Object outbox. The consumer (same Worker) records it in the
-  // catalog; CI will subscribe later.
+  // catalog and starts CI runs for pushes the repository's pipeline asks for.
   "queues": {
     "producers": [{ "binding": "PUSH_EVENTS", "queue": "ore-push-events" }],
     "consumers": [
@@ -77,7 +85,10 @@
       "routes": [{ "pattern": "git.wonbyte.dev", "custom_domain": true }],
       "workers_dev": false,
       "artifacts": [{ "binding": "ARTIFACTS", "namespace": "ore" }],
-      "services": [{ "binding": "STRATADB", "service": "stratadb-production" }],
+      "services": [
+        { "binding": "STRATADB", "service": "stratadb-production" },
+        { "binding": "CI", "service": "ore-ci-production" },
+      ],
       "durable_objects": {
         "bindings": [{ "name": "REPO_OBJECT", "class_name": "RepoObject" }],
       },

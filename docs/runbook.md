@@ -29,6 +29,12 @@ secrets are never logged. Events worth alerting on:
 | `artifacts.failed`             | An Artifacts call failed with an unexpected code                                                                                                                                                            | Read `code` and `detail`                                                                                                                                                           |
 | `git.push_refused`             | Policy refused the refs under `refs` (reasons under `reasons`) before forwarding; with `atomic` the whole push was refused. Named `git.push_rejected`, with single `ref`/`reason` fields, before 2026-12-02 | Expected; the client saw the reasons in its status report. Update saved queries for the old name                                                                                   |
 | `refs.update_refused`          | A refs API write was refused by Artifacts after policy passed. `failed to update ref` means the ref changed under the caller (client got 409); any other reason was passed on as 422                        | Expected under concurrent writes; repeated 422s with an unusual reason are worth reading                                                                                           |
+| `ci.run_started`               | ore asked ore-ci to run a commit (`created` false when the commit had run before)                                                                                                                           | None; informational                                                                                                                                                                |
+| `ci.start_failed`              | ore could not reach ore-ci to start a run; the run is recorded as not started                                                                                                                               | Check ore-ci (see below); the run can be started again with `POST .../ci/runs`                                                                                                     |
+| `ci.trigger_failed`            | Reading a pipeline file or the repository failed in the queue consumer; nothing was started                                                                                                                 | Transient unless it repeats; the run can be started through the API                                                                                                                |
+| `ci.status_unavailable`        | The runs list could not read statuses from ore-ci and showed them as `unknown`                                                                                                                              | Check ore-ci                                                                                                                                                                       |
+| `ci.record_failed` (ore-ci)    | ore-ci could not write a step record to R2; the run itself is unaffected                                                                                                                                    | Check the bucket and the R2 keys                                                                                                                                                   |
+| `ci.api_failed` (ore-ci)       | An ore-ci route failed; ore answered 502                                                                                                                                                                    | Read `message`                                                                                                                                                                     |
 | `git.push_record_failed`       | The push succeeded but handing its events to the outbox failed                                                                                                                                              | The history misses that push; nothing is lost upstream                                                                                                                             |
 | `outbox.send_failed`           | The outbox could not deliver to the queue; it retries with backoff up to five minutes apart                                                                                                                 | Check the queue exists and is healthy; events wait durably in the Durable Object                                                                                                   |
 | `events.record_failed`         | The consumer could not write push history                                                                                                                                                                   | Messages retry (5 times) then land in the dead-letter queue                                                                                                                        |
@@ -51,6 +57,15 @@ outbox until the consumer can write. Restore stratadb first.
 **Artifacts down.** API routes that only touch the catalog keep working;
 git routes and content routes answer 502 or 503. No ore state needs repair
 afterwards.
+
+**ore-ci down or misconfigured.** Git and the API keep working. Pushes
+are recorded; runs that could not start appear in the run history as
+`not_started` with the reason, and can be started again with
+`POST /api/repos/:owner/:name/ci/runs` once ore-ci is back. Runs that had
+started continue in Workflows. Run lists show `unknown` statuses while
+ore-ci cannot answer. A run whose steps all fail at container start, or
+fail to snapshot, usually means the R2 keys or the bucket are wrong: check
+the `ore-ci-production` Worker's logs.
 
 **Queue backlog or outage.** Pushes keep succeeding. Events wait in each
 repository's Durable Object and are retried; history and `lastPushAt` lag.
@@ -223,6 +238,15 @@ Verified in production on 2026-12-01, from Workers Logs:
   5-second batch wait is most of it).
 
 Still not confirmed in production:
+
+- CI end to end. The tests cover ore's side against a fake ore-ci and
+  ore-ci's routes and records against fakes; nothing here has run a
+  Workflow instance or a Sandbox container, because the development
+  machine had no Docker daemon. The first push with `.ore/ci.json` after
+  the first deploy is the first real run: check that it reaches `passed`,
+  that a second step restores the first step's workspace, that a cache hit
+  skips its command, and that a failing command fails the run with its
+  log.
 
 - side-band status reports and the `wait-for-done` behaviour above with
   other git clients, and the content types `readFile` returns;

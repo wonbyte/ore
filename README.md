@@ -4,8 +4,10 @@ A git platform on Cloudflare: git hosting with users, tokens,
 organisations, repositories and branch protection, built on
 [Cloudflare Artifacts](https://developers.cloudflare.com/artifacts/)
 for the objects and [stratadb](https://github.com/wonbyte/stratadb) for
-the catalog. One Worker, zero runtime dependencies, every test inside the
-real Workers runtime.
+the catalog, with CI on [`@cloudflare/ci`](https://github.com/cloudflare/ci)
+(Workflows and Sandbox). The ore Worker has zero runtime dependencies and
+every test runs inside the real Workers runtime; CI is a second Worker,
+`ore-ci`, in `ci/`.
 
 ```sh
 git clone https://git.wonbyte.dev/greg/ore.git
@@ -35,6 +37,16 @@ flowchart LR
     api -- "create / delete / read" --> artifacts
     repoobj -- "alarm: batched, retried" --> queue
     queue --> consumer --> strata
+    subgraph oreci["ore-ci Worker (no public route)"]
+        workflow["OreCI Workflow\none instance per commit"]
+        sandbox["Sandbox containers\none per step"]
+    end
+    r2[("R2\nsnapshots, step logs")]
+    consumer -- "service binding: start run" --> workflow
+    api -- "service binding: runs, logs" --> workflow
+    workflow --> sandbox
+    sandbox -- "clone (read token)" --> artifacts
+    sandbox --> r2
 ```
 
 | Component        | Platform primitive                        | Role                                                                                                                                |
@@ -44,7 +56,8 @@ flowchart LR
 | catalog          | stratadb over a service binding           | Users, tokens, owners, repositories, permissions and push history, with compare-and-set on every update                             |
 | objects and refs | Cloudflare Artifacts                      | One Artifacts repository per ore repository; clone, fetch and push go to it through the proxy                                       |
 | RepoObject       | SQLite Durable Object, one per repository | Caches the short-lived Artifacts tokens the proxy presents upstream, and is the durable outbox for push events                      |
-| push events      | Queue                                     | One message per accepted ref update; the consumer records the push history, CI will subscribe later                                 |
+| push events      | Queue                                     | One message per accepted ref update; the consumer records the push history and starts CI runs                                       |
+| ore-ci           | Worker, Workflow, Sandbox containers, R2  | Runs a repository's `.ore/ci.json` for a commit: one Workflow instance per commit, each step a Workflow step in a Sandbox container |
 
 ## How it works
 
@@ -203,6 +216,41 @@ name stays taken), deletes the Artifacts repository, then removes the
 catalog records. If the Artifacts delete fails, the client gets the error
 and repeating the delete resumes.
 
+### CI
+
+A repository opts in with `.ore/ci.json` at the root of a commit:
+
+```json
+{
+  "on": { "branches": ["main", "release/*"], "tags": ["stable/*"] },
+  "steps": [
+    { "name": "install", "run": "npm ci", "cache": ["package-lock.json"] },
+    { "name": "test", "run": "npm test", "timeoutMinutes": 20 }
+  ]
+}
+```
+
+1. The push queue's consumer records a push, then reads `.ore/ci.json` at
+   each commit a branch or tag now points at. The file at that commit
+   decides, so a branch carries its own pipeline. `on` uses the
+   branch-rule pattern syntax (a name, `prefix/*` or `*`); without it every
+   branch runs and no tag does. Deletes start nothing.
+2. ore validates the file (unknown fields are errors) and asks `ore-ci`,
+   over a service binding, to start a run. There is one run per commit:
+   the run id comes from the repository and the commit, so the same commit
+   pushed to two refs, or a redelivered queue message, finds the first run.
+3. `ore-ci` runs the steps in order with `@cloudflare/ci`. Each step is a
+   Workflow step whose command runs in a Sandbox container, starting from
+   the workspace the previous step left. A step with `cache` inputs reuses
+   an earlier snapshot when those files are unchanged and skips its
+   command. Steps are not retried, and a failing step fails the run.
+4. Containers clone the commit with a one-hour, read-only Artifacts token.
+   No secret or deploy credential is given to a step: pipelines run code
+   from anyone with write access.
+5. `ore-ci` records each step's start, outcome and the tail of its output
+   in R2, which the API serves. A run that could not start (an invalid
+   file, `ore-ci` unreachable) is still recorded, with the reason.
+
 ## API reference
 
 Every error has the shape `{ "error", "reason", "requestId" }` and every
@@ -210,41 +258,46 @@ response carries `x-request-id`. Bodies are JSON. `ADMIN` means the
 operator token; `PAT` means a personal access token; `(admin)` after a
 route means an admin-scoped token is required.
 
-| Request                                                     | Auth         | Purpose                                                                                                                                       |
-| ----------------------------------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /health`                                               | none         | liveness                                                                                                                                      |
-| `POST /admin/users`                                         | ADMIN        | create a user: `{ login, name?, email?, siteAdmin? }`; returns the user's first token                                                         |
-| `POST /admin/users/:login/tokens`                           | ADMIN        | issue a new token for an existing user: `{ label?, scope?, expiresInDays?, revokeExisting? }`; admin scope and no expiry by default           |
-| `GET /api/user`                                             | PAT          | the caller and the token in use                                                                                                               |
-| `GET /api/user/tokens`                                      | PAT          | list the caller's tokens (no secrets)                                                                                                         |
-| `POST /api/user/tokens`                                     | PAT (admin)  | `{ label?, scope, expiresInDays? }`; the token is returned once                                                                               |
-| `DELETE /api/user/tokens/:id`                               | PAT (admin)  | revoke a token                                                                                                                                |
-| `POST /api/orgs`                                            | PAT (admin)  | `{ name }`; the caller becomes its admin                                                                                                      |
-| `GET /api/orgs/:org/members`                                | member       | the organisation's members and roles                                                                                                          |
-| `PUT /api/orgs/:org/members/:login`                         | org admin    | `{ role: "member" \| "admin" }`                                                                                                               |
-| `DELETE /api/orgs/:org/members/:login`                      | org admin    | remove a member                                                                                                                               |
-| `GET /api/owners/:owner/repos`                              | optional     | repositories the caller may see                                                                                                               |
-| `POST /api/repos`                                           | PAT (admin)  | `{ owner?, name, description?, visibility?, defaultBranch? }`                                                                                 |
-| `POST /api/repos/import`                                    | PAT (admin)  | copy a public https git remote: `{ owner?, name, source: { url, branch?, depth? }, description?, visibility? }`; 202 while the copy runs      |
-| `GET /api/repos/:owner/:name`                               | read         | metadata, clone URL and the caller's role                                                                                                     |
-| `PATCH /api/repos/:owner/:name`                             | admin        | change description, visibility or default branch                                                                                              |
-| `DELETE /api/repos/:owner/:name`                            | admin        | delete the repository and its objects                                                                                                         |
-| `GET`/`PUT /api/repos/:owner/:name/branch-rules`            | read / admin | `{ rules: [{ pattern, requiredRole?, allowDelete?, allowForcePush? }], tagRules?: [{ pattern, requiredRole?, allowUpdate?, allowDelete? }] }` |
-| `GET /api/repos/:owner/:name/collaborators`                 | admin        | the collaborators and their roles                                                                                                             |
-| `PUT`/`DELETE /api/repos/:owner/:name/collaborators/:login` | admin        | `{ role: "read" \| "write" \| "admin" }`                                                                                                      |
-| `GET /api/repos/:owner/:name/branches`                      | read         | `{ defaultBranch, branches: [{ name, oid, default }] }`, sorted by name                                                                       |
-| `GET /api/repos/:owner/:name/branches/<branch>`             | read         | one branch with its commit                                                                                                                    |
-| `PUT /api/repos/:owner/:name/branches/<branch>`             | write        | `{ target }`: create the branch at a commit id or at the commit a branch or tag names; 409 if it exists                                       |
-| `DELETE /api/repos/:owner/:name/branches/<branch>`          | write        | delete the branch (never the default branch)                                                                                                  |
-| `GET /api/repos/:owner/:name/tags`                          | read         | `{ tags: [{ name, oid, target, annotated }] }`; `target` is the commit an annotated tag points at                                             |
-| `GET /api/repos/:owner/:name/tags/<tag>`                    | read         | one tag with its commit                                                                                                                       |
-| `PUT`/`DELETE /api/repos/:owner/:name/tags/<tag>`           | write        | `{ target }`: create a lightweight tag at a commit; delete a tag                                                                              |
-| `GET /api/repos/:owner/:name/pushes`                        | read         | the most recent accepted ref updates (up to 50)                                                                                               |
-| `GET /api/repos/:owner/:name/commits?ref=&limit=`           | read         | first-parent history from Artifacts                                                                                                           |
-| `GET /api/repos/:owner/:name/contents/<path>?ref=`          | read         | file bytes, always as a download (see below)                                                                                                  |
-| `GET /<owner>/<name>.git/info/refs?service=`                | git          | ref advertisement (v1 or v2)                                                                                                                  |
-| `POST /<owner>/<name>.git/git-upload-pack`                  | git          | clone, fetch, pull                                                                                                                            |
-| `POST /<owner>/<name>.git/git-receive-pack`                 | git          | push                                                                                                                                          |
+| Request                                                     | Auth         | Purpose                                                                                                                                        |
+| ----------------------------------------------------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /health`                                               | none         | liveness                                                                                                                                       |
+| `POST /admin/users`                                         | ADMIN        | create a user: `{ login, name?, email?, siteAdmin? }`; returns the user's first token                                                          |
+| `POST /admin/users/:login/tokens`                           | ADMIN        | issue a new token for an existing user: `{ label?, scope?, expiresInDays?, revokeExisting? }`; admin scope and no expiry by default            |
+| `GET /api/user`                                             | PAT          | the caller and the token in use                                                                                                                |
+| `GET /api/user/tokens`                                      | PAT          | list the caller's tokens (no secrets)                                                                                                          |
+| `POST /api/user/tokens`                                     | PAT (admin)  | `{ label?, scope, expiresInDays? }`; the token is returned once                                                                                |
+| `DELETE /api/user/tokens/:id`                               | PAT (admin)  | revoke a token                                                                                                                                 |
+| `POST /api/orgs`                                            | PAT (admin)  | `{ name }`; the caller becomes its admin                                                                                                       |
+| `GET /api/orgs/:org/members`                                | member       | the organisation's members and roles                                                                                                           |
+| `PUT /api/orgs/:org/members/:login`                         | org admin    | `{ role: "member" \| "admin" }`                                                                                                                |
+| `DELETE /api/orgs/:org/members/:login`                      | org admin    | remove a member                                                                                                                                |
+| `GET /api/owners/:owner/repos`                              | optional     | repositories the caller may see                                                                                                                |
+| `POST /api/repos`                                           | PAT (admin)  | `{ owner?, name, description?, visibility?, defaultBranch? }`                                                                                  |
+| `POST /api/repos/import`                                    | PAT (admin)  | copy a public https git remote: `{ owner?, name, source: { url, branch?, depth? }, description?, visibility? }`; 202 while the copy runs       |
+| `GET /api/repos/:owner/:name`                               | read         | metadata, clone URL and the caller's role                                                                                                      |
+| `PATCH /api/repos/:owner/:name`                             | admin        | change description, visibility or default branch                                                                                               |
+| `DELETE /api/repos/:owner/:name`                            | admin        | delete the repository and its objects                                                                                                          |
+| `GET`/`PUT /api/repos/:owner/:name/branch-rules`            | read / admin | `{ rules: [{ pattern, requiredRole?, allowDelete?, allowForcePush? }], tagRules?: [{ pattern, requiredRole?, allowUpdate?, allowDelete? }] }`  |
+| `GET /api/repos/:owner/:name/collaborators`                 | admin        | the collaborators and their roles                                                                                                              |
+| `PUT`/`DELETE /api/repos/:owner/:name/collaborators/:login` | admin        | `{ role: "read" \| "write" \| "admin" }`                                                                                                       |
+| `GET /api/repos/:owner/:name/branches`                      | read         | `{ defaultBranch, branches: [{ name, oid, default }] }`, sorted by name                                                                        |
+| `GET /api/repos/:owner/:name/branches/<branch>`             | read         | one branch with its commit                                                                                                                     |
+| `PUT /api/repos/:owner/:name/branches/<branch>`             | write        | `{ target }`: create the branch at a commit id or at the commit a branch or tag names; 409 if it exists                                        |
+| `DELETE /api/repos/:owner/:name/branches/<branch>`          | write        | delete the branch (never the default branch)                                                                                                   |
+| `GET /api/repos/:owner/:name/tags`                          | read         | `{ tags: [{ name, oid, target, annotated }] }`; `target` is the commit an annotated tag points at                                              |
+| `GET /api/repos/:owner/:name/tags/<tag>`                    | read         | one tag with its commit                                                                                                                        |
+| `PUT`/`DELETE /api/repos/:owner/:name/tags/<tag>`           | write        | `{ target }`: create a lightweight tag at a commit; delete a tag                                                                               |
+| `GET /api/repos/:owner/:name/pushes`                        | read         | the most recent accepted ref updates (up to 50)                                                                                                |
+| `GET /api/repos/:owner/:name/ci/runs`                       | read         | the most recent CI runs (up to 50), each with `status`: `queued`, `running`, `passed`, `failed`, `cancelled`, `not_started` or `unknown`       |
+| `POST /api/repos/:owner/:name/ci/runs`                      | write        | `{ ref }`: run the pipeline at the tip of a branch or tag, whatever its `on` says; 202, or 200 with the existing run if the commit already ran |
+| `GET /api/repos/:owner/:name/ci/runs/:id`                   | read         | one run with its steps (`status`, `durationMs`, `cacheHit`, `error`)                                                                           |
+| `GET /api/repos/:owner/:name/ci/runs/:id/steps/:step/log`   | read         | the tail of a step's output, as a download                                                                                                     |
+| `POST /api/repos/:owner/:name/ci/runs/:id/rerun`            | write        | run the same commit again from the first step                                                                                                  |
+| `GET /api/repos/:owner/:name/commits?ref=&limit=`           | read         | first-parent history from Artifacts                                                                                                            |
+| `GET /api/repos/:owner/:name/contents/<path>?ref=`          | read         | file bytes, always as a download (see below)                                                                                                   |
+| `GET /<owner>/<name>.git/info/refs?service=`                | git          | ref advertisement (v1 or v2)                                                                                                                   |
+| `POST /<owner>/<name>.git/git-upload-pack`                  | git          | clone, fetch, pull                                                                                                                             |
+| `POST /<owner>/<name>.git/git-receive-pack`                 | git          | push                                                                                                                                           |
 
 A rule pattern is a name (`main`, `v1.0`), a prefix with one trailing
 wildcard (`release/*`) or `*`. A branch rule refuses deletes and force
@@ -283,6 +336,11 @@ with their own type, and everything else (SVG included) as
 | Organisation members, collaborators per repository | 750 each                                    | ore, same reason                                                |
 | Tokens per user                                    | 100                                         | ore                                                             |
 | Push history                                       | 50 entries and 60,000 bytes                 | ore                                                             |
+| CI run history                                     | 50 runs and 60,000 bytes                    | ore                                                             |
+| CI pipeline                                        | 64 KiB, 20 steps, 8,192-character commands  | ore                                                             |
+| CI step timeout                                    | 1 to 60 minutes (default 15)                | ore                                                             |
+| CI steps running at once                           | 4 containers (`standard-1`)                 | ore-ci, `max_instances` in `ci/wrangler.jsonc`                  |
+| CI step log kept                                   | last ~28 KB of stdout and of stderr         | `@cloudflare/ci`                                                |
 
 Not supported: SSH, Git LFS, signed pushes (`push-cert`), partial clone
 (`filter`), the dumb HTTP protocol, and push over protocol v2 (git itself
@@ -327,8 +385,11 @@ gate.
 
 There is one deployed environment, `production`: the Worker
 `ore-production` on `git.wonbyte.dev`, Artifacts namespace `ore`, a
-service binding to `stratadb-production`, and the queue
-`ore-push-events-production`.
+service binding to `stratadb-production`, the queue
+`ore-push-events-production`, and the CI Worker `ore-ci-production` with
+its container image, Workflow and R2 bucket `ore-ci-production`. The
+deploy builds the container image with Docker, so the runner needs it
+(GitHub-hosted runners have it).
 
 Every push to `main` runs `.github/workflows/deploy.yml`: the gate, then a
 deploy that waits for approval, then a read-only smoke test. By hand,
@@ -345,6 +406,8 @@ the environment variables it lists.
 | Environment `production`, secret   | `STRATADB_TOKEN`        | stratadb production's `API_TOKEN`                                                                                                          |
 | Environment `production`, secret   | `ADMIN_TOKEN`           | `openssl rand -hex 32`                                                                                                                     |
 | Environment `production`, secret   | `PAT_PEPPER`            | a different `openssl rand -hex 32`; changing it invalidates every token                                                                    |
+| Environment `production`, secret   | `R2_ACCESS_KEY_ID`      | an R2 API token's access key id, Object Read & Write on the bucket `ore-ci-production` only                                                |
+| Environment `production`, secret   | `R2_SECRET_ACCESS_KEY`  | the same token's secret access key                                                                                                         |
 | Environment `production`, variable | `WORKER_URL`            | `https://git.wonbyte.dev`                                                                                                                  |
 
 Before the first deploy, create the queues once (the consumer
@@ -358,8 +421,16 @@ npx wrangler queues create ore-push-events-production
 npx wrangler queues create ore-push-events-production-dlq
 ```
 
-Artifacts requires the Workers Paid plan. The Artifacts namespace is
-created implicitly by the first repository.
+and ore-ci's bucket:
+
+```sh
+npx wrangler r2 bucket create ore-ci-production
+```
+
+Artifacts and Containers require the Workers Paid plan. The Artifacts
+namespace is created implicitly by the first repository. The
+`CLOUDFLARE_API_TOKEN` also needs Containers and Workflows edit and R2
+read for the ore-ci deploy.
 
 ### Rules
 
@@ -375,6 +446,11 @@ created implicitly by the first repository.
 | File                                            | Purpose                                                        |
 | ----------------------------------------------- | -------------------------------------------------------------- |
 | `src/index.ts`                                  | Worker entry: git routes first, then the API; queue handler    |
+| `src/ci/config.ts`                              | The `.ore/ci.json` format and its validation                   |
+| `src/ci/trigger.ts`, `client.ts`, `contract.ts` | Starting runs, the ore-ci client and the shared contract       |
+| `src/api/ci.ts`                                 | The CI runs API                                                |
+| `ci/src/pipeline.ts`                            | ore-ci's Workflow: the steps, in order, in Sandbox containers  |
+| `ci/src/api.ts`, `records.ts`                   | ore-ci's internal routes and step records in R2                |
 | `src/git/proxy.ts`                              | The smart HTTP proxy: auth, forwarding, push inspection, probe |
 | `src/git/receive.ts`                            | Push command list and status report parsing, with size caps    |
 | `src/git/policy.ts`                             | Roles and branch rules                                         |
@@ -401,16 +477,17 @@ created implicitly by the first repository.
 
 ## Roadmap
 
-| Step | Scope                                                                                                       | State   |
-| ---- | ----------------------------------------------------------------------------------------------------------- | ------- |
-| 1    | Git hosting over smart HTTP on Artifacts, PATs, users, orgs, repositories, branch rules, push events, CI/CD | done    |
-| 2    | Repository import from public HTTPS remotes via Artifacts `import()`                                        | done    |
-| 2b   | Force-push protection (verify after apply, revert on violation) and tag rules                               | done    |
-| 2c   | Per-ref rejection for pushes refused before forwarding                                                      | done    |
-| 2d   | Refs API: branches and tags listed, created and deleted through the control plane                           | done    |
-| 3    | ore-native CI: `@cloudflare/ci` Workflows driven by the push queue, replacing ember's GitHub coupling       | planned |
-| 4    | Pull requests, issues, code review, web UI                                                                  | planned |
-| 5    | OAuth login, SSH keys (needs an inbound TCP path such as Spectrum), Git LFS                                 | planned |
+| Step | Scope                                                                                                             | State   |
+| ---- | ----------------------------------------------------------------------------------------------------------------- | ------- |
+| 1    | Git hosting over smart HTTP on Artifacts, PATs, users, orgs, repositories, branch rules, push events, CI/CD       | done    |
+| 2    | Repository import from public HTTPS remotes via Artifacts `import()`                                              | done    |
+| 2b   | Force-push protection (verify after apply, revert on violation) and tag rules                                     | done    |
+| 2c   | Per-ref rejection for pushes refused before forwarding                                                            | done    |
+| 2d   | Refs API: branches and tags listed, created and deleted through the control plane                                 | done    |
+| 3    | ore-native CI: `.ore/ci.json` pipelines run by `@cloudflare/ci` (Workflows, Sandbox), started from the push queue | done    |
+| 3b   | CI secrets and deploy credentials, parallel steps, run status in the refs API, ore's own CI on ore                | planned |
+| 4    | Pull requests, issues, code review, web UI                                                                        | planned |
+| 5    | OAuth login, SSH keys (needs an inbound TCP path such as Spectrum), Git LFS                                       | planned |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

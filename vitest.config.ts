@@ -1,13 +1,15 @@
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
+import { FakeCi } from "./test/helpers/fake-ci.ts";
 import { FakeStrataDb } from "./test/helpers/fake-stratadb.ts";
 
 // Tests run inside workerd (the real Workers runtime) through the Cloudflare
 // Vitest plugin: the Artifacts local simulator, the Durable Object and the
 // queue binding behave as they do in production. Bindings come from
-// wrangler.jsonc, with one replacement: the STRATADB service binding points
+// wrangler.jsonc, with two replacements: the STRATADB service binding points
 // at an in-memory fake of stratadb's HTTP API (test/helpers/fake-stratadb.ts)
-// that runs in the Node side of the test process.
+// and the CI binding at a fake of ore-ci (test/helpers/fake-ci.ts), both
+// running in the Node side of the test process.
 //
 // The required secrets are given fixed values here so the suite needs no
 // .dev.vars on any machine, including CI.
@@ -16,6 +18,7 @@ process.env["ADMIN_TOKEN"] = "test-admin-token";
 process.env["PAT_PEPPER"] = "test-pat-pepper";
 
 const fake = new FakeStrataDb("test-stratadb-token");
+const ci = new FakeCi();
 
 export default defineConfig({
   plugins: [
@@ -24,6 +27,7 @@ export default defineConfig({
       miniflare: {
         serviceBindings: {
           STRATADB: (request: Request) => fake.fetch(request),
+          CI: (request: Request) => ci.fetch(request),
         },
       },
     }),
