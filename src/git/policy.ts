@@ -1,16 +1,23 @@
 // Push policy: given who is pushing, with what role, and the repository's
-// branch rules, decide for every ref command whether it may go upstream.
+// rules, decide for every ref command whether it may go upstream.
 //
-// What can and cannot be enforced here: the proxy sees the command list
-// (ref, old id, new id) before the packfile, so it can refuse deletes,
-// refuse updates by callers below a required role, and refuse refs outside
-// the allowed namespaces. It cannot tell a fast-forward from a force push:
-// that needs the commit graph, and the new commits are still inside the
-// packfile that has not been forwarded yet. Force-push detection is a
-// later step that will parse the pack or check ancestry after the fact.
+// Two kinds of check:
+//
+// Before forwarding, from the command list alone (ref, old id, new id):
+// refuse refs outside the allowed namespaces, deletes of protected
+// branches and of the default branch, updates by callers below a rule's
+// required role, and moves or deletes of protected tags.
+//
+// After Artifacts has applied the push, for updates to protected branches:
+// whether the update was a fast-forward. That needs the commit graph, and
+// the new commits are inside the packfile until it has been forwarded, so
+// the proxy forwards first, then walks the new tip's ancestry through
+// Artifacts; a force push to a protected branch is reverted upstream and
+// reported to the client as refused (see src/git/proxy.ts). This module
+// only says which commands need that check.
 
 import type { RefCommand } from "./receive";
-import { branchPatternMatches } from "./refs";
+import { branchPatternMatches, tagPatternMatches } from "./refs";
 
 // Ordered: each role includes the ones before it.
 export type Role = "none" | "read" | "write" | "admin";
@@ -37,10 +44,26 @@ export interface BranchRule {
   readonly requiredRole?: "write" | "admin";
   // Whether a matching branch may be deleted at all. Defaults to false.
   readonly allowDelete?: boolean;
+  // Whether a matching branch accepts non-fast-forward updates (force
+  // pushes). Defaults to false: a protected branch keeps its history.
+  readonly allowForcePush?: boolean;
+}
+
+export interface TagRule {
+  // "v1.0", "release/*" or "*".
+  readonly pattern: string;
+  // Role needed to create a matching tag. Defaults to write.
+  readonly requiredRole?: "write" | "admin";
+  // Whether a matching tag may be moved to another commit. Defaults to
+  // false: a protected tag is immutable once created.
+  readonly allowUpdate?: boolean;
+  // Whether a matching tag may be deleted. Defaults to false.
+  readonly allowDelete?: boolean;
 }
 
 export interface BranchRules {
   readonly rules: readonly BranchRule[];
+  readonly tagRules?: readonly TagRule[];
 }
 
 export interface PolicyInput {
@@ -98,6 +121,53 @@ export function evaluatePush(
         };
       }
     }
+    for (const rule of input.rules.tagRules ?? []) {
+      if (!tagPatternMatches(rule.pattern, command.ref)) continue;
+      const required: Role = rule.requiredRole ?? "write";
+      if (!roleAtLeast(input.role, required)) {
+        return {
+          ref: command.ref,
+          reason: `protected tag (${rule.pattern}) requires ${required} access`,
+        };
+      }
+      if (command.kind === "update" && !(rule.allowUpdate ?? false)) {
+        return {
+          ref: command.ref,
+          reason: `protected tag (${rule.pattern}) cannot be moved`,
+        };
+      }
+      if (command.kind === "delete" && !(rule.allowDelete ?? false)) {
+        return {
+          ref: command.ref,
+          reason: `protected tag (${rule.pattern}) cannot be deleted`,
+        };
+      }
+    }
   }
   return null;
+}
+
+export interface FastForwardCheck {
+  readonly command: RefCommand;
+  // The rule that demands the check, for the rejection message.
+  readonly pattern: string;
+}
+
+// The updates that must be fast-forwards: updates (not creates, not
+// deletes) to branches matched by a rule that does not allow force pushes.
+export function fastForwardChecks(
+  commands: readonly RefCommand[],
+  rules: BranchRules,
+): FastForwardCheck[] {
+  const checks: FastForwardCheck[] = [];
+  for (const command of commands) {
+    if (command.kind !== "update") continue;
+    const rule = rules.rules.find(
+      (candidate) =>
+        branchPatternMatches(candidate.pattern, command.ref) &&
+        !(candidate.allowForcePush ?? false),
+    );
+    if (rule !== undefined) checks.push({ command, pattern: rule.pattern });
+  }
+  return checks;
 }

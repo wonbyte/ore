@@ -24,7 +24,10 @@ export async function pushBody(
     ),
   );
   lines.push(FLUSH_PKT);
-  if (objects.length > 0) lines.push(await packfile(objects));
+  // git sends a packfile unless every command is a delete; with no new
+  // objects it is the empty pack (header plus checksum).
+  const needsPack = commands.some((command) => command.newOid !== ZERO);
+  if (objects.length > 0 || needsPack) lines.push(await packfile(objects));
   return concatBytes(lines);
 }
 

@@ -31,6 +31,9 @@ secrets are never logged. Events worth alerting on:
 | `outbox.send_failed`           | The outbox could not deliver to the queue; it retries with backoff up to five minutes apart                                  | Check the queue exists and is healthy; events wait durably in the Durable Object                                                                                                   |
 | `events.record_failed`         | The consumer could not write push history                                                                                    | Messages retry (5 times) then land in the dead-letter queue                                                                                                                        |
 | `events.stale`                 | Events for a deleted or re-created repository were dropped                                                                   | Expected after deletes; informational                                                                                                                                              |
+| `git.force_push_reverted`      | A push rewrote a protected branch; the refs under `reverted` were restored, those under `failed` were not                    | If `failed` is non-empty, restore the ref by hand (see below)                                                                                                                      |
+| `git.revert_failed`            | The revert request itself was refused or errored                                                                             | Same; the client was told the ref could not be restored                                                                                                                            |
+| `git.push_lock_busy`           | A push to a protected branch waited 10 s for another and gave up                                                             | Expected under concurrent pushes to one repository; the client got a report asking it to retry                                                                                     |
 | `repo.artifacts_delete_failed` | A delete could not remove the Artifacts repository; the client got the error and the repository stays a `deleting` tombstone | Repeat the DELETE; it resumes                                                                                                                                                      |
 | `repo.storage_not_empty`       | A create found an Artifacts repository with data under the name (a delete that never finished) and refused                   | See "An orphaned Artifacts repository" below                                                                                                                                       |
 
@@ -127,6 +130,19 @@ has a source.
 the DELETE as the owner or a site admin; it resumes from the Artifacts
 step. The name cannot be reused until it completes.
 
+**A protected branch left rewritten.** `git.force_push_reverted` with a
+non-empty `failed` list, or `git.revert_failed`, means a force push was
+applied and could not be undone (for example Artifacts refused the
+revert). The log line carries the ref; no push event was recorded, and
+the client was told. To restore: as an admin, set `allowForcePush` on
+the rule, push the old commit id to the ref, and unset the flag. The old
+commits are still in Artifacts; a revert garbage-collects nothing.
+
+**Every push to a protected branch answers "another push is in
+progress".** The push lock in the repository's Durable Object expires on
+its own after 60 seconds, so this clears by itself; a Worker that died
+mid-push holds it until then.
+
 ## Known behaviour
 
 - `git push` with `push.negotiate=true` prints
@@ -139,8 +155,15 @@ step. The name cannot be reused until it completes.
 - Push events are delivered at least once. A consumer of the queue must
   tolerate duplicates; ore's own history consumer may record a push twice
   after a retry.
-- A refused push refuses every ref in it, as with `--atomic`, because one
-  packfile carries the objects for all of them.
+- A push refused before forwarding refuses every ref in it, as with
+  `--atomic`, because one packfile carries the objects for all of them. A
+  force push caught after forwarding reverts only the offending refs,
+  unless the push was atomic.
+- Force-push protection verifies after Artifacts has applied the update,
+  so a reader can see the rewritten tip for a few hundred milliseconds
+  before the revert. Pushes to protected branches of one repository are
+  serialised through its Durable Object lock; a push adding more than
+  1,000 commits above a protected tip cannot be verified and is refused.
 - Changing a repository's default branch in ore (`PATCH`) changes the
   branch that branch rules and the API default to. It does not move
   `HEAD` in Artifacts, because the binding offers no call for that, so a

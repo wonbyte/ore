@@ -232,4 +232,31 @@ git "${git_auth[@]}" clone --quiet "${base}/${login}/imported.git" "${work}/impo
 [ -f "${work}/imported/README.md" ] || fail "imported clone has no README"
 grep -q '^# ore' "${work}/imported/README.md" || fail "imported README is not ore's"
 
+# -- force pushes -------------------------------------------------------------
+say "force-pushing a protected branch with real git"
+# "hello" was deleted and re-created above, so push main into it first.
+git "${git_auth[@]}" push --quiet origin main
+git "${git_auth[@]}" push --quiet origin v0.0.1
+probe -X PUT "${base}/api/repos/${login}/hello/branch-rules" -H "Authorization: Bearer ${token}" \
+  -H 'content-type: application/json' -d '{"rules":[{"pattern":"main"}],"tagRules":[{"pattern":"*"}]}' > /dev/null
+before="$(git rev-parse HEAD)"
+[ "$(git "${git_auth[@]}" ls-remote "${clone_url}" refs/heads/main | cut -f1)" = "${before}" ] || fail "main not pushed before the force test"
+git commit --quiet --amend -m "rewritten"
+if output="$(git "${git_auth[@]}" push --force origin main 2>&1)"; then
+  fail "force push to a protected branch succeeded"
+fi
+contains "${output}" 'force push to protected branch (main) refused' || { printf '%s\n' "${output}" | tail -5; fail "force push was not refused with the reason"; }
+remote_main="$(git "${git_auth[@]}" ls-remote "${clone_url}" refs/heads/main | cut -f1)"
+[ "${remote_main}" = "${before}" ] || fail "protected branch was not restored (${remote_main} != ${before})"
+# The branch is intact for everyone: a fresh clone sees the old tip.
+git "${git_auth[@]}" clone --quiet "${clone_url}" "${work}/after-force"
+[ "$(git -C "${work}/after-force" rev-parse HEAD)" = "${before}" ] || fail "fresh clone does not see the restored tip"
+# A moved protected tag is refused before forwarding.
+git tag -f v0.0.1 HEAD
+if git "${git_auth[@]}" push --force origin refs/tags/v0.0.1 2>/dev/null; then fail "moving a protected tag succeeded"; fi
+# Force push stays possible where no rule applies.
+git "${git_auth[@]}" push --quiet --force origin HEAD:refs/heads/scratch
+git "${git_auth[@]}" push --quiet --force origin HEAD~0:refs/heads/scratch
+git reset --quiet --hard "${before}"
+
 say "e2e passed"

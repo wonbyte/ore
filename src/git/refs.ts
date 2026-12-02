@@ -42,13 +42,26 @@ export function isValidOid(value: string): boolean {
 // branch ("main"), or a prefix with a single trailing wildcard
 // ("release/*"). No other glob syntax, so the behaviour is predictable.
 export function branchPatternMatches(pattern: string, ref: string): boolean {
-  if (!ref.startsWith("refs/heads/")) return false;
-  const branch = ref.slice("refs/heads/".length);
+  return refPatternMatches("refs/heads/", pattern, ref);
+}
+
+// The same syntax for tags: "v1.0", "release/*" or "*", against refs/tags/.
+export function tagPatternMatches(pattern: string, ref: string): boolean {
+  return refPatternMatches("refs/tags/", pattern, ref);
+}
+
+function refPatternMatches(
+  prefix: string,
+  pattern: string,
+  ref: string,
+): boolean {
+  if (!ref.startsWith(prefix)) return false;
+  const short = ref.slice(prefix.length);
   if (pattern.endsWith("/*")) {
-    return branch.startsWith(pattern.slice(0, -1));
+    return short.startsWith(pattern.slice(0, -1));
   }
   if (pattern === "*") return true;
-  return branch === pattern;
+  return short === pattern;
 }
 
 export function isValidBranchPattern(pattern: string): boolean {

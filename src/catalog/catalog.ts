@@ -457,11 +457,11 @@ export class Catalog {
   }
 
   async setBranchRules(repo: RepoRef, rules: BranchRules): Promise<void> {
-    for (const rule of rules.rules) {
+    for (const rule of [...rules.rules, ...(rules.tagRules ?? [])]) {
       if (!isValidBranchPattern(rule.pattern)) {
         throw new HttpError(
           "unprocessable",
-          `invalid branch pattern "${rule.pattern}"`,
+          `invalid rule pattern "${rule.pattern}"`,
         );
       }
     }

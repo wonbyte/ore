@@ -22,7 +22,7 @@ import {
   type Visibility,
 } from "../catalog/model";
 import { HttpError, unauthorized } from "../errors";
-import type { BranchRule, BranchRules, Role } from "../git/policy";
+import type { BranchRule, BranchRules, Role, TagRule } from "../git/policy";
 import { roleAtLeast } from "../git/policy";
 import { isValidBranchName, isValidBranchPattern } from "../git/refs";
 import {
@@ -1065,48 +1065,101 @@ export const getBranchRules: ApiHandler = async (context) => {
   return json(await context.catalog.getBranchRules(access.repo));
 };
 
+function parseRole(
+  value: unknown,
+  field: string,
+): "write" | "admin" | undefined {
+  if (value === undefined) return undefined;
+  if (value !== "write" && value !== "admin")
+    throw new HttpError("unprocessable", `${field} must be write or admin`);
+  return value;
+}
+
+function parseFlag(value: unknown, field: string): boolean | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "boolean")
+    throw new HttpError("unprocessable", `${field} must be a boolean`);
+  return value;
+}
+
+function parsePattern(value: unknown, what: string): string {
+  if (typeof value !== "string" || !isValidBranchPattern(value)) {
+    throw new HttpError(
+      "unprocessable",
+      `pattern must be a ${what} name, a prefix ending in /*, or *`,
+    );
+  }
+  return value;
+}
+
+function parseRuleList(
+  value: unknown,
+  field: string,
+): Record<string, unknown>[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 50)
+    throw new HttpError(
+      "unprocessable",
+      `${field} must be an array of at most 50 entries`,
+    );
+  return value.map((entry: unknown) => {
+    if (typeof entry !== "object" || entry === null)
+      throw new HttpError(
+        "unprocessable",
+        `each entry of ${field} must be an object`,
+      );
+    return entry as Record<string, unknown>;
+  });
+}
+
 export const setBranchRules: ApiHandler = async (context) => {
   const access = await loadRepo(context, "admin");
-  const body = await readJson<{ rules?: unknown }>(context.request);
-  if (!Array.isArray(body.rules) || body.rules.length > 50)
+  const body = await readJson<{ rules?: unknown; tagRules?: unknown }>(
+    context.request,
+  );
+  if (body.rules === undefined)
     throw new HttpError(
       "unprocessable",
       "rules must be an array of at most 50 entries",
     );
-  const rules: BranchRule[] = body.rules.map((entry: unknown) => {
-    if (typeof entry !== "object" || entry === null)
-      throw new HttpError("unprocessable", "each rule must be an object");
-    const rule = entry as Record<string, unknown>;
-    if (
-      typeof rule["pattern"] !== "string" ||
-      !isValidBranchPattern(rule["pattern"])
-    ) {
-      throw new HttpError(
-        "unprocessable",
-        "pattern must be a branch name, a prefix ending in /*, or *",
-      );
-    }
+  const rules: BranchRule[] = parseRuleList(body.rules, "rules").map((rule) => {
     const out: {
       pattern: string;
       requiredRole?: "write" | "admin";
       allowDelete?: boolean;
-    } = { pattern: rule["pattern"] };
-    if (rule["requiredRole"] !== undefined) {
-      if (rule["requiredRole"] !== "write" && rule["requiredRole"] !== "admin")
-        throw new HttpError(
-          "unprocessable",
-          "requiredRole must be write or admin",
-        );
-      out.requiredRole = rule["requiredRole"];
-    }
-    if (rule["allowDelete"] !== undefined) {
-      if (typeof rule["allowDelete"] !== "boolean")
-        throw new HttpError("unprocessable", "allowDelete must be a boolean");
-      out.allowDelete = rule["allowDelete"];
-    }
+      allowForcePush?: boolean;
+    } = {
+      pattern: parsePattern(rule["pattern"], "branch"),
+    };
+    const requiredRole = parseRole(rule["requiredRole"], "requiredRole");
+    if (requiredRole !== undefined) out.requiredRole = requiredRole;
+    const allowDelete = parseFlag(rule["allowDelete"], "allowDelete");
+    if (allowDelete !== undefined) out.allowDelete = allowDelete;
+    const allowForcePush = parseFlag(rule["allowForcePush"], "allowForcePush");
+    if (allowForcePush !== undefined) out.allowForcePush = allowForcePush;
     return out;
   });
-  const value: BranchRules = { rules };
+  const tagRules: TagRule[] = parseRuleList(body.tagRules, "tagRules").map(
+    (rule) => {
+      const out: {
+        pattern: string;
+        requiredRole?: "write" | "admin";
+        allowUpdate?: boolean;
+        allowDelete?: boolean;
+      } = {
+        pattern: parsePattern(rule["pattern"], "tag"),
+      };
+      const requiredRole = parseRole(rule["requiredRole"], "requiredRole");
+      if (requiredRole !== undefined) out.requiredRole = requiredRole;
+      const allowUpdate = parseFlag(rule["allowUpdate"], "allowUpdate");
+      if (allowUpdate !== undefined) out.allowUpdate = allowUpdate;
+      const allowDelete = parseFlag(rule["allowDelete"], "allowDelete");
+      if (allowDelete !== undefined) out.allowDelete = allowDelete;
+      return out;
+    },
+  );
+  const value: BranchRules =
+    tagRules.length > 0 ? { rules, tagRules } : { rules };
   await context.catalog.setBranchRules(access.repo, value);
   return json(value);
 };
