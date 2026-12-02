@@ -18,6 +18,30 @@
       "name": "e2e",
       "run": "scripts/e2e.sh",
       "timeoutMinutes": 20
+    },
+    {
+      "name": "deploy",
+      "run": "scripts/deploy.sh production --ore-only",
+      "on": {
+        "branches": ["main"]
+      },
+      "secrets": [
+        "CLOUDFLARE_API_TOKEN",
+        "CLOUDFLARE_ACCOUNT_ID",
+        "STRATADB_TOKEN",
+        "ADMIN_TOKEN",
+        "PAT_PEPPER",
+        "CI_SECRETS_KEY"
+      ],
+      "timeoutMinutes": 15
+    },
+    {
+      "name": "smoke",
+      "run": "SMOKE_URL=https://git.wonbyte.dev node scripts/smoke.mjs",
+      "on": {
+        "branches": ["main"]
+      },
+      "timeoutMinutes": 10
     }
   ]
 }

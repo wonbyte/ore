@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # Deploys one environment and sets its secrets in the same step.
 #
-# Usage: scripts/deploy.sh <environment>   (an entry under "env" in wrangler.jsonc)
+# Usage: scripts/deploy.sh <environment> [--ore-only]
+#   <environment>  an entry under "env" in wrangler.jsonc
+#   --ore-only     deploy the ore Worker alone, leaving ore-ci as it is.
+#                  ore's own CI pipeline (.ore/ci.json) deploys this way: a
+#                  CI step has no Docker to build ore-ci's container image,
+#                  and must not redeploy the CI Worker it is running on.
 #
 # Required environment variables:
 #   CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID   read by Wrangler
@@ -10,9 +15,11 @@
 #   ADMIN_TOKEN      the bearer token for the operator routes (/admin)
 #   PAT_PEPPER       the HMAC key personal access tokens are hashed with.
 #                    Changing it invalidates every existing token.
-#   R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY
-#                    an R2 API token for ore-ci's bucket: Sandbox writes
-#                    workspace snapshots between CI steps with it.
+#   R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, CLOUDFLARE_ACCOUNT_ID
+#                    for ore-ci (not needed with --ore-only): an R2 API
+#                    token for ore-ci's bucket, which Sandbox writes
+#                    workspace snapshots to, and the account id ore-ci
+#                    builds clone URLs from.
 #   CI_SECRETS_KEY   the master key for repositories' CI secrets, set on
 #                    both Workers. Changing it makes every stored secret
 #                    unreadable: they must all be set again.
@@ -26,11 +33,24 @@
 # the single source of truth.
 set -euo pipefail
 
-environment="${1:?usage: scripts/deploy.sh <environment>}"
+environment="${1:?usage: scripts/deploy.sh <environment> [--ore-only]}"
+ore_only=false
+case "${2:-}" in
+  "") ;;
+  --ore-only) ore_only=true ;;
+  *)
+    echo "deploy: unknown option ${2}" >&2
+    exit 2
+    ;;
+esac
 
-for secret in STRATADB_TOKEN ADMIN_TOKEN PAT_PEPPER CI_SECRETS_KEY R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY CLOUDFLARE_ACCOUNT_ID; do
+required=(STRATADB_TOKEN ADMIN_TOKEN PAT_PEPPER CI_SECRETS_KEY)
+if [ "${ore_only}" = false ]; then
+  required+=(R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY CLOUDFLARE_ACCOUNT_ID)
+fi
+for secret in "${required[@]}"; do
   if [ -z "${!secret:-}" ]; then
-    echo "deploy: the ${secret} secret is not set for the '${environment}' GitHub environment" >&2
+    echo "deploy: the ${secret} secret is not set for the '${environment}' deploy" >&2
     exit 2
   fi
 done
@@ -82,11 +102,15 @@ SECRETS_FILE="${secrets_file}" CI_SECRETS_FILE="${ci_secrets_file}" node -e '
 
 # ore-ci builds its clone URLs from the account id, which is passed as a
 # var here rather than written into ci/wrangler.jsonc.
-(
-  cd ci
-  npx wrangler deploy --env "${environment}" --secrets-file "${ci_secrets_file}" \
-    --var "CLOUDFLARE_ACCOUNT_ID:${CLOUDFLARE_ACCOUNT_ID}"
-)
+if [ "${ore_only}" = false ]; then
+  (
+    cd ci
+    npx wrangler deploy --env "${environment}" --secrets-file "${ci_secrets_file}" \
+      --var "CLOUDFLARE_ACCOUNT_ID:${CLOUDFLARE_ACCOUNT_ID}"
+  )
+else
+  echo "deploy: --ore-only, leaving ore-ci as it is"
+fi
 
 # Always `wrangler deploy`: the configuration declares the Durable Object
 # class in `exports`, which `wrangler versions upload` and gradual rollouts

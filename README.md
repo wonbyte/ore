@@ -276,24 +276,60 @@ step receives as environment variables.
 
 ### ore on ore
 
-ore's own pipeline is `.ore/ci.json` in this repository: install (cached
-on both lockfiles), `npm run check`, and `scripts/e2e.sh`. The runner image
+ore's own pipeline is `.ore/ci.json` in this repository. Every branch runs
+install (cached on both lockfiles), `npm run check` and `scripts/e2e.sh`.
+`main` then runs `scripts/deploy.sh production --ore-only` and the smoke
+test. The deploy updates the ore Worker alone: a CI step has no Docker to
+build ore-ci's image, and must not redeploy the CI Worker it runs on, so
+ore-ci keeps deploying from GitHub Actions. The runner image
 (`ci/Dockerfile`) adds Node.js 26 to Cloudflare's Sandbox image, which
 ships Node.js 22; step commands run with it first on `PATH`, while the
-Sandbox's own processes keep the base image's Node.js. To run it, import
-this repository into ore and push to both remotes:
+Sandbox's own processes keep the base image's Node.js.
 
-```sh
-curl -X POST https://git.wonbyte.dev/api/repos/import -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' -d '{"name":"ore","source":{"url":"https://github.com/wonbyte/ore.git"}}'
-```
+The deploy step holds every production secret of the ore Worker, the
+catalog token and `CI_SECRETS_KEY` included, so it can read any
+repository's secrets. That is why secrets only reach refs restricted to
+admins: on this repository, `main` must allow admins alone.
 
-```sh
-git remote add ore https://git.wonbyte.dev/greg/ore.git
-```
+Set it up once, with `ORE_TOKEN` holding an admin-scoped personal access
+token:
 
-```sh
-git push ore main
-```
+1. Import the repository (it lands under the token's owner, here `greg`):
+
+   ```sh
+   curl -X POST https://git.wonbyte.dev/api/repos/import -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' -d '{"name":"ore","source":{"url":"https://github.com/wonbyte/ore.git"}}'
+   ```
+
+2. Restrict `main` to admins, which also lets its runs receive secrets:
+
+   ```sh
+   curl -X PUT https://git.wonbyte.dev/api/repos/greg/ore/branch-rules -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' -d '{"rules":[{"pattern":"main","requiredRole":"admin"}]}'
+   ```
+
+3. Set the deploy step's six secrets, the same values as the GitHub
+   `production` environment and repository secrets: `CLOUDFLARE_API_TOKEN`,
+   `CLOUDFLARE_ACCOUNT_ID`, `STRATADB_TOKEN`, `ADMIN_TOKEN`, `PAT_PEPPER`
+   and `CI_SECRETS_KEY`. For each, put the value in the environment
+   variable `VALUE` without echoing it (`read -s VALUE` in bash,
+   `read -s -x VALUE` in fish), then send it as JSON so it never appears in
+   a command line:
+
+   ```sh
+   node -e 'process.stdout.write(JSON.stringify({ value: process.env.VALUE }))' | curl -X PUT https://git.wonbyte.dev/api/repos/greg/ore/ci/secrets/CLOUDFLARE_API_TOKEN -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' --data-binary @-
+   ```
+
+4. Push to ore as well as GitHub:
+
+   ```sh
+   git remote add ore https://git.wonbyte.dev/greg/ore.git
+   ```
+
+   ```sh
+   git push ore main
+   ```
+
+While both remotes deploy, a commit reaching both deploys twice; both
+deploys are of the same commit, so the second changes nothing.
 
 ## API reference
 
