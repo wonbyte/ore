@@ -18,6 +18,7 @@ import {
   parseCiConfig,
   stepsFor,
 } from "./config";
+import { startMirror } from "./mirror";
 import { sealRunSecrets } from "./secrets";
 
 export interface RunRequest {
@@ -141,12 +142,15 @@ export async function startRun(
   }
 }
 
-// The runs a batch of pushes to one repository asks for: one per commit
-// that a branch now points at and one per commit a tag now points at
-// (deletes start nothing; a commit pushed to two branches runs once, for
-// the newest of them). Failures are
-// logged and recorded, never thrown: the pushes are already recorded, and
-// retrying the queue message would record them twice.
+// The runs a batch of pushes to one repository asks for: one per ref a
+// branch or tag push moved to a commit (the newest push of each ref), and
+// the mirror run when a mirror is set. Deletes start no CI run but are
+// mirrored. ore-ci decides when two candidates are the same run (same
+// commit, ref kind and steps), so the same commit pushed to two branches
+// with the same steps runs once, while main's longer step list or a tag
+// gets its own run. Failures are logged and recorded, never thrown: the
+// pushes are already recorded, and retrying the queue message would
+// record them twice.
 export async function startRunsForPushes(
   env: Env,
   catalog: Catalog,
@@ -161,12 +165,11 @@ export async function startRunsForPushes(
       !event.ref.startsWith("refs/tags/")
     )
       continue;
-    const seen = newest.get(event.after);
-    if (seen === undefined || event.at > seen.at)
-      newest.set(event.after, event);
+    const seen = newest.get(event.ref);
+    if (seen === undefined || event.at > seen.at) newest.set(event.ref, event);
   }
   const first = events[0];
-  if (newest.size === 0 || first === undefined) return;
+  if (first === undefined) return;
 
   try {
     const repo = await catalog.getRepo(first.owner, first.repo);
@@ -194,6 +197,15 @@ export async function startRunsForPushes(
           message: error instanceof Error ? error.message : String(error),
         });
       }
+    }
+    try {
+      await startMirror(env, catalog, logger, repo, events);
+    } catch (error) {
+      logger.error("ci.mirror_failed", {
+        owner: repo.owner,
+        repo: repo.name,
+        message: error instanceof Error ? error.message : String(error),
+      });
     }
   } catch (error) {
     logger.error("ci.trigger_failed", {

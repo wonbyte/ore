@@ -54,3 +54,6 @@ jobs:
           STRATADB_TOKEN: ${{ secrets.STRATADB_TOKEN }}
           PAT_PEPPER: ${{ secrets.PAT_PEPPER }}
           CI_SECRETS_KEY: ${{ secrets.CI_SECRETS_KEY }}
+          # Optional: a token that may push to this repository, for ore's
+          # mirror back to GitHub.
+          MIRROR_TOKEN: ${{ secrets.MIRROR_TOKEN }}

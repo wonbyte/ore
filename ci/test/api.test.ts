@@ -143,6 +143,13 @@ describe("starting runs", () => {
         secrets: { iv: "a", data: "b" },
       },
       { ...request, secrets: { iv: 1, data: "b" } },
+      { ...request, key: "bad key" },
+      {
+        ...request,
+        steps: [
+          { name: "ok", run: "x", timeoutMinutes: 1, sourceControl: "yes" },
+        ],
+      },
       {
         ...request,
         steps: [
@@ -369,6 +376,25 @@ describe("run ids", () => {
     expect(a).toMatch(/^ci-ore-[0-9a-f]{48}$/);
     expect(runKind("refs/tags/v1")).toBe("tag");
     expect(runKind("refs/heads/main")).toBe("branch");
+  });
+
+  it("differ by key, so each push gets its own mirror run", async () => {
+    const plain = await runId("ore", "greg--hello", SHA, "branch", test);
+    const one = await runId(
+      "ore",
+      "greg--hello",
+      SHA,
+      "branch",
+      test,
+      "push-1",
+    );
+    expect(one).not.toBe(plain);
+    expect(one).not.toBe(
+      await runId("ore", "greg--hello", SHA, "branch", test, "push-2"),
+    );
+    expect(one).toBe(
+      await runId("ore", "greg--hello", SHA, "branch", test, "push-1"),
+    );
   });
 
   it("differ when the steps differ, so main's deploy is never skipped", async () => {

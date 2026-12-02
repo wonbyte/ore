@@ -87,6 +87,21 @@ describe("a run's secrets", () => {
     ).toThrow(/MISSING was not sent/);
   });
 
+  it("give source credentials only to steps that ask for them", () => {
+    expect(
+      runnerOptions({
+        name: "m",
+        run: "x",
+        timeoutMinutes: 5,
+        sourceControl: true,
+      }).sourceControlCredentials,
+    ).toBe(true);
+    expect(
+      runnerOptions({ name: "t", run: "x", timeoutMinutes: 5 })
+        .sourceControlCredentials,
+    ).toBeUndefined();
+  });
+
   it("keep the step's timeout and cache settings", () => {
     const options = runnerOptions({
       name: "install",

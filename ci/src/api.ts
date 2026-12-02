@@ -5,6 +5,7 @@
 
 import {
   CI_RUN_ID,
+  CI_RUN_KEY,
   CI_STEP_NAME,
   isValidSecretName,
   MAX_CI_STEP_SECRETS,
@@ -168,11 +169,18 @@ function parseStart(value: unknown): CiStartRequest {
             (name: unknown) =>
               typeof name === "string" && isValidSecretName(name),
           ) ||
-          body.secrets === undefined))
+          body.secrets === undefined)) ||
+      (step.sourceControl !== undefined &&
+        typeof step.sourceControl !== "boolean")
     )
       throw new BadRequest("malformed step in start request");
     names.add(step.name);
   }
+  if (
+    body.key !== undefined &&
+    (typeof body.key !== "string" || !CI_RUN_KEY.test(body.key))
+  )
+    throw new BadRequest("malformed key in start request");
   if (
     body.secrets !== undefined &&
     (typeof body.secrets !== "object" ||

@@ -275,6 +275,27 @@ step receives as environment variables.
    R2, which the API serves. A run that could not start (an invalid
    file, `ore-ci` unreachable) is still recorded, with the reason.
 
+### Mirroring
+
+A repository can copy every push to another git remote, which keeps
+GitHub current while ore takes over. Set a repository secret holding a
+token that may push there (for GitHub, a fine-grained token with Contents
+and Workflows write on that repository), then the mirror:
+
+```sh
+curl -X PUT https://git.wonbyte.dev/api/repos/greg/ore/mirror -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' -d '{"url":"https://github.com/wonbyte/ore.git","tokenSecret":"GITHUB_MIRROR_TOKEN"}'
+```
+
+After each batch of pushes, ore starts a mirror run in ore-ci (listed
+with the other runs, trigger `mirror`). Its single step is a command ore
+writes, not code from the repository: it clones the repository from
+Artifacts with a one-hour read-only token, force-pushes every branch and
+tag to the mirror, and deletes there the refs the pushes deleted. Refs
+that exist only on the mirror, such as a bot's branches, are left alone.
+Because no repository code runs, the mirror token reaches mirror runs for
+any branch, unlike CI secrets. Pushing to GitHub's `main` this way also
+starts GitHub's own workflows there.
+
 ### ore on ore
 
 ore's own pipeline is `.ore/ci.json` in this repository. Every branch runs
@@ -383,6 +404,7 @@ route means an admin-scoped token is required.
 | `POST /api/repos/:owner/:name/ci/runs/:id/rerun`            | write        | run the same commit again from the first step; 409 while the run is queued or running                                                          |
 | `GET /api/repos/:owner/:name/ci/secrets`                    | admin        | the repository's secret names, who set each and when; never a value                                                                            |
 | `PUT`/`DELETE /api/repos/:owner/:name/ci/secrets/:name`     | admin        | `{ value }` (up to 16 KiB): set or replace a secret; delete it                                                                                 |
+| `GET`/`PUT`/`DELETE /api/repos/:owner/:name/mirror`         | admin        | `{ url, tokenSecret }`: copy every push to an https git remote, with the token in the named repository secret                                  |
 | `GET /api/repos/:owner/:name/commits?ref=&limit=`           | read         | first-parent history from Artifacts                                                                                                            |
 | `GET /api/repos/:owner/:name/contents/<path>?ref=`          | read         | file bytes, always as a download (see below)                                                                                                   |
 | `GET /<owner>/<name>.git/info/refs?service=`                | git          | ref advertisement (v1 or v2)                                                                                                                   |

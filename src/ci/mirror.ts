@@ -1,0 +1,134 @@
+// Mirroring: after each accepted push, ore copies the repository's
+// branches and tags to another git remote (GitHub during the move to ore).
+// A repository admin sets the remote's HTTPS URL and the name of a
+// repository secret that holds a token allowed to push there.
+//
+// The copy is a run in ore-ci with one step whose command ore writes: it
+// clones the repository from Artifacts with a one-hour read-only token,
+// force-pushes every branch and tag to the mirror, and deletes there the
+// refs the pushes deleted. No code from the repository runs, so the token
+// may go to mirror runs for any branch, unlike CI secrets (secrets.ts).
+// Refs that exist only on the mirror (a bot's branches there) are never
+// touched. Each push gets its own run, keyed by the push's request id.
+
+import type { Catalog } from "../catalog/catalog";
+import type { CiRunRecord, RepoRecord } from "../catalog/model";
+import type { PushEvent } from "../events/push";
+import { ZERO_OID } from "../git/refs";
+import type { RequestLogger } from "../log";
+import { CiClient } from "./client";
+import type { CiStepSpec } from "./contract";
+import { mirrorCommand } from "./mirror-command";
+import { sealSecrets } from "./secrets";
+
+export { mirrorCommand, mirrorUrlProblem } from "./mirror-command";
+
+function newestFirst(a: PushEvent, b: PushEvent): number {
+  return a.at < b.at ? 1 : a.at > b.at ? -1 : 0;
+}
+
+// Starts the mirror run for a batch of pushes to one repository, when a
+// mirror is set. Failures are logged and recorded, never thrown: the
+// pushes are already recorded (see startRunsForPushes).
+export async function startMirror(
+  env: Env,
+  catalog: Catalog,
+  logger: RequestLogger,
+  repo: RepoRecord,
+  events: readonly PushEvent[],
+): Promise<void> {
+  const mirror = await catalog.getMirror(repo);
+  if (mirror === null || events.length === 0) return;
+
+  const mirrored = (event: PushEvent) =>
+    event.ref.startsWith("refs/heads/") || event.ref.startsWith("refs/tags/");
+  const deleted = [
+    ...new Set(
+      events
+        .filter((event) => event.kind === "delete" && mirrored(event))
+        .map((event) => event.ref),
+    ),
+  ];
+  // The run needs a commit to start from (the runner checks one out): the
+  // newest pushed commit, or the default branch's tip for deletes only.
+  const sorted = [...events].sort(newestFirst);
+  const latest = sorted[0];
+  const newest = sorted.find((event) => event.after !== ZERO_OID);
+  let sha = newest?.after;
+  let ref = newest?.ref;
+  if (sha === undefined || ref === undefined) {
+    using artifacts = await env.ARTIFACTS.get(repo.artifactsName);
+    sha = (await artifacts.log({ ref: repo.defaultBranch, limit: 1 }))[0]?.hash;
+    ref = `refs/heads/${repo.defaultBranch}`;
+  }
+  if (sha === undefined || latest === undefined) return;
+
+  const base = {
+    at: new Date().toISOString(),
+    by: latest.by,
+    ref,
+    sha,
+    trigger: "mirror" as const,
+  };
+  const steps: CiStepSpec[] = [
+    {
+      name: "mirror",
+      run: mirrorCommand(mirror.url, mirror.tokenSecret, deleted),
+      timeoutMinutes: 15,
+      secrets: [mirror.tokenSecret],
+      sourceControl: true,
+    },
+  ];
+  const secrets = await sealSecrets(
+    catalog,
+    env.CI_SECRETS_KEY,
+    repo,
+    [mirror.tokenSecret],
+    ref,
+    sha,
+  );
+  if (!secrets.ok) {
+    const record: CiRunRecord = {
+      ...base,
+      id: null,
+      error: `mirror: ${secrets.error}`,
+    };
+    await catalog.recordCiRun(repo, record);
+    return;
+  }
+  try {
+    const started = await new CiClient(env.CI).start({
+      artifactsName: repo.artifactsName,
+      owner: repo.owner,
+      name: repo.name,
+      sha,
+      ref,
+      by: latest.by,
+      steps,
+      ...(secrets.sealed !== undefined ? { secrets: secrets.sealed } : {}),
+      // Request ids can come from clients; keep the key within ore-ci's
+      // format.
+      key: `mirror:${latest.requestId}`
+        .replace(/[^A-Za-z0-9._:-]/g, "-")
+        .slice(0, 100),
+    });
+    await catalog.recordCiRun(repo, { ...base, id: started.id });
+    logger.info("ci.mirror_started", {
+      owner: repo.owner,
+      repo: repo.name,
+      run: started.id,
+      deleted: deleted.length,
+    });
+  } catch (error) {
+    logger.error("ci.mirror_failed", {
+      owner: repo.owner,
+      repo: repo.name,
+      message: error instanceof Error ? error.message : String(error),
+    });
+    await catalog.recordCiRun(repo, {
+      ...base,
+      id: null,
+      error: "mirror: CI could not be reached",
+    });
+  }
+}
