@@ -72,25 +72,10 @@ export interface PolicyInput {
   readonly rules: BranchRules;
 }
 
-export interface PolicyRejection {
-  readonly ref: string;
-  readonly reason: string;
-}
-
 // Only branches, tags and notes may be written. Anything else (refs/pull,
 // refs/remotes, bare "refs/x") is refused: they have no meaning on a
 // server and are a common way to smuggle objects past branch rules.
 const WRITABLE_PREFIXES = ["refs/heads/", "refs/tags/", "refs/notes/"];
-
-// The first refused command, or null: the whole-push view of the policy.
-export function evaluatePush(
-  commands: readonly RefCommand[],
-  input: PolicyInput,
-): PolicyRejection | null {
-  const refused = refusedCommands(commands, input);
-  const first = refused.entries().next();
-  return first.done ? null : { ref: first.value[0], reason: first.value[1] };
-}
 
 // Every refused command with its reason, so a non-atomic push can go on
 // without them. A caller below write access has every command refused.

@@ -380,7 +380,16 @@ async function receivePack(
   );
   let body: ReadableStream<Uint8Array> = forwardBranch;
   let rewritten = false;
-  if (refused.size > 0) {
+  if (
+    refused.size > 0 &&
+    forwarded.every((command) => command.kind === "delete")
+  ) {
+    // git sends no packfile when every command is a delete, and a server
+    // does not read one; forward exactly that.
+    await forwardBranch.cancel();
+    body = new Blob([encodeCommandSection(push, forwarded)]).stream();
+    rewritten = true;
+  } else if (refused.size > 0) {
     const decoded =
       encoding === "gzip" || encoding === "x-gzip"
         ? forwardBranch.pipeThrough(new DecompressionStream("gzip"))
@@ -510,8 +519,10 @@ async function guardedReceivePack(
   deps: ProxyDeps,
 ): Promise<Response> {
   const object = deps.env.REPO_OBJECT.getByName(repo.artifactsName);
-  // The lock matters only when a verdict may lead to a revert.
-  const lock = checks.length > 0 ? await acquireWithWait(object) : "";
+  // The lock matters only when a verdict may lead to a revert; a push
+  // that only needs its report completed goes without one.
+  const lock: string | null | undefined =
+    checks.length > 0 ? await acquireWithWait(object) : undefined;
   if (lock === null) {
     await body.cancel();
     const ref = checks[0]?.command.ref ?? "";
@@ -542,7 +553,7 @@ async function guardedReceivePack(
     );
     // The upload is over; cover the verification however long it took.
     if (
-      lock !== "" &&
+      lock !== undefined &&
       !(await object.renewPushLock(lock, PUSH_LOCK_VERIFY_MS))
     ) {
       deps.logger.warn("git.push_lock_expired", {
@@ -637,9 +648,16 @@ async function guardedReceivePack(
         (error: unknown) => logRecordFailure(error, repo, deps),
       ),
     );
-    return reportResponse(frameReport(lines, sideband));
+    // Artifacts' progress and error messages go first, as it sent them.
+    return reportResponse(
+      concatBytes([
+        sidebandMessages(reportBytes, sideband),
+        frameReport(lines, sideband),
+      ]),
+    );
   } finally {
-    if (lock !== "") await object.releasePushLock(lock).catch(() => undefined);
+    if (lock !== undefined)
+      await object.releasePushLock(lock).catch(() => undefined);
   }
 }
 
@@ -719,8 +737,9 @@ function verdictReason(verdict: Ancestry, pattern: string): string | null {
   }
 }
 
-// The report the client sees after a revert: Artifacts' verdict per ref,
-// with the reverted refs marked refused and the reason beside them.
+// The report the client sees when the proxy rebuilds it: Artifacts'
+// verdict per ref, with refs refused by policy before forwarding and refs
+// reverted after it marked refused, each with its reason.
 export function clientReportLines(
   push: PushRequest,
   parsed: PushReport,
@@ -845,6 +864,37 @@ function reportResponse(body: Uint8Array | null): Response {
       "content-type": "application/x-git-receive-pack-result",
     },
   });
+}
+
+// The band 2 (progress) and band 3 (error) packets of a buffered
+// side-band report, re-framed on band 2 so the client prints them and
+// still reads the rebuilt status that follows (band 3 would make it stop).
+// Empty without side-band or without a readable report.
+export function sidebandMessages(
+  report: Uint8Array | null,
+  sideband: SidebandMode,
+): Uint8Array {
+  if (report === null || sideband === "none") return new Uint8Array(0);
+  const frames: Uint8Array[] = [];
+  const decoder = new TextDecoder();
+  let offset = 0;
+  while (offset + 4 <= report.byteLength) {
+    const length = Number.parseInt(
+      decoder.decode(report.subarray(offset, offset + 4)),
+      16,
+    );
+    if (!Number.isInteger(length) || length < 4) break;
+    if (offset + length > report.byteLength) break;
+    const payload = report.subarray(offset + 4, offset + length);
+    offset += length;
+    if (payload[0] === 2 || payload[0] === 3) {
+      const framed = new Uint8Array(length);
+      framed.set(report.subarray(offset - length, offset));
+      framed[4] = 2;
+      frames.push(framed);
+    }
+  }
+  return concatBytes(frames);
 }
 
 // Frames status-report lines for the client: plain pkt-lines, or band-1

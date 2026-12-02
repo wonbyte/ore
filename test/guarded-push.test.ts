@@ -4,7 +4,12 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { artifactsRepoName } from "../src/catalog/model";
-import { clientReportLines, verifyProtectedUpdates } from "../src/git/proxy";
+import {
+  clientReportLines,
+  sidebandMessages,
+  verifyProtectedUpdates,
+} from "../src/git/proxy";
+import { concatBytes, encodePkt, FLUSH_PKT } from "../src/pktline";
 import type { PushReport, PushRequest } from "../src/git/receive";
 import { requestLogger } from "../src/log";
 
@@ -241,5 +246,28 @@ describe("push lock renewal", () => {
     const short = (await stub.acquirePushLock(1)) as string;
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect(await stub.renewPushLock(short, 60_000)).toBe(false);
+  });
+});
+
+describe("sidebandMessages", () => {
+  const frame = (band: number, text: string) =>
+    encodePkt(
+      concatBytes([new Uint8Array([band]), new TextEncoder().encode(text)]),
+    );
+  it("keeps progress and turns errors into progress, dropping status", () => {
+    const report = concatBytes([
+      frame(2, "Resolving deltas\n"),
+      frame(1, "000eunpack ok\n0000"),
+      frame(3, "fatal: disk full\n"),
+      FLUSH_PKT,
+    ]);
+    expect(sidebandMessages(report, "64k")).toEqual(
+      concatBytes([
+        frame(2, "Resolving deltas\n"),
+        frame(2, "fatal: disk full\n"),
+      ]),
+    );
+    expect(sidebandMessages(report, "none").byteLength).toBe(0);
+    expect(sidebandMessages(null, "64k").byteLength).toBe(0);
   });
 });
