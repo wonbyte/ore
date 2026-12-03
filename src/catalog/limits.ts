@@ -3,3 +3,4 @@
 
 export const MAX_LABEL_NAME = 50;
 export const MAX_LABEL_DESCRIPTION = 100;
+export const MAX_SUGGESTIONS_PER_COMMIT = 50;

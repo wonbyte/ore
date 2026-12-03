@@ -1524,10 +1524,33 @@ describe("web UI forms", () => {
       `Suggestion applied in <code>${branch.oid.slice(0, 7)}</code>`,
     );
     expect(after).not.toContain(`value="${first}" form=`);
+    // The other, written against the old head, says so beside its box.
+    expect(after).toContain(
+      `(written against <code>${headSha.slice(0, 7)}</code>)`,
+    );
     // One made before its file changed is outdated.
     expect((await apply({}, [second])).headers.get("location")).toBe(
       `${pull}?error=suggestion-outdated`,
     );
+    expect(
+      (
+        await apply(
+          {},
+          Array.from({ length: 51 }, (_, i) => i.toString(16)),
+        )
+      ).headers.get("location"),
+    ).toBe(`${pull}?error=too-many-suggestions`);
+    // A resolved thread's suggestion may still be applied.
+    const third = await thread("hey");
+    await call("PATCH", `/api/repos/${repo}/pulls/1/threads/${third}`, {
+      token: writer.token,
+      body: { resolved: true },
+    });
+    expect(
+      await (
+        await call("GET", pull, { headers: { cookie: author.cookie } })
+      ).text(),
+    ).toContain(`value="${third}" form="apply-suggestions"`);
   });
 
   it("counts a head already merged outside ore as merged", async () => {
