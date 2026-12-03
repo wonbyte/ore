@@ -224,6 +224,23 @@ export const setIssueState = formRoute({
   done: (params) => issuePath(params),
 });
 
+// POST /<owner>/<name>/pulls: open a pull request.
+export const createPull = formRoute({
+  handler: pulls.createPull,
+  body: (form) => {
+    const base = form.get("base") ?? "";
+    return {
+      title: field(form, "title"),
+      body: field(form, "body"),
+      head: form.get("head") ?? "",
+      ...(base !== "" ? { base } : {}),
+    };
+  },
+  back: (params) => `${repoPath(params)}/pulls`,
+  done: (params, answer) =>
+    `${repoPath(params)}/pulls/${String((answer as { number?: unknown } | null)?.number ?? "")}`,
+});
+
 function pullPath(params: RouteParams): string {
   return `${repoPath(params)}/pulls/${params["number"] ?? ""}`;
 }

@@ -19,6 +19,7 @@ import {
   Me,
   Pull,
   Pulls,
+  Branches,
   Reviews,
   Tokens,
   Threads,
@@ -260,6 +261,25 @@ export class GetBlob extends Query.Service<GetBlob>()("ore/GetBlob", {
       const ore = yield* Ore;
       return ({ owner, name, ref, path }) =>
         ore.get(`${repoPath(owner, name)}/blob${query({ ref, path })}`, Blob);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A repository's branches, for choosing what a pull request merges.
+export class ListBranches extends Query.Service<ListBranches>()(
+  "ore/ListBranches",
+  {
+    args: RepoArgs,
+    success: Branches,
+    error: ApiError,
+    staleTime: "15 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name }) =>
+        ore.get(`${repoPath(owner, name)}/branches`, Branches);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

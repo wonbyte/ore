@@ -680,4 +680,64 @@ describe("web UI forms", () => {
       "needs a session started with an admin-scoped token",
     );
   });
+
+  it("opens a pull request from the list page", async () => {
+    const { owner, writer, repo } = await pullFixture();
+    const browser = await signIn(writer);
+    // The list page offers the form, with the branches to choose from.
+    const html = await (
+      await call("GET", `/${repo}/pulls`, {
+        headers: { cookie: browser.cookie },
+      })
+    ).text();
+    expect(html).toContain(`action="/${repo}/pulls"`);
+    expect(html).toContain('<option value="feature" selected');
+    // The fixture's pull request already proposes feature into main.
+    expect(
+      (
+        await post(browser, `/${repo}/pulls`, {
+          csrf: browser.csrf,
+          title: "Again",
+          head: "feature",
+          base: "main",
+        })
+      ).headers.get("location"),
+    ).toBe(`/${repo}/pulls?error=conflict`);
+    await call("PATCH", `/api/repos/${repo}/pulls/1`, {
+      token: owner.token,
+      body: { state: "closed" },
+    });
+    const opened = await post(browser, `/${repo}/pulls`, {
+      csrf: browser.csrf,
+      title: "From the browser",
+      body: "Why\r\nand how",
+      head: "feature",
+      base: "main",
+    });
+    expect(opened.headers.get("location")).toBe(`/${repo}/pulls/2`);
+    expect(
+      await (
+        await call("GET", `/api/repos/${repo}/pulls/2`, { token: owner.token })
+      ).json(),
+    ).toMatchObject({
+      title: "From the browser",
+      body: "Why\nand how",
+      author: writer.login,
+      head: "feature",
+      base: "main",
+    });
+    // A reader sees no form.
+    const readerUser = await createUser();
+    await call("PUT", `/api/repos/${repo}/collaborators/${readerUser.login}`, {
+      token: owner.token,
+      body: { role: "read" },
+    });
+    const reader = await signIn(readerUser);
+    const readerPage = await call("GET", `/${repo}/pulls`, {
+      headers: { cookie: reader.cookie },
+    });
+    const readerHtml = await readerPage.text();
+    expect(readerHtml).toContain("From the browser");
+    expect(readerHtml).not.toContain(`action="/${repo}/pulls"`);
+  });
 });

@@ -12,6 +12,7 @@ import {
   CurrentSession,
   GetPull,
   GetRepo,
+  ListBranches,
   ListPulls,
   PullReviews,
   PullThreads,
@@ -32,6 +33,9 @@ import {
 
 const STATES = ["open", "merged", "closed", "all"] as const;
 
+// The longest title the API takes (MAX_PULL_TITLE in src/catalog/model.ts).
+const MAX_PULL_TITLE = 256;
+
 export const PullsPage = Html.component({
   name: "PullsPage",
   props: Schema.Struct({
@@ -39,10 +43,20 @@ export const PullsPage = Html.component({
     name: Schema.String,
     state: Schema.Literals(STATES),
     before: Schema.optional(Schema.Number),
+    error: Schema.optional(Schema.String),
   }),
   model: Schema.Null,
   message: Schema.Never,
   queries: {
+    session: { query: CurrentSession, args: () => ({}) },
+    repo: {
+      query: GetRepo,
+      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+    },
+    branches: {
+      query: ListBranches,
+      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+    },
     pulls: {
       query: ListPulls,
       args: ({ props }) => ({
@@ -68,8 +82,68 @@ export const PullsPage = Html.component({
           params: { owner, name },
           search: { state: state === "open" ? undefined : state, before: at },
         });
+      const session = AsyncResult.isSuccess(h.queries.session)
+        ? h.queries.session.value
+        : null;
+      const role = AsyncResult.isSuccess(h.queries.repo)
+        ? h.queries.repo.value.yourRole
+        : undefined;
+      const branches = AsyncResult.isSuccess(h.queries.branches)
+        ? h.queries.branches.value
+        : null;
+      // Opening a pull request takes write access and a session that
+      // writes, and two branches to choose from.
+      const branchOptions = (selected: string) =>
+        (branches?.branches ?? []).map((branch) =>
+          h.option
+            .key(branch.name)
+            .attrs({
+              value: branch.name,
+              ...(branch.name === selected ? { selected: "" } : {}),
+            })
+            .children(branch.name),
+        );
+      const firstOther =
+        branches?.branches.find((branch) => !branch.default)?.name ?? "";
+      const newPull =
+        session === null ||
+        session.scope === "read" ||
+        (role !== "write" && role !== "admin") ||
+        branches === null ||
+        branches.branches.length < 2
+          ? null
+          : h.details.class("new").children(
+              h.summary("New pull request"),
+              writeForm(
+                h,
+                `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/pulls`,
+                session.csrf,
+                h.label.attr("for", "pull-head").children("Merge"),
+                h.select
+                  .attrs({ id: "pull-head", name: "head" })
+                  .children(...branchOptions(firstOther)),
+                h.label.attr("for", "pull-base").children("into"),
+                h.select
+                  .attrs({ id: "pull-base", name: "base" })
+                  .children(...branchOptions(branches.defaultBranch)),
+                h.label.attr("for", "pull-title").children("Title"),
+                h.input.attrs({
+                  id: "pull-title",
+                  name: "title",
+                  required: "",
+                  maxlength: String(MAX_PULL_TITLE),
+                }),
+                h.label
+                  .attr("for", "pull-body")
+                  .children("Description (Markdown)"),
+                h.textarea.attrs({ id: "pull-body", name: "body", rows: "6" }),
+                h.button.attr("type", "submit").children("Open pull request"),
+              ),
+            );
       return h.section(
         repoHeader(h, owner, name, "pulls"),
+        formError(h, h.props.error),
+        newPull,
         h.nav
           .class("filters")
           .attr("aria-label", "State")
@@ -126,7 +200,14 @@ export const PullsPage = Html.component({
       );
     },
   })
-  .pipe(Component.provide(ListPulls.layer));
+  .pipe(
+    Component.provide([
+      CurrentSession.layer,
+      GetRepo.layer,
+      ListBranches.layer,
+      ListPulls.layer,
+    ]),
+  );
 
 const VERDICTS: Record<string, string> = {
   approve: "approved",
