@@ -37,6 +37,8 @@ import {
   Repo,
   Repos,
   Tree,
+  Org,
+  OrgMembers,
 } from "./domain";
 
 export class ApiFetch extends Context.Service<
@@ -620,6 +622,40 @@ export class RepoMirror extends Query.Service<RepoMirror>()("ore/RepoMirror", {
       const ore = yield* Ore;
       return ({ owner, name }) =>
         ore.get(`${repoPath(owner, name)}/mirror`, Mirror);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// An organisation; a 404 for an owner that is a user.
+export class GetOrg extends Query.Service<GetOrg>()("ore/GetOrg", {
+  args: { org: Schema.String },
+  success: Org,
+  error: ApiError,
+  // As the mirror: asking again only logs a 404 for a user's page.
+  staleTime: "1 minute",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ org }) => ore.get(`/orgs/${segment(org)}`, Org);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// An organisation's members (members only).
+export class ListOrgMembers extends Query.Service<ListOrgMembers>()(
+  "ore/ListOrgMembers",
+  {
+    args: { org: Schema.String },
+    success: OrgMembers,
+    error: ApiError,
+    staleTime: "15 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ org }) => ore.get(`/orgs/${segment(org)}/members`, OrgMembers);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

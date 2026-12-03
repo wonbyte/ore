@@ -56,6 +56,17 @@ export const HomePage = Html.component({
                     pattern: "[A-Za-z0-9][A-Za-z0-9._\\-]*",
                   }),
                   h.label
+                    .attr("for", "repo-owner")
+                    .children(
+                      "Owner (optional: an organization you belong to)",
+                    ),
+                  h.input.attrs({
+                    id: "repo-owner",
+                    name: "owner",
+                    placeholder: session.login,
+                    autocomplete: "off",
+                  }),
+                  h.label
                     .attr("for", "repo-description")
                     .children("Description (optional)"),
                   h.input.attrs({

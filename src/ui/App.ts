@@ -11,6 +11,7 @@ import { BlobPage } from "./pages/Blob";
 import { HomePage } from "./pages/Home";
 import { IssuePage, IssuesPage } from "./pages/Issues";
 import { LoginPage } from "./pages/Login";
+import { OrgMembersPage } from "./pages/Org";
 import { OwnerPage } from "./pages/Owner";
 import { PullPage, PullsPage } from "./pages/Pulls";
 import { BranchesPage, CommitsPage } from "./pages/History";
@@ -213,6 +214,11 @@ export const App = Html.component({
               }),
             PullFiles: (r) =>
               PullFilesPage(h, {
+                key: AppRoute.printPath(r),
+                props: { ...r.params, ...r.search },
+              }),
+            OrgMembers: (r) =>
+              OrgMembersPage(h, {
                 key: AppRoute.printPath(r),
                 props: { ...r.params, ...r.search },
               }),

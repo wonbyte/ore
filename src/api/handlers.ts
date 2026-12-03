@@ -578,6 +578,20 @@ export const createOrg: ApiHandler = async (context) => {
   return json({ name: body.name }, 201);
 };
 
+// An organisation: anyone may learn it exists (its repositories page
+// already says so); yourRole is the caller's membership, null for none.
+export const getOrg: ApiHandler = async (context) => {
+  const name = param(context, "org");
+  const org = await context.catalog.getOrg(name);
+  if (org === null) throw new HttpError("not_found", "organisation not found");
+  const principal = await callerOf(context);
+  const yourRole =
+    principal === null
+      ? null
+      : await context.catalog.getMembership(name, principal.user.login);
+  return json({ name: org.name, createdAt: org.createdAt, yourRole });
+};
+
 async function requireOrgAdmin(
   context: ApiContext,
   org: string,

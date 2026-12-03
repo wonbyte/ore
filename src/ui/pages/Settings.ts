@@ -147,6 +147,34 @@ export const SettingsPage = Html.component({
                 h.button.attr("type", "submit").children("Create token"),
               ),
             ),
+        h.h2("Organizations"),
+        admin === null
+          ? h.p
+              .class("muted")
+              .children(
+                "Creating an organization needs a session started with an admin-scoped token.",
+              )
+          : writeForm(
+              h,
+              "/settings/orgs",
+              admin,
+              h.label.attr("for", "org-name").children("New organization"),
+              h.input.attrs({
+                id: "org-name",
+                name: "name",
+                required: "",
+                maxlength: "63",
+                pattern: "[a-z0-9][a-z0-9._\\-]*",
+                title: "Lower case letters, digits, '.', '_' or '-'",
+                autocomplete: "off",
+              }),
+              h.button.attr("type", "submit").children("Create organization"),
+            ),
+        h.p
+          .class("muted")
+          .children(
+            "An organization's page links to its members for those who belong to it.",
+          ),
         h.h2("GitHub account"),
         AsyncResult.match(h.queries.github, {
           onInitial: () => loading(h, "your GitHub account"),

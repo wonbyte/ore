@@ -458,22 +458,26 @@ with forms for its description, visibility and default branch, its
 collaborators, its branch and tag rules (edited as the API's JSON), its
 CI secrets (names only once set; a value is never shown again), its push
 mirror, and deleting it (once its full name is typed). The home page has
-a form to create a repository, and settings list your tokens with forms
-to create and revoke them (admin-scoped sessions only, as in the API). A
-new token's secret is shown once at `/settings/new-token`: the form's
-answer carries it there in a five-minute cookie sealed to the session
-and sent only to that path, which the first view clears, so it never
-goes in a URL and reloading cannot mint another. Every form, sign-in and
-sign-out included, is a plain form post that answers with a redirect, so
-it works before the script loads; a form the API refuses comes back to
-its page with a fixed error code (`expired`, `invalid`, `forbidden`,
-`missing`, `conflict`, `too-large`, `cannot-merge` when a merge is
-blocked or the branch moved, `no-pipeline` when a ref has nothing to
-run, `run-active` for a re-run of an unfinished run, `ci-secrets` when
-the pipeline's secrets are missing or withheld from that ref,
-`ci-unavailable`, and `branch-kept` when a merged branch could not be
-deleted). Pages are `no-store` and send a Content-Security-Policy that
-allows scripts and styles from ore only.
+a form to create a repository (for yourself or an organization),
+settings have one to create an organization, whose page
+(`/settings/orgs/<org>`, linked from its owner page for its members)
+lists its members, with forms for its admins to add, re-role and remove
+them; and settings list your tokens with forms to create and revoke them
+(admin-scoped sessions only, as in the API). A new token's secret is
+shown once at `/settings/new-token`: the form's answer carries it there
+in a five-minute cookie sealed to the session and sent only to that
+path, which the first view clears, so it never goes in a URL and
+reloading cannot mint another. Every form, sign-in and sign-out
+included, is a plain form post that answers with a redirect, so it works
+before the script loads; a form the API refuses comes back to its page
+with a fixed error code (`expired`, `invalid`, `forbidden`, `missing`,
+`conflict`, `too-large`, `cannot-merge` when a merge is blocked or the
+branch moved, `no-pipeline` when a ref has nothing to run, `run-active`
+for a re-run of an unfinished run, `ci-secrets` when the pipeline's
+secrets are missing or withheld from that ref, `ci-unavailable`, and
+`branch-kept` when a merged branch could not be deleted). Pages are
+`no-store` and send a Content-Security-Policy that allows scripts and
+styles from ore only.
 
 The browser bundle is built by `npm run build:ui` (Vite, `ui/`) into
 `public/ui/`, which Workers static assets serve; `check`, `test`, `dev`,
@@ -698,6 +702,9 @@ route means an admin-scoped token is required.
 | `POST /:owner/:name/tags`                                               | session + CSRF   | form `csrf`, `name`, `target`: create a lightweight tag (writers); `?done=tag-created`, or `?error=tag-exists`                                                                                                                                                                                                              |
 | `POST /:owner/:name/tags/delete`                                        | session + CSRF   | form `csrf`, `name`: delete a tag (writers); `?done=tag-deleted` (also when already gone), `?error=ref-refused` for a tag rule, `?error=invalid` for a name no tag could have                                                                                                                                               |
 | `POST /:owner/:name/delete`                                             | session + CSRF   | form `csrf`, `confirm` (the full name `owner/name`): delete the repository (admins), from its page `GET /:owner/:name/delete`, which also finishes a deletion that failed; 303 to `/?done=repo-deleted`, or `?error=not-confirmed` / `delete-failed`                                                                        |
+| `POST /settings/orgs`                                                   | session + CSRF   | form `csrf`, `name`: create an organisation (admin-scoped sessions); 303 to its members page, or `?error=org-exists`                                                                                                                                                                                                        |
+| `POST /settings/orgs/:org/members`                                      | session + CSRF   | form `csrf`, `login`, `role` (`member`, `admin`): add a member or change their role (organisation admins); `?error=last-admin` keeps the last admin                                                                                                                                                                         |
+| `POST /settings/orgs/:org/members/:login/remove`                        | session + CSRF   | form `csrf`: remove a member (organisation admins); leaving it yourself lands on `/`                                                                                                                                                                                                                                        |
 | `POST /:owner/:name/pulls`                                              | session + CSRF   | form `csrf`, `head`, `base?`, `title`, `body`: open a pull request; 303 to it                                                                                                                                                                                                                                               |
 | `POST /:owner/:name/issues/:number/edit`                                | session + CSRF   | form `csrf`, `title`, `body`, `shown?`: change an issue (its author or a writer); 303 to it; 409 `conflict` if the text changed since `shown`                                                                                                                                                                               |
 | `POST /:owner/:name/issues/:number/comments/:id/edit`                   | session + CSRF   | form `csrf`, `body`, `shown?`: change a comment (its author); 303 to it; as above                                                                                                                                                                                                                                           |
@@ -718,6 +725,7 @@ route means an admin-scoped token is required.
 | `POST /api/user/tokens`                                                 | PAT (admin)      | `{ label?, scope, expiresInDays? }`; the token is returned once                                                                                                                                                                                                                                                             |
 | `DELETE /api/user/tokens/:id`                                           | PAT (admin)      | revoke a token                                                                                                                                                                                                                                                                                                              |
 | `POST /api/orgs`                                                        | PAT (admin)      | `{ name }`; the caller becomes its admin                                                                                                                                                                                                                                                                                    |
+| `GET /api/orgs/:org`                                                    | public           | `{ name, createdAt, yourRole }`: whether an owner is an organisation, and your membership (`null` for none)                                                                                                                                                                                                                 |
 | `GET /api/orgs/:org/members`                                            | member           | the organisation's members and roles                                                                                                                                                                                                                                                                                        |
 | `PUT /api/orgs/:org/members/:login`                                     | org admin        | `{ role: "member" \| "admin" }`                                                                                                                                                                                                                                                                                             |
 | `DELETE /api/orgs/:org/members/:login`                                  | org admin        | remove a member                                                                                                                                                                                                                                                                                                             |
@@ -1062,6 +1070,7 @@ read for the ore-ci deploy.
 | 6m   | Review threads on lines of a pull request's Files changed tab in the web UI                                       | done     |
 | 6n   | Create and delete tags from the web UI                                                                            | done     |
 | 6o   | Delete a repository from its settings page                                                                        | done     |
+| 6p   | Organizations in the web UI: create one, see and manage its members                                               | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be
