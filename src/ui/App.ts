@@ -134,6 +134,7 @@ export const App = Html.component({
                   ...r.params,
                   state: r.search.state ?? "open",
                   before: r.search.before,
+                  error: r.search.error,
                 },
               }),
             Pull: (r) =>

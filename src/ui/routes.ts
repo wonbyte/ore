@@ -68,7 +68,10 @@ export const AppRoute = Route.union({
       path: Schema.optional(Schema.String),
     },
   }),
-  Pulls: Route.make("/:owner/:name/pulls", { params: repo, search: pullState }),
+  Pulls: Route.make("/:owner/:name/pulls", {
+    params: repo,
+    search: { ...pullState, ...formResult },
+  }),
   Pull: Route.make("/:owner/:name/pulls/:number", {
     params: numbered,
     search: formResult,

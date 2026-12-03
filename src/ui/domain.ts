@@ -23,6 +23,15 @@ export const SessionInfo = Schema.Struct({
 
 export const AuthProviders = Schema.Struct({ github: Schema.Boolean });
 
+export const Branch = Schema.Struct({
+  name: Schema.String,
+  default: Schema.Boolean,
+});
+export const Branches = Schema.Struct({
+  defaultBranch: Schema.String,
+  branches: Schema.Array(Branch),
+});
+
 export const Token = Schema.Struct({
   id: Schema.String,
   label: Schema.String,

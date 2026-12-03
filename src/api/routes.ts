@@ -213,6 +213,7 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/:owner/:name/issues", forms.createIssue)
     .add("POST", "/:owner/:name/issues/:number/comments", forms.addIssueComment)
     .add("POST", "/:owner/:name/issues/:number/state", forms.setIssueState)
+    .add("POST", "/:owner/:name/pulls", forms.createPull)
     .add("POST", "/:owner/:name/pulls/:number/reviews", forms.reviewPull)
     .add("POST", "/:owner/:name/pulls/:number/merge", forms.mergePull)
     .add("POST", "/:owner/:name/pulls/:number/state", forms.setPullState)

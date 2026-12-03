@@ -436,7 +436,8 @@ owner's repositories, a repository's tree and README (Markdown, without
 raw HTML), a file, pull requests (with their merge blockers) and issues
 (with comments), and settings. Signed in, the issue pages have forms to
 open an issue, comment, and close (as completed or not planned) or
-reopen one; the pull request page has forms to comment on it, approve
+reopen one; the pull request list has a form to open one from two of
+the repository's branches (writers); the pull request page has forms to comment on it, approve
 it or request changes (writers other than its author), merge it at the
 head commit the page showed (writers), close or reopen it (its author or
 a writer), and reply to or resolve its threads. The home page has a form
@@ -661,6 +662,7 @@ route means an admin-scoped token is required.
 | `POST /:owner/:name/issues`                                             | session + CSRF   | form `csrf`, `title`, `body`: open an issue; 303 to it                                                                                                                                                                                                                     |
 | `POST /:owner/:name/issues/:number/comments`                            | session + CSRF   | form `csrf`, `body`: comment; 303 to the comment                                                                                                                                                                                                                           |
 | `POST /:owner/:name/issues/:number/state`                               | session + CSRF   | form `csrf`, `state`, `reason?`: close or reopen; 303 to the issue                                                                                                                                                                                                         |
+| `POST /:owner/:name/pulls`                                              | session + CSRF   | form `csrf`, `head`, `base?`, `title`, `body`: open a pull request; 303 to it                                                                                                                                                                                              |
 | `POST /:owner/:name/pulls/:number/reviews`                              | session + CSRF   | form `csrf`, `verdict` (`comment`, `approve`, `request_changes`), `commit?`, `body`: review; a moved head comes back as `conflict`                                                                                                                                         |
 | `POST /:owner/:name/pulls/:number/merge`                                | session + CSRF   | form `csrf`, `method`, `sha`, `deleteHeadBranch?` (`on`): merge; a blocked merge or a moved head comes back as `cannot-merge`                                                                                                                                              |
 | `POST /:owner/:name/pulls/:number/state`                                | session + CSRF   | form `csrf`, `state`: close or reopen; 303 to the pull request                                                                                                                                                                                                             |
@@ -1005,6 +1007,7 @@ read for the ore-ci deploy.
 | 6a   | Writes from the web UI: CSRF-checked forms; open, comment on, close and reopen issues                             | done     |
 | 6b   | Pull requests from the web UI: review, approve, merge, close and reopen; reply to and resolve threads             | done     |
 | 6c   | Accounts from the web UI: create repositories; list, create and revoke tokens                                     | done     |
+| 6d   | Open a pull request from the web UI, choosing its branches                                                        | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be
