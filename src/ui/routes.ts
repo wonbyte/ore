@@ -92,6 +92,16 @@ export const AppRoute = Route.union({
       done: Schema.optional(Schema.String),
     },
   }),
+  // `before` pages back from a feed sequence number; `type` narrows it.
+  Activity: Route.make("/:owner/:name/activity", {
+    params: repo,
+    search: {
+      ...before,
+      type: Schema.optional(
+        Schema.Literals(["push", "pull_request", "issue", "check"]),
+      ),
+    },
+  }),
   CiRuns: Route.make("/:owner/:name/ci", { params: repo, search: formResult }),
   CiRun: Route.make("/:owner/:name/ci/:run", {
     params: { ...repo, run: Schema.String },

@@ -28,6 +28,7 @@ import {
   CiRunDetail,
   CiRuns,
   History,
+  Feed,
   Tags,
   Collaborators,
   Labels,
@@ -344,6 +345,35 @@ export class ListTags extends Query.Service<ListTags>()("ore/ListTags", {
       const ore = yield* Ore;
       return ({ owner, name }) =>
         ore.get(`${repoPath(owner, name)}/tags`, Tags);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A repository's event feed: the events after `after`, oldest first, or
+// with no `after` the newest `limit`; `types` narrows it.
+export class ListEvents extends Query.Service<ListEvents>()("ore/ListEvents", {
+  args: {
+    ...RepoArgs,
+    after: Schema.optional(Schema.Number),
+    limit: Schema.Number,
+    types: Schema.optional(Schema.String),
+  },
+  success: Feed,
+  error: ApiError,
+  staleTime: "15 seconds",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, after, limit, types }) =>
+        ore.get(
+          `${repoPath(owner, name)}/events${query({
+            after: after === undefined ? undefined : String(after),
+            limit: String(limit),
+            types,
+          })}`,
+          Feed,
+        );
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

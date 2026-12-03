@@ -344,6 +344,35 @@ export const Thread = Schema.Struct({
 export type Thread = typeof Thread.Type;
 export const Threads = Schema.Struct({ threads: Schema.Array(Thread) });
 
+// One event of a repository's feed (src/api/events.ts). Which fields are
+// set depends on its type: push, pull_request, issue or check.
+export const FeedEvent = Schema.Struct({
+  seq: Schema.Number,
+  type: Schema.String,
+  by: Schema.String,
+  at: Schema.String,
+  action: Schema.optional(Schema.String),
+  number: Schema.optional(Schema.Number),
+  // Push events.
+  ref: Schema.optional(Schema.String),
+  kind: Schema.optional(Schema.String),
+  before: Schema.optional(Schema.String),
+  after: Schema.optional(Schema.String),
+  // Check events.
+  sha: Schema.optional(Schema.String),
+  check: Schema.optional(Schema.String),
+  status: Schema.optional(Schema.String),
+  conclusion: Schema.optional(Schema.String),
+  // An issue closed by a merged pull request.
+  pull: Schema.optional(Schema.Number),
+});
+export type FeedEvent = typeof FeedEvent.Type;
+export const Feed = Schema.Struct({
+  events: Schema.Array(FeedEvent),
+  next: Schema.Number,
+  gap: Schema.Boolean,
+});
+
 export const Pulls = Schema.Struct({
   pulls: Schema.Array(Pull),
   next: Schema.NullOr(Schema.Number),

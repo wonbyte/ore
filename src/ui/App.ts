@@ -7,6 +7,7 @@ import { AsyncResult } from "effect/reactivity";
 import { Component, Head, Router, UiSchema } from "effect/ui";
 import { Html, HtmlHead } from "effect/ui/html";
 import { CurrentUser } from "./api";
+import { ActivityPage } from "./pages/Activity";
 import { BlobPage } from "./pages/Blob";
 import { HomePage } from "./pages/Home";
 import { IssuePage, IssuesPage } from "./pages/Issues";
@@ -178,6 +179,11 @@ export const App = Html.component({
               EditPage(h, {
                 key: AppRoute.printPath(r),
                 props: { ...r.params, kind: "pull", error: r.search.error },
+              }),
+            Activity: (r) =>
+              ActivityPage(h, {
+                key: AppRoute.print(r),
+                props: { ...r.params, ...r.search },
               }),
             CiRuns: (r) =>
               CiRunsPage(h, {
