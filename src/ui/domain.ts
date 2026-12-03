@@ -27,9 +27,13 @@ export const Branch = Schema.Struct({
   name: Schema.String,
   oid: Schema.String,
   default: Schema.Boolean,
-  // The tip's latest CI run.
+  // The tip's latest CI run; a run that never started has no id.
   ci: Schema.optional(
-    Schema.Struct({ id: Schema.String, status: Schema.String }),
+    Schema.Struct({
+      id: Schema.NullOr(Schema.String),
+      status: Schema.String,
+      error: Schema.optional(Schema.String),
+    }),
   ),
 });
 export const Branches = Schema.Struct({

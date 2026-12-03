@@ -18,6 +18,7 @@ export const CommitsPage = Html.component({
     owner: Schema.String,
     name: Schema.String,
     ref: Schema.optional(Schema.String),
+    from: Schema.optional(Schema.String),
   }),
   model: Schema.Null,
   message: Schema.Never,
@@ -43,14 +44,14 @@ export const CommitsPage = Html.component({
     update: () => null,
     head: ({ props }) => [
       Head.title(
-        `Commits${props.ref === undefined ? "" : ` · ${props.ref}`} · ${props.owner}/${props.name}`,
+        `Commits${(props.from ?? props.ref) === undefined ? "" : ` · ${props.from ?? props.ref}`} · ${props.owner}/${props.name}`,
       ),
     ],
     view: (h) => {
-      const { owner, name, ref } = h.props;
+      const { owner, name, ref, from } = h.props;
       const here = AppRoute.Commits.href({
         params: { owner, name },
-        search: { ref },
+        search: { ref, from },
       });
       return h.section(
         repoHeader(h, owner, name, "code", administers(h.queries.repo)),
@@ -68,7 +69,10 @@ export const CommitsPage = Html.component({
                 .class("crumbs")
                 .children(
                   "History of ",
-                  h.span.class("badge").children(value.ref),
+                  h.span.class("badge").children(from ?? value.ref),
+                  from === undefined
+                    ? null
+                    : [" from ", h.code(value.ref.slice(0, 7))],
                   " · ",
                   h.a
                     .attr(
@@ -84,17 +88,27 @@ export const CommitsPage = Html.component({
                 .class("pager")
                 .attr("aria-label", "Pages")
                 .children(
-                  ref === undefined
-                    ? null
-                    : h.a
+                  from !== undefined
+                    ? h.a
                         .attr(
                           "href",
                           AppRoute.Commits.href({
                             params: { owner, name },
-                            search: {},
+                            search: { ref: from },
                           }),
                         )
-                        .children("Default branch"),
+                        .children("Newest")
+                    : ref === undefined
+                      ? null
+                      : h.a
+                          .attr(
+                            "href",
+                            AppRoute.Commits.href({
+                              params: { owner, name },
+                              search: {},
+                            }),
+                          )
+                          .children("Default branch"),
                   older === undefined
                     ? null
                     : h.a
@@ -102,7 +116,7 @@ export const CommitsPage = Html.component({
                           "href",
                           AppRoute.Commits.href({
                             params: { owner, name },
-                            search: { ref: older },
+                            search: { ref: older, from: from ?? value.ref },
                           }),
                         )
                         .children("Older"),
@@ -144,6 +158,8 @@ export const BranchesPage = Html.component({
     view: (h) => {
       const { owner, name } = h.props;
       const here = AppRoute.Branches.href({ params: { owner, name } });
+      // A tag links by the object it names: a branch of the same name
+      // would win a lookup by name.
       const tree = (ref: string) =>
         AppRoute.Tree.href({ params: { owner, name }, search: { ref } });
       const history = (ref: string) =>
@@ -206,7 +222,7 @@ export const BranchesPage = Html.component({
                       h.li
                         .key(tag.name)
                         .children(
-                          h.a.attr("href", tree(tag.name)).children(tag.name),
+                          h.a.attr("href", tree(tag.target)).children(tag.name),
                           tag.annotated
                             ? [" ", h.span.class("badge").children("annotated")]
                             : null,
@@ -216,7 +232,7 @@ export const BranchesPage = Html.component({
                               h.code(tag.target.slice(0, 7)),
                               " · ",
                               h.a
-                                .attr("href", history(tag.name))
+                                .attr("href", history(tag.target))
                                 .children("History"),
                             ),
                         ),

@@ -585,7 +585,12 @@ describe("web UI forms", () => {
           "content-type": "application/x-git-receive-pack-request",
         },
         rawBody: await pushBody(
-          [{ ref: "refs/heads/long", oldOid: ZERO, newOid: parent }],
+          [
+            { ref: "refs/heads/long", oldOid: ZERO, newOid: parent },
+            // A tag and a branch of the same name, on other commits.
+            { ref: "refs/tags/v1", oldOid: ZERO, newOid: baseSha },
+            { ref: "refs/heads/v1", oldOid: ZERO, newOid: headSha },
+          ],
           objects,
           "report-status",
         ),
@@ -598,10 +603,20 @@ describe("web UI forms", () => {
     expect(long).toContain("step 30");
     expect(long).toContain("step 1<");
     expect(long).not.toContain("step 0<");
-    expect(long).toContain(`href="/${repo}/commits?ref=${chain[0]}">Older</a>`);
-    const next = await get(`/${repo}/commits?ref=${chain[0]}`);
+    expect(long).toContain(
+      `href="/${repo}/commits?ref=${chain[0]}&amp;from=long">Older</a>`,
+    );
+    const next = await get(`/${repo}/commits?ref=${chain[0]}&from=long`);
     expect(next).toContain("step 0<");
     expect(next).toContain("second");
+    // It still names where it started, and links back there.
+    expect(next).toContain('History of <span class="badge">long</span>');
+    expect(next).toContain(`href="/${repo}/commits?ref=long">Newest</a>`);
+    // A tag links by its commit, not by a name a branch also has.
+    const refs = await get(`/${repo}/branches`);
+    expect(refs).toContain(`href="/${repo}/tree?ref=${baseSha}">v1</a>`);
+    // An empty ref is the default branch.
+    expect(await get(`/${repo}/commits?ref=`)).toContain(baseSha.slice(0, 7));
     // A ref with no history lists nothing.
     expect(await get(`/${repo}/commits?ref=nope`)).toContain("No commits.");
   });
