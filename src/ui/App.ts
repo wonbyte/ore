@@ -18,7 +18,7 @@ import { CiRunPage, CiRunsPage } from "./pages/Ci";
 import { EditPage } from "./pages/Edit";
 import { PullCommitsPage, PullFilesPage } from "./pages/PullChanges";
 import { SettingsPage } from "./pages/Settings";
-import { RepoSettingsPage } from "./pages/RepoSettings";
+import { RepoDeletePage, RepoSettingsPage } from "./pages/RepoSettings";
 import { TreePage } from "./pages/Repo";
 import { AppRoute } from "./routes";
 
@@ -213,6 +213,11 @@ export const App = Html.component({
               }),
             PullFiles: (r) =>
               PullFilesPage(h, {
+                key: AppRoute.printPath(r),
+                props: { ...r.params, ...r.search },
+              }),
+            RepoDelete: (r) =>
+              RepoDeletePage(h, {
                 key: AppRoute.printPath(r),
                 props: { ...r.params, ...r.search },
               }),

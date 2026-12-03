@@ -1104,14 +1104,20 @@ describe("web UI forms", () => {
         headers: { cookie: browser.cookie },
       })
     ).text();
-    expect(settings).toContain(`action="/${repo}/delete"`);
-    expect(settings).toContain(`Type ${repo} to confirm`);
+    expect(settings).toContain(`href="/${repo}/delete"`);
+    const page = await (
+      await call("GET", `/${repo}/delete`, {
+        headers: { cookie: browser.cookie },
+      })
+    ).text();
+    expect(page).toContain(`action="/${repo}/delete"`);
+    expect(page).toContain(`Type ${repo} to confirm`);
     const remove = (confirm: string, who = browser) =>
       post(who, `/${repo}/delete`, { csrf: who.csrf, confirm });
     // The wrong name keeps it.
     const wrong = await remove("someone/else");
     expect(wrong.headers.get("location")).toBe(
-      `/${repo}/settings?error=not-confirmed`,
+      `/${repo}/delete?error=not-confirmed`,
     );
     expect(
       (await call("GET", `/api/repos/${repo}`, { token: owner.token })).status,
@@ -1123,8 +1129,9 @@ describe("web UI forms", () => {
       body: { role: "write" },
     });
     const writerBrowser = await signIn(writer);
-    expect((await remove(repo, writerBrowser)).headers.get("location")).toBe(
-      `/${repo}/settings?error=forbidden`,
+    // Refused for who they are, not asked to retype the name.
+    expect((await remove("x", writerBrowser)).headers.get("location")).toBe(
+      `/${repo}/delete?error=forbidden`,
     );
     const done = await remove(repo);
     expect(done.headers.get("location")).toBe("/?done=repo-deleted");
