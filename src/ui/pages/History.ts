@@ -221,58 +221,52 @@ export const BranchesPage = Html.component({
           onSuccess: ({ value }) =>
             value.branches.length === 0
               ? h.p.class("muted").children("No branches yet.")
-              : h.ul
-                  .class("list")
-                  .children(
-                    ...value.branches.map((branch) =>
-                      h.li
-                        .key(branch.name)
+              : h.ul.class("list").children(
+                  ...value.branches.map((branch) =>
+                    h.li.key(branch.name).children(
+                      h.a.attr("href", tree(branch.name)).children(branch.name),
+                      branch.default
+                        ? [" ", h.span.class("badge").children("default")]
+                        : null,
+                      branch.ci === undefined
+                        ? null
+                        : [
+                            " ",
+                            h.span
+                              .class("badge", `ci-${branch.ci.status}`)
+                              .attr("title", "The tip's latest CI run")
+                              .children(`CI ${branch.ci.status}`),
+                          ],
+                      h.p
+                        .class("muted")
                         .children(
+                          h.code(branch.oid.slice(0, 7)),
+                          " · ",
                           h.a
-                            .attr("href", tree(branch.name))
-                            .children(branch.name),
-                          branch.default
-                            ? [" ", h.span.class("badge").children("default")]
-                            : null,
-                          branch.ci === undefined
-                            ? null
-                            : [
-                                " ",
-                                h.span
-                                  .class("badge", `ci-${branch.ci.status}`)
-                                  .attr("title", "The tip's latest CI run")
-                                  .children(`CI ${branch.ci.status}`),
-                              ],
-                          h.p
-                            .class("muted")
-                            .children(
-                              h.code(branch.oid.slice(0, 7)),
-                              " · ",
-                              h.a
-                                .attr("href", history(branch.name))
-                                .children("History"),
-                            ),
-                          csrf === null || branch.default
-                            ? null
-                            : writeForm(
-                                h,
-                                `${base}/branches/delete`,
-                                csrf,
-                                h.input.attrs({
-                                  type: "hidden",
-                                  name: "name",
-                                  value: branch.name,
-                                }),
-                                h.button
-                                  .attrs({
-                                    type: "submit",
-                                    "aria-label": `Delete ${branch.name}`,
-                                  })
-                                  .children("Delete"),
-                              ),
+                            .attr("href", history(branch.name))
+                            .children("History"),
                         ),
+                      csrf === null || branch.default
+                        ? null
+                        : writeForm(
+                            h,
+                            `${base}/branches/delete`,
+                            csrf,
+                            h.input.attrs({
+                              type: "hidden",
+                              name: "name",
+                              value: branch.name,
+                            }),
+                            h.button
+                              .attrs({
+                                type: "submit",
+                                "aria-label": `Delete ${branch.name}`,
+                              })
+                              .children("Delete"),
+                          ),
                     ),
                   ),
+                ),
         }),
         csrf === null
           ? null
