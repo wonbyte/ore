@@ -248,6 +248,32 @@ export const createPull = formRoute({
       : undefined,
 });
 
+// POST /<owner>/<name>/issues/<number>/labels: set its labels (the
+// boxes ticked) and assignees (logins split on commas or spaces).
+export const setIssueLabels = formRoute({
+  handler: issues.updateIssue,
+  body: (form) => ({
+    labels: form.getAll("label"),
+    assignees: (form.get("assignees") ?? "")
+      .split(/[\s,]+/)
+      .filter((login) => login !== ""),
+  }),
+  back: (params) => issuePath(params),
+  done: (params) => issuePath(params),
+});
+
+// POST /<owner>/<name>/labels: create a label.
+export const createLabel = formRoute({
+  handler: issues.createLabel,
+  body: (form) => ({
+    name: (form.get("name") ?? "").trim(),
+    color: form.get("color") ?? "",
+    description: field(form, "description"),
+  }),
+  back: (params) => `${repoPath(params)}/issues`,
+  done: (params) => `${repoPath(params)}/issues`,
+});
+
 function pullPath(params: RouteParams): string {
   return `${repoPath(params)}/pulls/${params["number"] ?? ""}`;
 }

@@ -102,6 +102,8 @@ export const Label = Schema.Struct({
   description: Schema.String,
 });
 
+export const Labels = Schema.Struct({ labels: Schema.Array(Label) });
+
 export const Issue = Schema.Struct({
   number: Schema.Number,
   title: Schema.String,

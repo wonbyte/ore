@@ -20,6 +20,7 @@ import {
   Pull,
   Pulls,
   Branches,
+  Labels,
   Reviews,
   Tokens,
   Threads,
@@ -400,6 +401,22 @@ export class GetIssue extends Query.Service<GetIssue>()("ore/GetIssue", {
 }
 
 const MAX_COMMENT_PAGES = 10;
+
+// A repository's labels.
+export class RepoLabels extends Query.Service<RepoLabels>()("ore/RepoLabels", {
+  args: RepoArgs,
+  success: Labels,
+  error: ApiError,
+  staleTime: "15 seconds",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name }) =>
+        ore.get(`${repoPath(owner, name)}/labels`, Labels);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
 
 export class IssueComments extends Query.Service<IssueComments>()(
   "ore/IssueComments",
