@@ -341,6 +341,24 @@ suggestion applies only while its file is as it was at the commit its
 thread was opened on; if a later push changed that file, it is refused
 as outdated. Only regular text files up to 512 KiB are edited.
 
+### Event feed
+
+Everything that happens in a repository is also an event in its feed:
+pushes, pull request activity (opened, edited, reviewed, commented,
+thread resolved, merged and so on) and checks. `GET .../events` returns
+them oldest first, each with a sequence number `seq`, plus `next`, the
+number to pass as `after` on the next call. Without `after` it returns the
+newest events. With `wait=<seconds>` (up to 25) and an `after` cursor, the
+call is held until an event arrives, so an agent can follow a repository
+with a loop of reads instead of polling every route. `types` narrows the
+list to `push`, `pull_request` or `check`.
+
+The repository's Durable Object numbers each event as it takes it into
+the outbox, in the same storage write, and keeps the newest 10,000. A
+reader whose cursor fell behind what was kept gets `gap: true` and should
+re-read the state it follows. Deleting a repository clears its feed, and a
+repository made again under the same name starts a new one.
+
 ### CI
 
 A repository opts in with `.ore/ci.json` at the root of a commit:
@@ -540,6 +558,7 @@ route means an admin-scoped token is required.
 | `GET`/`POST /api/repos/:owner/:name/pulls/:number/reviews`              | read / read      | list reviews; post `{ verdict?: "approve" \| "request_changes" \| "comment", body?, commit?, findings?: [{ path?, line?, side?, severity?, category?, suggestion?, body }] }` (verdicts need write and not the author)                                                    |
 | `PUT /api/repos/:owner/:name/pulls/:number/reviews/:id/dismiss`         | admin            | `{ reason }`                                                                                                                                                                                                                                                              |
 | `POST /api/repos/:owner/:name/pulls/:number/suggestions`                | write            | `{ threads: [ids], message? }`: apply suggestions as one commit on the head branch                                                                                                                                                                                        |
+| `GET /api/repos/:owner/:name/events?after=&limit=&wait=&types=`         | read             | the repository's events after a cursor (up to 100, held up to 25 s with `wait`)                                                                                                                                                                                           |
 | `GET /api/repos/:owner/:name/commits/:sha/checks`                       | read             | `ore/ci` and the posted checks on a commit                                                                                                                                                                                                                                |
 | `PUT /api/repos/:owner/:name/commits/:sha/checks/:name`                 | write            | post or update `<login>/<name>`: `{ status?, conclusion?, title?, summary?, detailsUrl?, annotations?: [{ path, line, endLine?, level?, message, title? }] }`                                                                                                             |
 | `GET /api/repos/:owner/:name/commits/:sha/checks/:login/:name`          | read             | one check with its annotations                                                                                                                                                                                                                                            |
@@ -612,6 +631,7 @@ with their own type, and everything else (SVG included) as
 | Threads                                            | 500 per pull request, 100 replies each, comments 8 KiB                     | ore                                                                      |
 | Checks                                             | 50 per commit, 100 annotations each, 56 KiB per check                      | ore                                                                      |
 | Suggestions applied at once                        | 50, in text files up to 512 KiB                                            | ore                                                                      |
+| Event feed                                         | newest 10,000 events per repository; 100 per read; 25 s wait               | ore                                                                      |
 
 Not supported: SSH, Git LFS, signed pushes (`push-cert`), partial clone
 (`filter`), the dumb HTTP protocol, and push over protocol v2 (git itself
@@ -751,13 +771,14 @@ read for the ore-ci deploy.
 | `src/catalog/stratadb.ts`                       | Typed stratadb HTTP client with conditions and retries         |
 | `src/catalog/model.ts`                          | Records and key layout                                         |
 | `src/catalog/catalog.ts`                        | Every catalog read and write                                   |
-| `src/artifacts/repo-object.ts`                  | Durable Object: token cache and push-event outbox              |
+| `src/artifacts/repo-object.ts`                  | Durable Object: token cache, event outbox and feed, push lock  |
 | `src/artifacts/errors.ts`                       | Artifacts error codes to HTTP errors                           |
 | `src/api/handlers.ts`, `routes.ts`, `router.ts` | The control plane                                              |
 | `src/api/refs.ts`                               | The refs API (branches and tags)                               |
 | `src/api/pulls.ts`                              | Pull requests: open, compare, merge                            |
 | `src/api/reviews.ts`, `blockers.ts`             | Reviews, threads, comments; what stands between a PR and merge |
 | `src/api/checks.ts`, `suggestions.ts`           | Posted checks; applying suggestions as a commit                |
+| `src/api/events.ts`                             | The event feed                                                 |
 | `src/git/edit.ts`                               | Looking up and replacing files and lines in a tree             |
 | `src/git/graph.ts`, `diff.ts`, `merge.ts`       | Merge base, tree and line diffs, file-level three-way merge    |
 | `src/git/objects.ts`                            | Writing trees, commits and packfiles                           |
@@ -787,7 +808,7 @@ read for the ore-ci deploy.
 | 4a   | Pull requests: open, compare (commits, diffs), merge, squash or fast-forward, `requireCiPass`                     | done    |
 | 4b-1 | Agent users, reviews with structured findings, threads, required approvals/checks/threads, merge blockers         | done    |
 | 4b-2 | Checks API (`<login>/<name>` with annotations), applying suggestions as a commit                                  | done    |
-| 4b-3 | Event feed: pull request and push events readable by agents                                                       | planned |
+| 4b-3 | Event feed: pull request and push events readable by agents                                                       | done    |
 | 4c   | Issues, numbered with pull requests; labels; comments; closing issues from a merge                                | planned |
 | 4d   | Web UI rendered by the Worker                                                                                     | planned |
 | 5    | OAuth login, SSH keys (needs an inbound TCP path such as Spectrum), Git LFS                                       | planned |

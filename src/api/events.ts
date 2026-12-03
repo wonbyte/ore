@@ -1,0 +1,77 @@
+// The event feed: what happened in a repository, in order, for agents and
+// integrations that would otherwise poll several routes. Pushes, pull
+// request activity (opened, reviewed, commented, merged...) and checks
+// all appear here, each with a sequence number. A reader keeps the
+// `next` number and asks for the events after it; with `wait`, the call
+// is held until an event arrives (up to 25 seconds), so a loop of reads
+// sees changes as they happen.
+//
+// The feed keeps the newest 10,000 events of a repository. A reader that
+// falls further behind is told so with `gap: true` and should re-read the
+// state it cares about.
+
+import { HttpError } from "../errors";
+import {
+  MAX_FEED_PAGE,
+  MAX_FEED_WAIT_MS,
+  type FeedEvent,
+} from "../artifacts/repo-object";
+import { json } from "../http";
+import { loadRepo, type ApiHandler } from "./handlers";
+
+const TYPES: ReadonlySet<FeedEvent["type"]> = new Set([
+  "push",
+  "pull_request",
+  "check",
+]);
+
+function intParam(
+  url: URL,
+  name: string,
+  min: number,
+  max: number,
+): number | null {
+  const raw = url.searchParams.get(name);
+  if (raw === null) return null;
+  const value = /^[0-9]{1,15}$/.test(raw) ? Number(raw) : NaN;
+  if (!Number.isSafeInteger(value) || value < min || value > max)
+    throw new HttpError(
+      "unprocessable",
+      `${name} must be a whole number from ${min} to ${max}`,
+    );
+  return value;
+}
+
+export const listEvents: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "read");
+  const url = new URL(context.request.url);
+  const after = intParam(url, "after", 0, Number.MAX_SAFE_INTEGER);
+  const limit = intParam(url, "limit", 1, MAX_FEED_PAGE) ?? 50;
+  const waitSeconds = intParam(url, "wait", 0, MAX_FEED_WAIT_MS / 1000) ?? 0;
+  const typesParam = url.searchParams.get("types");
+  const types =
+    typesParam === null
+      ? null
+      : new Set(typesParam.split(",").filter((type) => type !== ""));
+  if (types !== null)
+    for (const type of types)
+      if (!TYPES.has(type as FeedEvent["type"]))
+        throw new HttpError(
+          "unprocessable",
+          "types lists push, pull_request or check",
+        );
+  if (waitSeconds > 0 && after === null)
+    throw new HttpError("unprocessable", "wait needs an after cursor");
+
+  const page = await context.env.REPO_OBJECT.getByName(
+    repo.artifactsName,
+  ).readFeed(after, limit, waitSeconds * 1000);
+  // The object is named after the repository's name, which a deleted and
+  // re-created repository shares: only this incarnation's events are shown.
+  const events = page.events.filter(
+    (event) =>
+      event.generation === repo.generation &&
+      (types === null || types.has(event.type)),
+  );
+  return json({ events, next: page.next, gap: page.gap });
+};
