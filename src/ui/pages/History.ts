@@ -12,7 +12,9 @@ import {
   GetRepo,
   ListBranches,
   ListTags,
+  RepoBranchRules,
 } from "../api";
+import { type BranchRules, refusedCommands, type Role } from "../../git/policy";
 import { AppRoute } from "../routes";
 import {
   administers,
@@ -174,6 +176,11 @@ export const BranchesPage = Html.component({
       query: ListTags,
       args: ({ props }) => ({ owner: props.owner, name: props.name }),
     },
+    // The rules, so a Delete the push policy would refuse is not offered.
+    rules: {
+      query: RepoBranchRules,
+      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+    },
   },
 })
   .make({
@@ -202,6 +209,18 @@ export const BranchesPage = Html.component({
         (role === "write" || role === "admin")
           ? session.csrf
           : null;
+      // Whether the push policy (src/git/policy.ts), as the API applies
+      // it, lets this viewer delete a ref; rules not yet known offer it.
+      const mayDelete = (ref: string): boolean =>
+        role === undefined ||
+        !AsyncResult.isSuccess(h.queries.rules) ||
+        !AsyncResult.isSuccess(h.queries.repo) ||
+        !refusedCommands([{ ref, oldOid: "", newOid: "", kind: "delete" }], {
+          role: role as Role,
+          defaultBranch: h.queries.repo.value.defaultBranch,
+          // The API's own rules, already validated when they were set.
+          rules: h.queries.rules.value as unknown as BranchRules,
+        }).has(ref);
       const done =
         h.props.done !== undefined && Object.hasOwn(DONE, h.props.done)
           ? DONE[h.props.done]
@@ -248,7 +267,9 @@ export const BranchesPage = Html.component({
                             .attr("href", history(branch.name))
                             .children("History"),
                         ),
-                      csrf === null || branch.default
+                      csrf === null ||
+                        branch.default ||
+                        !mayDelete(`refs/heads/${branch.name}`)
                         ? null
                         : writeForm(
                             h,
@@ -320,7 +341,7 @@ export const BranchesPage = Html.component({
                             .attr("href", history(tag.target))
                             .children("History"),
                         ),
-                      csrf === null
+                      csrf === null || !mayDelete(`refs/tags/${tag.name}`)
                         ? null
                         : writeForm(
                             h,
@@ -378,5 +399,6 @@ export const BranchesPage = Html.component({
       GetRepo.layer,
       ListBranches.layer,
       ListTags.layer,
+      RepoBranchRules.layer,
     ]),
   );
