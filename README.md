@@ -563,10 +563,12 @@ admins: on this repository, `main` must allow admins alone.
 The quickest way to set it up is the **ore on ore setup** workflow
 (Actions, "Run workflow"): in the `production` environment it mints a
 one-day token with the operator token, imports this repository, makes
-`main` admin-only, copies the six deploy secrets from GitHub into ore,
+`main` admin-only, copies the eight deploy secrets from GitHub into ore,
 pushes the workflow's commit to ore's `main` (which starts a run there),
 and revokes the token (`scripts/ore-on-ore.mjs`). Run it again to bring
-ore's copy up to GitHub's `main`.
+ore's copy up to GitHub's `main`. A commit has one run, so run by hand
+when ore already has the commit, it restarts that run if it failed (for
+instance a runner that lost its log stream).
 No secret leaves GitHub Actions. By hand, with `ORE_TOKEN` holding an
 admin-scoped personal access token:
 
@@ -757,6 +759,12 @@ Not supported: SSH, Git LFS file locking, signed pushes (`push-cert`), partial c
 (`filter`), the dumb HTTP protocol, and push over protocol v2 (git itself
 uses v1 for push).
 
+SSH is deferred. A Worker cannot accept inbound TCP, and Spectrum, the
+Cloudflare product that can, forwards only to an origin server, not to a
+Worker: SSH would need an always-on server outside ore's Cloudflare-only
+design, plus a Spectrum plan. HTTPS with a token (and a credential
+helper) covers every git operation in the meantime.
+
 ## Develop
 
 Requires Node.js 26 (CI uses the version in `.nvmrc`), git 2.32 or newer
@@ -936,28 +944,28 @@ read for the ore-ci deploy.
 
 ## Roadmap
 
-| Step | Scope                                                                                                             | State   |
-| ---- | ----------------------------------------------------------------------------------------------------------------- | ------- |
-| 1    | Git hosting over smart HTTP on Artifacts, PATs, users, orgs, repositories, branch rules, push events, CI/CD       | done    |
-| 2    | Repository import from public HTTPS remotes via Artifacts `import()`                                              | done    |
-| 2b   | Force-push protection (verify after apply, revert on violation) and tag rules                                     | done    |
-| 2c   | Per-ref rejection for pushes refused before forwarding                                                            | done    |
-| 2d   | Refs API: branches and tags listed, created and deleted through the control plane                                 | done    |
-| 3    | ore-native CI: `.ore/ci.json` pipelines run by `@cloudflare/ci` (Workflows, Sandbox), started from the push queue | done    |
-| 3b   | CI secrets for admin-only refs, step filters, a Node.js 26 runner image, ore's own pipeline deploying ore         | done    |
-| 3c   | Mirror pushes to another remote (GitHub) through ore-ci; GitHub deploys only ore-ci                               | done    |
-| 3d   | Parallel CI steps (`needs`), CI status on branches and tags in the refs API                                       | done    |
-| 4a   | Pull requests: open, compare (commits, diffs), merge, squash or fast-forward, `requireCiPass`                     | done    |
-| 4b-1 | Agent users, reviews with structured findings, threads, required approvals/checks/threads, merge blockers         | done    |
-| 4b-2 | Checks API (`<login>/<name>` with annotations), applying suggestions as a commit                                  | done    |
-| 4b-3 | Event feed: pull request and push events readable by agents                                                       | done    |
-| 4c   | Issues, numbered with pull requests; labels; comments; closing issues from a merge                                | done    |
-| 4d-1 | Browsing API: directory listings and file text at a branch, tag or commit                                         | done    |
-| 4d-2 | Browser sessions: sign in with a token into a read-only session cookie                                            | done    |
-| 4d-3 | Web UI rendered by the Worker with Effect UI: repositories, files, pull requests, issues; hydrated in the browser | done    |
-| 5a   | Git LFS: batch API and basic transfers, objects in R2                                                             | done    |
-| 5b   | Sign in with GitHub: OAuth with PKCE for linked accounts; a settings page to link and unlink                      | done    |
-| 5    | SSH keys (needs an inbound TCP path such as Spectrum)                                                             | planned |
+| Step | Scope                                                                                                             | State    |
+| ---- | ----------------------------------------------------------------------------------------------------------------- | -------- |
+| 1    | Git hosting over smart HTTP on Artifacts, PATs, users, orgs, repositories, branch rules, push events, CI/CD       | done     |
+| 2    | Repository import from public HTTPS remotes via Artifacts `import()`                                              | done     |
+| 2b   | Force-push protection (verify after apply, revert on violation) and tag rules                                     | done     |
+| 2c   | Per-ref rejection for pushes refused before forwarding                                                            | done     |
+| 2d   | Refs API: branches and tags listed, created and deleted through the control plane                                 | done     |
+| 3    | ore-native CI: `.ore/ci.json` pipelines run by `@cloudflare/ci` (Workflows, Sandbox), started from the push queue | done     |
+| 3b   | CI secrets for admin-only refs, step filters, a Node.js 26 runner image, ore's own pipeline deploying ore         | done     |
+| 3c   | Mirror pushes to another remote (GitHub) through ore-ci; GitHub deploys only ore-ci                               | done     |
+| 3d   | Parallel CI steps (`needs`), CI status on branches and tags in the refs API                                       | done     |
+| 4a   | Pull requests: open, compare (commits, diffs), merge, squash or fast-forward, `requireCiPass`                     | done     |
+| 4b-1 | Agent users, reviews with structured findings, threads, required approvals/checks/threads, merge blockers         | done     |
+| 4b-2 | Checks API (`<login>/<name>` with annotations), applying suggestions as a commit                                  | done     |
+| 4b-3 | Event feed: pull request and push events readable by agents                                                       | done     |
+| 4c   | Issues, numbered with pull requests; labels; comments; closing issues from a merge                                | done     |
+| 4d-1 | Browsing API: directory listings and file text at a branch, tag or commit                                         | done     |
+| 4d-2 | Browser sessions: sign in with a token into a read-only session cookie                                            | done     |
+| 4d-3 | Web UI rendered by the Worker with Effect UI: repositories, files, pull requests, issues; hydrated in the browser | done     |
+| 5a   | Git LFS: batch API and basic transfers, objects in R2                                                             | done     |
+| 5b   | Sign in with GitHub: OAuth with PKCE for linked accounts; a settings page to link and unlink                      | done     |
+| 5    | SSH keys                                                                                                          | deferred |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be
