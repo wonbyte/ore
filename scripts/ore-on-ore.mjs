@@ -19,6 +19,8 @@ import { execFileSync } from "node:child_process";
 //      what GitHub holds; the push starts a CI run through ore's queue as
 //      any push does. If main already had that commit, starts a run for
 //      main through the API instead.
+//   6. Run by hand (RERUN_FAILED=true), restarts that commit's run if it
+//      failed.
 //
 // Required environment: ORE_URL, ADMIN_TOKEN, ORE_LOGIN, REPO_NAME,
 // SOURCE_URL, PUSH_SHA and the variables named in DEPLOY_SECRETS. Run from
@@ -249,6 +251,27 @@ try {
   console.log(
     `CI run for ${run.ref} at ${run.sha}: ${run.id ?? "not started"}${run.error ? ` (${run.error})` : ""}`,
   );
+
+  // 6. Started by hand (RERUN_FAILED=true): a commit has one run, so a run
+  //    that failed for a reason outside the commit (a runner that lost its
+  //    log stream) is restarted rather than reported again.
+  if (env.RERUN_FAILED === "true" && !pushed && run.id) {
+    const current = await call("GET", `${repoPath}/ci/runs/${run.id}`, {
+      token,
+    });
+    if (current.status !== 200) fail("reading the CI run", current);
+    if (["failed", "cancelled"].includes(current.json.status)) {
+      const restarted = await call(
+        "POST",
+        `${repoPath}/ci/runs/${run.id}/rerun`,
+        { token },
+      );
+      if (restarted.status !== 202) fail("restarting the CI run", restarted);
+      console.log(`CI run ${run.id} was ${current.json.status}; restarted`);
+    } else {
+      console.log(`CI run ${run.id} is ${current.json.status}`);
+    }
+  }
 } finally {
   const revoked = await call("DELETE", `/api/user/tokens/${issued.json.id}`, {
     token,
