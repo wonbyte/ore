@@ -155,6 +155,13 @@ function isLogin(value: unknown): value is string {
   return typeof value === "string" && /^[a-z0-9][a-z0-9._-]{0,62}$/.test(value);
 }
 
+async function readObject(request: Request): Promise<Record<string, unknown>> {
+  const body = await readJson<unknown>(request);
+  if (typeof body !== "object" || body === null || Array.isArray(body))
+    throw new HttpError("unprocessable", "the body must be a JSON object");
+  return body as Record<string, unknown>;
+}
+
 // ---- access ----------------------------------------------------------------------
 
 // The caller, who must be signed in with a token that may write.
@@ -180,14 +187,14 @@ async function loadIssue(
   return issue;
 }
 
-// Labels must exist in the repository's set; they are stored as the
-// set spells them.
+// Labels are named ignoring case and must exist in the repository's set;
+// issues store their ids.
 function resolveLabels(
   names: readonly string[],
   labels: readonly LabelRecord[],
 ): string[] {
   const byName = new Map(
-    labels.map((label) => [label.name.toLowerCase(), label.name]),
+    labels.map((label) => [label.name.toLowerCase(), label.id]),
   );
   const resolved = names.map((name) => {
     const found = byName.get(name.toLowerCase());
@@ -196,6 +203,15 @@ function resolveLabels(
     return found;
   });
   return [...new Set(resolved)];
+}
+
+// The ids of `issue`'s labels that are still in the set.
+function liveLabels(
+  issue: IssueRecord,
+  labels: readonly LabelRecord[],
+): string[] {
+  const ids = new Set(labels.map((label) => label.id));
+  return issue.labels.filter((id) => ids.has(id));
 }
 
 // Assignees must be users who can read the repository.
@@ -220,14 +236,14 @@ async function checkAssignees(
 
 // ---- views -----------------------------------------------------------------------
 
-// Labels are shown with their color and description; a label deleted
-// from the set is no longer shown on the issues that carried it.
+// Labels are shown with their name, color and description; a label
+// deleted from the set is no longer shown on the issues that carried it.
 function issueView(issue: IssueRecord, labels: readonly LabelRecord[]) {
-  const byName = new Map(labels.map((label) => [label.name, label]));
+  const byId = new Map(labels.map((label) => [label.id, label]));
   return {
     ...issue,
-    labels: issue.labels.flatMap((name) => {
-      const label = byName.get(name);
+    labels: issue.labels.flatMap((id) => {
+      const label = byId.get(id);
       return label === undefined ? [] : [label];
     }),
   };
@@ -282,7 +298,7 @@ async function emitIssue(
 export const createIssue: ApiHandler = async (context) => {
   const { repo, role, principal: maybe } = await loadRepo(context, "read");
   const principal = participant(maybe);
-  const body = await readJson<Record<string, unknown>>(context.request);
+  const body = await readObject(context.request);
   const title = parseTitle(body["title"]);
   const text = parseText(body["body"], "body", MAX_ISSUE_BODY_BYTES, false);
   const labelSet = await context.catalog.getLabels(repo);
@@ -345,6 +361,11 @@ export const listIssues: ApiHandler = async (context) => {
   const assignee = search.get("assignee");
   const author = search.get("author");
   const labelSet = await context.catalog.getLabels(repo);
+  const byName = new Map(
+    labelSet.map((label) => [label.name.toLowerCase(), label.id]),
+  );
+  // A label not in the set matches nothing.
+  const wantedIds = wanted.map((name) => byName.get(name) ?? "");
   const { issues, next } = await context.catalog.listIssues(
     repo,
     (issue) => {
@@ -352,8 +373,7 @@ export const listIssues: ApiHandler = async (context) => {
       if (assignee !== null && !issue.assignees.includes(assignee))
         return false;
       if (author !== null && issue.author !== author) return false;
-      const carried = new Set(issue.labels.map((name) => name.toLowerCase()));
-      return wanted.every((name) => carried.has(name));
+      return wantedIds.every((id) => issue.labels.includes(id));
     },
     before,
     limit,
@@ -384,7 +404,7 @@ export const updateIssue: ApiHandler = async (context) => {
       "forbidden",
       "only the author or a writer may change an issue",
     );
-  const body = await readJson<Record<string, unknown>>(context.request);
+  const body = await readObject(context.request);
   const title =
     body["title"] === undefined ? undefined : parseTitle(body["title"]);
   const text =
@@ -449,7 +469,10 @@ export const updateIssue: ApiHandler = async (context) => {
         };
         actions.push("edited");
       }
-      if (labels !== undefined && !sameList(labels, current.labels)) {
+      if (
+        labels !== undefined &&
+        !sameList(labels, liveLabels(current, labelSet))
+      ) {
         next = { ...next, labels };
         actions.push("labeled");
       }
@@ -466,6 +489,13 @@ export const updateIssue: ApiHandler = async (context) => {
           closeReason: (reason as IssueCloseReason | undefined) ?? "completed",
         };
         actions.push("closed");
+      } else if (
+        state === "closed" &&
+        reason !== undefined &&
+        current.closeReason !== reason
+      ) {
+        next = { ...next, closeReason: reason as IssueCloseReason };
+        actions.push("edited");
       } else if (state === "open" && current.state === "closed") {
         const {
           closedAt: _at,
@@ -490,6 +520,8 @@ function sameList(a: readonly string[], b: readonly string[]): boolean {
 }
 
 // ---- comments --------------------------------------------------------------------
+
+const COMMENT_ID = /^[0-9a-z]{9}[0-9a-f]{8}$/;
 
 function commentId(): string {
   // Time first, so ids sort in the order comments were made.
@@ -527,7 +559,7 @@ export const addComment: ApiHandler = async (context) => {
   const { repo, principal: maybe } = await loadRepo(context, "read");
   const principal = participant(maybe);
   const issue = await loadIssue(context, repo);
-  const body = await readJson<Record<string, unknown>>(context.request);
+  const body = await readObject(context.request);
   const comment: IssueCommentRecord = {
     id: commentId(),
     author: principal.user.login,
@@ -557,7 +589,9 @@ export const updateComment: ApiHandler = async (context) => {
   const principal = participant(maybe);
   const issue = await loadIssue(context, repo);
   const id = param(context, "comment");
-  const body = await readJson<Record<string, unknown>>(context.request);
+  if (!COMMENT_ID.test(id))
+    throw new HttpError("not_found", "comment not found");
+  const body = await readObject(context.request);
   const text = parseText(body["body"], "body", MAX_COMMENT_BYTES, true);
   const updated = await context.catalog.updateIssueComment(
     repo,
@@ -574,6 +608,11 @@ export const updateComment: ApiHandler = async (context) => {
 
 // ---- labels ----------------------------------------------------------------------
 
+function labelId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(6));
+  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 export const listLabels: ApiHandler = async (context) => {
   const { repo } = await loadRepo(context, "read");
   return json({ labels: await context.catalog.getLabels(repo) });
@@ -582,8 +621,9 @@ export const listLabels: ApiHandler = async (context) => {
 export const createLabel: ApiHandler = async (context) => {
   const { repo, principal } = await loadRepo(context, "write");
   participant(principal);
-  const body = await readJson<Record<string, unknown>>(context.request);
+  const body = await readObject(context.request);
   const label: LabelRecord = {
+    id: labelId(),
     name: parseLabelName(body["name"]),
     color: parseColor(body["color"]),
     description: parseDescription(body["description"]),
@@ -609,7 +649,7 @@ export const updateLabel: ApiHandler = async (context) => {
   const { repo, principal } = await loadRepo(context, "write");
   participant(principal);
   const name = param(context, "label").toLowerCase();
-  const body = await readJson<Record<string, unknown>>(context.request);
+  const body = await readObject(context.request);
   if (body["name"] !== undefined)
     throw new HttpError(
       "unprocessable",
@@ -654,8 +694,10 @@ export const deleteLabel: ApiHandler = async (context) => {
 
 // ---- closing issues from a merge -----------------------------------------------------
 
+// The keyword and the number on one line: "close" at the end of a line
+// does not reach a "#5" that starts the next.
 const CLOSING =
-  /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#([1-9][0-9]{0,8})\b/gi;
+  /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)[ \t]*:?[ \t]+#([1-9][0-9]{0,8})\b/gi;
 
 // The issue numbers a pull request's title and body say it closes, in
 // the order they appear, without repeats, at most MAX_CLOSED_BY_PULL.
