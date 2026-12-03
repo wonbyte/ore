@@ -184,6 +184,7 @@ export const githubCallback: ApiHandler = async (context) => {
       id: account.id,
       login: account.login,
       linkedAt: new Date().toISOString(),
+      patId: owner.pat.id,
     });
     if (!linked) return failed("github-taken");
     context.logger.info("github.linked", { login });

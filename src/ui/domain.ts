@@ -39,6 +39,8 @@ export const Repo = Schema.Struct({
   visibility: Schema.String,
   defaultBranch: Schema.String,
   cloneUrl: Schema.String,
+  // The viewer's role, after their session's scope cap.
+  yourRole: Schema.optional(Schema.String),
 });
 export type Repo = typeof Repo.Type;
 

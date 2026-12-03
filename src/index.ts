@@ -4,7 +4,7 @@
 //   queue   push events recorded into the catalog
 // plus the RepoObject Durable Object class, exported for the runtime.
 
-import { buildRouter } from "./api/routes";
+import { buildFormRouter, buildRouter } from "./api/routes";
 import { Catalog } from "./catalog/catalog";
 import { StrataClient } from "./catalog/stratadb";
 import { consumePushEvents } from "./events/consumer";
@@ -19,6 +19,7 @@ import { isPagePath, renderPage } from "./ui/render";
 export { RepoObject } from "./artifacts/repo-object";
 
 const router = buildRouter();
+const formRouter = buildFormRouter();
 
 function catalogFor(env: Env): Catalog {
   return new Catalog(new StrataClient(env.STRATADB, env.STRATADB_TOKEN));
@@ -38,7 +39,11 @@ async function dispatch(
   url: URL,
   services: Services,
 ): Promise<{ route: string; response: Response }> {
-  const match = router.match(request.method, url.pathname);
+  let match = router.match(request.method, url.pathname);
+  if (match === null && request.method === "POST") {
+    const form = formRouter.match(request.method, url.pathname);
+    if (form !== null && form !== "method_mismatch") match = form;
+  }
   if (match === null) throw new HttpError("not_found", "no such route");
   if (match === "method_mismatch")
     throw new HttpError(

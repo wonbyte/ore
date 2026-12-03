@@ -71,8 +71,14 @@ interface FormSpec {
 
 function formRoute(spec: FormSpec): ApiHandler {
   return async (context) => {
-    // "/api/..." and the like are never an owner's: no such route.
-    if (RESERVED_OWNER_NAMES.has(context.params["owner"] ?? ""))
+    // "/api/..." and the like are never an owner's, and an issue number
+    // is digits: anything else is no such route (and never reaches a
+    // redirect's Location).
+    const number = context.params["number"];
+    if (
+      RESERVED_OWNER_NAMES.has(context.params["owner"] ?? "") ||
+      (number !== undefined && !/^[1-9][0-9]{0,8}$/.test(number))
+    )
       throw new HttpError("not_found", "no such route");
     if (!sameOrigin(context))
       throw new HttpError("forbidden", "send the form from ore's own page");

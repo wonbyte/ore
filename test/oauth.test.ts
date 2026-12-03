@@ -183,6 +183,33 @@ describe("signing in with GitHub", () => {
     ).toBe(404);
   });
 
+  it("writes only while the token that made the link lives", async () => {
+    const user = await createUser();
+    const github = account();
+    await link(user, github);
+    const flow = await started(await call("GET", "/login/oauth/github"));
+    const session = header(cookiesOf(await callback(flow, github)));
+    const scope = async () =>
+      (
+        (await (
+          await call("GET", "/api/session", { headers: { cookie: session } })
+        ).json()) as { scope: string }
+      ).scope;
+    expect(await scope()).toBe("write");
+    // The link was made from a session of the user's first token.
+    const tokens = (await (
+      await call("GET", "/api/user/tokens", { token: user.token })
+    ).json()) as { tokens: { id: string }[] };
+    const keep = await call("POST", "/api/user/tokens", {
+      token: user.token,
+      body: { scope: "admin" },
+    });
+    const other = ((await keep.json()) as { token: string }).token;
+    for (const token of tokens.tokens)
+      await call("DELETE", `/api/user/tokens/${token.id}`, { token: other });
+    expect(await scope()).toBe("read");
+  });
+
   it("keeps an account to one user", async () => {
     const first = await createUser();
     const second = await createUser();

@@ -1,7 +1,8 @@
 // Who is calling. A principal is a user acting through one personal access
 // token; the token's scope caps the role the user would otherwise have. A
 // browser session started with GitHub has no token of its own and acts
-// through a stand-in one with read scope (githubSessionPat).
+// through a stand-in one (githubSessionPat): write scope while the token
+// that made the link lives, else read.
 //
 // There are three outcomes for a request: no credential at all (anonymous,
 // which public repositories allow for reading), a valid credential, or a
@@ -83,7 +84,18 @@ async function sessionPrincipal(
     // again) stays ended.
     if (Date.parse(session.createdAt) < Date.parse(linked.link.linkedAt))
       return null;
-    return { user, pat: githubSessionPat(session) };
+    // It writes while the token that made the link lives; after that it
+    // reads, until the user links again with a live token.
+    const linker =
+      linked.link.patId === undefined
+        ? null
+        : await catalog.getPat(linked.link.patId);
+    const writes =
+      linker !== null &&
+      linker.login === user.login &&
+      !isExpired(linker, now) &&
+      !isRevokedBy(linker, user.tokensValidFrom);
+    return { user, pat: githubSessionPat(session, writes ? "write" : "read") };
   }
   if (session.patId === undefined) return null;
   const pat = await catalog.getPat(session.patId);
@@ -141,16 +153,20 @@ export async function sessionAndOwner(
   return principal === null ? null : { sessionId: session.id, principal };
 }
 
-// The token a GitHub session acts through: write scope (a link is made
-// only from an admin-scoped session), living as long as the session,
-// never stored and never usable outside it. Like any session, it reads
-// with the cookie alone and writes only through CSRF-checked forms.
-function githubSessionPat(session: SessionRecord): PatRecord {
+// The token a GitHub session acts through: write scope while the
+// admin-scoped token that made the link lives, else read; living as long
+// as the session, never stored and never usable outside it. Like any
+// session, it reads with the cookie alone and writes only through
+// CSRF-checked forms.
+function githubSessionPat(
+  session: SessionRecord,
+  scope: "read" | "write",
+): PatRecord {
   return {
     id: `session-${session.id}`,
     login: session.login,
     label: "GitHub sign-in",
-    scope: "write",
+    scope,
     hash: "",
     createdAt: session.createdAt,
     expiresAt: session.expiresAt,
