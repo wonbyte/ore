@@ -298,16 +298,29 @@ export interface SessionRecord {
 // Names the web UI uses for its own pages, which no user or organisation
 // may take: "/login" must not be someone's profile.
 export const RESERVED_OWNER_NAMES: ReadonlySet<string> = new Set([
+  ".well-known",
   "admin",
   "api",
   "assets",
+  "favicon.ico",
   "health",
   "login",
   "logout",
   "new",
+  "robots.txt",
   "settings",
   "ui",
 ]);
+
+// One entry of a user's session index: enough to prune without reading
+// each session.
+export interface SessionEntry {
+  readonly id: string;
+  readonly expiresAt: string;
+}
+
+// The most sessions a user keeps; signing in past it ends the oldest.
+export const MAX_SESSIONS_PER_USER = 20;
 
 export type UserKind = "human" | "agent";
 
@@ -463,6 +476,7 @@ export const keys = {
   userPats: (login: string) => `{ore:user:${login}}:pats`,
   pat: (id: string) => `{ore:pat:${id}}`,
   session: (id: string) => `{ore:session:${id}}`,
+  userSessions: (login: string) => `{ore:user:${login}}:sessions`,
   owner: (name: string) => `{ore:owner:${name}}`,
   ownerRepos: (name: string) => `{ore:owner:${name}}:repos`,
   orgProfile: (name: string) => `{ore:org:${name}}:profile`,

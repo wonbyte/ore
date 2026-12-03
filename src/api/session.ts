@@ -3,6 +3,7 @@
 // come from ore's origin, so another site cannot sign a browser in to an
 // account of its choosing or sign it out.
 
+import { parsePat } from "../auth/pat";
 import { authenticate } from "../auth/principal";
 import {
   clearedCookie,
@@ -60,10 +61,19 @@ async function readForm(request: Request): Promise<URLSearchParams> {
   const type = request.headers.get("content-type") ?? "";
   if (!type.startsWith("application/x-www-form-urlencoded"))
     throw new HttpError("unprocessable", "send the form urlencoded");
-  const text = await request.text();
-  if (text.length > MAX_FORM_BYTES)
+  if (Number(request.headers.get("content-length") ?? "0") > MAX_FORM_BYTES)
     throw new HttpError("payload_too_large", "form too large");
-  return new URLSearchParams(text);
+  const bytes = await request.arrayBuffer();
+  if (bytes.byteLength > MAX_FORM_BYTES)
+    throw new HttpError("payload_too_large", "form too large");
+  return new URLSearchParams(new TextDecoder().decode(bytes));
+}
+
+// The session the request's cookie names, if it is live.
+async function currentSession(context: ApiContext) {
+  const value = readCookie(context.request, cookieName(context.url));
+  if (value === null) return null;
+  return findSession(context.catalog, context.env.PAT_PEPPER, value);
 }
 
 export const login: ApiHandler = async (context) => {
@@ -74,7 +84,9 @@ export const login: ApiHandler = async (context) => {
   const token = (form.get("token") ?? "").trim();
   const failed = () =>
     redirect(`/login?error=invalid&next=${encodeURIComponent(next)}`);
-  if (token === "") return failed();
+  // A malformed token never reaches a request header, where a stray
+  // control character would make the header itself invalid.
+  if (parsePat(token) === null) return failed();
   // The token is checked exactly as an API call would check it.
   const check = new Request(context.url.toString(), {
     headers: { authorization: `Bearer ${token}` },
@@ -91,6 +103,9 @@ export const login: ApiHandler = async (context) => {
     throw error;
   }
   if (principal === null) return failed();
+  // Signing in over a live session ends that one.
+  const previous = await currentSession(context);
+  if (previous !== null) await context.catalog.deleteSession(previous);
   const value = await createSession(
     context.catalog,
     context.env.PAT_PEPPER,
@@ -104,14 +119,70 @@ export const login: ApiHandler = async (context) => {
 export const logout: ApiHandler = async (context) => {
   if (!sameOrigin(context))
     throw new HttpError("forbidden", "sign out from ore's own page");
-  const value = readCookie(context.request, cookieName(context.url));
-  if (value !== null) {
-    const session = await findSession(
-      context.catalog,
-      context.env.PAT_PEPPER,
-      value,
-    );
-    if (session !== null) await context.catalog.deleteSession(session.id);
-  }
+  const session = await currentSession(context);
+  if (session !== null) await context.catalog.deleteSession(session);
   return redirect("/", clearedCookie(context.url));
+};
+
+// ---- pages ---------------------------------------------------------------------
+// Minimal pages until the web UI renders its own: the sign-in form, and a
+// home page that says who is signed in.
+
+function escape(text: string): string {
+  return text.replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ] as string,
+  );
+}
+
+function page(title: string, body: string): Response {
+  return new Response(
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)} · ore</title></head><body>${body}</body></html>`,
+    {
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+        "content-security-policy":
+          "default-src 'none'; form-action 'self'; frame-ancestors 'none'",
+        "x-content-type-options": "nosniff",
+      },
+    },
+  );
+}
+
+export const loginPage: ApiHandler = async (context) => {
+  const next = safeNext(context.url.searchParams.get("next"));
+  const error =
+    context.url.searchParams.get("error") === "invalid"
+      ? `<p role="alert">That token was not accepted.</p>`
+      : "";
+  return page(
+    "Sign in",
+    `<main><h1>Sign in to ore</h1>${error}<form method="post" action="/login"><label>Personal access token <input type="password" name="token" autocomplete="current-password" required></label><input type="hidden" name="next" value="${escape(next)}"><button type="submit">Sign in</button></form></main>`,
+  );
+};
+
+export const homePage: ApiHandler = async (context) => {
+  // Who the session is, checked as an API read would check it, so a
+  // session whose token was revoked reads as signed out here too.
+  const cookie = context.request.headers.get("cookie");
+  const principal =
+    cookie === null
+      ? null
+      : await authenticate(
+          new Request(new URL("/api/user", context.url), {
+            headers: { cookie },
+          }),
+          context.catalog,
+          context.env.PAT_PEPPER,
+        );
+  return page(
+    "ore",
+    principal === null
+      ? `<main><h1>ore</h1><p><a href="/login">Sign in</a></p></main>`
+      : `<main><h1>ore</h1><p>Signed in as ${escape(principal.user.login)}.</p><form method="post" action="/logout"><button type="submit">Sign out</button></form></main>`,
+  );
 };
