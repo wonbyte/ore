@@ -579,9 +579,48 @@ export const PullPage = Html.component({
                             .class("muted")
                             .children(
                               `${review.author} ${VERDICTS[review.verdict] ?? review.verdict} · ${date(review.at)}`,
-                              review.dismissed === true ? " · dismissed" : "",
+                              review.dismissal === undefined ? "" : " · ",
+                              review.dismissal === undefined
+                                ? null
+                                : h.span
+                                    .class("badge state-closed")
+                                    .children("dismissed"),
                             ),
                           markdown(h, review.body),
+                          review.dismissal === undefined
+                            ? null
+                            : h.p
+                                .class("muted")
+                                .children(
+                                  `Dismissed by ${review.dismissal.by} on ${date(review.dismissal.at)}: ${review.dismissal.reason}`,
+                                ),
+                          // Admins dismiss an approval or a request for
+                          // changes that should no longer count.
+                          csrf === null ||
+                            role !== "admin" ||
+                            review.dismissal !== undefined ||
+                            review.verdict === "comment"
+                            ? null
+                            : h.details.children(
+                                h.summary("Dismiss"),
+                                writeForm(
+                                  h,
+                                  `${base}/reviews/${review.id}/dismiss`,
+                                  csrf,
+                                  h.label
+                                    .attr("for", `dismiss-${review.id}`)
+                                    .children("Reason"),
+                                  h.input.attrs({
+                                    id: `dismiss-${review.id}`,
+                                    name: "reason",
+                                    required: "",
+                                    maxlength: "1024",
+                                  }),
+                                  h.button
+                                    .attr("type", "submit")
+                                    .children("Dismiss review"),
+                                ),
+                              ),
                         ),
                     ),
                   ),

@@ -303,7 +303,14 @@ export const Review = Schema.Struct({
   commit: Schema.String,
   at: Schema.String,
   body: Schema.String,
-  dismissed: Schema.optional(Schema.Boolean),
+  // Set when an admin dismissed it: it no longer counts.
+  dismissal: Schema.optional(
+    Schema.Struct({
+      by: Schema.String,
+      at: Schema.String,
+      reason: Schema.String,
+    }),
+  ),
 });
 export const Reviews = Schema.Struct({ reviews: Schema.Array(Review) });
 
