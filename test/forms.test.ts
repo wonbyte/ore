@@ -1026,6 +1026,69 @@ describe("web UI forms", () => {
     ).toBe(`${page}?error=forbidden`);
   });
 
+  it("creates and deletes tags from the branches page", async () => {
+    const { owner, repo, headSha } = await pullFixture();
+    const browser = await signIn(owner);
+    const page = `/${repo}/branches`;
+    const location = async (path: string, fields: Record<string, string>) =>
+      (
+        await post(browser, path, { csrf: browser.csrf, ...fields })
+      ).headers.get("location");
+    const html = await (
+      await call("GET", page, { headers: { cookie: browser.cookie } })
+    ).text();
+    expect(html).toContain(`action="/${repo}/tags"`);
+    expect(
+      await location(`/${repo}/tags`, { name: "v1.0", target: "feature" }),
+    ).toBe(`${page}?done=tag-created`);
+    const listed = (await (
+      await call("GET", `/api/repos/${repo}/tags`, { token: owner.token })
+    ).json()) as { tags: { name: string; target: string }[] };
+    expect(listed.tags.find((t) => t.name === "v1.0")?.target).toBe(headSha);
+    const after = await (
+      await call("GET", `${page}?done=tag-created`, {
+        headers: { cookie: browser.cookie },
+      })
+    ).text();
+    expect(after).toContain("Tag created.");
+    expect(after).toContain('aria-label="Delete tag v1.0"');
+    expect(
+      await location(`/${repo}/tags`, { name: "v1.0", target: "main" }),
+    ).toBe(`${page}?error=tag-exists`);
+    expect(
+      await location(`/${repo}/tags`, { name: "bad..tag", target: "main" }),
+    ).toBe(`${page}?error=invalid`);
+    expect(
+      await location(`/${repo}/tags`, { name: "v2", target: "nowhere" }),
+    ).toBe(`${page}?error=invalid`);
+    // A tag rule keeps a protected tag.
+    expect(
+      (
+        await call("PUT", `/api/repos/${repo}/branch-rules`, {
+          token: owner.token,
+          body: { rules: [], tagRules: [{ pattern: "v1.0" }] },
+        })
+      ).status,
+    ).toBe(200);
+    expect(await location(`/${repo}/tags/delete`, { name: "v1.0" })).toBe(
+      `${page}?error=ref-refused`,
+    );
+    await call("PUT", `/api/repos/${repo}/branch-rules`, {
+      token: owner.token,
+      body: { rules: [] },
+    });
+    expect(await location(`/${repo}/tags/delete`, { name: "v1.0" })).toBe(
+      `${page}?done=tag-deleted`,
+    );
+    // Already gone is what was asked; a name no tag could have is not.
+    expect(await location(`/${repo}/tags/delete`, { name: "v1.0" })).toBe(
+      `${page}?done=tag-deleted`,
+    );
+    expect(await location(`/${repo}/tags/delete`, { name: "bad..tag" })).toBe(
+      `${page}?error=invalid`,
+    );
+  });
+
   it("counts a head already merged outside ore as merged", async () => {
     const { owner, writer, name, repo, baseSha, headSha } = await pullFixture();
     // main moves to the head commit without ore's merge.

@@ -27,6 +27,8 @@ import {
 const DONE: Record<string, string> = {
   created: "Branch created.",
   deleted: "Branch deleted.",
+  "tag-created": "Tag created.",
+  "tag-deleted": "Tag deleted.",
 };
 
 const PAGE = 30;
@@ -302,30 +304,71 @@ export const BranchesPage = Html.component({
           onSuccess: ({ value }) =>
             value.tags.length === 0
               ? h.p.class("muted").children("No tags.")
-              : h.ul
-                  .class("list")
-                  .children(
-                    ...value.tags.map((tag) =>
-                      h.li
-                        .key(tag.name)
+              : h.ul.class("list").children(
+                  ...value.tags.map((tag) =>
+                    h.li.key(tag.name).children(
+                      h.a.attr("href", tree(tag.target)).children(tag.name),
+                      tag.annotated
+                        ? [" ", h.span.class("badge").children("annotated")]
+                        : null,
+                      h.p
+                        .class("muted")
                         .children(
-                          h.a.attr("href", tree(tag.target)).children(tag.name),
-                          tag.annotated
-                            ? [" ", h.span.class("badge").children("annotated")]
-                            : null,
-                          h.p
-                            .class("muted")
-                            .children(
-                              h.code(tag.target.slice(0, 7)),
-                              " · ",
-                              h.a
-                                .attr("href", history(tag.target))
-                                .children("History"),
-                            ),
+                          h.code(tag.target.slice(0, 7)),
+                          " · ",
+                          h.a
+                            .attr("href", history(tag.target))
+                            .children("History"),
                         ),
+                      csrf === null
+                        ? null
+                        : writeForm(
+                            h,
+                            `${base}/tags/delete`,
+                            csrf,
+                            h.input.attrs({
+                              type: "hidden",
+                              name: "name",
+                              value: tag.name,
+                            }),
+                            h.button
+                              .attrs({
+                                type: "submit",
+                                "aria-label": `Delete tag ${tag.name}`,
+                              })
+                              .children("Delete"),
+                          ),
                     ),
                   ),
+                ),
         }),
+        csrf === null
+          ? null
+          : writeForm(
+              h,
+              `${base}/tags`,
+              csrf,
+              h.label.attr("for", "tag-name").children("New tag"),
+              h.input.attrs({
+                id: "tag-name",
+                name: "name",
+                required: "",
+                maxlength: "255",
+                autocomplete: "off",
+              }),
+              h.label
+                .attr("for", "tag-target")
+                .children("At (a branch, tag or commit id)"),
+              h.input.attrs({
+                id: "tag-target",
+                name: "target",
+                required: "",
+                value: AsyncResult.isSuccess(h.queries.repo)
+                  ? h.queries.repo.value.defaultBranch
+                  : "",
+              }),
+              h.button.attr("type", "submit").children("Create tag"),
+            ),
       );
     },
   })

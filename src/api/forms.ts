@@ -20,7 +20,7 @@ import { HttpError, isHttpError } from "../errors";
 import { editedDigest } from "../ui/digest";
 import { pageHeaders } from "../ui/render";
 import { CI_RUN_ID, CI_SECRET_NAME } from "../ci/contract";
-import { isValidBranchName } from "../git/refs";
+import { isValidBranchName, isValidTagName } from "../git/refs";
 import * as ci from "./ci";
 import * as handlers from "./handlers";
 import type { ApiContext, ApiHandler } from "./handlers";
@@ -52,6 +52,7 @@ export type FormError =
   | "ci-secrets"
   | "secret-in-use"
   | "branch-exists"
+  | "tag-exists"
   | "ref-refused";
 
 function errorCode(status: number): FormError | null {
@@ -294,9 +295,13 @@ function branchesPath(params: RouteParams): string {
   return `${repoPath(params)}/branches`;
 }
 
-// The branch a form names, as the API's path parameter (a branch name
-// may hold slashes, so it travels in the form, not the form's path).
-function withBranch(handler: ApiHandler, method: string): ApiHandler {
+// The branch or tag a form names, as the API's path parameter (a ref
+// name may hold slashes, so it travels in the form, not the form's path).
+function withRef(
+  handler: ApiHandler,
+  method: string,
+  param: "branch" | "tag",
+): ApiHandler {
   return (context) =>
     context.request.json().then((body) => {
       const { name, ...rest } = body as { name: string } & Record<
@@ -305,7 +310,7 @@ function withBranch(handler: ApiHandler, method: string): ApiHandler {
       >;
       return handler({
         ...context,
-        params: { ...context.params, branch: name },
+        params: { ...context.params, [param]: name },
         request: new Request(context.url.toString(), {
           method,
           headers: { "content-type": "application/json" },
@@ -315,7 +320,11 @@ function withBranch(handler: ApiHandler, method: string): ApiHandler {
     });
 }
 
-// A branch rule or the default branch refuses (the push policy's 403,
+function withBranch(handler: ApiHandler, method: string): ApiHandler {
+  return withRef(handler, method, "branch");
+}
+
+// A branch or tag rule, or the default branch, refuses (the push policy's 403,
 // src/git/policy.ts); any other 403 is the general "forbidden".
 function refRefusal(status: number, message: string): FormError | undefined {
   return status === 403 && /^(protected |the default branch )/.test(message)
@@ -359,6 +368,45 @@ export const deleteBranch = formRoute({
   // Already gone is what was asked.
   refusal: (status, message) =>
     status === 404 && message === "branch not found"
+      ? "done"
+      : refRefusal(status, message),
+});
+
+// POST /<owner>/<name>/tags: create a lightweight tag at a branch, tag
+// or commit (writers; tag rules may ask more).
+export const createTag = formRoute({
+  handler: withRef(refs.createTag, "PUT", "tag"),
+  body: (form) => ({
+    name: (form.get("name") ?? "").trim(),
+    target: (form.get("target") ?? "").trim(),
+  }),
+  back: branchesPath,
+  done: (params) => `${branchesPath(params)}?done=tag-created`,
+  refusal: (status, message) =>
+    status === 409 && / already exists$/.test(message)
+      ? "tag-exists"
+      : refRefusal(status, message),
+});
+
+// POST /<owner>/<name>/tags/delete: delete the tag the form names
+// (writers; tag rules may keep it).
+export const deleteTag = formRoute({
+  // As for branches: a name no tag could have is refused here, not
+  // taken for a tag already gone.
+  handler: (context) =>
+    context.request
+      .clone()
+      .json()
+      .then((body) => {
+        if (!isValidTagName((body as { name: string }).name))
+          throw new HttpError("unprocessable", "invalid tag name");
+        return withRef(refs.deleteTag, "DELETE", "tag")(context);
+      }),
+  body: (form) => ({ name: form.get("name") ?? "" }),
+  back: branchesPath,
+  done: (params) => `${branchesPath(params)}?done=tag-deleted`,
+  refusal: (status, message) =>
+    status === 404 && message === "tag not found"
       ? "done"
       : refRefusal(status, message),
 });
