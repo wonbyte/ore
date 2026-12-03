@@ -242,14 +242,13 @@ const VERDICTS: Record<string, string> = {
 const APPLY_FORM = "apply-suggestions";
 
 // A suggestion the API can still apply: on a line of the head's side,
-// open, and not yet applied.
+// and not yet applied (resolved threads included, as the API allows).
 function applicable(thread: Thread): boolean {
   return (
     thread.suggestion !== undefined &&
     thread.path !== undefined &&
     thread.line !== undefined &&
     (thread.side ?? "new") === "new" &&
-    !thread.resolved &&
     thread.applied === undefined
   );
 }
@@ -260,7 +259,8 @@ function threadView<Msg>(
   csrf: string | null,
   mayResolve: boolean,
   thread: Thread,
-  mayApply = false,
+  // The head commit when the viewer may apply suggestions, else null.
+  applyHead: string | null = null,
 ) {
   const where =
     thread.path === undefined
@@ -292,7 +292,7 @@ function threadView<Msg>(
               h.code(thread.applied.commit.slice(0, 7)),
               ".",
             ),
-      mayApply && applicable(thread)
+      applyHead !== null && applicable(thread)
         ? h.p(
             h.label(
               h.input.attrs({
@@ -303,6 +303,16 @@ function threadView<Msg>(
               }),
               " Include this suggestion in the commit",
             ),
+            // Refused as outdated if its file changed since then.
+            thread.commit === undefined || thread.commit === applyHead
+              ? null
+              : h.span
+                  .class("muted")
+                  .children(
+                    " (written against ",
+                    h.code(thread.commit.slice(0, 7)),
+                    ")",
+                  ),
           )
         : null,
       (thread.repliesOmitted ?? 0) === 0
@@ -689,6 +699,7 @@ export const PullPage = Html.component({
                   csrf !== null &&
                   writer &&
                   pull?.state === "open" &&
+                  typeof pull.headSha === "string" &&
                   value.threads.some(applicable)
                     ? h.form
                         .attrs({
@@ -734,7 +745,12 @@ export const PullPage = Html.component({
                             (session !== null &&
                               thread.author === session.login),
                           thread,
-                          csrf !== null && writer && pull?.state === "open",
+                          csrf !== null &&
+                            writer &&
+                            pull?.state === "open" &&
+                            typeof pull.headSha === "string"
+                            ? pull.headSha
+                            : null,
                         ),
                       ),
                     ),

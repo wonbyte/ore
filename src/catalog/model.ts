@@ -282,7 +282,11 @@ export const MAX_LABELS_PER_REPO = 100;
 export const MAX_LABELS_PER_ISSUE = 20;
 export const MAX_ASSIGNEES_PER_ISSUE = 10;
 // Shared with the web UI, which cannot import this module.
-export { MAX_LABEL_DESCRIPTION, MAX_LABEL_NAME } from "./limits";
+export {
+  MAX_LABEL_DESCRIPTION,
+  MAX_LABEL_NAME,
+  MAX_SUGGESTIONS_PER_COMMIT,
+} from "./limits";
 // The most issues one pull request's merge closes.
 export const MAX_CLOSED_BY_PULL = 20;
 
@@ -458,7 +462,6 @@ export const MAX_ANNOTATIONS_PER_CHECK = 100;
 // A check record stays well under stratadb's 64 KiB value cap.
 export const MAX_CHECK_RECORD_BYTES = 56 * 1024;
 
-export const MAX_SUGGESTIONS_PER_COMMIT = 50;
 export const MAX_REVIEWS_PER_PULL = 200;
 export const MAX_THREADS_PER_PULL = 500;
 export const MAX_REPLIES_PER_THREAD = 100;

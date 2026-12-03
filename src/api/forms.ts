@@ -64,6 +64,10 @@ export type FormError =
   | "import-branch"
   | "none-checked"
   | "suggestion-outdated"
+  | "too-many-suggestions"
+  | "head-gone"
+  | "suggestion-unchanged"
+  | "suggestion-local"
   | "too-many-members"
   | "ref-refused";
 
@@ -561,12 +565,23 @@ export const applySuggestions = formRoute({
   },
   back: (params) => pullPath(params),
   done: (params) => `${pullPath(params)}#threads`,
-  refusal: (status, message) =>
-    status === 422 && message === "none checked"
-      ? "none-checked"
-      : status === 409 && message.includes(" is outdated")
-        ? "suggestion-outdated"
-        : undefined,
+  refusal: (status, message) => {
+    if (status === 409 && message.includes(" is outdated"))
+      return "suggestion-outdated";
+    if (status !== 422) return undefined;
+    if (message === "none checked") return "none-checked";
+    if (message.startsWith("threads must list ")) return "too-many-suggestions";
+    if (message.startsWith("head branch ")) return "head-gone";
+    if (message.startsWith("the suggestions change nothing"))
+      return "suggestion-unchanged";
+    if (
+      / is a binary file$| apply this suggestion locally$| is not a regular file on /.test(
+        message,
+      )
+    )
+      return "suggestion-local";
+    return undefined;
+  },
 });
 
 // POST /<owner>/<name>/pulls: open a pull request.

@@ -5,6 +5,7 @@ import { Effect, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Mount, type View } from "effect/ui";
 import { Markdown, MarkdownParser, type Html } from "effect/ui/html";
+import { MAX_SUGGESTIONS_PER_COMMIT } from "../catalog/limits";
 import type { ApiError, Commit } from "./domain";
 import { AppRoute } from "./routes";
 
@@ -189,7 +190,14 @@ const FORM_ERRORS: Record<string, string> = {
   "import-branch": "That is not a valid branch name.",
   "none-checked": "Check at least one suggestion to apply.",
   "suggestion-outdated":
-    "A checked suggestion is outdated: its file changed since it was made. Apply the others, or edit the file.",
+    "Nothing was committed: a checked suggestion is outdated, because its file changed since the commit it was written against (shown beside it). Uncheck it and apply the rest.",
+  "too-many-suggestions": `Check at most ${MAX_SUGGESTIONS_PER_COMMIT} suggestions per commit.`,
+  "head-gone":
+    "The head branch no longer exists, so suggestions cannot be committed to it.",
+  "suggestion-unchanged":
+    "Nothing was committed: the checked suggestions change nothing, as the lines already read that way.",
+  "suggestion-local":
+    "Nothing was committed: a checked suggestion's file is binary, too large or not a regular file. Apply it locally.",
   "member-exists":
     "They already belong: change their role in the list instead.",
   "too-many-members": "This organization has as many members as it may.",
