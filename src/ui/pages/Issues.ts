@@ -367,11 +367,11 @@ export const IssuePage = Html.component({
       const repoLabels = AsyncResult.isSuccess(h.queries.labels)
         ? h.queries.labels.value.labels
         : null;
+      // The labels and assignees the page shows go with the form, so the
+      // server applies only what was changed. Without the label list
+      // (loading or failed), only assignees are offered.
       const triage =
-        session === null ||
-        issue === null ||
-        repoLabels === null ||
-        !writes(session, role)
+        session === null || issue === null || !writes(session, role)
           ? null
           : h.details.class("new").children(
               h.summary("Labels and assignees"),
@@ -379,24 +379,43 @@ export const IssuePage = Html.component({
                 h,
                 `${base}/labels`,
                 session.csrf,
-                ...(repoLabels.length === 0
-                  ? [h.p.class("muted").children("No labels yet.")]
-                  : repoLabels.map((label) =>
-                      h.label
-                        .key(label.name)
-                        .class("check")
-                        .children(
-                          h.input.attrs({
-                            type: "checkbox",
-                            name: "label",
-                            value: label.name,
-                            ...(issue.labels.some((l) => l.name === label.name)
-                              ? { checked: "" }
-                              : {}),
-                          }),
-                          ` ${label.name}`,
-                        ),
-                    )),
+                ...(repoLabels === null
+                  ? []
+                  : repoLabels.length === 0
+                    ? [h.p.class("muted").children("No labels yet.")]
+                    : repoLabels.flatMap((label) => {
+                        const on = issue.labels.some(
+                          (l) => l.name === label.name,
+                        );
+                        return [
+                          h.label
+                            .key(label.name)
+                            .class("check")
+                            .children(
+                              h.input.attrs({
+                                type: "checkbox",
+                                name: "label",
+                                value: label.name,
+                                ...(on ? { checked: "" } : {}),
+                              }),
+                              ` ${label.name}`,
+                            ),
+                          ...(on
+                            ? [
+                                h.input.key(`shown-${label.name}`).attrs({
+                                  type: "hidden",
+                                  name: "shownLabel",
+                                  value: label.name,
+                                }),
+                              ]
+                            : []),
+                        ];
+                      })),
+                h.input.attrs({
+                  type: "hidden",
+                  name: "shownAssignees",
+                  value: issue.assignees.join(", "),
+                }),
                 h.label
                   .attr("for", "assignees")
                   .children("Assignees (logins, separated by commas)"),

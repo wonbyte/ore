@@ -39,7 +39,8 @@ export type FormError =
   | "too-large"
   | "cannot-merge"
   | "branch-kept"
-  | "pull-exists";
+  | "pull-exists"
+  | "label-exists";
 
 function errorCode(status: number): FormError | null {
   switch (status) {
@@ -248,15 +249,73 @@ export const createPull = formRoute({
       : undefined,
 });
 
-// POST /<owner>/<name>/issues/<number>/labels: set its labels (the
-// boxes ticked) and assignees (logins split on commas or spaces).
+function logins(text: string): string[] {
+  return text
+    .split(/[\s,]+/)
+    .map((login) => login.replace(/^@/, "").toLowerCase())
+    .filter((login) => login !== "");
+}
+
+function changes(shown: readonly string[], wanted: readonly string[]) {
+  return {
+    add: wanted.filter((each) => !shown.includes(each)),
+    remove: shown.filter((each) => !wanted.includes(each)),
+  };
+}
+
+interface Triage {
+  readonly labels: { add: string[]; remove: string[] };
+  readonly assignees: { add: string[]; remove: string[] };
+}
+
+// Applies what the form changed to the issue as it is now, not as the
+// page showed it, so a save does not undo another writer's change made
+// since. Only the parts that changed are sent.
+const applyTriage: ApiHandler = async (context) => {
+  const triage = (await context.request.json()) as Triage;
+  const current = (await (
+    await issues.getIssue({
+      ...context,
+      request: new Request(context.url.toString()),
+    })
+  ).json()) as { labels: { name: string }[]; assignees: string[] };
+  const merge = (now: string[], change: { add: string[]; remove: string[] }) =>
+    [
+      ...now.filter((each) => !change.remove.includes(each)),
+      ...change.add,
+    ].filter((each, i, all) => all.indexOf(each) === i);
+  const body: Record<string, unknown> = {};
+  if (triage.labels.add.length + triage.labels.remove.length > 0)
+    body["labels"] = merge(
+      current.labels.map((label) => label.name),
+      triage.labels,
+    );
+  if (triage.assignees.add.length + triage.assignees.remove.length > 0)
+    body["assignees"] = merge(current.assignees, triage.assignees);
+  if (Object.keys(body).length === 0)
+    return new Response(null, { status: 204 });
+  return issues.updateIssue({
+    ...context,
+    request: new Request(context.url.toString(), {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  });
+};
+
+// POST /<owner>/<name>/issues/<number>/labels: change its labels (the
+// boxes ticked against the `shownLabel`s the page had) and assignees
+// (logins split on commas or spaces, against `shownAssignees`). Without
+// label boxes, the labels are left as they are.
 export const setIssueLabels = formRoute({
-  handler: issues.updateIssue,
-  body: (form) => ({
-    labels: form.getAll("label"),
-    assignees: (form.get("assignees") ?? "")
-      .split(/[\s,]+/)
-      .filter((login) => login !== ""),
+  handler: applyTriage,
+  body: (form): Record<string, unknown> => ({
+    labels: changes(form.getAll("shownLabel"), form.getAll("label")),
+    assignees: changes(
+      logins(form.get("shownAssignees") ?? ""),
+      logins(form.get("assignees") ?? ""),
+    ),
   }),
   back: (params) => issuePath(params),
   done: (params) => issuePath(params),
@@ -272,6 +331,8 @@ export const createLabel = formRoute({
   }),
   back: (params) => `${repoPath(params)}/issues`,
   done: (params) => `${repoPath(params)}/issues`,
+  // Names are compared without case: no retry makes room for this one.
+  refusal: (status) => (status === 409 ? "label-exists" : undefined),
 });
 
 function pullPath(params: RouteParams): string {
