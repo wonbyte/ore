@@ -1272,6 +1272,71 @@ describe("web UI forms", () => {
     ).toBe(404);
   });
 
+  it("dismisses a review from the pull request page", async () => {
+    const { owner, writer, repo, headSha } = await pullFixture();
+    const admin = await signIn(owner);
+    const reviewer = await signIn(writer);
+    const pull = `/${repo}/pulls/1`;
+    await post(reviewer, `${pull}/reviews`, {
+      csrf: reviewer.csrf,
+      verdict: "request_changes",
+      commit: headSha,
+      body: "Not like this",
+    });
+    await post(reviewer, `${pull}/reviews`, {
+      csrf: reviewer.csrf,
+      verdict: "comment",
+      body: "Just a note",
+    });
+    const { reviews } = (await (
+      await call("GET", `/api/repos/${repo}/pulls/1/reviews`, {
+        token: owner.token,
+      })
+    ).json()) as { reviews: { id: string; verdict: string }[] };
+    const blocking = reviews.find((r) => r.verdict === "request_changes")!;
+    const note = reviews.find((r) => r.verdict === "comment")!;
+    const page = async (who: Browser) =>
+      (await call("GET", pull, { headers: { cookie: who.cookie } })).text();
+    // Only the admin is offered it, and only for a verdict that counts.
+    const adminView = await page(admin);
+    expect(adminView).toContain(
+      `action="${pull}/reviews/${blocking.id}/dismiss"`,
+    );
+    expect(adminView).not.toContain(`${note.id}/dismiss`);
+    expect(await page(reviewer)).not.toContain("/dismiss");
+    // A writer posting anyway is refused.
+    expect(
+      (
+        await post(reviewer, `${pull}/reviews/${blocking.id}/dismiss`, {
+          csrf: reviewer.csrf,
+          reason: "mine",
+        })
+      ).headers.get("location"),
+    ).toBe(`${pull}?error=forbidden`);
+    const dismissed = await post(
+      admin,
+      `${pull}/reviews/${blocking.id}/dismiss`,
+      { csrf: admin.csrf, reason: "Addressed in chat" },
+    );
+    expect(dismissed.headers.get("location")).toBe(
+      `${pull}#review-${blocking.id}`,
+    );
+    const after = await page(admin);
+    expect(after).toContain(">dismissed</span>");
+    expect(after).toContain(`Dismissed by ${owner.login} on`);
+    expect(after).toContain(": Addressed in chat");
+    expect(after).not.toContain(`${blocking.id}/dismiss`);
+    // A review id the route does not take is no route.
+    expect(
+      (
+        await post(admin, `${pull}/reviews/NOPE/dismiss`, {
+          csrf: admin.csrf,
+          reason: "x",
+        })
+      ).status,
+    ).toBe(404);
+  });
+
   it("counts a head already merged outside ore as merged", async () => {
     const { owner, writer, name, repo, baseSha, headSha } = await pullFixture();
     // main moves to the head commit without ore's merge.

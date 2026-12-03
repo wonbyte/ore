@@ -132,9 +132,11 @@ function formRoute(spec: FormSpec): ApiHandler {
     const secret = context.params["secret"];
     const comment = context.params["comment"];
     const org = context.params["org"];
+    const review = context.params["review"];
     if (
       RESERVED_OWNER_NAMES.has(context.params["owner"] ?? "") ||
       (org !== undefined && !/^[a-z0-9][a-z0-9._-]{0,62}$/.test(org)) ||
+      (review !== undefined && !/^[0-9a-f]{12}$/.test(review)) ||
       (number !== undefined && !/^[1-9][0-9]{0,8}$/.test(number)) ||
       (thread !== undefined && !/^[0-9a-f]{12}$/.test(thread)) ||
       (token !== undefined && !/^[a-z0-9]{16}$/.test(token)) ||
@@ -522,6 +524,16 @@ export const createThread = formRoute({
   },
   done: (params, answer) =>
     `${repoPath(params)}/pulls/${params["number"] ?? ""}/files#thread-${String((answer as { id?: unknown } | null)?.id ?? "")}`,
+});
+
+// POST /<owner>/<name>/pulls/<n>/reviews/<id>/dismiss: dismiss an
+// approval or a request for changes, with a reason (admins).
+export const dismissReview = formRoute({
+  handler: reviews.dismissReview,
+  body: (form) => ({ reason: field(form, "reason") }),
+  back: (params) => `${repoPath(params)}/pulls/${params["number"] ?? ""}`,
+  done: (params) =>
+    `${repoPath(params)}/pulls/${params["number"] ?? ""}#review-${params["review"] ?? ""}`,
 });
 
 // POST /<owner>/<name>/pulls: open a pull request.
