@@ -225,8 +225,7 @@ export class RepoObject extends DurableObject<Env> {
       await this.ctx.storage.put(slice);
     }
     await this.#pruneFeed(seq);
-    for (const wake of this.#waiters) wake();
-    this.#waiters.clear();
+    for (const wake of [...this.#waiters]) wake();
     if ((await this.ctx.storage.getAlarm()) === null) {
       await this.ctx.storage.setAlarm(Date.now());
     }
@@ -243,27 +242,37 @@ export class RepoObject extends DurableObject<Env> {
     waitMs: number,
   ): Promise<FeedPage> {
     const size = Math.max(1, Math.min(MAX_FEED_PAGE, limit));
-    const page = await this.#feedPage(after, size);
     const wait = Math.max(0, Math.min(MAX_FEED_WAIT_MS, waitMs));
-    if (page.events.length > 0 || wait === 0 || after === null) return page;
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(() => {
-        this.#waiters.delete(wake);
-        resolve();
-      }, wait);
-      const wake = () => {
-        clearTimeout(timer);
-        resolve();
-      };
-      this.#waiters.add(wake);
-    });
-    return this.#feedPage(after, size);
+    if (wait === 0 || after === null) return this.#feedPage(after, size);
+    // The waiter is registered before the read, so an event stored while
+    // the read is in flight still wakes this reader.
+    let woken = false;
+    let wake = () => {
+      woken = true;
+    };
+    const waiter = () => wake();
+    this.#waiters.add(waiter);
+    try {
+      const page = await this.#feedPage(after, size);
+      if (page.events.length > 0 || page.gap) return page;
+      if (!woken)
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, wait);
+          wake = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+      return await this.#feedPage(after, size);
+    } finally {
+      this.#waiters.delete(waiter);
+    }
   }
 
   async #feedPage(after: number | null, limit: number): Promise<FeedPage> {
     const last = (await this.ctx.storage.get<number>(FEED_SEQ)) ?? 0;
-    // A cursor past the end belongs to a feed that was cleared (the
-    // repository was deleted and made again): start over from here.
+    // A cursor past the end was never handed out by this feed: start over
+    // from here.
     if (after !== null && after > last)
       return { events: [], next: last, gap: true };
     const from = after === null ? Math.max(0, last - limit) : after;
@@ -285,16 +294,20 @@ export class RepoObject extends DurableObject<Env> {
     };
   }
 
-  // Deletes events older than the newest FEED_RETAIN, a page at a time.
+  // Deletes events older than the newest FEED_RETAIN, a page at a time,
+  // until none are left (one call can append more than a page).
   async #pruneFeed(seq: number): Promise<void> {
     const keep = seq - FEED_RETAIN;
     if (keep <= 0) return;
-    const old = await this.ctx.storage.list({
-      prefix: FEED_PREFIX,
-      end: feedKey(keep + 1),
-      limit: 128,
-    });
-    if (old.size > 0) await this.ctx.storage.delete([...old.keys()]);
+    for (;;) {
+      const old = await this.ctx.storage.list({
+        prefix: FEED_PREFIX,
+        end: feedKey(keep + 1),
+        limit: 128,
+      });
+      if (old.size === 0) return;
+      await this.ctx.storage.delete([...old.keys()]);
+    }
   }
 
   // Forgets the feed, when the repository is deleted.
@@ -307,7 +320,8 @@ export class RepoObject extends DurableObject<Env> {
       if (page.size === 0) break;
       await this.ctx.storage.delete([...page.keys()]);
     }
-    await this.ctx.storage.delete(FEED_SEQ);
+    // The sequence number is kept, so numbers only grow across a delete
+    // and re-create: an old cursor never lands inside the new feed.
   }
 
   // Number of events not yet accepted by the queue (for tests and ops).

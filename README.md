@@ -349,15 +349,17 @@ thread resolved, merged and so on) and checks. `GET .../events` returns
 them oldest first, each with a sequence number `seq`, plus `next`, the
 number to pass as `after` on the next call. Without `after` it returns the
 newest events. With `wait=<seconds>` (up to 25) and an `after` cursor, the
-call is held until an event arrives, so an agent can follow a repository
+call is held until an event arrives (one that `types` keeps), so an agent can follow a repository
 with a loop of reads instead of polling every route. `types` narrows the
 list to `push`, `pull_request` or `check`.
 
 The repository's Durable Object numbers each event as it takes it into
 the outbox, in the same storage write, and keeps the newest 10,000. A
 reader whose cursor fell behind what was kept gets `gap: true` and should
-re-read the state it follows. Deleting a repository clears its feed, and a
-repository made again under the same name starts a new one.
+re-read the state it follows. Deleting a repository clears its feed; a
+repository made again under the same name shows only its own events, and
+its numbers carry on from the old feed's, so an old cursor never skips
+new events.
 
 ### CI
 
