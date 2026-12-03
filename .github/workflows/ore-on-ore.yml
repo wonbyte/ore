@@ -81,8 +81,9 @@ jobs:
           SOURCE_URL: https://github.com/${{ github.repository }}.git
           PUSH_SHA: ${{ github.sha }}
           PUSH_REF: ${{ github.ref }}
-          # Run by hand: restart the commit's run if it failed.
-          RERUN_FAILED: ${{ github.event_name == 'workflow_dispatch' }}
+          # Run by hand (this workflow itself, not Deploy calling it):
+          # restart the commit's run if it failed.
+          RERUN_FAILED: ${{ github.event_name == 'workflow_dispatch' && inputs.after_deploy != true }}
           ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
