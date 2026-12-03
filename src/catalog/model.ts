@@ -237,6 +237,8 @@ export interface IssueRecord {
   readonly body: string;
   readonly state: IssueState;
   readonly author: string;
+  // Label ids: a label deleted and made again under the same name gets a
+  // new id, so it does not return to the issues the old one was on.
   readonly labels: readonly string[];
   readonly assignees: readonly string[];
   // How many comments it has (the ids are in their own index).
@@ -264,6 +266,7 @@ export interface IssueCommentRecord {
 // A label a repository's issues can carry. Names are unique ignoring
 // case.
 export interface LabelRecord {
+  readonly id: string;
   readonly name: string;
   // Six hex digits, without "#".
   readonly color: string;

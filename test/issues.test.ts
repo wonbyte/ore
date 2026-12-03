@@ -112,6 +112,7 @@ describe("closing references", () => {
       ),
     ).toEqual([3, 4, 5, 7]);
     expect(closingReferences("prefix#2 unfixes #8 closes#9")).toEqual([]);
+    expect(closingReferences("we should not close\n#5 yet")).toEqual([]);
   });
 });
 
@@ -165,7 +166,7 @@ describe("issues", () => {
       description: "Something is broken",
     });
     expect(bug.status).toBe(201);
-    expect(bug.body).toEqual({
+    expect(bug.body).toMatchObject({
       name: "bug",
       color: "d73a4a",
       description: "Something is broken",
@@ -287,6 +288,33 @@ describe("issues", () => {
     expect((await api("DELETE", repo, "/labels/bug", repo.writer)).status).toBe(
       404,
     );
+    // Made again, it is a new label: the old issues do not carry it.
+    await api("POST", repo, "/labels", repo.writer, {
+      name: "Bug",
+      color: "000000",
+    });
+    expect(
+      (await api("GET", repo, "/issues/1", repo.reader)).body["labels"],
+    ).toEqual([expect.objectContaining({ name: "good first issue" })]);
+    expect(
+      (await api("GET", repo, "/issues?labels=bug", repo.reader)).body[
+        "issues"
+      ],
+    ).toEqual([]);
+
+    // A closed issue's reason can be corrected.
+    await api("PATCH", repo, "/issues/2", repo.writer, { state: "closed" });
+    const corrected = await api("PATCH", repo, "/issues/2", repo.writer, {
+      state: "closed",
+      reason: "not_planned",
+    });
+    expect(corrected.body).toMatchObject({
+      state: "closed",
+      closeReason: "not_planned",
+    });
+    expect((await api("POST", repo, "/issues", repo.writer, null)).status).toBe(
+      422,
+    );
   });
 
   it("lists with filters and pages", async () => {
@@ -405,6 +433,17 @@ describe("issues", () => {
     );
     expect(edited.body).toMatchObject({ body: "Me too, on 1.2" });
     expect(edited.body["updatedAt"]).toBeTypeOf("string");
+    expect(
+      (
+        await api(
+          "PATCH",
+          repo,
+          `/issues/1/comments/${"x".repeat(600)}`,
+          repo.reader,
+          { body: "x" },
+        )
+      ).status,
+    ).toBe(404);
   });
 
   it("refuses writes with a read-only token", async () => {

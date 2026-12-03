@@ -352,8 +352,9 @@ any issue, set labels and assignees and manage the repository's labels.
 Assignees must be able to read the repository. Labels are a set per
 repository (name, color, description; names unique ignoring case); a
 label deleted from the set is no longer shown on the issues that carried
-it. The list filters by `state`, `labels` (all of them), `assignee` and
-`author`, and pages with `before`, reading at most 200 numbers per page.
+it, and one made again under the same name is a new label. The list
+filters by `state`, `labels` (all of them), `assignee` and `author`, and
+pages with `before`, reading at most 200 numbers per page.
 
 A pull request whose title or body says `closes #N`, `fixes #N` or
 `resolves #N` (and their other tenses) closes those open issues when it
