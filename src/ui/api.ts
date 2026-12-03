@@ -11,6 +11,7 @@ import {
   AuthProviders,
   Blob,
   GithubLink,
+  SessionInfo,
   type Comment,
   Comments,
   Issue,
@@ -115,6 +116,30 @@ export class CurrentUser extends Query.Service<CurrentUser>()(
       const ore = yield* Ore;
       return () =>
         ore.get("/user", Me).pipe(
+          Effect.catchIf(
+            (error) => error.status === 401,
+            () => Effect.succeed(null),
+          ),
+        );
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// The browser's session (its CSRF token for forms), or null when signed
+// out.
+export class CurrentSession extends Query.Service<CurrentSession>()(
+  "ore/CurrentSession",
+  {
+    success: Schema.NullOr(SessionInfo),
+    error: ApiError,
+    staleTime: "5 minutes",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return () =>
+        ore.get("/session", SessionInfo).pipe(
           Effect.catchIf(
             (error) => error.status === 401,
             () => Effect.succeed(null),

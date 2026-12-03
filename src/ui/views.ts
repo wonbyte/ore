@@ -119,6 +119,45 @@ export function pager<Msg>(
     );
 }
 
+// What a refused form's error code (src/api/forms.ts) says. Unknown codes
+// show nothing: a link cannot put its own text on a page.
+const FORM_ERRORS: Record<string, string> = {
+  expired: "Your session or the form expired. Reload the page and try again.",
+  invalid: "That was not accepted: check the fields and try again.",
+  forbidden: "You are not allowed to do that here.",
+  missing: "That no longer exists.",
+  conflict: "Someone changed this meanwhile. Reload the page and try again.",
+  "too-large": "That is too long.",
+};
+
+export function formError<Msg>(
+  h: Html.H<Msg>,
+  code: string | undefined,
+): View.Content<Msg> | null {
+  if (code === undefined || !Object.hasOwn(FORM_ERRORS, code)) return null;
+  return h.p
+    .attr("role", "alert")
+    .class("error")
+    .children(FORM_ERRORS[code] as string);
+}
+
+// A form that writes: posted to `action` with the session's CSRF token.
+export function writeForm<Msg>(
+  h: Html.H<Msg>,
+  action: string,
+  csrf: string,
+  ...fields: View.Content<Msg>[]
+): View.Content<Msg> {
+  return h.form
+    .attr("method", "post")
+    .attr("action", action)
+    .class("write")
+    .children(
+      h.input.attrs({ type: "hidden", name: "csrf", value: csrf }),
+      ...fields,
+    );
+}
+
 export function stateBadge<Msg>(
   h: Html.H<Msg>,
   state: string,

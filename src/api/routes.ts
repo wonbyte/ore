@@ -11,189 +11,213 @@ import * as events from "./events";
 import * as suggestions from "./suggestions";
 import * as refs from "./refs";
 import * as browse from "./browse";
+import * as forms from "./forms";
 import * as oauth from "./oauth";
 import * as session from "./session";
 import { Router } from "./router";
 
 export function buildRouter(): Router<h.ApiHandler> {
-  return new Router<h.ApiHandler>()
-    .add("GET", "/health", h.health)
-    .add("POST", "/login", session.login)
-    .add("POST", "/logout", session.logout)
-    .add("GET", "/login/oauth/github", oauth.startGithubLogin)
-    .add("POST", "/login/oauth/github/link", oauth.startGithubLink)
-    .add("POST", "/login/oauth/github/unlink", oauth.unlinkGithubForm)
-    .add("GET", "/login/oauth/callback", oauth.githubCallback)
-    .add("GET", "/api/auth/providers", oauth.authProviders)
-    .add("POST", "/admin/users", h.createUser)
-    .add("POST", "/admin/users/:login/tokens", h.issueUserToken)
-    .add("GET", "/api/user", h.whoami)
-    .add("GET", "/api/user/tokens", h.listTokens)
-    .add("POST", "/api/user/tokens", h.createToken)
-    .add("DELETE", "/api/user/tokens/:id", h.deleteToken)
-    .add("GET", "/api/user/github", oauth.getGithubLink)
-    .add("DELETE", "/api/user/github", oauth.deleteGithubLink)
-    .add("POST", "/api/orgs", h.createOrg)
-    .add("GET", "/api/orgs/:org/members", h.listMembers)
-    .add("PUT", "/api/orgs/:org/members/:login", h.setMember)
-    .add("DELETE", "/api/orgs/:org/members/:login", h.removeMember)
-    .add("GET", "/api/owners/:owner/repos", h.listOwnerRepos)
-    .add("POST", "/api/repos", h.createRepo)
-    .add("POST", "/api/repos/import", h.importRepo)
-    .add("GET", "/api/repos/:owner/:name", h.getRepo)
-    .add("PATCH", "/api/repos/:owner/:name", h.updateRepo)
-    .add("DELETE", "/api/repos/:owner/:name", h.deleteRepo)
-    .add("GET", "/api/repos/:owner/:name/branch-rules", h.getBranchRules)
-    .add("PUT", "/api/repos/:owner/:name/branch-rules", h.setBranchRules)
-    .add("GET", "/api/repos/:owner/:name/collaborators", h.listCollaborators)
-    .add(
-      "PUT",
-      "/api/repos/:owner/:name/collaborators/:login",
-      h.setCollaborator,
-    )
-    .add(
-      "DELETE",
-      "/api/repos/:owner/:name/collaborators/:login",
-      h.removeCollaborator,
-    )
-    .add("GET", "/api/repos/:owner/:name/branches", refs.listBranches)
-    .add("GET", "/api/repos/:owner/:name/branches/*branch", refs.getBranch)
-    .add("PUT", "/api/repos/:owner/:name/branches/*branch", refs.createBranch)
-    .add(
-      "DELETE",
-      "/api/repos/:owner/:name/branches/*branch",
-      refs.deleteBranch,
-    )
-    .add("GET", "/api/repos/:owner/:name/tags", refs.listTags)
-    .add("GET", "/api/repos/:owner/:name/tags/*tag", refs.getTag)
-    .add("PUT", "/api/repos/:owner/:name/tags/*tag", refs.createTag)
-    .add("DELETE", "/api/repos/:owner/:name/tags/*tag", refs.deleteTag)
-    .add("GET", "/api/repos/:owner/:name/ci/runs", ci.listRuns)
-    .add("POST", "/api/repos/:owner/:name/ci/runs", ci.startRunForRef)
-    .add("GET", "/api/repos/:owner/:name/ci/runs/:run", ci.getRun)
-    .add("POST", "/api/repos/:owner/:name/ci/runs/:run/rerun", ci.rerun)
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/ci/runs/:run/steps/:step/log",
-      ci.getStepLog,
-    )
-    .add("GET", "/api/repos/:owner/:name/ci/secrets", ci.listSecrets)
-    .add("PUT", "/api/repos/:owner/:name/ci/secrets/:secret", ci.putSecret)
-    .add(
-      "DELETE",
-      "/api/repos/:owner/:name/ci/secrets/:secret",
-      ci.deleteSecret,
-    )
-    .add("GET", "/api/repos/:owner/:name/mirror", ci.getMirror)
-    .add("PUT", "/api/repos/:owner/:name/mirror", ci.putMirror)
-    .add("DELETE", "/api/repos/:owner/:name/mirror", ci.deleteMirror)
-    .add("GET", "/api/repos/:owner/:name/issues", issues.listIssues)
-    .add("POST", "/api/repos/:owner/:name/issues", issues.createIssue)
-    .add("GET", "/api/repos/:owner/:name/issues/:number", issues.getIssue)
-    .add("PATCH", "/api/repos/:owner/:name/issues/:number", issues.updateIssue)
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/issues/:number/comments",
-      issues.listComments,
-    )
-    .add(
-      "POST",
-      "/api/repos/:owner/:name/issues/:number/comments",
-      issues.addComment,
-    )
-    .add(
-      "PATCH",
-      "/api/repos/:owner/:name/issues/:number/comments/:comment",
-      issues.updateComment,
-    )
-    .add("GET", "/api/repos/:owner/:name/labels", issues.listLabels)
-    .add("POST", "/api/repos/:owner/:name/labels", issues.createLabel)
-    .add("PATCH", "/api/repos/:owner/:name/labels/:label", issues.updateLabel)
-    .add("DELETE", "/api/repos/:owner/:name/labels/:label", issues.deleteLabel)
-    .add("GET", "/api/repos/:owner/:name/pulls", pulls.listPulls)
-    .add("POST", "/api/repos/:owner/:name/pulls", pulls.createPull)
-    .add("GET", "/api/repos/:owner/:name/pulls/:number", pulls.getPull)
-    .add("PATCH", "/api/repos/:owner/:name/pulls/:number", pulls.updatePull)
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/pulls/:number/commits",
-      pulls.listPullCommits,
-    )
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/pulls/:number/files",
-      pulls.listPullFiles,
-    )
-    .add("PUT", "/api/repos/:owner/:name/pulls/:number/merge", pulls.mergePull)
-    .add("GET", "/api/repos/:owner/:name/events", events.listEvents)
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/commits/:sha/checks",
-      checks.listChecks,
-    )
-    .add(
-      "PUT",
-      "/api/repos/:owner/:name/commits/:sha/checks/:checkName",
-      checks.putCheck,
-    )
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/commits/:sha/checks/:checkOwner/:checkName",
-      checks.getCheck,
-    )
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/pulls/:number/reviews",
-      reviews.listReviews,
-    )
-    .add(
-      "POST",
-      "/api/repos/:owner/:name/pulls/:number/reviews",
-      reviews.createReview,
-    )
-    .add(
-      "PUT",
-      "/api/repos/:owner/:name/pulls/:number/reviews/:review/dismiss",
-      reviews.dismissReview,
-    )
-    .add(
-      "POST",
-      "/api/repos/:owner/:name/pulls/:number/suggestions",
-      suggestions.applySuggestions,
-    )
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/pulls/:number/threads",
-      reviews.listThreads,
-    )
-    .add(
-      "POST",
-      "/api/repos/:owner/:name/pulls/:number/threads",
-      reviews.createThread,
-    )
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/pulls/:number/threads/:thread",
-      reviews.getThread,
-    )
-    .add(
-      "PATCH",
-      "/api/repos/:owner/:name/pulls/:number/threads/:thread",
-      reviews.updateThread,
-    )
-    .add(
-      "POST",
-      "/api/repos/:owner/:name/pulls/:number/threads/:thread/comments",
-      reviews.addComment,
-    )
-    .add(
-      "PATCH",
-      "/api/repos/:owner/:name/pulls/:number/threads/:thread/comments/:comment",
-      reviews.updateComment,
-    )
-    .add("GET", "/api/repos/:owner/:name/pushes", h.listPushes)
-    .add("GET", "/api/repos/:owner/:name/tree", browse.getTree)
-    .add("GET", "/api/repos/:owner/:name/blob", browse.getBlob)
-    .add("GET", "/api/repos/:owner/:name/commits", h.listCommits)
-    .add("GET", "/api/repos/:owner/:name/contents/*path", h.getContents);
+  return (
+    new Router<h.ApiHandler>()
+      .add("GET", "/health", h.health)
+      .add("POST", "/login", session.login)
+      .add("POST", "/logout", session.logout)
+      .add("GET", "/login/oauth/github", oauth.startGithubLogin)
+      .add("POST", "/login/oauth/github/link", oauth.startGithubLink)
+      .add("POST", "/login/oauth/github/unlink", oauth.unlinkGithubForm)
+      .add("GET", "/login/oauth/callback", oauth.githubCallback)
+      .add("GET", "/api/auth/providers", oauth.authProviders)
+      .add("GET", "/api/session", session.sessionInfo)
+      .add("POST", "/admin/users", h.createUser)
+      .add("POST", "/admin/users/:login/tokens", h.issueUserToken)
+      .add("GET", "/api/user", h.whoami)
+      .add("GET", "/api/user/tokens", h.listTokens)
+      .add("POST", "/api/user/tokens", h.createToken)
+      .add("DELETE", "/api/user/tokens/:id", h.deleteToken)
+      .add("GET", "/api/user/github", oauth.getGithubLink)
+      .add("DELETE", "/api/user/github", oauth.deleteGithubLink)
+      .add("POST", "/api/orgs", h.createOrg)
+      .add("GET", "/api/orgs/:org/members", h.listMembers)
+      .add("PUT", "/api/orgs/:org/members/:login", h.setMember)
+      .add("DELETE", "/api/orgs/:org/members/:login", h.removeMember)
+      .add("GET", "/api/owners/:owner/repos", h.listOwnerRepos)
+      .add("POST", "/api/repos", h.createRepo)
+      .add("POST", "/api/repos/import", h.importRepo)
+      .add("GET", "/api/repos/:owner/:name", h.getRepo)
+      .add("PATCH", "/api/repos/:owner/:name", h.updateRepo)
+      .add("DELETE", "/api/repos/:owner/:name", h.deleteRepo)
+      .add("GET", "/api/repos/:owner/:name/branch-rules", h.getBranchRules)
+      .add("PUT", "/api/repos/:owner/:name/branch-rules", h.setBranchRules)
+      .add("GET", "/api/repos/:owner/:name/collaborators", h.listCollaborators)
+      .add(
+        "PUT",
+        "/api/repos/:owner/:name/collaborators/:login",
+        h.setCollaborator,
+      )
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/collaborators/:login",
+        h.removeCollaborator,
+      )
+      .add("GET", "/api/repos/:owner/:name/branches", refs.listBranches)
+      .add("GET", "/api/repos/:owner/:name/branches/*branch", refs.getBranch)
+      .add("PUT", "/api/repos/:owner/:name/branches/*branch", refs.createBranch)
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/branches/*branch",
+        refs.deleteBranch,
+      )
+      .add("GET", "/api/repos/:owner/:name/tags", refs.listTags)
+      .add("GET", "/api/repos/:owner/:name/tags/*tag", refs.getTag)
+      .add("PUT", "/api/repos/:owner/:name/tags/*tag", refs.createTag)
+      .add("DELETE", "/api/repos/:owner/:name/tags/*tag", refs.deleteTag)
+      .add("GET", "/api/repos/:owner/:name/ci/runs", ci.listRuns)
+      .add("POST", "/api/repos/:owner/:name/ci/runs", ci.startRunForRef)
+      .add("GET", "/api/repos/:owner/:name/ci/runs/:run", ci.getRun)
+      .add("POST", "/api/repos/:owner/:name/ci/runs/:run/rerun", ci.rerun)
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/ci/runs/:run/steps/:step/log",
+        ci.getStepLog,
+      )
+      .add("GET", "/api/repos/:owner/:name/ci/secrets", ci.listSecrets)
+      .add("PUT", "/api/repos/:owner/:name/ci/secrets/:secret", ci.putSecret)
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/ci/secrets/:secret",
+        ci.deleteSecret,
+      )
+      .add("GET", "/api/repos/:owner/:name/mirror", ci.getMirror)
+      .add("PUT", "/api/repos/:owner/:name/mirror", ci.putMirror)
+      .add("DELETE", "/api/repos/:owner/:name/mirror", ci.deleteMirror)
+      .add("GET", "/api/repos/:owner/:name/issues", issues.listIssues)
+      .add("POST", "/api/repos/:owner/:name/issues", issues.createIssue)
+      .add("GET", "/api/repos/:owner/:name/issues/:number", issues.getIssue)
+      .add(
+        "PATCH",
+        "/api/repos/:owner/:name/issues/:number",
+        issues.updateIssue,
+      )
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/issues/:number/comments",
+        issues.listComments,
+      )
+      .add(
+        "POST",
+        "/api/repos/:owner/:name/issues/:number/comments",
+        issues.addComment,
+      )
+      .add(
+        "PATCH",
+        "/api/repos/:owner/:name/issues/:number/comments/:comment",
+        issues.updateComment,
+      )
+      .add("GET", "/api/repos/:owner/:name/labels", issues.listLabels)
+      .add("POST", "/api/repos/:owner/:name/labels", issues.createLabel)
+      .add("PATCH", "/api/repos/:owner/:name/labels/:label", issues.updateLabel)
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/labels/:label",
+        issues.deleteLabel,
+      )
+      .add("GET", "/api/repos/:owner/:name/pulls", pulls.listPulls)
+      .add("POST", "/api/repos/:owner/:name/pulls", pulls.createPull)
+      .add("GET", "/api/repos/:owner/:name/pulls/:number", pulls.getPull)
+      .add("PATCH", "/api/repos/:owner/:name/pulls/:number", pulls.updatePull)
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/pulls/:number/commits",
+        pulls.listPullCommits,
+      )
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/pulls/:number/files",
+        pulls.listPullFiles,
+      )
+      .add(
+        "PUT",
+        "/api/repos/:owner/:name/pulls/:number/merge",
+        pulls.mergePull,
+      )
+      .add("GET", "/api/repos/:owner/:name/events", events.listEvents)
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/commits/:sha/checks",
+        checks.listChecks,
+      )
+      .add(
+        "PUT",
+        "/api/repos/:owner/:name/commits/:sha/checks/:checkName",
+        checks.putCheck,
+      )
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/commits/:sha/checks/:checkOwner/:checkName",
+        checks.getCheck,
+      )
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/pulls/:number/reviews",
+        reviews.listReviews,
+      )
+      .add(
+        "POST",
+        "/api/repos/:owner/:name/pulls/:number/reviews",
+        reviews.createReview,
+      )
+      .add(
+        "PUT",
+        "/api/repos/:owner/:name/pulls/:number/reviews/:review/dismiss",
+        reviews.dismissReview,
+      )
+      .add(
+        "POST",
+        "/api/repos/:owner/:name/pulls/:number/suggestions",
+        suggestions.applySuggestions,
+      )
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/pulls/:number/threads",
+        reviews.listThreads,
+      )
+      .add(
+        "POST",
+        "/api/repos/:owner/:name/pulls/:number/threads",
+        reviews.createThread,
+      )
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/pulls/:number/threads/:thread",
+        reviews.getThread,
+      )
+      .add(
+        "PATCH",
+        "/api/repos/:owner/:name/pulls/:number/threads/:thread",
+        reviews.updateThread,
+      )
+      .add(
+        "POST",
+        "/api/repos/:owner/:name/pulls/:number/threads/:thread/comments",
+        reviews.addComment,
+      )
+      .add(
+        "PATCH",
+        "/api/repos/:owner/:name/pulls/:number/threads/:thread/comments/:comment",
+        reviews.updateComment,
+      )
+      .add("GET", "/api/repos/:owner/:name/pushes", h.listPushes)
+      .add("GET", "/api/repos/:owner/:name/tree", browse.getTree)
+      .add("GET", "/api/repos/:owner/:name/blob", browse.getBlob)
+      .add("GET", "/api/repos/:owner/:name/commits", h.listCommits)
+      .add("GET", "/api/repos/:owner/:name/contents/*path", h.getContents)
+      // Web UI forms (src/api/forms.ts), last so no API route is shadowed.
+      .add("POST", "/:owner/:name/issues", forms.createIssue)
+      .add(
+        "POST",
+        "/:owner/:name/issues/:number/comments",
+        forms.addIssueComment,
+      )
+      .add("POST", "/:owner/:name/issues/:number/state", forms.setIssueState)
+  );
 }

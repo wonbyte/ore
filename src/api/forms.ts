@@ -1,0 +1,170 @@
+// Writes from the web UI. Each is a plain HTML form that posts to a path
+// beside the page it sits on (POST /<owner>/<name>/issues opens an issue)
+// and answers with a redirect, so it works before and without the script.
+//
+// A form writes only when all of these hold:
+//   - it comes from ore's own origin (Origin, else Referer);
+//   - the browser has a live session (sessionAndOwner: the session's
+//     token still exists, is unexpired and unrevoked);
+//   - it carries the session's CSRF token (csrfToken), which only ore's
+//     own pages and API can show.
+// Then it calls the same API handler a token would, as the session's
+// principal, so every rule (roles, the token's scope, limits) is the
+// API's. A refusal goes back to the page with a fixed error code; nothing
+// the API said is put in the URL.
+
+import { sessionAndOwner } from "../auth/principal";
+import { RESERVED_OWNER_NAMES } from "../catalog/model";
+import { csrfToken } from "../auth/session";
+import { HttpError, isHttpError } from "../errors";
+import type { ApiContext, ApiHandler } from "./handlers";
+import * as issues from "./issues";
+import type { RouteParams } from "./router";
+import { readForm, redirect, sameOrigin } from "./session";
+
+// Room for an issue body (32 KiB) URL-encoded, with the other fields.
+const MAX_FORM_BYTES = 128 * 1024;
+
+// The codes a page knows how to show (src/ui/views.ts formError).
+export type FormError =
+  "expired" | "invalid" | "forbidden" | "missing" | "conflict" | "too-large";
+
+function errorCode(status: number): FormError | null {
+  switch (status) {
+    case 400:
+    case 422:
+      return "invalid";
+    case 401:
+      return "expired";
+    case 403:
+      return "forbidden";
+    case 404:
+      return "missing";
+    case 409:
+      return "conflict";
+    case 413:
+      return "too-large";
+    default:
+      return null;
+  }
+}
+
+function safeEqual(given: string, expected: string): boolean {
+  const a = new TextEncoder().encode(given);
+  const b = new TextEncoder().encode(expected);
+  return a.byteLength === b.byteLength && crypto.subtle.timingSafeEqual(a, b);
+}
+
+function withError(path: string, code: FormError): string {
+  return `${path}?error=${code}`;
+}
+
+interface FormSpec {
+  readonly handler: ApiHandler;
+  // The JSON body for the API, from the form's fields.
+  readonly body: (form: URLSearchParams) => Record<string, unknown>;
+  // The page the form is on.
+  readonly back: (params: RouteParams) => string;
+  // Where to go once the API accepted it, from its JSON answer.
+  readonly done: (params: RouteParams, answer: unknown) => string;
+}
+
+function formRoute(spec: FormSpec): ApiHandler {
+  return async (context) => {
+    // "/api/..." and the like are never an owner's: no such route.
+    if (RESERVED_OWNER_NAMES.has(context.params["owner"] ?? ""))
+      throw new HttpError("not_found", "no such route");
+    if (!sameOrigin(context))
+      throw new HttpError("forbidden", "send the form from ore's own page");
+    const back = spec.back(context.params);
+    const found = await sessionAndOwner(
+      context.request,
+      context.catalog,
+      context.env.PAT_PEPPER,
+    );
+    if (found === null)
+      return redirect(`/login?next=${encodeURIComponent(back)}`);
+    let form: URLSearchParams;
+    try {
+      form = await readForm(context.request, MAX_FORM_BYTES);
+    } catch (error) {
+      const code = isHttpError(error) ? errorCode(error.status) : null;
+      if (code === null) throw error;
+      return redirect(withError(back, code));
+    }
+    const expected = await csrfToken(context.env.PAT_PEPPER, found.sessionId);
+    if (!safeEqual(form.get("csrf") ?? "", expected))
+      return redirect(withError(back, "expired"));
+
+    const apiContext: ApiContext = {
+      ...context,
+      principal: found.principal,
+      request: new Request(context.url.toString(), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(spec.body(form)),
+      }),
+    };
+    let response: Response;
+    try {
+      response = await spec.handler(apiContext);
+    } catch (error) {
+      const code = isHttpError(error) ? errorCode(error.status) : null;
+      if (code === null) throw error;
+      return redirect(withError(back, code));
+    }
+    const answer: unknown =
+      response.status === 204 ? null : await response.json();
+    return redirect(spec.done(context.params, answer));
+  };
+}
+
+function field(form: URLSearchParams, name: string): string {
+  // Browsers send textarea line breaks as CRLF.
+  return (form.get(name) ?? "").replace(/\r\n/g, "\n");
+}
+
+function repoPath(params: RouteParams): string {
+  return `/${encodeURIComponent(params["owner"] ?? "")}/${encodeURIComponent(params["name"] ?? "")}`;
+}
+
+function issuePath(params: RouteParams, number?: unknown): string {
+  return `${repoPath(params)}/issues/${String(number ?? params["number"] ?? "")}`;
+}
+
+// POST /<owner>/<name>/issues: open an issue.
+export const createIssue = formRoute({
+  handler: issues.createIssue,
+  body: (form) => ({ title: field(form, "title"), body: field(form, "body") }),
+  back: (params) => `${repoPath(params)}/issues`,
+  done: (params, answer) =>
+    issuePath(params, (answer as { number?: unknown } | null)?.number),
+});
+
+// POST /<owner>/<name>/issues/<number>/comments: comment on it.
+export const addIssueComment = formRoute({
+  handler: issues.addComment,
+  body: (form) => ({ body: field(form, "body") }),
+  back: (params) => issuePath(params),
+  done: (params, answer) => {
+    const id = (answer as { id?: unknown } | null)?.id;
+    return `${issuePath(params)}${typeof id === "string" ? `#comment-${encodeURIComponent(id)}` : ""}`;
+  },
+});
+
+// POST /<owner>/<name>/issues/<number>/state: close or reopen it.
+export const setIssueState = formRoute({
+  handler: issues.updateIssue,
+  body: (form) => {
+    const state = form.get("state");
+    const reason = form.get("reason");
+    return {
+      state,
+      ...(state === "closed" && reason !== null && reason !== ""
+        ? { reason }
+        : {}),
+    };
+  },
+  back: (params) => issuePath(params),
+  done: (params) => issuePath(params),
+});

@@ -116,21 +116,41 @@ export async function sessionOwner(
   pepper: string,
   now = new Date(),
 ): Promise<Principal | null> {
+  return (
+    (await sessionAndOwner(request, catalog, pepper, now))?.principal ?? null
+  );
+}
+
+// The live session a request's cookie names, with its principal: what a
+// form checks before it writes (the session id keys its CSRF token).
+export async function sessionAndOwner(
+  request: Request,
+  catalog: Catalog,
+  pepper: string,
+  now = new Date(),
+): Promise<{ sessionId: string; principal: Principal } | null> {
   const url = new URL(request.url);
+  const value = readCookie(request, cookieName(url));
+  if (value === null) return null;
+  const session = await findSession(catalog, pepper, value, now);
+  if (session === null) return null;
   const probe = new Request(new URL("/api/user", url), {
     headers: { cookie: request.headers.get("cookie") ?? "" },
   });
-  return sessionPrincipal(probe, catalog, pepper, now);
+  const principal = await sessionPrincipal(probe, catalog, pepper, now);
+  return principal === null ? null : { sessionId: session.id, principal };
 }
 
-// The token a GitHub session acts through: read scope, living as long as
-// the session, never stored and never usable outside it.
+// The token a GitHub session acts through: write scope (a link is made
+// only from an admin-scoped session), living as long as the session,
+// never stored and never usable outside it. Like any session, it reads
+// with the cookie alone and writes only through CSRF-checked forms.
 function githubSessionPat(session: SessionRecord): PatRecord {
   return {
     id: `session-${session.id}`,
     login: session.login,
     label: "GitHub sign-in",
-    scope: "read",
+    scope: "write",
     hash: "",
     createdAt: session.createdAt,
     expiresAt: session.expiresAt,

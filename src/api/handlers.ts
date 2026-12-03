@@ -55,6 +55,18 @@ export interface ApiContext {
   readonly logger: RequestLogger;
   readonly params: RouteParams;
   readonly url: URL;
+  // Set when the caller was authenticated before the handler ran: a web
+  // UI form (src/api/forms.ts) that checked the session and its CSRF
+  // token calls the API handler with the session's principal.
+  readonly principal?: Principal;
+}
+
+// The caller: the form's principal when one was given, else whoever the
+// request's credentials name.
+export function callerOf(context: ApiContext): Promise<Principal | null> {
+  if (context.principal !== undefined)
+    return Promise.resolve(context.principal);
+  return authenticate(context.request, context.catalog, context.env.PAT_PEPPER);
 }
 
 export type ApiHandler = (context: ApiContext) => Promise<Response>;
@@ -64,11 +76,7 @@ export type ApiHandler = (context: ApiContext) => Promise<Response>;
 export async function requirePrincipal(
   context: ApiContext,
 ): Promise<Principal> {
-  const principal = await authenticate(
-    context.request,
-    context.catalog,
-    context.env.PAT_PEPPER,
-  );
+  const principal = await callerOf(context);
   if (principal === null) throw unauthorized();
   return principal;
 }
@@ -120,11 +128,7 @@ export async function loadRepo(
   required: Role,
   allowDeleting = false,
 ): Promise<RepoAccess> {
-  const principal = await authenticate(
-    context.request,
-    context.catalog,
-    context.env.PAT_PEPPER,
-  );
+  const principal = await callerOf(context);
   const owner = param(context, "owner");
   const name = param(context, "name");
   let found = await context.catalog.getRepo(owner, name);
@@ -1071,11 +1075,7 @@ export const deleteRepo: ApiHandler = async (context) => {
 };
 
 export const listOwnerRepos: ApiHandler = async (context) => {
-  const principal = await authenticate(
-    context.request,
-    context.catalog,
-    context.env.PAT_PEPPER,
-  );
+  const principal = await callerOf(context);
   const owner = param(context, "owner");
   const names = await context.catalog.listRepos(owner);
   // An owner with no repositories may still exist; one that is neither a

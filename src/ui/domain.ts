@@ -12,6 +12,13 @@ export type User = typeof User.Type;
 
 export const Me = Schema.Struct({ user: User });
 
+// The signed-in browser's session: what forms need to write.
+export const SessionInfo = Schema.Struct({
+  login: Schema.String,
+  scope: Schema.String,
+  csrf: Schema.String,
+});
+
 export const AuthProviders = Schema.Struct({ github: Schema.Boolean });
 
 export const GithubLink = Schema.Struct({
