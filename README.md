@@ -448,14 +448,15 @@ close or reopen it (its author or a writer), and reply to or resolve its
 threads. Writers start a CI run at a branch's tip and re-run a finished
 one. A repository's admins get a settings page
 (`/<owner>/<name>/settings`) with forms for its description, visibility
-and default branch, its collaborators, and its branch and tag rules
-(edited as the API's JSON). The home page has a form to create a
-repository, and settings list your tokens with forms to create and
-revoke them (admin-scoped sessions only, as in the API). A new token's
-secret is shown once at `/settings/new-token`: the form's answer carries
-it there in a five-minute cookie sealed to the session and sent only to
-that path, which the first view clears, so it never goes in a URL and
-reloading cannot mint another. Every form, sign-in and sign-out
+and default branch, its collaborators, its branch and tag rules (edited
+as the API's JSON), its CI secrets (names only once set; a value is
+never shown again) and its push mirror. The home page has a form to
+create a repository, and settings list your tokens with forms to create
+and revoke them (admin-scoped sessions only, as in the API). A new
+token's secret is shown once at `/settings/new-token`: the form's answer
+carries it there in a five-minute cookie sealed to the session and sent
+only to that path, which the first view clears, so it never goes in a
+URL and reloading cannot mint another. Every form, sign-in and sign-out
 included, is a plain form post that answers with a redirect, so it works
 before the script loads; a form the API refuses comes back to its page
 with a fixed error code (`expired`, `invalid`, `forbidden`, `missing`,
@@ -681,6 +682,10 @@ route means an admin-scoped token is required.
 | `POST /:owner/:name/collaborators`                                      | session + CSRF   | form `csrf`, `login`, `role`: add a collaborator or change their role (admins)                                                                                                                                                                                             |
 | `POST /:owner/:name/collaborators/:login/remove`                        | session + CSRF   | form `csrf`: remove a collaborator (admins)                                                                                                                                                                                                                                |
 | `POST /:owner/:name/branch-rules`                                       | session + CSRF   | form `csrf`, `rules` (the `PUT .../branch-rules` JSON): replace the branch and tag rules (admins)                                                                                                                                                                          |
+| `POST /:owner/:name/secrets`                                            | session + CSRF   | form `csrf`, `name`, `value`: set or replace a CI secret (admins); the value is never shown again                                                                                                                                                                          |
+| `POST /:owner/:name/secrets/:secret/delete`                             | session + CSRF   | form `csrf`: delete a CI secret (admins)                                                                                                                                                                                                                                   |
+| `POST /:owner/:name/mirror`                                             | session + CSRF   | form `csrf`, `url`, `tokenSecret`: set the push mirror (admins)                                                                                                                                                                                                            |
+| `POST /:owner/:name/mirror/remove`                                      | session + CSRF   | form `csrf`: remove the push mirror (admins)                                                                                                                                                                                                                               |
 | `POST /:owner/:name/pulls`                                              | session + CSRF   | form `csrf`, `head`, `base?`, `title`, `body`: open a pull request; 303 to it                                                                                                                                                                                              |
 | `POST /:owner/:name/ci`                                                 | session + CSRF   | form `csrf`, `ref`: run CI at a branch's tip (writers); 303 to the run, or `?error=no-pipeline`                                                                                                                                                                            |
 | `POST /:owner/:name/ci/:run/rerun`                                      | session + CSRF   | form `csrf`: re-run a finished run (writers); `?error=run-active` while it runs                                                                                                                                                                                            |
@@ -1034,6 +1039,7 @@ read for the ore-ci deploy.
 | 6g   | A pull request's commits and changed files (unified diffs) in the web UI                                          | done     |
 | 6h   | A repository's history, branches and tags in the web UI                                                           | done     |
 | 6i   | CI in the web UI: runs, a run's steps and logs; start a run and re-run one                                        | done     |
+| 6j   | CI secrets and the push mirror in repository settings                                                             | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

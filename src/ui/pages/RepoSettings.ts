@@ -3,7 +3,7 @@
 // API's JSON, which the API validates). Every change is a form post
 // (src/api/forms.ts) through the API's own handlers.
 
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Effect } from "effect";
 import { Component, Head, Mount, UiSchema } from "effect/ui";
@@ -12,7 +12,9 @@ import {
   CurrentSession,
   GetRepo,
   RepoBranchRules,
+  RepoCiSecrets,
   RepoCollaborators,
+  RepoMirror,
 } from "../api";
 import { AppRoute } from "../routes";
 import {
@@ -32,7 +34,12 @@ const DONE: Record<string, string> = {
   saved: "Settings saved.",
   collaborators: "Collaborators updated.",
   rules: "Rules saved.",
+  secrets: "Secrets updated.",
+  mirror: "Mirror updated.",
 };
+
+// The largest secret value the API takes (MAX_CI_SECRET_BYTES).
+const MAX_SECRET_BYTES = 16 * 1024;
 
 const ROLES = ["read", "write", "admin"] as const;
 
@@ -91,6 +98,22 @@ export const RepoSettingsPage = Html.component({
     },
     rules: {
       query: RepoBranchRules,
+      args: ({ props, queries }) =>
+        AsyncResult.isSuccess(queries.repo) &&
+        queries.repo.value.yourRole === "admin"
+          ? { owner: props.owner, name: props.name }
+          : undefined,
+    },
+    secrets: {
+      query: RepoCiSecrets,
+      args: ({ props, queries }) =>
+        AsyncResult.isSuccess(queries.repo) &&
+        queries.repo.value.yourRole === "admin"
+          ? { owner: props.owner, name: props.name }
+          : undefined,
+    },
+    mirror: {
+      query: RepoMirror,
       args: ({ props, queries }) =>
         AsyncResult.isSuccess(queries.repo) &&
         queries.repo.value.yourRole === "admin"
@@ -299,6 +322,125 @@ export const RepoSettingsPage = Html.component({
                       );
                     },
                   }),
+                  h.h2("CI secrets"),
+                  h.p
+                    .class("muted")
+                    .children(
+                      "Values steps name in their secrets list receive. A value is sealed when saved and never shown again; saving a name that exists replaces its value.",
+                    ),
+                  AsyncResult.match(h.queries.secrets, {
+                    onInitial: () => loading(h, "secrets"),
+                    onFailure: (result) => failed(h, result, "secrets", here),
+                    onSuccess: ({ value }) =>
+                      value.secrets.length === 0
+                        ? h.p.class("muted").children("No secrets.")
+                        : h.ul
+                            .class("list")
+                            .children(
+                              value.secrets.map((secret) =>
+                                h.li
+                                  .key(secret.name)
+                                  .children(
+                                    h.code(secret.name),
+                                    h.span
+                                      .class("muted")
+                                      .children(
+                                        ` · set by ${secret.updatedBy || "ore"} on ${secret.updatedAt.slice(0, 10)}`,
+                                      ),
+                                    writeForm(
+                                      h,
+                                      `${base}/secrets/${encodeURIComponent(secret.name)}/delete`,
+                                      session.csrf,
+                                      h.button
+                                        .attr("type", "submit")
+                                        .children("Delete"),
+                                    ),
+                                  ),
+                              ),
+                            ),
+                  }),
+                  writeForm(
+                    h,
+                    `${base}/secrets`,
+                    session.csrf,
+                    h.label.attr("for", "secret-name").children("Name"),
+                    h.input.attrs({
+                      id: "secret-name",
+                      name: "name",
+                      required: "",
+                      pattern: "[A-Z_][A-Z0-9_]{0,63}",
+                      title: "Capital letters, digits and _",
+                      autocomplete: "off",
+                    }),
+                    h.label.attr("for", "secret-value").children("Value"),
+                    h.textarea.attrs({
+                      id: "secret-value",
+                      name: "value",
+                      rows: "3",
+                      required: "",
+                      maxlength: String(MAX_SECRET_BYTES),
+                      autocomplete: "off",
+                      spellcheck: "false",
+                    }),
+                    h.button.attr("type", "submit").children("Save secret"),
+                  ),
+                  h.h2("Mirror"),
+                  h.p
+                    .class("muted")
+                    .children(
+                      "Copy every push to an https git remote, with a token from one of the secrets above.",
+                    ),
+                  AsyncResult.match(h.queries.mirror, {
+                    onInitial: () => loading(h, "mirror"),
+                    onFailure: (result) =>
+                      Option.getOrUndefined(AsyncResult.error(result))
+                        ?.status === 404
+                        ? h.p.class("muted").children("No mirror.")
+                        : failed(h, result, "mirror", here),
+                    onSuccess: ({ value }) =>
+                      h.div(
+                        h.p(
+                          h.code(value.url),
+                          h.span
+                            .class("muted")
+                            .children(
+                              ` · token in ${value.tokenSecret} · set by ${value.updatedBy || "ore"} on ${value.updatedAt.slice(0, 10)}`,
+                            ),
+                        ),
+                        writeForm(
+                          h,
+                          `${base}/mirror/remove`,
+                          session.csrf,
+                          h.button
+                            .attr("type", "submit")
+                            .children("Remove mirror"),
+                        ),
+                      ),
+                  }),
+                  writeForm(
+                    h,
+                    `${base}/mirror`,
+                    session.csrf,
+                    h.label.attr("for", "mirror-url").children("Remote URL"),
+                    h.input.attrs({
+                      id: "mirror-url",
+                      name: "url",
+                      type: "url",
+                      required: "",
+                      placeholder: "https://github.com/owner/name.git",
+                    }),
+                    h.label
+                      .attr("for", "mirror-secret")
+                      .children("Token secret"),
+                    h.input.attrs({
+                      id: "mirror-secret",
+                      name: "tokenSecret",
+                      required: "",
+                      pattern: "[A-Z_][A-Z0-9_]{0,63}",
+                      autocomplete: "off",
+                    }),
+                    h.button.attr("type", "submit").children("Save mirror"),
+                  ),
                 ),
         }),
       );
@@ -310,5 +452,7 @@ export const RepoSettingsPage = Html.component({
       GetRepo.layer,
       RepoCollaborators.layer,
       RepoBranchRules.layer,
+      RepoCiSecrets.layer,
+      RepoMirror.layer,
     ]),
   );

@@ -126,6 +126,25 @@ export const BranchRules = Schema.Struct({
   tagRules: Schema.optional(Schema.Array(Schema.Unknown)),
 });
 
+// A repository's CI secrets: names and who set them, never a value.
+export const CiSecrets = Schema.Struct({
+  secrets: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      updatedAt: Schema.String,
+      updatedBy: Schema.String,
+    }),
+  ),
+});
+
+// Where pushes are copied, with the secret holding its token.
+export const Mirror = Schema.Struct({
+  url: Schema.String,
+  tokenSecret: Schema.String,
+  updatedAt: Schema.String,
+  updatedBy: Schema.String,
+});
+
 export const TreeEntry = Schema.Struct({
   name: Schema.String,
   path: Schema.String,

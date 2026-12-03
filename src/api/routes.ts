@@ -223,6 +223,10 @@ export function buildFormRouter(): Router<h.ApiHandler> {
       forms.removeCollaborator,
     )
     .add("POST", "/:owner/:name/branch-rules", forms.setBranchRules)
+    .add("POST", "/:owner/:name/secrets", forms.setSecret)
+    .add("POST", "/:owner/:name/secrets/:secret/delete", forms.deleteSecret)
+    .add("POST", "/:owner/:name/mirror", forms.setMirror)
+    .add("POST", "/:owner/:name/mirror/remove", forms.removeMirror)
     .add("POST", "/:owner/:name/ci", forms.startRun)
     .add("POST", "/:owner/:name/ci/:run/rerun", forms.rerunRun)
     .add("POST", "/:owner/:name/pulls", forms.createPull)

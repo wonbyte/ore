@@ -63,6 +63,10 @@ export function isPagePath(method: string, pathname: string): boolean {
   );
 }
 
+// API reads whose 404 means "none set", not a missing page: a
+// repository's push mirror.
+const ABSENT_IS_AN_ANSWER = /^\/api\/repos\/[^/?]+\/[^/?]+\/mirror(\?|$)/;
+
 export async function renderPage(
   request: Request,
   url: URL,
@@ -85,7 +89,8 @@ export async function renderPage(
   let missing = false;
   const recording = async (path: string) => {
     const response = await apiFetch(path);
-    if (response.status === 404) missing = true;
+    if (response.status === 404 && !ABSENT_IS_AN_ANSWER.test(path))
+      missing = true;
     return response;
   };
   const rendered = await Effect.runPromise(
