@@ -526,4 +526,125 @@ describe("web UI forms", () => {
       ).json(),
     ).toMatchObject({ state: "merged" });
   });
+
+  it("creates a repository from the home page", async () => {
+    const owner = await createUser();
+    const browser = await signIn(owner);
+    const name = `web-${Date.now().toString(36)}`;
+    const created = await post(browser, "/new", {
+      csrf: browser.csrf,
+      name,
+      description: "Made in the browser",
+      visibility: "public",
+    });
+    expect(created.status).toBe(303);
+    expect(created.headers.get("location")).toBe(`/${owner.login}/${name}`);
+    expect(
+      await (
+        await call("GET", `/api/repos/${owner.login}/${name}`, {
+          token: owner.token,
+        })
+      ).json(),
+    ).toMatchObject({
+      description: "Made in the browser",
+      visibility: "public",
+    });
+    // A name the API refuses comes back to the home page.
+    expect(
+      (
+        await post(browser, "/new", { csrf: browser.csrf, name: "bad--name" })
+      ).headers.get("location"),
+    ).toBe("/?error=invalid");
+    const home = await (
+      await call("GET", "/?error=invalid", {
+        headers: { cookie: browser.cookie },
+      })
+    ).text();
+    expect(home).toContain('action="/new"');
+    expect(home).toContain("That was not accepted");
+  });
+
+  it("creates a token once and revokes it from settings", async () => {
+    const owner = await createUser();
+    const browser = await signIn(owner);
+    const made = await post(browser, "/settings/tokens", {
+      csrf: browser.csrf,
+      label: "laptop",
+      scope: "read",
+      expiresInDays: "7",
+    });
+    expect(made.status).toBe(201);
+    expect(made.headers.get("cache-control")).toBe("no-store");
+    expect(made.headers.get("referrer-policy")).toBe("no-referrer");
+    const page = await made.text();
+    const token = /value="(ore_[a-z0-9]+_[a-z0-9]+)"/.exec(page)?.[1];
+    expect(token).toBeDefined();
+    const me = await call("GET", "/api/user", { token: token! });
+    expect(me.status).toBe(200);
+    expect(await me.json()).toMatchObject({
+      token: { scope: "read", label: "laptop" },
+    });
+
+    // The settings page lists it, never its secret, with a revoke form.
+    const { tokens } = (await (
+      await call("GET", "/api/user/tokens", { token: owner.token })
+    ).json()) as { tokens: { id: string; label: string }[] };
+    const id = tokens.find((t) => t.label === "laptop")!.id;
+    const settings = await (
+      await call("GET", "/settings", { headers: { cookie: browser.cookie } })
+    ).text();
+    expect(settings).toContain("laptop");
+    expect(settings).toContain(`action="/settings/tokens/${id}/revoke"`);
+    expect(settings).not.toContain(token!);
+
+    const revoked = await post(browser, `/settings/tokens/${id}/revoke`, {
+      csrf: browser.csrf,
+    });
+    expect(revoked.headers.get("location")).toBe("/settings?done=revoked");
+    expect((await call("GET", "/api/user", { token: token! })).status).toBe(
+      401,
+    );
+    // Odd ids are no route; unknown ones are missing.
+    expect(
+      (
+        await post(browser, "/settings/tokens/NOT-AN-ID/revoke", {
+          csrf: browser.csrf,
+        })
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await post(browser, `/settings/tokens/${id}/revoke`, {
+          csrf: browser.csrf,
+        })
+      ).headers.get("location"),
+    ).toBe("/settings?error=missing");
+  });
+
+  it("leaves tokens to admin-scoped sessions", async () => {
+    const owner = await createUser();
+    const created = await call("POST", "/api/user/tokens", {
+      token: owner.token,
+      body: { scope: "write" },
+    });
+    const writer = await signIn({
+      login: owner.login,
+      token: ((await created.json()) as { token: string }).token,
+    });
+    expect(
+      (
+        await post(writer, "/settings/tokens", {
+          csrf: writer.csrf,
+          scope: "read",
+        })
+      ).headers.get("location"),
+    ).toBe("/settings?error=forbidden");
+    const settings = await (
+      await call("GET", "/settings", { headers: { cookie: writer.cookie } })
+    ).text();
+    expect(settings).not.toContain('action="/settings/tokens"');
+    expect(settings).toContain(
+      "needs a session started with an admin-scoped token",
+    );
+  });
 });

@@ -20,6 +20,7 @@ import {
   Pull,
   Pulls,
   Reviews,
+  Tokens,
   Threads,
   Repo,
   Repos,
@@ -175,6 +176,20 @@ export class LinkedGithub extends Query.Service<LinkedGithub>()(
     Effect.gen(function* () {
       const ore = yield* Ore;
       return () => ore.get("/user/github", GithubLink);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// The signed-in user's tokens (never their secrets).
+export class ListTokens extends Query.Service<ListTokens>()("ore/ListTokens", {
+  success: Tokens,
+  error: ApiError,
+  staleTime: "0 millis",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return () => ore.get("/user/tokens", Tokens);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

@@ -23,6 +23,15 @@ export const SessionInfo = Schema.Struct({
 
 export const AuthProviders = Schema.Struct({ github: Schema.Boolean });
 
+export const Token = Schema.Struct({
+  id: Schema.String,
+  label: Schema.String,
+  scope: Schema.String,
+  createdAt: Schema.String,
+  expiresAt: Schema.NullOr(Schema.String),
+});
+export const Tokens = Schema.Struct({ tokens: Schema.Array(Token) });
+
 export const GithubLink = Schema.Struct({
   available: Schema.Boolean,
   account: Schema.NullOr(

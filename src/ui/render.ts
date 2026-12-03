@@ -29,7 +29,7 @@ export const PAGE_CSP = [
   "base-uri 'none'",
 ].join("; ");
 
-function pageHeaders(extra: Record<string, string> = {}): Headers {
+export function pageHeaders(extra: Record<string, string> = {}): Headers {
   return new Headers({
     "content-type": "text/html; charset=utf-8",
     // A page shows what its viewer may see: never cache it in a shared cache.

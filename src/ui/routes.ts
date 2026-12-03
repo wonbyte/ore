@@ -39,7 +39,7 @@ const issueState = {
 const formResult = { error: Schema.optional(Schema.String) };
 
 export const AppRoute = Route.union({
-  Home: Route.make("/"),
+  Home: Route.make("/", { search: formResult }),
   Login: Route.make("/login", {
     search: {
       error: Schema.optional(Schema.String),

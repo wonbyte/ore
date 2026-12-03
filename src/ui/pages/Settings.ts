@@ -1,13 +1,20 @@
-// The signed-in user's settings: the GitHub account they may sign in
-// with. Linking and unlinking are plain form posts from this page.
+// The signed-in user's settings: their tokens and the GitHub account
+// they may sign in with. Every change is a plain form post from this
+// page; a new token's secret is shown once, on the page that answers
+// its form (src/api/forms.ts), never here.
 
 import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { LinkedGithub } from "../api";
+import { CurrentSession, LinkedGithub, ListTokens } from "../api";
 import { AppRoute } from "../routes";
-import { date, failed, loading } from "../views";
+import { date, failed, formError, loading, writeForm } from "../views";
+
+// The longest label the API takes (MAX_LABEL in src/api/handlers.ts), and
+// the longest lifetime (MAX_TOKEN_DAYS).
+const MAX_LABEL = 100;
+const MAX_TOKEN_DAYS = 365;
 
 // Fixed codes only, as on the sign-in page.
 const ERRORS: Record<string, string> = {
@@ -21,6 +28,7 @@ const ERRORS: Record<string, string> = {
 const DONE: Record<string, string> = {
   linked: "GitHub account linked. You can now sign in with GitHub.",
   unlinked: "GitHub account unlinked.",
+  revoked: "Token revoked.",
 };
 
 function known(table: Record<string, string>, code: string | undefined) {
@@ -37,7 +45,11 @@ export const SettingsPage = Html.component({
   }),
   model: Schema.Null,
   message: Schema.Never,
-  queries: { github: { query: LinkedGithub, args: () => ({}) } },
+  queries: {
+    session: { query: CurrentSession, args: () => ({}) },
+    tokens: { query: ListTokens, args: () => ({}) },
+    github: { query: LinkedGithub, args: () => ({}) },
+  },
 })
   .make({
     init: () => null,
@@ -46,6 +58,13 @@ export const SettingsPage = Html.component({
     view: (h) => {
       const error = known(ERRORS, h.props.error);
       const done = known(DONE, h.props.done);
+      // Tokens are created and revoked only from an admin-scoped session,
+      // as in the API: its CSRF token, or null.
+      const session = AsyncResult.isSuccess(h.queries.session)
+        ? h.queries.session.value
+        : null;
+      const admin =
+        session !== null && session.scope === "admin" ? session.csrf : null;
       const form = (action: string, label: string) =>
         h.form
           .attr("method", "post")
@@ -56,7 +75,83 @@ export const SettingsPage = Html.component({
         error === undefined
           ? null
           : h.p.attr("role", "alert").class("error").children(error),
+        error === undefined ? formError(h, h.props.error) : null,
         done === undefined ? null : h.p.attr("role", "status").children(done),
+        h.h2("Tokens"),
+        AsyncResult.match(h.queries.tokens, {
+          onInitial: () => loading(h, "your tokens"),
+          onFailure: (result) =>
+            failed(h, result, "page", AppRoute.Settings.href({ search: {} })),
+          onSuccess: ({ value }) =>
+            value.tokens.length === 0
+              ? h.p.class("muted").children("No tokens.")
+              : h.ul
+                  .class("list")
+                  .children(
+                    value.tokens.map((token) =>
+                      h.li
+                        .key(token.id)
+                        .children(
+                          h.strong(
+                            token.label === "" ? "(no label)" : token.label,
+                          ),
+                          ` · ${token.scope}`,
+                          h.p
+                            .class("muted")
+                            .children(
+                              `created ${date(token.createdAt)} · ${token.expiresAt === null ? "does not expire" : `expires ${date(token.expiresAt)}`}`,
+                            ),
+                          admin === null
+                            ? null
+                            : writeForm(
+                                h,
+                                `/settings/tokens/${token.id}/revoke`,
+                                admin,
+                                h.button
+                                  .attr("type", "submit")
+                                  .children("Revoke"),
+                              ),
+                        ),
+                    ),
+                  ),
+        }),
+        admin === null
+          ? h.p
+              .class("muted")
+              .children(
+                "Creating and revoking tokens needs a session started with an admin-scoped token.",
+              )
+          : h.details.class("new").children(
+              h.summary("New token"),
+              writeForm(
+                h,
+                "/settings/tokens",
+                admin,
+                h.label.attr("for", "token-label").children("Label"),
+                h.input.attrs({
+                  id: "token-label",
+                  name: "label",
+                  maxlength: String(MAX_LABEL),
+                }),
+                h.select
+                  .attrs({ name: "scope", "aria-label": "Scope" })
+                  .children(
+                    h.option.attr("value", "read").children("read"),
+                    h.option.attr("value", "write").children("write"),
+                    h.option.attr("value", "admin").children("admin"),
+                  ),
+                h.input.attrs({
+                  type: "number",
+                  name: "expiresInDays",
+                  min: "1",
+                  max: String(MAX_TOKEN_DAYS),
+                  placeholder: "Days to live",
+                  "aria-label":
+                    "Days to live (empty: as long as this session's token)",
+                }),
+                h.button.attr("type", "submit").children("Create token"),
+              ),
+            ),
         h.h2("GitHub account"),
         AsyncResult.match(h.queries.github, {
           onInitial: () => loading(h, "your GitHub account"),
@@ -88,4 +183,10 @@ export const SettingsPage = Html.component({
       );
     },
   })
-  .pipe(Component.provide(LinkedGithub.layer));
+  .pipe(
+    Component.provide([
+      CurrentSession.layer,
+      ListTokens.layer,
+      LinkedGithub.layer,
+    ]),
+  );
