@@ -2,8 +2,9 @@
 // history and lastPushAt. Messages for one repository incarnation are
 // grouped so a batch costs one catalog transaction per repository.
 //
-// - A message that is not a push event (a future producer's mistake) is
-//   acknowledged and logged rather than retried forever.
+// - A pull request event (src/events/pull.ts) is logged and acknowledged.
+// - Any other message that is not a push event (a future producer's
+//   mistake) is acknowledged and logged rather than retried forever.
 // - Events for a repository that is gone, being deleted, or re-created
 //   under the same name are stale: acknowledged and dropped, never written
 //   into the new repository's history.
@@ -16,6 +17,7 @@
 import type { Catalog } from "../catalog/catalog";
 import type { PushRecord } from "../catalog/model";
 import { log } from "../log";
+import { isPullRequestEvent } from "./pull";
 import { isPushEvent, type PushEvent } from "./push";
 
 interface Group {
@@ -36,6 +38,19 @@ export async function consumePushEvents(
 ): Promise<void> {
   const groups = new Map<string, Group>();
   for (const message of batch.messages) {
+    if (isPullRequestEvent(message.body)) {
+      // Nothing consumes these yet; the log line is their record.
+      const event = message.body;
+      log("info", "events.pull_request", {
+        owner: event.owner,
+        repo: event.repo,
+        number: event.number,
+        action: event.action,
+        by: event.by,
+      });
+      message.ack();
+      continue;
+    }
     if (!isPushEvent(message.body)) {
       log("warn", "events.unknown_message", {
         queue: batch.queue,

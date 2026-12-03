@@ -19,6 +19,9 @@
 //   {ore:repo:<owner>/<name>}:<generation>:ci-secrets     CiSecretIndex (name -> metadata)
 //   {ore:repo:<owner>/<name>}:<generation>:ci-secret:<n>  Sealed (AES-GCM, src/ci/sealed.ts)
 //   {ore:repo:<owner>/<name>}:<generation>:mirror         MirrorConfig
+//   {ore:repo:<owner>/<name>}:<generation>:numbers        NumberCounter (pull requests, later issues)
+//   {ore:repo:<owner>/<name>}:<generation>:pull:<n>       PullRequestRecord
+//   {ore:repo:<owner>/<name>}:<generation>:pulls-open     number[] of open pull requests
 //
 // The generation is a random id minted when a repository is created. Every
 // per-repository record other than the metadata lives under it, so a
@@ -152,6 +155,51 @@ export interface MirrorConfig {
   readonly updatedBy: string;
 }
 
+// The next number a pull request (and, later, an issue) gets.
+export interface NumberCounter {
+  readonly next: number;
+}
+
+export type PullRequestState = "open" | "closed" | "merged";
+
+export type MergeMethod = "merge" | "squash" | "fast-forward";
+
+// A pull request: a request to bring the head branch's commits into the
+// base branch, both in the same repository. The branches' commits are
+// read live from Artifacts; the record keeps what Artifacts cannot say.
+export interface PullRequestRecord {
+  readonly number: number;
+  readonly title: string;
+  readonly body: string;
+  readonly state: PullRequestState;
+  readonly author: string;
+  // Branch names, without refs/heads/.
+  readonly base: string;
+  readonly head: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  // Set when the state is closed.
+  readonly closedAt?: string;
+  readonly closedBy?: string;
+  // Set when the state is merged. `by` is null when ore found the head
+  // already in the base (merged outside ore's merge route).
+  readonly merge?: {
+    readonly at: string;
+    readonly by: string | null;
+    readonly method: MergeMethod | "external";
+    // The commit the base branch moved to.
+    readonly commit: string;
+    // The head commit that was merged, and the base commit it was merged
+    // into (null for an external merge, where ore did not see it).
+    readonly head: string;
+    readonly base: string | null;
+  };
+}
+
+export const MAX_PULL_TITLE = 256;
+export const MAX_PULL_BODY_BYTES = 32 * 1024;
+export const MAX_OPEN_PULLS = 1000;
+
 export const MAX_CI_SECRETS = 50;
 export const MAX_CI_SECRET_BYTES = 16 * 1024;
 
@@ -194,6 +242,12 @@ export const keys = {
     `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:ci-secret:${secret}`,
   repoMirror: (repo: RepoRef) =>
     `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:mirror`,
+  repoNumbers: (repo: RepoRef) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:numbers`,
+  repoPull: (repo: RepoRef, number: number) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:pull:${number}`,
+  repoOpenPulls: (repo: RepoRef) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:pulls-open`,
 } as const;
 
 // The three fields that address one incarnation of a repository.

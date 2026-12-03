@@ -75,7 +75,7 @@ type Commit = ArtifactsCommitMetadata;
 // commit. readCommit throws INTERNAL_ERROR for an object of another type,
 // which is told apart from a storage failure by finding the object as a
 // blob or a tree; only a failure that survives that check is a 502.
-async function commitOrNull(
+export async function commitOrNull(
   context: ApiContext,
   repo: RepoRecord,
   oid: string,
@@ -113,7 +113,7 @@ async function isBlobOrTree(
 
 // Lists the refs named exactly by `names`, picked out of the prefix
 // matches ls-refs returns ("refs/heads/a" also lists "refs/heads/ab").
-async function exactRefs(
+export async function exactRefs(
   context: ApiContext,
   repo: RepoRecord,
   names: readonly string[],
@@ -151,7 +151,7 @@ export async function resolveRefName(
 // else the newest run of that commit (runs are shared between refs with
 // the same steps), never a mirror run. Best effort: when ore-ci cannot
 // answer, statuses read "unknown".
-async function tipRuns(
+export async function tipRuns(
   context: ApiContext,
   repo: RepoRecord,
   refs: readonly UpstreamRef[],
@@ -252,12 +252,16 @@ const BAD_TARGET = "target must be a commit id or the name of a branch or tag";
 // lock when a branch rule covers the ref, then recorded as a push event.
 // Artifacts refusing a command whose target was checked means the ref
 // changed under the caller (409, retry); any other refusal is passed on.
-async function applyAsPush(
+// `pack` carries new objects (a merge commit and its trees); callers only
+// send updates that are fast-forwards, so the force-push check a push to
+// a protected branch gets after it applies is not needed here.
+export async function applyAsPush(
   context: ApiContext,
   repo: RepoRecord,
   role: Role,
   by: string,
   command: RefCommand,
+  pack?: Uint8Array,
 ): Promise<void> {
   const rules = await context.catalog.getBranchRules(repo);
   const reason = refusedCommands([command], {
@@ -283,7 +287,7 @@ async function applyAsPush(
     );
   try {
     const token = await upstreamToken(repo, "write", context);
-    const result = await applyRefCommand(repo, token, command, context);
+    const result = await applyRefCommand(repo, token, command, context, pack);
     if (!result.ok) {
       context.logger.info("refs.update_refused", {
         owner: repo.owner,

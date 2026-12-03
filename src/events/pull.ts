@@ -1,0 +1,37 @@
+// Pull request events: opened, edited, closed, reopened and merged. They
+// travel through the repository's Durable Object outbox to the same queue
+// as push events, so later consumers (notifications, webhooks, the web
+// UI's activity) read one ordered stream per repository. Today the
+// consumer only logs them. A merge also produces the push event of the
+// base branch moving, as any other write to a branch does.
+
+export type PullRequestAction =
+  "opened" | "edited" | "closed" | "reopened" | "merged";
+
+export interface PullRequestEvent {
+  readonly type: "pull_request";
+  readonly action: PullRequestAction;
+  readonly owner: string;
+  readonly repo: string;
+  readonly generation: string;
+  readonly number: number;
+  readonly by: string;
+  readonly at: string;
+  readonly base: string;
+  readonly head: string;
+  readonly requestId: string;
+}
+
+export function isPullRequestEvent(value: unknown): value is PullRequestEvent {
+  if (typeof value !== "object" || value === null) return false;
+  const event = value as Record<string, unknown>;
+  return (
+    event["type"] === "pull_request" &&
+    typeof event["action"] === "string" &&
+    typeof event["owner"] === "string" &&
+    typeof event["repo"] === "string" &&
+    typeof event["generation"] === "string" &&
+    typeof event["number"] === "number" &&
+    typeof event["by"] === "string"
+  );
+}

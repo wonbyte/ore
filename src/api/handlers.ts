@@ -1128,6 +1128,7 @@ export const setBranchRules: ApiHandler = async (context) => {
       requiredRole?: "write" | "admin";
       allowDelete?: boolean;
       allowForcePush?: boolean;
+      requireCiPass?: boolean;
     } = {
       pattern: parsePattern(rule["pattern"], "branch"),
     };
@@ -1137,6 +1138,8 @@ export const setBranchRules: ApiHandler = async (context) => {
     if (allowDelete !== undefined) out.allowDelete = allowDelete;
     const allowForcePush = parseFlag(rule["allowForcePush"], "allowForcePush");
     if (allowForcePush !== undefined) out.allowForcePush = allowForcePush;
+    const requireCiPass = parseFlag(rule["requireCiPass"], "requireCiPass");
+    if (requireCiPass !== undefined) out.requireCiPass = requireCiPass;
     return out;
   });
   const tagRules: TagRule[] = parseRuleList(body.tagRules, "tagRules").map(

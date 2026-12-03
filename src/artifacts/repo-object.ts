@@ -23,7 +23,11 @@
 //    hand-off at-least-once.
 
 import { DurableObject } from "cloudflare:workers";
+import type { PullRequestEvent } from "../events/pull";
 import type { PushEvent } from "../events/push";
+
+// What the outbox carries to the PUSH_EVENTS queue.
+export type RepoEvent = PushEvent | PullRequestEvent;
 import { artifactsErrorCode, errorMessage } from "./errors";
 
 export type ArtifactsScope = "read" | "write";
@@ -166,20 +170,20 @@ export class RepoObject extends DurableObject<Env> {
 
   // Persists events and schedules their delivery. Returns once they are
   // durable, which is the only thing the caller needs to wait for.
-  async enqueuePushEvents(events: readonly PushEvent[]): Promise<void> {
+  async enqueuePushEvents(events: readonly RepoEvent[]): Promise<void> {
     if (events.length === 0) return;
     // A time-ordered key keeps delivery in push order across calls.
     const base = `${OUTBOX_PREFIX}${Date.now().toString().padStart(15, "0")}:${crypto.randomUUID()}:`;
-    const entries: Record<string, PushEvent> = {};
+    const entries: Record<string, RepoEvent> = {};
     events.forEach((event, index) => {
       entries[`${base}${index.toString().padStart(6, "0")}`] = event;
     });
     // put() with an object writes at most 128 keys per call.
     const keys = Object.keys(entries);
     for (let offset = 0; offset < keys.length; offset += 128) {
-      const slice: Record<string, PushEvent> = {};
+      const slice: Record<string, RepoEvent> = {};
       for (const key of keys.slice(offset, offset + 128))
-        slice[key] = entries[key] as PushEvent;
+        slice[key] = entries[key] as RepoEvent;
       await this.ctx.storage.put(slice);
     }
     if ((await this.ctx.storage.getAlarm()) === null) {
@@ -193,7 +197,7 @@ export class RepoObject extends DurableObject<Env> {
   }
 
   override async alarm(): Promise<void> {
-    const pending = await this.ctx.storage.list<PushEvent>({
+    const pending = await this.ctx.storage.list<RepoEvent>({
       prefix: OUTBOX_PREFIX,
       limit: 1000,
     });

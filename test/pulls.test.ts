@@ -1,0 +1,599 @@
+// Pull requests end to end: commits pushed through the proxy into the
+// Artifacts simulator, pull requests opened, compared and merged through
+// the API. The simulator runs real git, so a merge commit or squash that
+// ore writes badly is refused there, not just in these assertions.
+
+import { env, runDurableObjectAlarm } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { artifactsRepoName } from "../src/catalog/model";
+import {
+  commit,
+  gitObject,
+  tree,
+  TREE_MODE,
+  type GitObject,
+} from "../src/git/objects";
+import {
+  basic,
+  call,
+  createRepo,
+  createUser,
+  waitFor,
+  type TestUser,
+} from "./helpers/api";
+import { pushBody, ZERO } from "./helpers/push";
+
+const encoder = new TextEncoder();
+
+interface Repo {
+  owner: TestUser;
+  writer: TestUser;
+  reader: TestUser;
+  name: string;
+  // Each branch's tip, as these tests pushed it.
+  tips: Map<string, string>;
+  // Each commit's files, so a commit can build on its parent.
+  files: Map<string, Record<string, string>>;
+  time: number;
+}
+
+// The objects of a commit holding `files` (path -> text).
+async function snapshot(
+  files: Record<string, string>,
+  parents: string[],
+  message: string,
+  at: number,
+): Promise<{ objects: GitObject[]; oid: string }> {
+  const objects: GitObject[] = [];
+  const root: Record<string, unknown> = {};
+  for (const [path, content] of Object.entries(files)) {
+    const parts = path.split("/");
+    let node = root;
+    for (const part of parts.slice(0, -1))
+      node = (node[part] ??= {}) as Record<string, unknown>;
+    node[parts[parts.length - 1] as string] = content;
+  }
+  const write = async (node: Record<string, unknown>): Promise<string> => {
+    const entries = [];
+    for (const [name, value] of Object.entries(node)) {
+      if (typeof value === "string") {
+        const blob = await gitObject("blob", encoder.encode(value));
+        objects.push(blob);
+        entries.push({ name, mode: "100644", oid: blob.oid });
+      } else {
+        entries.push({
+          name,
+          mode: TREE_MODE,
+          oid: await write(value as Record<string, unknown>),
+        });
+      }
+    }
+    const object = await tree(entries);
+    objects.push(object);
+    return object.oid;
+  };
+  const rootOid = await write(root);
+  const identity = { name: "Test", email: "test@example.com", at };
+  const head = await commit({
+    tree: rootOid,
+    parents,
+    author: identity,
+    committer: identity,
+    message,
+  });
+  return { objects: [head, ...objects], oid: head.oid };
+}
+
+async function push(
+  repo: Repo,
+  branch: string,
+  objects: GitObject[],
+  newOid: string,
+) {
+  const ref = `refs/heads/${branch}`;
+  const response = await call(
+    "POST",
+    `/${repo.owner.login}/${repo.name}.git/git-receive-pack`,
+    {
+      headers: {
+        authorization: basic(repo.owner.token),
+        "content-type": "application/x-git-receive-pack-request",
+      },
+      rawBody: await pushBody(
+        [{ ref, oldOid: repo.tips.get(branch) ?? ZERO, newOid }],
+        objects,
+        "report-status",
+      ),
+    },
+  );
+  const report = new TextDecoder().decode(await response.arrayBuffer());
+  if (response.status !== 200 || !report.includes(`ok ${ref}`))
+    throw new Error(`push failed: ${response.status} ${report}`);
+  repo.tips.set(branch, newOid);
+}
+
+// A commit on `branch` (started from `from` when the branch is new) that
+// changes `changes` (path -> text, null to delete).
+async function commitOn(
+  repo: Repo,
+  branch: string,
+  changes: Record<string, string | null>,
+  message: string,
+  from = "main",
+): Promise<string> {
+  const parent = repo.tips.get(branch) ?? (repo.tips.get(from) as string);
+  const files = { ...(repo.files.get(parent) ?? {}) };
+  for (const [path, content] of Object.entries(changes)) {
+    if (content === null) delete files[path];
+    else files[path] = content;
+  }
+  repo.time += 60;
+  const made = await snapshot(files, [parent], message, repo.time);
+  repo.files.set(made.oid, files);
+  await push(repo, branch, made.objects, made.oid);
+  return made.oid;
+}
+
+async function fixture(): Promise<Repo> {
+  const owner = await createUser();
+  const writer = await createUser();
+  const reader = await createUser();
+  const name = await createRepo(owner, undefined, { visibility: "private" });
+  for (const [user, role] of [
+    [writer, "write"],
+    [reader, "read"],
+  ] as const)
+    await call(
+      "PUT",
+      `/api/repos/${owner.login}/${name}/collaborators/${user.login}`,
+      {
+        token: owner.token,
+        body: { role },
+      },
+    );
+  const repo: Repo = {
+    owner,
+    writer,
+    reader,
+    name,
+    tips: new Map(),
+    files: new Map(),
+    time: 1_700_000_000,
+  };
+  const files = {
+    "a.txt": "a1\n",
+    "shared.txt": "s1\n",
+    "src/x.ts": "x1\n",
+    "src/y.ts": "y1\n",
+  };
+  const first = await snapshot(files, [], "first", repo.time);
+  repo.files.set(first.oid, files);
+  await push(repo, "main", first.objects, first.oid);
+  return repo;
+}
+
+async function api(
+  method: string,
+  repo: Repo,
+  path: string,
+  user: TestUser,
+  body?: unknown,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const response = await call(
+    method,
+    `/api/repos/${repo.owner.login}/${repo.name}${path}`,
+    {
+      token: user.token,
+      ...(body !== undefined ? { body } : {}),
+    },
+  );
+  const text = await response.text();
+  return {
+    status: response.status,
+    body: text === "" ? {} : (JSON.parse(text) as Record<string, unknown>),
+  };
+}
+
+async function fileAt(
+  repo: Repo,
+  oid: string,
+  path: string,
+): Promise<string | null> {
+  using artifacts = await env.ARTIFACTS.get(
+    artifactsRepoName(repo.owner.login, repo.name),
+  );
+  const file = await artifacts.readFile({ ref: oid, path });
+  return file === null ? null : await file.text();
+}
+
+async function readCommit(repo: Repo, oid: string) {
+  using artifacts = await env.ARTIFACTS.get(
+    artifactsRepoName(repo.owner.login, repo.name),
+  );
+  return artifacts.readCommit(oid);
+}
+
+async function mainTip(repo: Repo): Promise<string> {
+  const branch = await api("GET", repo, "/branches/main", repo.owner);
+  return branch.body["oid"] as string;
+}
+
+describe("pull requests", () => {
+  it("open, compare and list", async () => {
+    const repo = await fixture();
+    const head = await commitOn(
+      repo,
+      "topic",
+      { "b.txt": "b\n", "src/x.ts": "x2\n" },
+      "add b",
+      "main",
+    );
+
+    const opened = await api("POST", repo, "/pulls", repo.writer, {
+      title: "Add b",
+      body: "Adds b.",
+      head: "topic",
+    });
+    expect(opened.status).toBe(201);
+    expect(opened.body).toMatchObject({
+      number: 1,
+      state: "open",
+      author: repo.writer.login,
+      base: "main",
+      head: "topic",
+      headSha: head,
+      commits: 1,
+      behindBy: 0,
+      mergeable: { state: "clean", fastForward: true },
+    });
+
+    const again = await api("POST", repo, "/pulls", repo.writer, {
+      title: "Again",
+      head: "topic",
+    });
+    expect(again.status).toBe(409);
+    expect(
+      (
+        await api("POST", repo, "/pulls", repo.reader, {
+          title: "x",
+          head: "topic",
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await api("POST", repo, "/pulls", repo.writer, {
+          title: "x",
+          head: "main",
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (
+        await api("POST", repo, "/pulls", repo.writer, {
+          title: "x",
+          head: "nope",
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (
+        await api("POST", repo, "/pulls", repo.writer, {
+          title: "",
+          head: "topic",
+        })
+      ).status,
+    ).toBe(422);
+    await commitOn(repo, "same", { "a.txt": "a1\n" }, "no change", "main");
+    // A branch whose only commit is in main proposes nothing once main has it.
+    await push(repo, "main", [], repo.tips.get("same") as string);
+    expect(
+      (
+        await api("POST", repo, "/pulls", repo.writer, {
+          title: "x",
+          head: "same",
+        })
+      ).status,
+    ).toBe(422);
+
+    const list = await api("GET", repo, "/pulls", repo.reader);
+    expect(list.body).toMatchObject({
+      pulls: [{ number: 1, title: "Add b" }],
+      next: null,
+    });
+
+    const commits = await api("GET", repo, "/pulls/1/commits", repo.reader);
+    expect(commits.body).toMatchObject({
+      commits: [{ hash: head, message: "add b" }],
+      truncated: false,
+    });
+
+    const files = await api("GET", repo, "/pulls/1/files", repo.reader);
+    expect(files.body["files"]).toEqual([
+      expect.objectContaining({
+        path: "b.txt",
+        status: "added",
+        additions: 1,
+        patch: "@@ -0,0 +1 @@\n+b\n",
+      }),
+      expect.objectContaining({
+        path: "src/x.ts",
+        status: "modified",
+        patch: "@@ -1 +1 @@\n-x1\n+x2\n",
+      }),
+    ]);
+    expect((await api("GET", repo, "/pulls/2", repo.reader)).status).toBe(404);
+    expect((await api("GET", repo, "/pulls/abc", repo.reader)).status).toBe(
+      404,
+    );
+  });
+
+  it("merge with a merge commit when both branches moved", async () => {
+    const repo = await fixture();
+    const head = await commitOn(
+      repo,
+      "topic",
+      { "b.txt": "b\n", "src/x.ts": "x2\n" },
+      "topic work",
+    );
+    const base = await commitOn(
+      repo,
+      "main",
+      { "a.txt": "a2\n", "src/y.ts": "y2\n" },
+      "main work",
+    );
+    await api("POST", repo, "/pulls", repo.writer, {
+      title: "Topic",
+      head: "topic",
+    });
+
+    const view = await api("GET", repo, "/pulls/1", repo.reader);
+    expect(view.body).toMatchObject({
+      behindBy: 1,
+      mergeable: { state: "clean", fastForward: false },
+    });
+    const ff = await api("PUT", repo, "/pulls/1/merge", repo.writer, {
+      method: "fast-forward",
+    });
+    expect(ff.status).toBe(409);
+    const stale = await api("PUT", repo, "/pulls/1/merge", repo.writer, {
+      sha: base,
+    });
+    expect(stale.status).toBe(409);
+
+    const merged = await api("PUT", repo, "/pulls/1/merge", repo.writer, {
+      sha: head,
+    });
+    expect(merged.status).toBe(200);
+    expect(merged.body).toMatchObject({
+      state: "merged",
+      merge: { by: repo.writer.login, method: "merge", head, base },
+    });
+    const mergeOid = (merged.body["merge"] as { commit: string }).commit;
+    expect(await mainTip(repo)).toBe(mergeOid);
+    const mergeCommit = await readCommit(repo, mergeOid);
+    expect(mergeCommit?.parents).toEqual([base, head]);
+    expect(mergeCommit?.message).toBe(
+      `Merge pull request #1 from topic\n\nTopic`,
+    );
+    expect(await fileAt(repo, mergeOid, "a.txt")).toBe("a2\n");
+    expect(await fileAt(repo, mergeOid, "src/x.ts")).toBe("x2\n");
+    expect(await fileAt(repo, mergeOid, "src/y.ts")).toBe("y2\n");
+    expect(await fileAt(repo, mergeOid, "b.txt")).toBe("b\n");
+
+    // Merged once: refused the second time; its commits are still listed.
+    expect(
+      (await api("PUT", repo, "/pulls/1/merge", repo.writer, {})).status,
+    ).toBe(422);
+    const commits = await api("GET", repo, "/pulls/1/commits", repo.reader);
+    expect(commits.body).toMatchObject({ commits: [{ hash: head }] });
+
+    // The merge is a push of main by the merger.
+    await runDurableObjectAlarm(
+      env.REPO_OBJECT.getByName(artifactsRepoName(repo.owner.login, repo.name)),
+    );
+    const pushed = await waitFor(async () => {
+      const body = (await api("GET", repo, "/pushes", repo.owner)).body as {
+        pushes: { ref: string; after: string; by: string }[];
+      };
+      return body.pushes.find((entry) => entry.after === mergeOid);
+    });
+    expect(pushed).toMatchObject({
+      ref: "refs/heads/main",
+      by: repo.writer.login,
+    });
+  });
+
+  it("report files changed on both branches as conflicts", async () => {
+    const repo = await fixture();
+    await commitOn(
+      repo,
+      "topic",
+      { "shared.txt": "topic\n", "src/x.ts": "x2\n" },
+      "topic",
+    );
+    await commitOn(repo, "main", { "shared.txt": "main\n" }, "main");
+    await api("POST", repo, "/pulls", repo.writer, {
+      title: "Clash",
+      head: "topic",
+    });
+    const view = await api("GET", repo, "/pulls/1", repo.reader);
+    expect(view.body["mergeable"]).toEqual({
+      state: "conflict",
+      conflicts: ["shared.txt"],
+    });
+    const before = await mainTip(repo);
+    const refused = await api("PUT", repo, "/pulls/1/merge", repo.writer, {});
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({
+      error: "conflict",
+      conflicts: ["shared.txt"],
+    });
+    expect(await mainTip(repo)).toBe(before);
+  });
+
+  it("squash a branch into one commit by its author", async () => {
+    const repo = await fixture();
+    await commitOn(repo, "topic", { "b.txt": "b1\n" }, "first step");
+    await commitOn(
+      repo,
+      "topic",
+      { "b.txt": "b2\n", "src/x.ts": "x2\n" },
+      "second step",
+    );
+    const base = await commitOn(
+      repo,
+      "main",
+      { "src/y.ts": "y2\n" },
+      "main moved",
+    );
+    await api("POST", repo, "/pulls", repo.writer, {
+      title: "Steps",
+      body: "Two steps.",
+      head: "topic",
+    });
+    const merged = await api("PUT", repo, "/pulls/1/merge", repo.owner, {
+      method: "squash",
+    });
+    expect(merged.status).toBe(200);
+    const oid = (merged.body["merge"] as { commit: string }).commit;
+    const squashed = await readCommit(repo, oid);
+    expect(squashed?.parents).toEqual([base]);
+    expect(squashed?.author.name).toBe(repo.writer.login);
+    expect(squashed?.committer.name).toBe(repo.owner.login);
+    expect(squashed?.message).toBe(
+      "Steps (#1)\n\nTwo steps.\n\n* first step\n* second step",
+    );
+    expect(await fileAt(repo, oid, "b.txt")).toBe("b2\n");
+    expect(await fileAt(repo, oid, "src/x.ts")).toBe("x2\n");
+    expect(await fileAt(repo, oid, "src/y.ts")).toBe("y2\n");
+  });
+
+  it("fast-forward and delete the head branch", async () => {
+    const repo = await fixture();
+    const head = await commitOn(repo, "topic", { "b.txt": "b\n" }, "b");
+    await api("POST", repo, "/pulls", repo.writer, {
+      title: "FF",
+      head: "topic",
+    });
+    const merged = await api("PUT", repo, "/pulls/1/merge", repo.writer, {
+      method: "fast-forward",
+      deleteHeadBranch: true,
+    });
+    expect(merged.body).toMatchObject({
+      state: "merged",
+      merge: { commit: head },
+      headBranchDeleted: true,
+    });
+    expect(await mainTip(repo)).toBe(head);
+    expect((await api("GET", repo, "/branches/topic", repo.owner)).status).toBe(
+      404,
+    );
+  });
+
+  it("notice a pull request merged outside ore", async () => {
+    const repo = await fixture();
+    const head = await commitOn(repo, "topic", { "b.txt": "b\n" }, "b");
+    await api("POST", repo, "/pulls", repo.writer, {
+      title: "Elsewhere",
+      head: "topic",
+    });
+    await push(repo, "main", [], head);
+    const view = await api("GET", repo, "/pulls/1", repo.reader);
+    expect(view.body).toMatchObject({
+      state: "merged",
+      merge: { method: "external", by: null, head },
+    });
+    expect(
+      (await api("GET", repo, "/pulls?state=open", repo.reader)).body,
+    ).toMatchObject({ pulls: [] });
+    expect(
+      (await api("GET", repo, "/pulls?state=merged", repo.reader)).body,
+    ).toMatchObject({
+      pulls: [{ number: 1 }],
+    });
+  });
+
+  it("close, reopen and retarget, by the author or a writer only", async () => {
+    const repo = await fixture();
+    await commitOn(repo, "topic", { "b.txt": "b\n" }, "b");
+    await commitOn(repo, "release", { "r.txt": "r\n" }, "release", "main");
+    await api("POST", repo, "/pulls", repo.writer, {
+      title: "T",
+      head: "topic",
+    });
+    expect(
+      (await api("PATCH", repo, "/pulls/1", repo.reader, { state: "closed" }))
+        .status,
+    ).toBe(403);
+    const closed = await api("PATCH", repo, "/pulls/1", repo.writer, {
+      state: "closed",
+    });
+    expect(closed.body).toMatchObject({
+      state: "closed",
+      closedBy: repo.writer.login,
+    });
+    expect(
+      (await api("GET", repo, "/pulls?state=closed", repo.reader)).body,
+    ).toMatchObject({
+      pulls: [{ number: 1 }],
+    });
+    expect(
+      (await api("PUT", repo, "/pulls/1/merge", repo.writer, {})).status,
+    ).toBe(422);
+    const reopened = await api("PATCH", repo, "/pulls/1", repo.writer, {
+      state: "open",
+      title: "T2",
+    });
+    expect(reopened.body).toMatchObject({ state: "open", title: "T2" });
+    expect(reopened.body["closedAt"]).toBeUndefined();
+    const retargeted = await api("PATCH", repo, "/pulls/1", repo.writer, {
+      base: "release",
+    });
+    expect(retargeted.body).toMatchObject({ base: "release", behindBy: 1 });
+    expect(
+      (await api("PATCH", repo, "/pulls/1", repo.writer, { base: "topic" }))
+        .status,
+    ).toBe(422);
+    expect(
+      (await api("GET", repo, "/pulls?state=all&limit=1", repo.reader)).body,
+    ).toMatchObject({
+      pulls: [{ number: 1 }],
+    });
+  });
+
+  it("hold a merge until CI passes when a rule demands it", async () => {
+    const repo = await fixture();
+    await commitOn(repo, "topic", { "b.txt": "b\n" }, "b");
+    const rules = await api("PUT", repo, "/branch-rules", repo.owner, {
+      rules: [{ pattern: "main", requireCiPass: true }],
+    });
+    expect(rules.body).toEqual({
+      rules: [{ pattern: "main", requireCiPass: true }],
+    });
+    await api("POST", repo, "/pulls", repo.writer, {
+      title: "T",
+      head: "topic",
+    });
+    const refused = await api("PUT", repo, "/pulls/1/merge", repo.writer, {});
+    expect(refused.status).toBe(409);
+    expect(refused.body["reason"]).toMatch(/requires CI to pass/);
+  });
+
+  it("refuse a merge the base branch's rules refuse", async () => {
+    const repo = await fixture();
+    await commitOn(repo, "topic", { "b.txt": "b\n" }, "b");
+    await api("PUT", repo, "/branch-rules", repo.owner, {
+      rules: [{ pattern: "main", requiredRole: "admin" }],
+    });
+    await api("POST", repo, "/pulls", repo.writer, {
+      title: "T",
+      head: "topic",
+    });
+    const refused = await api("PUT", repo, "/pulls/1/merge", repo.writer, {});
+    expect(refused.status).toBe(403);
+    expect(
+      (await api("PUT", repo, "/pulls/1/merge", repo.owner, {})).body,
+    ).toMatchObject({ state: "merged" });
+  });
+});
