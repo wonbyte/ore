@@ -47,6 +47,10 @@ export interface BranchRule {
   // Whether a matching branch accepts non-fast-forward updates (force
   // pushes). Defaults to false: a protected branch keeps its history.
   readonly allowForcePush?: boolean;
+  // Whether a pull request into a matching branch may merge only once the
+  // CI run for its head commit has passed. Defaults to false. Pushes are
+  // not checked: require admin for pushes to keep merges the only way in.
+  readonly requireCiPass?: boolean;
 }
 
 export interface TagRule {

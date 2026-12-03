@@ -31,6 +31,10 @@ import {
   type CiSecretIndex,
   type MirrorConfig,
   MAX_CI_SECRETS,
+  MAX_OPEN_PULLS,
+  type NumberCounter,
+  type PullRequestRecord,
+  type PullRequestState,
   type PushRecord,
   type RepoRecord,
   type RepoRef,
@@ -770,6 +774,177 @@ export class Catalog {
       );
       return true;
     });
+  }
+
+  // ---- pull requests --------------------------------------------------------
+
+  // Gives a new pull request the repository's next number and writes it,
+  // the counter and the open index in one transaction (one hash tag), so
+  // two concurrent opens get different numbers and neither is lost.
+  async createPull(
+    repo: RepoRef,
+    draft: Omit<PullRequestRecord, "number">,
+  ): Promise<PullRequestRecord> {
+    return withRetry(RETRIES, async () => {
+      const metaKey = keys.repoMeta(repo.owner, repo.name);
+      const numbersKey = keys.repoNumbers(repo);
+      const openKey = keys.repoOpenPulls(repo);
+      const [rawMeta, rawNumbers, rawOpen] = await Promise.all([
+        this.#db.get(metaKey),
+        this.#db.get(numbersKey),
+        this.#db.get(openKey),
+      ]);
+      const meta = parse<RepoRecord>(rawMeta);
+      if (
+        meta === null ||
+        meta.value.state !== "active" ||
+        meta.value.generation !== repo.generation
+      )
+        throw new HttpError("not_found", "repository not found");
+      const numbers = parse<NumberCounter>(rawNumbers);
+      const open = parse<number[]>(rawOpen);
+      if ((open?.value.length ?? 0) >= MAX_OPEN_PULLS)
+        throw new HttpError(
+          "unprocessable",
+          `a repository may have at most ${MAX_OPEN_PULLS} open pull requests`,
+        );
+      const number = numbers?.value.next ?? 1;
+      const record: PullRequestRecord = { number, ...draft };
+      const pullKey = keys.repoPull(repo, number);
+      await this.#db.commit(
+        [
+          { key: metaKey, version: meta.version },
+          { key: numbersKey, version: numbers?.version ?? null },
+          { key: openKey, version: open?.version ?? null },
+          { key: pullKey, version: null },
+        ],
+        [
+          {
+            key: numbersKey,
+            value: JSON.stringify({ next: number + 1 } satisfies NumberCounter),
+          },
+          {
+            key: openKey,
+            value: JSON.stringify([...(open?.value ?? []), number]),
+          },
+          { key: pullKey, value: JSON.stringify(record) },
+        ],
+      );
+      return record;
+    });
+  }
+
+  async getPull(
+    repo: RepoRef,
+    number: number,
+  ): Promise<PullRequestRecord | null> {
+    return (
+      parse<PullRequestRecord>(await this.#db.get(keys.repoPull(repo, number)))
+        ?.value ?? null
+    );
+  }
+
+  // Changes a pull request under its version and keeps the open index in
+  // step with its state, in one transaction. `change` may throw an
+  // HttpError to refuse; it sees the current record on every retry.
+  async updatePull(
+    repo: RepoRef,
+    number: number,
+    change: (current: PullRequestRecord) => PullRequestRecord,
+  ): Promise<PullRequestRecord> {
+    return withRetry(RETRIES, async () => {
+      const pullKey = keys.repoPull(repo, number);
+      const openKey = keys.repoOpenPulls(repo);
+      const [rawPull, rawOpen] = await Promise.all([
+        this.#db.get(pullKey),
+        this.#db.get(openKey),
+      ]);
+      const current = parse<PullRequestRecord>(rawPull);
+      if (current === null)
+        throw new HttpError("not_found", "pull request not found");
+      const next: PullRequestRecord = {
+        ...change(current.value),
+        number,
+        updatedAt: new Date().toISOString(),
+      };
+      const open = parse<number[]>(rawOpen);
+      const numbers = (open?.value ?? []).filter((entry) => entry !== number);
+      if (next.state === "open") {
+        if (numbers.length >= MAX_OPEN_PULLS)
+          throw new HttpError(
+            "unprocessable",
+            `a repository may have at most ${MAX_OPEN_PULLS} open pull requests`,
+          );
+        numbers.push(number);
+      }
+      const writes: { key: string; value: string }[] = [
+        { key: pullKey, value: JSON.stringify(next) },
+      ];
+      const indexChanged =
+        (current.value.state === "open") !== (next.state === "open");
+      if (indexChanged)
+        writes.push({ key: openKey, value: JSON.stringify(numbers) });
+      await this.#db.commit(
+        [
+          { key: pullKey, version: current.version },
+          ...(indexChanged
+            ? [{ key: openKey, version: open?.version ?? null }]
+            : []),
+        ],
+        writes,
+      );
+      return next;
+    });
+  }
+
+  // Open pull requests, newest first.
+  async listOpenPulls(repo: RepoRef): Promise<PullRequestRecord[]> {
+    const open =
+      parse<number[]>(await this.#db.get(keys.repoOpenPulls(repo)))?.value ??
+      [];
+    const records = await Promise.all(
+      [...open]
+        .sort((a, b) => b - a)
+        .map((number) => this.getPull(repo, number)),
+    );
+    return records.filter(
+      (record): record is PullRequestRecord =>
+        record !== null && record.state === "open",
+    );
+  }
+
+  // Pull requests numbered below `before` (all when null), newest first,
+  // keeping those in `states`, until `limit` are found or `scan` numbers
+  // were read. `next` is the cursor for the following page, null at the
+  // end.
+  async listPulls(
+    repo: RepoRef,
+    states: ReadonlySet<PullRequestState>,
+    before: number | null,
+    limit: number,
+    scan = 200,
+  ): Promise<{ pulls: PullRequestRecord[]; next: number | null }> {
+    const counter = parse<NumberCounter>(
+      await this.#db.get(keys.repoNumbers(repo)),
+    );
+    let number = Math.min(before ?? Infinity, counter?.value.next ?? 1) - 1;
+    const pulls: PullRequestRecord[] = [];
+    const floor = Math.max(0, number - scan);
+    while (number > floor && pulls.length < limit) {
+      const chunk: number[] = [];
+      for (let n = number; n > floor && chunk.length < 25; n--) chunk.push(n);
+      const records = await Promise.all(
+        chunk.map((entry) => this.getPull(repo, entry)),
+      );
+      for (const [index, record] of records.entries()) {
+        number = (chunk[index] as number) - 1;
+        if (record !== null && states.has(record.state)) {
+          pulls.push(record);
+          if (pulls.length >= limit) break;
+        }
+      }
+    }
+    return { pulls, next: number > 0 ? number + 1 : null };
   }
 
   async listPushes(repo: RepoRef): Promise<PushRecord[]> {

@@ -176,22 +176,24 @@ export type RefCommandResult =
   { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
 // Moves one ref with a receive-pack request that carries the command and
-// an empty packfile, for updates whose objects already exist upstream: a
-// branch or tag created at an existing commit, a delete, or the revert of
-// a force push. Artifacts checks the old id, so a concurrent change makes
-// it refuse ("failed to update ref"), which the caller reports.
+// a packfile: empty for updates whose objects already exist upstream (a
+// branch or tag created at an existing commit, a delete, the revert of a
+// force push), or the new objects of a merge ore made. Artifacts checks
+// the old id, so a concurrent change makes it refuse ("failed to update
+// ref"), which the caller reports.
 export async function applyRefCommand(
   repo: RepoRecord,
   token: string,
   command: RefCommand,
   deps: UpstreamDeps,
+  pack?: Uint8Array,
 ): Promise<RefCommandResult> {
   const body = concatBytes([
     encodePkt(
       `${command.oldOid} ${command.newOid} ${command.ref}\0report-status\n`,
     ),
     FLUSH_PKT,
-    await emptyPackfile(),
+    pack ?? (await emptyPackfile()),
   ]);
   const response = await upstreamFetch(
     `${repo.artifactsRemote}/git-receive-pack`,

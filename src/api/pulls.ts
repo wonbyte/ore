@@ -1,0 +1,952 @@
+// Pull requests: a request to bring a head branch's commits into a base
+// branch of the same repository. The record (title, body, state, who and
+// when) lives in the catalog; the branches' commits are read live from
+// Artifacts, so a push to the head branch updates the pull request.
+//
+// A merge is a write to the base branch and goes through everything a
+// push does: the branch rules, the push lock, the push event (which
+// starts CI for the base branch). Three methods:
+//
+//   fast-forward  the base moves to the head commit; refused when the
+//                 base has commits the head lacks.
+//   merge         a merge commit with the base and the head as parents.
+//   squash        one commit on top of the base with the head's changes.
+//
+// The merged tree comes from a file-level three-way merge (src/git/
+// merge.ts): a file both sides changed differently is a conflict, reported
+// with its path, and the user merges it locally. ore writes the new trees
+// and commit itself and pushes them in a small packfile, so no container
+// is involved.
+
+import type { Principal } from "../auth/principal";
+import { httpErrorForArtifacts } from "../artifacts/errors";
+import {
+  MAX_OPEN_PULLS,
+  MAX_PULL_BODY_BYTES,
+  MAX_PULL_TITLE,
+  type MergeMethod,
+  type PullRequestRecord,
+  type PullRequestState,
+  type RepoRecord,
+} from "../catalog/model";
+import { HttpError } from "../errors";
+import { diffTrees, unifiedDiff, type FileChange } from "../git/diff";
+import { compareCommits, type Comparison } from "../git/graph";
+import { mergeTrees } from "../git/merge";
+import {
+  commit as commitObject,
+  packfile,
+  type Identity,
+} from "../git/objects";
+import { refusedCommands, roleAtLeast } from "../git/policy";
+import {
+  branchPatternMatches,
+  isValidBranchName,
+  isValidOid,
+} from "../git/refs";
+import type { PullRequestAction, PullRequestEvent } from "../events/pull";
+import { json, readJson } from "../http";
+import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
+import { applyAsPush, exactRefs, tipRuns } from "./refs";
+
+type Commit = ArtifactsCommitMetadata;
+
+// The most commits a pull request's commit list returns, and the most
+// bytes of patches its file list carries in one answer.
+export const MAX_PULL_COMMITS = 250;
+export const MAX_PATCH_TOTAL_BYTES = 1024 * 1024;
+const PARALLEL_BLOB_READS = 8;
+
+const STATES: ReadonlySet<PullRequestState> = new Set([
+  "open",
+  "closed",
+  "merged",
+]);
+
+function numberParam(context: ApiContext): number {
+  const raw = param(context, "number");
+  const number = /^[1-9][0-9]{0,8}$/.test(raw) ? Number(raw) : NaN;
+  if (!Number.isSafeInteger(number))
+    throw new HttpError("not_found", "pull request not found");
+  return number;
+}
+
+async function loadPull(
+  context: ApiContext,
+  repo: RepoRecord,
+): Promise<PullRequestRecord> {
+  const pull = await context.catalog.getPull(repo, numberParam(context));
+  if (pull === null) throw new HttpError("not_found", "pull request not found");
+  return pull;
+}
+
+function login(principal: Principal | null): string {
+  return principal?.user.login ?? "";
+}
+
+function parseTitle(value: unknown): string {
+  if (
+    typeof value !== "string" ||
+    value.trim().length === 0 ||
+    value.length > MAX_PULL_TITLE ||
+    /[\n\r]/.test(value)
+  )
+    throw new HttpError(
+      "unprocessable",
+      `title must be one line of 1 to ${MAX_PULL_TITLE} characters`,
+    );
+  return value.trim();
+}
+
+function parseBody(value: unknown): string {
+  if (value === undefined) return "";
+  if (
+    typeof value !== "string" ||
+    new TextEncoder().encode(value).byteLength > MAX_PULL_BODY_BYTES
+  )
+    throw new HttpError(
+      "unprocessable",
+      `body must be text of at most ${MAX_PULL_BODY_BYTES} bytes`,
+    );
+  return value;
+}
+
+function parseBranch(value: unknown, field: string): string {
+  if (typeof value !== "string" || !isValidBranchName(value))
+    throw new HttpError("unprocessable", `${field} must be a branch name`);
+  return value;
+}
+
+// ---- reading the branches ------------------------------------------------
+
+interface Tips {
+  readonly base: string | null;
+  readonly head: string | null;
+}
+
+async function branchTips(
+  context: ApiContext,
+  repo: RepoRecord,
+  base: string,
+  head: string,
+): Promise<Tips> {
+  const baseRef = `refs/heads/${base}`;
+  const headRef = `refs/heads/${head}`;
+  const refs = await exactRefs(context, repo, [baseRef, headRef]);
+  return {
+    base: refs.get(baseRef)?.oid ?? null,
+    head: refs.get(headRef)?.oid ?? null,
+  };
+}
+
+// Runs `work` with the repository's Artifacts stub, mapping storage
+// failures to HTTP errors.
+async function withArtifacts<T>(
+  context: ApiContext,
+  repo: RepoRecord,
+  work: (artifacts: ArtifactsRepo) => Promise<T>,
+): Promise<T> {
+  try {
+    using artifacts = await context.env.ARTIFACTS.get(repo.artifactsName);
+    return await work(artifacts);
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    throw httpErrorForArtifacts(error, context.logger);
+  }
+}
+
+type Compared = Extract<Comparison<Commit>, { kind: "compared" }>;
+
+function compared(result: Comparison<Commit>): Compared {
+  if (result.kind === "limit")
+    throw new HttpError(
+      "unprocessable",
+      "the branches' histories are too large to compare",
+    );
+  if (result.kind === "unreadable")
+    throw new HttpError(
+      "upstream_error",
+      "repository storage could not read a commit",
+      {},
+      result.hash,
+    );
+  return result;
+}
+
+async function compare(
+  artifacts: ArtifactsRepo,
+  base: string,
+  head: string,
+): Promise<Compared> {
+  return compared(await compareCommits<Commit>(artifacts, base, head));
+}
+
+async function readCommitOrFail(
+  artifacts: ArtifactsRepo,
+  oid: string,
+): Promise<Commit> {
+  const commit = await artifacts.readCommit(oid);
+  if (commit === null)
+    throw new HttpError(
+      "upstream_error",
+      "repository storage could not read a commit",
+      {},
+      oid,
+    );
+  return commit;
+}
+
+// ---- mergeability ----------------------------------------------------------
+
+type Mergeability =
+  | { readonly state: "clean"; readonly fastForward: boolean }
+  | { readonly state: "conflict"; readonly conflicts: readonly string[] }
+  | { readonly state: "unknown"; readonly reason: string };
+
+async function mergeability(
+  artifacts: ArtifactsRepo,
+  tips: { base: string; head: string },
+  comparison: Compared,
+): Promise<Mergeability> {
+  if (comparison.mergeBase === null)
+    return { state: "unknown", reason: "the branches share no history" };
+  if (comparison.behindBy === 0) return { state: "clean", fastForward: true };
+  const [mergeBase, base, head] = await Promise.all([
+    readCommitOrFail(artifacts, comparison.mergeBase),
+    readCommitOrFail(artifacts, tips.base),
+    readCommitOrFail(artifacts, tips.head),
+  ]);
+  const merged = await mergeTrees(
+    artifacts,
+    mergeBase.treeHash,
+    base.treeHash,
+    head.treeHash,
+  );
+  if (merged.kind === "conflict")
+    return { state: "conflict", conflicts: merged.paths };
+  if (merged.kind === "limit")
+    return { state: "unknown", reason: "the trees are too large to merge" };
+  return { state: "clean", fastForward: false };
+}
+
+// ---- views -------------------------------------------------------------------
+
+interface Live {
+  readonly tips: Tips;
+  readonly comparison: Compared | null;
+}
+
+// An open pull request whose head is already in its base was merged
+// outside ore (pushed or merged locally): it is marked merged, as GitHub
+// does. Returns the record as it now stands.
+async function reconcile(
+  context: ApiContext,
+  repo: RepoRecord,
+  pull: PullRequestRecord,
+  live: Live,
+): Promise<PullRequestRecord> {
+  if (
+    pull.state !== "open" ||
+    live.comparison === null ||
+    live.tips.head === null ||
+    live.tips.base === null ||
+    live.comparison.ahead.length > 0 ||
+    live.comparison.mergeBase === null
+  )
+    return pull;
+  const head = live.tips.head;
+  const base = live.tips.base;
+  const updated = await context.catalog.updatePull(
+    repo,
+    pull.number,
+    (current) =>
+      current.state !== "open"
+        ? current
+        : {
+            ...current,
+            state: "merged",
+            merge: {
+              at: new Date().toISOString(),
+              by: null,
+              method: "external",
+              commit: base,
+              head,
+              base: null,
+            },
+          },
+  );
+  if (updated.state === "merged" && pull.state === "open")
+    await emit(context, repo, updated, "merged", "");
+  return updated;
+}
+
+async function liveView(
+  context: ApiContext,
+  repo: RepoRecord,
+  pull: PullRequestRecord,
+) {
+  const tips = await branchTips(context, repo, pull.base, pull.head);
+  if (pull.state === "merged" || tips.base === null || tips.head === null) {
+    return {
+      ...pull,
+      baseSha: tips.base,
+      headSha: tips.head,
+    };
+  }
+  const base = tips.base;
+  const head = tips.head;
+  const result = await withArtifacts(context, repo, async (artifacts) => {
+    const comparison = await compare(artifacts, base, head);
+    const current = await reconcile(context, repo, pull, { tips, comparison });
+    const merge =
+      current.state === "open" && comparison.ahead.length > 0
+        ? await mergeability(artifacts, { base, head }, comparison)
+        : null;
+    return { comparison, current, merge };
+  });
+  const ci = (
+    await tipRuns(context, repo, [
+      { name: `refs/heads/${pull.head}`, oid: head },
+    ])
+  ).get(`refs/heads/${pull.head}`);
+  return {
+    ...result.current,
+    baseSha: base,
+    headSha: head,
+    mergeBase: result.comparison.mergeBase,
+    commits: result.comparison.ahead.length,
+    behindBy: result.comparison.behindBy,
+    ...(result.merge !== null ? { mergeable: result.merge } : {}),
+    ...(ci !== undefined ? { ci } : {}),
+  };
+}
+
+// ---- events ------------------------------------------------------------------
+
+async function emit(
+  context: ApiContext,
+  repo: RepoRecord,
+  pull: PullRequestRecord,
+  action: PullRequestAction,
+  by: string,
+): Promise<void> {
+  const event: PullRequestEvent = {
+    type: "pull_request",
+    action,
+    owner: repo.owner,
+    repo: repo.name,
+    generation: repo.generation,
+    number: pull.number,
+    by,
+    at: new Date().toISOString(),
+    base: pull.base,
+    head: pull.head,
+    requestId: context.logger.requestId,
+  };
+  context.logger.info(`pull.${action}`, {
+    owner: repo.owner,
+    repo: repo.name,
+    number: pull.number,
+    by,
+  });
+  try {
+    await context.env.REPO_OBJECT.getByName(
+      repo.artifactsName,
+    ).enqueuePushEvents([event]);
+  } catch (error) {
+    // The change is recorded; only its event was lost.
+    context.logger.error("pull.event_failed", {
+      owner: repo.owner,
+      repo: repo.name,
+      number: pull.number,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+// ---- handlers ------------------------------------------------------------------
+
+// The open pull request from `head` into `base`, if there is one.
+async function openDuplicate(
+  context: ApiContext,
+  repo: RepoRecord,
+  base: string,
+  head: string,
+  except?: number,
+): Promise<PullRequestRecord | undefined> {
+  return (await context.catalog.listOpenPulls(repo)).find(
+    (pull) =>
+      pull.base === base && pull.head === head && pull.number !== except,
+  );
+}
+
+// Checks that `head` can be proposed into `base`: both exist, they share
+// history and the head has commits the base lacks.
+async function checkProposal(
+  context: ApiContext,
+  repo: RepoRecord,
+  base: string,
+  head: string,
+): Promise<void> {
+  if (base === head)
+    throw new HttpError(
+      "unprocessable",
+      "head and base must be different branches",
+    );
+  const tips = await branchTips(context, repo, base, head);
+  if (tips.base === null)
+    throw new HttpError("unprocessable", `base branch ${base} does not exist`);
+  if (tips.head === null)
+    throw new HttpError("unprocessable", `head branch ${head} does not exist`);
+  const baseOid = tips.base;
+  const headOid = tips.head;
+  const comparison = await withArtifacts(context, repo, (artifacts) =>
+    compare(artifacts, baseOid, headOid),
+  );
+  if (comparison.mergeBase === null)
+    throw new HttpError("unprocessable", "the branches share no history");
+  if (comparison.ahead.length === 0)
+    throw new HttpError(
+      "unprocessable",
+      `${head} has no commits that ${base} does not have`,
+    );
+}
+
+export const createPull: ApiHandler = async (context) => {
+  const { repo, principal } = await loadRepo(context, "write");
+  const body = await readJson<Record<string, unknown>>(context.request);
+  const title = parseTitle(body["title"]);
+  const text = parseBody(body["body"]);
+  const head = parseBranch(body["head"], "head");
+  const base =
+    body["base"] === undefined
+      ? repo.defaultBranch
+      : parseBranch(body["base"], "base");
+  await checkProposal(context, repo, base, head);
+  const duplicate = await openDuplicate(context, repo, base, head);
+  if (duplicate !== undefined)
+    throw new HttpError(
+      "conflict",
+      `pull request #${duplicate.number} already proposes ${head} into ${base}`,
+    );
+  const now = new Date().toISOString();
+  const pull = await context.catalog.createPull(repo, {
+    title,
+    body: text,
+    state: "open",
+    author: login(principal),
+    base,
+    head,
+    createdAt: now,
+    updatedAt: now,
+  });
+  await emit(context, repo, pull, "opened", login(principal));
+  return json(await liveView(context, repo, pull), 201);
+};
+
+export const listPulls: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "read");
+  const search = context.url.searchParams;
+  const state = search.get("state") ?? "open";
+  if (state !== "all" && !STATES.has(state as PullRequestState))
+    throw new HttpError(
+      "unprocessable",
+      "state must be open, closed, merged or all",
+    );
+  const limit = Number(search.get("limit") ?? "30");
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100)
+    throw new HttpError("unprocessable", "limit must be from 1 to 100");
+  const rawBefore = search.get("before");
+  const before = rawBefore === null ? null : Number(rawBefore);
+  if (before !== null && (!Number.isSafeInteger(before) || before < 1))
+    throw new HttpError(
+      "unprocessable",
+      "before must be a pull request number",
+    );
+  if (state === "open") {
+    // The open index holds at most MAX_OPEN_PULLS numbers; it is paged in
+    // memory.
+    const open = (await context.catalog.listOpenPulls(repo)).filter(
+      (pull) => before === null || pull.number < before,
+    );
+    const page = open.slice(0, limit);
+    const last = page[page.length - 1];
+    return json({
+      pulls: page,
+      next: open.length > limit && last !== undefined ? last.number : null,
+    });
+  }
+  const states: ReadonlySet<PullRequestState> =
+    state === "all" ? STATES : new Set([state as PullRequestState]);
+  const { pulls, next } = await context.catalog.listPulls(
+    repo,
+    states,
+    before,
+    limit,
+  );
+  return json({ pulls, next });
+};
+
+export const getPull: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "read");
+  const pull = await loadPull(context, repo);
+  return json(await liveView(context, repo, pull));
+};
+
+export const updatePull: ApiHandler = async (context) => {
+  const { repo, role, principal } = await loadRepo(context, "read");
+  const pull = await loadPull(context, repo);
+  const by = login(principal);
+  if (pull.author !== by && !roleAtLeast(role, "write"))
+    throw new HttpError(
+      "forbidden",
+      "only the author or a writer may change a pull request",
+    );
+  const body = await readJson<Record<string, unknown>>(context.request);
+  const title =
+    body["title"] === undefined ? undefined : parseTitle(body["title"]);
+  const text = body["body"] === undefined ? undefined : parseBody(body["body"]);
+  const base =
+    body["base"] === undefined ? undefined : parseBranch(body["base"], "base");
+  const state = body["state"];
+  if (state !== undefined && state !== "open" && state !== "closed")
+    throw new HttpError("unprocessable", "state must be open or closed");
+  if (pull.state === "merged" && (state !== undefined || base !== undefined))
+    throw new HttpError(
+      "unprocessable",
+      "a merged pull request cannot be reopened or retargeted",
+    );
+
+  const reopening = state === "open" && pull.state === "closed";
+  const targetBase = base ?? pull.base;
+  const stillOpen =
+    state === "open" || (state === undefined && pull.state === "open");
+  if (reopening || (base !== undefined && stillOpen)) {
+    if (
+      reopening &&
+      (await context.catalog.listOpenPulls(repo)).length >= MAX_OPEN_PULLS
+    )
+      throw new HttpError(
+        "unprocessable",
+        `a repository may have at most ${MAX_OPEN_PULLS} open pull requests`,
+      );
+    await checkProposal(context, repo, targetBase, pull.head);
+    const duplicate = await openDuplicate(
+      context,
+      repo,
+      targetBase,
+      pull.head,
+      pull.number,
+    );
+    if (duplicate !== undefined)
+      throw new HttpError(
+        "conflict",
+        `pull request #${duplicate.number} already proposes ${pull.head} into ${targetBase}`,
+      );
+  }
+
+  const now = new Date().toISOString();
+  let action: PullRequestAction | null = null;
+  const updated = await context.catalog.updatePull(
+    repo,
+    pull.number,
+    (current) => {
+      if (
+        current.state === "merged" &&
+        (state !== undefined || base !== undefined)
+      )
+        throw new HttpError(
+          "conflict",
+          "the pull request was merged meanwhile",
+        );
+      let next: PullRequestRecord = {
+        ...current,
+        ...(title !== undefined ? { title } : {}),
+        ...(text !== undefined ? { body: text } : {}),
+        ...(base !== undefined ? { base } : {}),
+      };
+      action =
+        title !== undefined || text !== undefined || base !== undefined
+          ? "edited"
+          : null;
+      if (state === "closed" && current.state === "open") {
+        next = { ...next, state: "closed", closedAt: now, closedBy: by };
+        action = "closed";
+      } else if (state === "open" && current.state === "closed") {
+        const { closedAt: _at, closedBy: _by, ...rest } = next;
+        next = { ...rest, state: "open" };
+        action = "reopened";
+      }
+      return next;
+    },
+  );
+  if (action !== null) await emit(context, repo, updated, action, by);
+  return json(await liveView(context, repo, updated));
+};
+
+// The commits a pull request compares: live branches while it is open or
+// closed, the recorded commits once ore merged it.
+async function comparedTips(
+  context: ApiContext,
+  repo: RepoRecord,
+  pull: PullRequestRecord,
+): Promise<{ base: string; head: string }> {
+  if (pull.state === "merged") {
+    if (pull.merge?.base === null || pull.merge === undefined)
+      throw new HttpError(
+        "unprocessable",
+        `this pull request was merged outside ore; its commits are in ${pull.base}`,
+      );
+    return { base: pull.merge.base, head: pull.merge.head };
+  }
+  const tips = await branchTips(context, repo, pull.base, pull.head);
+  if (tips.base === null || tips.head === null)
+    throw new HttpError(
+      "unprocessable",
+      `branch ${tips.base === null ? pull.base : pull.head} no longer exists`,
+    );
+  return { base: tips.base, head: tips.head };
+}
+
+export const listPullCommits: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "read");
+  const pull = await loadPull(context, repo);
+  const tips = await comparedTips(context, repo, pull);
+  const comparison = await withArtifacts(context, repo, (artifacts) =>
+    compare(artifacts, tips.base, tips.head),
+  );
+  // Oldest first, as a pull request reads.
+  const commits = [...comparison.ahead].reverse();
+  return json({
+    baseSha: tips.base,
+    headSha: tips.head,
+    mergeBase: comparison.mergeBase,
+    commits: commits.slice(0, MAX_PULL_COMMITS),
+    truncated: commits.length > MAX_PULL_COMMITS,
+  });
+};
+
+async function blobBytes(
+  artifacts: ArtifactsRepo,
+  oid: string | undefined,
+  mode: string | undefined,
+): Promise<Uint8Array | null | "unavailable"> {
+  if (oid === undefined) return null;
+  // A submodule entry names a commit in another repository.
+  if (mode === "160000") return "unavailable";
+  try {
+    const blob = await artifacts.readBlob(oid);
+    return blob === null
+      ? "unavailable"
+      : new Uint8Array(await blob.arrayBuffer());
+  } catch {
+    return "unavailable";
+  }
+}
+
+export const listPullFiles: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "read");
+  const pull = await loadPull(context, repo);
+  const withPatches = context.url.searchParams.get("patch") !== "false";
+  const tips = await comparedTips(context, repo, pull);
+  const answer = await withArtifacts(context, repo, async (artifacts) => {
+    const comparison = await compare(artifacts, tips.base, tips.head);
+    // The changes the head made since it forked: a "three-dot" diff, so
+    // commits the base gained meanwhile do not show up as reverted.
+    const from =
+      comparison.mergeBase === null
+        ? null
+        : (await readCommitOrFail(artifacts, comparison.mergeBase)).treeHash;
+    const to = (await readCommitOrFail(artifacts, tips.head)).treeHash;
+    const diff = await diffTrees(artifacts, from, to);
+    let budget = MAX_PATCH_TOTAL_BYTES;
+    const files: Record<string, unknown>[] = [];
+    for (
+      let offset = 0;
+      offset < diff.files.length;
+      offset += PARALLEL_BLOB_READS
+    ) {
+      const slice = diff.files.slice(offset, offset + PARALLEL_BLOB_READS);
+      const patched = await Promise.all(
+        slice.map(async (file) => {
+          if (!withPatches || budget <= 0) return fileView(file, null);
+          const [before, after] = await Promise.all([
+            blobBytes(artifacts, file.oldOid, file.oldMode),
+            blobBytes(artifacts, file.newOid, file.newMode),
+          ]);
+          if (before === "unavailable" || after === "unavailable")
+            return fileView(file, { kind: "binary" as const });
+          return fileView(file, unifiedDiff(before, after));
+        }),
+      );
+      for (const file of patched) {
+        const patch = file["patch"];
+        if (typeof patch === "string") {
+          const size = patch.length;
+          if (size > budget) {
+            delete file["patch"];
+            file["patchOmitted"] = "too_large";
+          } else budget -= size;
+        }
+        files.push(file);
+      }
+    }
+    return { comparison, files, truncated: diff.truncated };
+  });
+  return json({
+    baseSha: tips.base,
+    headSha: tips.head,
+    mergeBase: answer.comparison.mergeBase,
+    files: answer.files,
+    truncated: answer.truncated,
+  });
+};
+
+function fileView(
+  file: FileChange,
+  patch: ReturnType<typeof unifiedDiff> | null,
+): Record<string, unknown> {
+  const view: Record<string, unknown> = { ...file };
+  if (patch === null) return view;
+  if (patch.kind === "patch") {
+    view["additions"] = patch.additions;
+    view["deletions"] = patch.deletions;
+    view["patch"] = patch.patch;
+  } else view["patchOmitted"] = patch.kind;
+  return view;
+}
+
+// ---- merge -------------------------------------------------------------------
+
+const METHODS: ReadonlySet<MergeMethod> = new Set([
+  "merge",
+  "squash",
+  "fast-forward",
+]);
+
+async function identityOf(
+  context: ApiContext,
+  loginName: string,
+  at: number,
+): Promise<Identity> {
+  const user =
+    loginName === "" ? null : await context.catalog.getUser(loginName);
+  return {
+    name: user?.name || loginName || "ore",
+    email: user?.email ?? "",
+    at,
+  };
+}
+
+function optionalText(
+  value: unknown,
+  field: string,
+  max: number,
+): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || value.length > max)
+    throw new HttpError(
+      "unprocessable",
+      `${field} must be text of at most ${max} characters`,
+    );
+  return value;
+}
+
+export const mergePull: ApiHandler = async (context) => {
+  const { repo, role, principal } = await loadRepo(context, "write");
+  const pull = await loadPull(context, repo);
+  const by = login(principal);
+  const body = await readJson<Record<string, unknown>>(context.request);
+  const method = (body["method"] ?? "merge") as MergeMethod;
+  if (!METHODS.has(method))
+    throw new HttpError(
+      "unprocessable",
+      "method must be merge, squash or fast-forward",
+    );
+  const expected = body["sha"];
+  if (
+    expected !== undefined &&
+    (typeof expected !== "string" || !isValidOid(expected))
+  )
+    throw new HttpError("unprocessable", "sha must be a commit id");
+  const title = optionalText(body["title"], "title", MAX_PULL_TITLE);
+  const message = optionalText(body["message"], "message", MAX_PULL_BODY_BYTES);
+  const deleteHead = body["deleteHeadBranch"];
+  if (deleteHead !== undefined && typeof deleteHead !== "boolean")
+    throw new HttpError("unprocessable", "deleteHeadBranch must be a boolean");
+  if (pull.state !== "open")
+    throw new HttpError("unprocessable", `the pull request is ${pull.state}`);
+
+  const baseRef = `refs/heads/${pull.base}`;
+  const headRef = `refs/heads/${pull.head}`;
+  const tips = await branchTips(context, repo, pull.base, pull.head);
+  if (tips.base === null || tips.head === null)
+    throw new HttpError(
+      "unprocessable",
+      `branch ${tips.base === null ? pull.base : pull.head} no longer exists`,
+    );
+  const baseOid = tips.base;
+  const headOid = tips.head;
+  if (expected !== undefined && expected !== headOid)
+    throw new HttpError(
+      "conflict",
+      `the head branch is at ${headOid}, not ${expected}`,
+    );
+
+  // The rules, checked before any work: may this caller write the base,
+  // and does a rule demand that CI passed for the head commit?
+  const rules = await context.catalog.getBranchRules(repo);
+  const refused = refusedCommands(
+    [{ ref: baseRef, oldOid: baseOid, newOid: headOid, kind: "update" }],
+    { role, defaultBranch: repo.defaultBranch, rules },
+  ).get(baseRef);
+  if (refused !== undefined) throw new HttpError("forbidden", refused);
+  const ciRule = rules.rules.find(
+    (rule) =>
+      rule.requireCiPass === true &&
+      branchPatternMatches(rule.pattern, baseRef),
+  );
+  if (ciRule !== undefined) {
+    const run = (
+      await tipRuns(context, repo, [{ name: headRef, oid: headOid }])
+    ).get(headRef);
+    if (run?.status !== "passed")
+      throw new HttpError(
+        "conflict",
+        `protected branch (${ciRule.pattern}) requires CI to pass for ${headOid.slice(0, 12)}; it is ${run?.status ?? "not run"}`,
+      );
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const planned = await withArtifacts(context, repo, async (artifacts) => {
+    const comparison = await compare(artifacts, baseOid, headOid);
+    if (comparison.mergeBase === null)
+      throw new HttpError("unprocessable", "the branches share no history");
+    if (comparison.ahead.length === 0) return { kind: "already" as const };
+    if (method === "fast-forward") {
+      if (comparison.behindBy > 0)
+        throw new HttpError(
+          "conflict",
+          `${pull.base} has ${comparison.behindBy} commit(s) ${pull.head} lacks; fast-forward is not possible`,
+        );
+      return { kind: "planned" as const, newOid: headOid, pack: undefined };
+    }
+    const [mergeBase, base, head] = await Promise.all([
+      readCommitOrFail(artifacts, comparison.mergeBase),
+      readCommitOrFail(artifacts, baseOid),
+      readCommitOrFail(artifacts, headOid),
+    ]);
+    const merged =
+      comparison.behindBy === 0
+        ? { kind: "merged" as const, tree: head.treeHash, objects: [] }
+        : await mergeTrees(
+            artifacts,
+            mergeBase.treeHash,
+            base.treeHash,
+            head.treeHash,
+          );
+    if (merged.kind === "conflict")
+      return { kind: "conflict" as const, paths: merged.paths };
+    if (merged.kind === "limit")
+      throw new HttpError("unprocessable", "the trees are too large to merge");
+    const committer = await identityOf(context, by, now);
+    const subjects = [...comparison.ahead]
+      .reverse()
+      .map((entry) => `* ${entry.message.split("\n")[0] ?? ""}`);
+    const object =
+      method === "merge"
+        ? await commitObject({
+            tree: merged.tree,
+            parents: [baseOid, headOid],
+            author: committer,
+            committer,
+            message: `${title ?? `Merge pull request #${pull.number} from ${pull.head}`}\n\n${message ?? pull.title}`,
+          })
+        : await commitObject({
+            tree: merged.tree,
+            parents: [baseOid],
+            author: await identityOf(context, pull.author, now),
+            committer,
+            message: `${title ?? `${pull.title} (#${pull.number})`}\n\n${message ?? [pull.body, subjects.join("\n")].filter((part) => part.trim() !== "").join("\n\n")}`,
+          });
+    return {
+      kind: "planned" as const,
+      newOid: object.oid,
+      pack: await packfile([...merged.objects, object]),
+    };
+  });
+
+  if (planned.kind === "conflict")
+    return json(
+      {
+        error: "conflict",
+        reason: `${planned.paths.length} file(s) changed on both branches; merge them locally`,
+        conflicts: planned.paths,
+        requestId: context.logger.requestId,
+      },
+      409,
+    );
+  if (planned.kind === "already") {
+    const current = await reconcile(context, repo, pull, {
+      tips,
+      comparison: {
+        kind: "compared",
+        mergeBase: headOid,
+        ahead: [],
+        behindBy: 0,
+      },
+    });
+    throw new HttpError(
+      "conflict",
+      `${pull.head} is already in ${pull.base}; pull request #${current.number} is now ${current.state}`,
+    );
+  }
+
+  await applyAsPush(
+    context,
+    repo,
+    role,
+    by,
+    { ref: baseRef, oldOid: baseOid, newOid: planned.newOid, kind: "update" },
+    planned.pack,
+  );
+  const merged = await context.catalog.updatePull(
+    repo,
+    pull.number,
+    (current) => ({
+      ...current,
+      state: "merged",
+      merge: {
+        at: new Date(now * 1000).toISOString(),
+        by,
+        method,
+        commit: planned.newOid,
+        head: headOid,
+        base: baseOid,
+      },
+    }),
+  );
+  await emit(context, repo, merged, "merged", by);
+
+  let headBranchDeleted: boolean | undefined;
+  let headBranchError: string | undefined;
+  if (deleteHead === true) {
+    try {
+      await applyAsPush(context, repo, role, by, {
+        ref: headRef,
+        oldOid: headOid,
+        newOid: "0".repeat(40),
+        kind: "delete",
+      });
+      headBranchDeleted = true;
+    } catch (error) {
+      headBranchDeleted = false;
+      headBranchError = error instanceof Error ? error.message : String(error);
+    }
+  }
+  return json({
+    ...merged,
+    ...(headBranchDeleted !== undefined ? { headBranchDeleted } : {}),
+    ...(headBranchError !== undefined ? { headBranchError } : {}),
+  });
+};

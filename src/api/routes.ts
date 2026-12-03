@@ -3,6 +3,7 @@
 
 import * as ci from "./ci";
 import * as h from "./handlers";
+import * as pulls from "./pulls";
 import * as refs from "./refs";
 import { Router } from "./router";
 
@@ -69,6 +70,21 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("GET", "/api/repos/:owner/:name/mirror", ci.getMirror)
     .add("PUT", "/api/repos/:owner/:name/mirror", ci.putMirror)
     .add("DELETE", "/api/repos/:owner/:name/mirror", ci.deleteMirror)
+    .add("GET", "/api/repos/:owner/:name/pulls", pulls.listPulls)
+    .add("POST", "/api/repos/:owner/:name/pulls", pulls.createPull)
+    .add("GET", "/api/repos/:owner/:name/pulls/:number", pulls.getPull)
+    .add("PATCH", "/api/repos/:owner/:name/pulls/:number", pulls.updatePull)
+    .add(
+      "GET",
+      "/api/repos/:owner/:name/pulls/:number/commits",
+      pulls.listPullCommits,
+    )
+    .add(
+      "GET",
+      "/api/repos/:owner/:name/pulls/:number/files",
+      pulls.listPullFiles,
+    )
+    .add("PUT", "/api/repos/:owner/:name/pulls/:number/merge", pulls.mergePull)
     .add("GET", "/api/repos/:owner/:name/pushes", h.listPushes)
     .add("GET", "/api/repos/:owner/:name/commits", h.listCommits)
     .add("GET", "/api/repos/:owner/:name/contents/*path", h.getContents);
