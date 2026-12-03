@@ -21,6 +21,12 @@
 //    alarm, in batches the Queues limits allow, retrying with backoff
 //    until the queue accepts them. Durable storage plus alarms make the
 //    hand-off at-least-once.
+//
+// 3. Event feed. Every event the outbox takes is also appended, in the
+//    same storage write, to a numbered log that readers page through by
+//    sequence number (GET .../events). The newest FEED_RETAIN events are
+//    kept. A reader can wait for the next event instead of polling: the
+//    object holds the call until an event is appended or the wait ends.
 
 import type { CheckEvent } from "../events/check";
 import { DurableObject } from "cloudflare:workers";
@@ -68,10 +74,31 @@ const MAX_TTL_SECONDS = 31_536_000;
 export const QUEUE_BATCH_MAX_MESSAGES = 100;
 export const QUEUE_BATCH_MAX_BYTES = 200 * 1024;
 const OUTBOX_PREFIX = "outbox:";
+const FEED_PREFIX = "feed:";
+const FEED_SEQ = "feed-seq";
+// Events the feed keeps per repository; older ones are pruned.
+export const FEED_RETAIN = 10_000;
+export const MAX_FEED_PAGE = 100;
+export const MAX_FEED_WAIT_MS = 25_000;
+
+export type FeedEvent = RepoEvent & { readonly seq: number };
+
+export interface FeedPage {
+  readonly events: readonly FeedEvent[];
+  // The sequence number to pass as `after` next time.
+  readonly next: number;
+  // True when events after `after` were pruned before this read.
+  readonly gap: boolean;
+}
+
+const feedKey = (seq: number) =>
+  `${FEED_PREFIX}${seq.toString().padStart(15, "0")}`;
 const MAX_BACKOFF_MS = 5 * 60 * 1000;
 
 export class RepoObject extends DurableObject<Env> {
   readonly #minting = new Map<ArtifactsScope, Promise<TokenResult>>();
+  // Readers waiting for the next feed event.
+  readonly #waiters = new Set<() => void>();
 
   // ---- token cache ------------------------------------------------------
 
@@ -175,21 +202,112 @@ export class RepoObject extends DurableObject<Env> {
     if (events.length === 0) return;
     // A time-ordered key keeps delivery in push order across calls.
     const base = `${OUTBOX_PREFIX}${Date.now().toString().padStart(15, "0")}:${crypto.randomUUID()}:`;
-    const entries: Record<string, RepoEvent> = {};
+    const entries: Record<string, unknown> = {};
     events.forEach((event, index) => {
       entries[`${base}${index.toString().padStart(6, "0")}`] = event;
     });
+    // The feed's numbers are taken from storage under the input gate, which
+    // holds from this read to the writes below, so two calls never share
+    // one.
+    const last = (await this.ctx.storage.get<number>(FEED_SEQ)) ?? 0;
+    events.forEach((event, index) => {
+      const seq = last + index + 1;
+      entries[feedKey(seq)] = { ...event, seq } satisfies FeedEvent;
+    });
+    const seq = last + events.length;
+    entries[FEED_SEQ] = seq;
     // put() with an object writes at most 128 keys per call.
     const keys = Object.keys(entries);
     for (let offset = 0; offset < keys.length; offset += 128) {
-      const slice: Record<string, RepoEvent> = {};
+      const slice: Record<string, unknown> = {};
       for (const key of keys.slice(offset, offset + 128))
-        slice[key] = entries[key] as RepoEvent;
+        slice[key] = entries[key];
       await this.ctx.storage.put(slice);
     }
+    await this.#pruneFeed(seq);
+    for (const wake of this.#waiters) wake();
+    this.#waiters.clear();
     if ((await this.ctx.storage.getAlarm()) === null) {
       await this.ctx.storage.setAlarm(Date.now());
     }
+  }
+
+  // ---- event feed ------------------------------------------------------------
+
+  // The events after `after`, oldest first, at most `limit`. With no
+  // `after`, the newest `limit` events. When none are there yet and
+  // `waitMs` is positive, waits up to that long for one.
+  async readFeed(
+    after: number | null,
+    limit: number,
+    waitMs: number,
+  ): Promise<FeedPage> {
+    const size = Math.max(1, Math.min(MAX_FEED_PAGE, limit));
+    const page = await this.#feedPage(after, size);
+    const wait = Math.max(0, Math.min(MAX_FEED_WAIT_MS, waitMs));
+    if (page.events.length > 0 || wait === 0 || after === null) return page;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        this.#waiters.delete(wake);
+        resolve();
+      }, wait);
+      const wake = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      this.#waiters.add(wake);
+    });
+    return this.#feedPage(after, size);
+  }
+
+  async #feedPage(after: number | null, limit: number): Promise<FeedPage> {
+    const last = (await this.ctx.storage.get<number>(FEED_SEQ)) ?? 0;
+    // A cursor past the end belongs to a feed that was cleared (the
+    // repository was deleted and made again): start over from here.
+    if (after !== null && after > last)
+      return { events: [], next: last, gap: true };
+    const from = after === null ? Math.max(0, last - limit) : after;
+    const listed = await this.ctx.storage.list<FeedEvent>({
+      prefix: FEED_PREFIX,
+      start: feedKey(from + 1),
+      limit,
+    });
+    const events = [...listed.values()];
+    const first = events[0]?.seq;
+    return {
+      events,
+      next: events.at(-1)?.seq ?? (after === null ? last : after),
+      // Events between `after` and the first one returned were pruned.
+      gap:
+        after !== null &&
+        ((first !== undefined && first > after + 1) ||
+          (first === undefined && last > after)),
+    };
+  }
+
+  // Deletes events older than the newest FEED_RETAIN, a page at a time.
+  async #pruneFeed(seq: number): Promise<void> {
+    const keep = seq - FEED_RETAIN;
+    if (keep <= 0) return;
+    const old = await this.ctx.storage.list({
+      prefix: FEED_PREFIX,
+      end: feedKey(keep + 1),
+      limit: 128,
+    });
+    if (old.size > 0) await this.ctx.storage.delete([...old.keys()]);
+  }
+
+  // Forgets the feed, when the repository is deleted.
+  async clearFeed(): Promise<void> {
+    for (;;) {
+      const page = await this.ctx.storage.list({
+        prefix: FEED_PREFIX,
+        limit: 128,
+      });
+      if (page.size === 0) break;
+      await this.ctx.storage.delete([...page.keys()]);
+    }
+    await this.ctx.storage.delete(FEED_SEQ);
   }
 
   // Number of events not yet accepted by the queue (for tests and ops).

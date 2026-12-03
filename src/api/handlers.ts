@@ -1026,6 +1026,9 @@ export const deleteRepo: ApiHandler = async (context) => {
   }
   const object = context.env.REPO_OBJECT.getByName(repo.artifactsName);
   await object.clearTokens();
+  // A repository re-created under the name gets the same object; it must
+  // not read this one's events.
+  await object.clearFeed();
   try {
     await context.env.ARTIFACTS.delete(repo.artifactsName);
   } catch (error) {

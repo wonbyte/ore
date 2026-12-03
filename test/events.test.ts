@@ -1,0 +1,209 @@
+// The event feed: the repository's Durable Object numbers every event it
+// takes, and the events route pages through them, waits for new ones and
+// hides another incarnation's.
+
+import { env, runInDurableObject } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import type { PushEvent } from "../src/events/push";
+import { artifactsRepoName } from "../src/catalog/model";
+import {
+  basic,
+  call,
+  createRepo,
+  createUser,
+  type TestUser,
+} from "./helpers/api";
+import { simpleCommit } from "./helpers/git-objects";
+import { pushBody, ZERO } from "./helpers/push";
+
+function pushEvent(n: number, generation = "g1"): PushEvent {
+  return {
+    type: "push",
+    owner: "o",
+    repo: "r",
+    generation,
+    by: "u",
+    at: new Date(0).toISOString(),
+    ref: `refs/heads/b${n}`,
+    before: ZERO,
+    after: "1".repeat(40),
+    kind: "create",
+    requestId: `req${n}`,
+  };
+}
+
+async function events(
+  user: TestUser | null,
+  owner: string,
+  name: string,
+  query = "",
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const response = await call(
+    "GET",
+    `/api/repos/${owner}/${name}/events${query}`,
+    user === null ? {} : { token: user.token },
+  );
+  return {
+    status: response.status,
+    body: (await response.json()) as Record<string, unknown>,
+  };
+}
+
+async function pushMain(owner: TestUser, name: string): Promise<string> {
+  const made = await simpleCommit("README.md", "hello\n", "first");
+  const response = await call(
+    "POST",
+    `/${owner.login}/${name}.git/git-receive-pack`,
+    {
+      headers: {
+        authorization: basic(owner.token),
+        "content-type": "application/x-git-receive-pack-request",
+      },
+      rawBody: await pushBody(
+        [{ ref: "refs/heads/main", oldOid: ZERO, newOid: made.commitOid }],
+        made.objects,
+        "report-status",
+      ),
+    },
+  );
+  await response.arrayBuffer();
+  expect(response.status).toBe(200);
+  return made.commitOid;
+}
+
+describe("the event feed in the repository object", () => {
+  it("numbers events and pages through them", async () => {
+    const stub = env.REPO_OBJECT.getByName(`feed${Date.now().toString(36)}`);
+    await stub.enqueuePushEvents([pushEvent(1), pushEvent(2), pushEvent(3)]);
+    const newest = await stub.readFeed(null, 2, 0);
+    expect(newest.events.map((event) => event.seq)).toEqual([2, 3]);
+    expect(newest.next).toBe(3);
+    const all = await stub.readFeed(0, 10, 0);
+    expect(all.events.map((event) => event.seq)).toEqual([1, 2, 3]);
+    expect(all.gap).toBe(false);
+    const none = await stub.readFeed(3, 10, 0);
+    expect(none).toEqual({ events: [], next: 3, gap: false });
+    // A cursor past the end (a cleared feed) starts over.
+    expect(await stub.readFeed(9, 10, 0)).toEqual({
+      events: [],
+      next: 3,
+      gap: true,
+    });
+  });
+
+  it("reports pruned events as a gap", async () => {
+    const stub = env.REPO_OBJECT.getByName(`gap${Date.now().toString(36)}`);
+    await stub.enqueuePushEvents([pushEvent(1), pushEvent(2)]);
+    await runInDurableObject(stub, async (_, state) => {
+      await state.storage.delete(`feed:${"1".padStart(15, "0")}`);
+    });
+    const page = await stub.readFeed(0, 10, 0);
+    expect(page.events.map((event) => event.seq)).toEqual([2]);
+    expect(page.gap).toBe(true);
+  });
+
+  it("wakes a waiting reader when an event arrives", async () => {
+    const stub = env.REPO_OBJECT.getByName(`wait${Date.now().toString(36)}`);
+    await stub.enqueuePushEvents([pushEvent(1)]);
+    const started = Date.now();
+    const waiting = stub.readFeed(1, 10, 10_000);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await stub.enqueuePushEvents([pushEvent(2)]);
+    const page = await waiting;
+    expect(page.events.map((event) => event.seq)).toEqual([2]);
+    expect(Date.now() - started).toBeLessThan(5_000);
+    // With nothing new, a short wait ends empty.
+    expect((await stub.readFeed(2, 10, 50)).events).toEqual([]);
+  });
+
+  it("is cleared on request", async () => {
+    const stub = env.REPO_OBJECT.getByName(`clear${Date.now().toString(36)}`);
+    await stub.enqueuePushEvents([pushEvent(1)]);
+    await stub.clearFeed();
+    expect(await stub.readFeed(null, 10, 0)).toEqual({
+      events: [],
+      next: 0,
+      gap: false,
+    });
+  });
+});
+
+describe("the events route", () => {
+  it("lists a repository's events to its readers", async () => {
+    const owner = await createUser();
+    const outsider = await createUser();
+    const name = await createRepo(owner, undefined, { visibility: "private" });
+    const commit = await pushMain(owner, name);
+
+    const first = await events(owner, owner.login, name);
+    expect(first.status).toBe(200);
+    expect(first.body["events"]).toEqual([
+      expect.objectContaining({
+        seq: 1,
+        type: "push",
+        ref: "refs/heads/main",
+        after: commit,
+        by: owner.login,
+      }),
+    ]);
+    expect(first.body["next"]).toBe(1);
+    expect((await events(outsider, owner.login, name)).status).toBe(404);
+
+    // A held read returns when the next event arrives.
+    const waiting = events(owner, owner.login, name, "?after=1&wait=10");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const created = await call(
+      "PUT",
+      `/api/repos/${owner.login}/${name}/branches/topic`,
+      { token: owner.token, body: { target: "main" } },
+    );
+    expect(created.status).toBe(201);
+    const next = await waiting;
+    expect(next.body["events"]).toEqual([
+      expect.objectContaining({
+        seq: 2,
+        ref: "refs/heads/topic",
+        kind: "create",
+      }),
+    ]);
+
+    const filtered = await events(
+      owner,
+      owner.login,
+      name,
+      "?after=0&types=check",
+    );
+    expect(filtered.body).toMatchObject({ events: [], next: 2 });
+    expect((await events(owner, owner.login, name, "?types=nope")).status).toBe(
+      422,
+    );
+    expect((await events(owner, owner.login, name, "?wait=5")).status).toBe(
+      422,
+    );
+    expect(
+      (await events(owner, owner.login, name, "?after=0&limit=500")).status,
+    ).toBe(422);
+  });
+
+  it("starts empty for a repository made again under the same name", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    await pushMain(owner, name);
+    expect(
+      ((await events(owner, owner.login, name)).body["events"] as unknown[])
+        .length,
+    ).toBe(1);
+    const deleted = await call("DELETE", `/api/repos/${owner.login}/${name}`, {
+      token: owner.token,
+    });
+    expect(deleted.status).toBe(204);
+    await createRepo(owner, name);
+    const fresh = await events(owner, owner.login, name, "?after=1");
+    expect(fresh.body).toMatchObject({ events: [], next: 0, gap: true });
+    // Another incarnation's events are hidden even if they were left.
+    await env.REPO_OBJECT.getByName(
+      artifactsRepoName(owner.login, name),
+    ).enqueuePushEvents([pushEvent(9, "old-generation")]);
+    expect((await events(owner, owner.login, name)).body["events"]).toEqual([]);
+  });
+});

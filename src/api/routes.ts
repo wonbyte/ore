@@ -6,6 +6,7 @@ import * as h from "./handlers";
 import * as pulls from "./pulls";
 import * as reviews from "./reviews";
 import * as checks from "./checks";
+import * as events from "./events";
 import * as suggestions from "./suggestions";
 import * as refs from "./refs";
 import { Router } from "./router";
@@ -88,6 +89,7 @@ export function buildRouter(): Router<h.ApiHandler> {
       pulls.listPullFiles,
     )
     .add("PUT", "/api/repos/:owner/:name/pulls/:number/merge", pulls.mergePull)
+    .add("GET", "/api/repos/:owner/:name/events", events.listEvents)
     .add(
       "GET",
       "/api/repos/:owner/:name/commits/:sha/checks",
