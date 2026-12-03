@@ -137,12 +137,13 @@ export const CiSecrets = Schema.Struct({
   ),
 });
 
-// Where pushes are copied, with the secret holding its token.
 // An organisation, with the viewer's membership (null for none).
 export const Org = Schema.Struct({
   name: Schema.String,
   createdAt: Schema.String,
   yourRole: Schema.NullOr(Schema.Literals(["member", "admin"])),
+  // Whether you may manage its members: its admins, and site admins.
+  mayManage: Schema.Boolean,
 });
 
 export const OrgMembers = Schema.Struct({
@@ -154,6 +155,7 @@ export const OrgMembers = Schema.Struct({
   ),
 });
 
+// Where pushes are copied, with the secret holding its token.
 export const Mirror = Schema.Struct({
   url: Schema.String,
   tokenSecret: Schema.String,

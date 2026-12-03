@@ -65,6 +65,7 @@ export const HomePage = Html.component({
                     name: "owner",
                     placeholder: session.login,
                     autocomplete: "off",
+                    pattern: "\\s*[A-Za-z0-9][A-Za-z0-9._\\-]*\\s*",
                   }),
                   h.label
                     .attr("for", "repo-description")
