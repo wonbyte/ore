@@ -19,6 +19,8 @@ import {
   Me,
   Pull,
   Pulls,
+  Reviews,
+  Threads,
   Repo,
   Repos,
   Tree,
@@ -280,6 +282,47 @@ export class GetPull extends Query.Service<GetPull>()("ore/GetPull", {
       const ore = yield* Ore;
       return ({ owner, name, number }) =>
         ore.get(`${repoPath(owner, name)}/pulls/${number}`, Pull);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A pull request's reviews, oldest first.
+export class PullReviews extends Query.Service<PullReviews>()(
+  "ore/PullReviews",
+  {
+    args: { ...RepoArgs, number: Schema.Number },
+    success: Reviews,
+    error: ApiError,
+    staleTime: "15 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, number }) =>
+        ore.get(`${repoPath(owner, name)}/pulls/${number}/reviews`, Reviews);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A pull request's threads, with their replies.
+export class PullThreads extends Query.Service<PullThreads>()(
+  "ore/PullThreads",
+  {
+    args: { ...RepoArgs, number: Schema.Number },
+    success: Threads,
+    error: ApiError,
+    staleTime: "15 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, number }) =>
+        ore.get(
+          `${repoPath(owner, name)}/pulls/${number}/threads?replies=true`,
+          Threads,
+        );
     }),
   ).pipe(Layer.provide(Ore.layer));
 }
