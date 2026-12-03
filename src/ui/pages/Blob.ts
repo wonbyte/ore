@@ -56,23 +56,34 @@ export const BlobPage = Html.component({
         ),
         AsyncResult.match(h.queries.blob, {
           onInitial: () => loading(h, "file"),
-          onFailure: (result) => failed(h, result, "file"),
+          onFailure: (result) =>
+            failed(
+              h,
+              result,
+              "file",
+              AppRoute.Blob.href({
+                params: { owner, name },
+                search: { ref, path },
+              }),
+            ),
           onSuccess: ({ value: blob }) =>
-            blob.type !== "blob"
-              ? h.p
-                  .class("muted")
-                  .children(`${path} is a ${blob.type}, not a file.`)
-              : blob.binary === true
+            blob.type === "symlink" && blob.text !== undefined
+              ? h.p("Symbolic link to ", h.code(blob.text))
+              : blob.type !== "blob"
                 ? h.p
                     .class("muted")
-                    .children(`Binary file, ${blob.size ?? 0} bytes.`)
-                : blob.text === undefined
+                    .children(`${path} is a ${blob.type}, not a file.`)
+                : blob.binary === true
                   ? h.p
                       .class("muted")
-                      .children(
-                        `This file is too large to show (${blob.size ?? 0} bytes).`,
-                      )
-                  : h.pre.class("text").children(h.code(blob.text)),
+                      .children(`Binary file, ${blob.size ?? 0} bytes.`)
+                  : blob.text === undefined
+                    ? h.p
+                        .class("muted")
+                        .children(
+                          `This file is too large to show (${blob.size ?? 0} bytes).`,
+                        )
+                    : h.pre.class("text").children(h.code(blob.text)),
         }),
       );
     },

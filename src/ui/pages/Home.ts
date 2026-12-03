@@ -22,7 +22,8 @@ export const HomePage = Html.component({
     view: (h) =>
       AsyncResult.match(h.queries.me, {
         onInitial: () => loading(h, "your account"),
-        onFailure: (result) => failed(h, result, "account"),
+        onFailure: (result) =>
+          failed(h, result, "account", AppRoute.Home.href()),
         onSuccess: ({ value }) =>
           value === null
             ? h.section(

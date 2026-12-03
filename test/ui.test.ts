@@ -36,18 +36,27 @@ async function page(
   return { status: response.status, html: await response.text(), response };
 }
 
+// A submodule entry names a commit in another repository, which the push
+// need not carry.
+function head0(): string {
+  return "1".repeat(40);
+}
+
 async function fixture() {
   const owner = await createUser();
   const name = await createRepo(owner, undefined, { visibility: "private" });
   const readme = await blob("# Hello <b>world</b>\n\nSome *text*.\n");
   const code = await blob("const a = 1 < 2;\n");
+  const link = await blob("src/index.ts");
   const src = await tree([{ mode: "100644", name: "index.ts", oid: code.oid }]);
   const root = await tree([
     { mode: "100644", name: "README.md", oid: readme.oid },
+    { mode: "120000", name: "latest", oid: link.oid },
     { mode: "40000", name: "src", oid: src.oid },
+    { mode: "160000", name: "vendor", oid: head0() },
   ]);
   const head = await commit({ tree: root.oid, message: "first" });
-  const objects: GitObject[] = [head, root, src, readme, code];
+  const objects: GitObject[] = [head, root, src, readme, code, link];
   const response = await call(
     "POST",
     `/${owner.login}/${name}.git/git-receive-pack`,
@@ -78,6 +87,7 @@ describe("web UI", () => {
     const csp = response.headers.get("content-security-policy") ?? "";
     expect(csp).toContain("default-src 'self'");
     expect(csp).toContain("frame-ancestors 'none'");
+    expect(csp).toContain("style-src-attr 'unsafe-inline'");
     expect(html).toContain('<script type="module" src="/ui/client.js">');
     expect(html).toContain('<script type="application/json" id="state">');
     expect(html).toContain("<title");
@@ -114,6 +124,71 @@ describe("web UI", () => {
     expect(html).toMatch(/<em[^>]*>text<\/em>/);
     expect(html).not.toContain("<b>world</b>");
     expect(html).toContain("Sign out");
+    // A submodule is named, not linked to a file page.
+    expect(html).toContain("vendor (submodule)");
+    expect(html).not.toContain("path=vendor");
+  });
+
+  it("shows an empty repository's push instructions to its owner", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const cookie = await sessionOf(owner);
+    const tree = await call("GET", `/api/repos/${owner.login}/${name}/tree`, {
+      token: owner.token,
+    });
+    expect(tree.status).toBe(200);
+    expect(await tree.json()).toMatchObject({ commit: null, entries: [] });
+    const { status, html } = await page(`/${owner.login}/${name}`, cookie);
+    expect(status).toBe(200);
+    expect(html).toContain("This repository is empty.");
+    expect(html).toContain("git push -u origin main");
+  });
+
+  it("answers 404 for an owner or repository that does not exist", async () => {
+    const missing = await page("/nobody-at-all-here");
+    expect(missing.status).toBe(404);
+    expect(missing.html).toContain("No such owner, or it is private.");
+    // Signed in: an anonymous read of a missing repository is asked to
+    // sign in, as the API does, so nothing is revealed.
+    const owner = await createUser();
+    const cookie = await sessionOf(owner);
+    expect((await page(`/${owner.login}/nothing`, cookie)).status).toBe(404);
+    expect(
+      (await call("GET", "/favicon.ico")).headers.get("content-type"),
+    ).toContain("application/json");
+  });
+
+  it("shows a symbolic link's target", async () => {
+    const { owner, name, cookie } = await fixture();
+    const { html } = await page(
+      `/${owner.login}/${name}/blob?path=latest`,
+      cookie,
+    );
+    expect(html).toMatch(/Symbolic link to <code[^>]*>src\/index\.ts<\/code>/);
+  });
+
+  it("pages a long issue list back with Older and Newest", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    for (let index = 1; index <= 31; index++)
+      expect(
+        (
+          await call("POST", `/api/repos/${owner.login}/${name}/issues`, {
+            token: owner.token,
+            body: { title: `Issue ${index}` },
+          })
+        ).status,
+      ).toBe(201);
+    const cookie = await sessionOf(owner);
+    const first = await page(`/${owner.login}/${name}/issues`, cookie);
+    expect(first.html).toContain("Issue 31");
+    expect(first.html).not.toContain("Issue 1<");
+    expect(first.html).toContain(
+      `href="/${owner.login}/${name}/issues?before=2"`,
+    );
+    const older = await page(`/${owner.login}/${name}/issues?before=2`, cookie);
+    expect(older.html).toContain("Issue 1<");
+    expect(older.html).toContain(`href="/${owner.login}/${name}/issues"`);
   });
 
   it("hides a private repository from a signed-out viewer", async () => {
@@ -121,6 +196,10 @@ describe("web UI", () => {
     const { html } = await page(`/${owner.login}/${name}`);
     expect(html).not.toContain("README.md");
     expect(html).toContain("Sign in to see this path.");
+    // Signing in from there comes back to the repository.
+    expect(html).toContain(
+      `href="/login?next=${encodeURIComponent(`/${owner.login}/${name}`)}"`,
+    );
   });
 
   it("renders a file's text escaped", async () => {

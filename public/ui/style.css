@@ -228,3 +228,8 @@ pre.text {
 .ok {
   color: var(--open);
 }
+.pager {
+  display: flex;
+  gap: 1rem;
+  margin-top: 1rem;
+}

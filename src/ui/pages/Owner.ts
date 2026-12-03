@@ -26,7 +26,13 @@ export const OwnerPage = Html.component({
         h.h1(h.props.owner),
         AsyncResult.match(h.queries.repos, {
           onInitial: () => loading(h, "repositories"),
-          onFailure: (result) => failed(h, result, "owner"),
+          onFailure: (result) =>
+            failed(
+              h,
+              result,
+              "owner",
+              AppRoute.Owner.href({ params: { owner: h.props.owner } }),
+            ),
           onSuccess: ({ value }) =>
             value.repos.length === 0
               ? h.p.class("muted").children("No repositories yet.")

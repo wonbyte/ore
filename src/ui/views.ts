@@ -70,11 +70,13 @@ export function loading<Msg>(h: Html.H<Msg>, what: string): View.Content<Msg> {
 }
 
 // A failed query: not found (or hidden from this user), signed out, or
-// something that may pass on a retry.
+// something that may pass on a retry. `here` is the page's own address,
+// where signing in returns to.
 export function failed<Msg>(
   h: Html.H<Msg>,
   result: AsyncResult.Failure<unknown, ApiError>,
   what: string,
+  here: string,
 ): View.Content<Msg> {
   const error = Option.getOrUndefined(AsyncResult.error(result));
   if (error?.status === 404)
@@ -87,13 +89,33 @@ export function failed<Msg>(
       .children(
         `Sign in to see this ${what}. `,
         h.a
-          .attr("href", AppRoute.Login.href({ search: {} }))
+          .attr("href", AppRoute.Login.href({ search: { next: here } }))
           .children("Sign in"),
       );
   return h.p
     .attr("role", "alert")
     .children(
       `The ${what} could not be loaded${error ? `: ${error.message}` : ""}.`,
+    );
+}
+
+// Links between a list's pages: back to the newest, and on to older
+// items from the API's `next`.
+export function pager<Msg>(
+  h: Html.H<Msg>,
+  before: number | undefined,
+  next: number | null,
+  href: (before: number | undefined) => string,
+): View.Content<Msg> | null {
+  if (before === undefined && next === null) return null;
+  return h.nav
+    .class("pager")
+    .attr("aria-label", "Pages")
+    .children(
+      before === undefined
+        ? null
+        : h.a.attr("href", href(undefined)).children("Newest"),
+      next === null ? null : h.a.attr("href", href(next)).children("Older"),
     );
 }
 

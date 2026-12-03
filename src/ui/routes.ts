@@ -17,11 +17,22 @@ const numbered = {
 };
 // A state the API does not accept decodes as absent, and the Router drops
 // it from the URL.
+// `before` pages a list back from a number, as the API does.
+const before = {
+  before: Schema.optional(
+    Schema.FiniteFromString.check(
+      Schema.isInt(),
+      Schema.isBetween({ minimum: 1, maximum: 999_999_999 }),
+    ),
+  ),
+};
 const pullState = {
   state: Schema.optional(Schema.Literals(["open", "closed", "merged", "all"])),
+  ...before,
 };
 const issueState = {
   state: Schema.optional(Schema.Literals(["open", "closed", "all"])),
+  ...before,
 };
 
 export const AppRoute = Route.union({

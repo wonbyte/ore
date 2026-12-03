@@ -119,8 +119,29 @@ export const getTree: ApiHandler = async (context) => {
   const { repo } = await loadRepo(context, "read");
   const search = context.url.searchParams;
   const path = parsePath(search.get("path"));
+  const raw = search.get("ref");
   return withArtifacts(context, repo, async (artifacts) => {
-    const at = await resolve(context, repo, search.get("ref"));
+    let at: Resolved;
+    try {
+      at = await resolve(context, repo, raw);
+    } catch (error) {
+      // The root of a repository whose default branch does not exist yet
+      // (nothing pushed) is an empty listing, not a missing directory.
+      if (
+        raw === null &&
+        path === "" &&
+        error instanceof HttpError &&
+        error.status === 404
+      )
+        return json({
+          ref: repo.defaultBranch,
+          commit: null,
+          path,
+          oid: null,
+          entries: [],
+        });
+      throw error;
+    }
     const found = await walk(artifacts, at.tree, path);
     if (found === null)
       throw new HttpError("not_found", `no directory ${path} at ${at.ref}`);

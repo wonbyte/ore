@@ -58,7 +58,7 @@ export function blob(text: string): Promise<GitObject> {
 }
 
 export interface TreeEntry {
-  readonly mode: "100644" | "100755" | "40000";
+  readonly mode: "100644" | "100755" | "40000" | "120000" | "160000";
   readonly name: string;
   readonly oid: string;
 }
