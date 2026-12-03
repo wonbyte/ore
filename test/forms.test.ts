@@ -740,4 +740,116 @@ describe("web UI forms", () => {
     expect(readerHtml).toContain("From the browser");
     expect(readerHtml).not.toContain(`action="/${repo}/pulls"`);
   });
+
+  it("creates labels and sets an issue's labels and assignees", async () => {
+    const { owner, repo } = await fixture();
+    const helper = await createUser();
+    await call("PUT", `/api/repos/${repo}/collaborators/${helper.login}`, {
+      token: owner.token,
+      body: { role: "write" },
+    });
+    await call("POST", `/api/repos/${repo}/issues`, {
+      token: owner.token,
+      body: { title: "Triage me" },
+    });
+    const browser = await signIn(owner);
+    for (const [labelName, color] of [
+      ["bug", "#d73a4a"],
+      ["good first issue", "#7057ff"],
+    ] as const) {
+      const made = await post(browser, `/${repo}/labels`, {
+        csrf: browser.csrf,
+        name: labelName,
+        color,
+        description: "",
+      });
+      expect(made.headers.get("location")).toBe(`/${repo}/issues`);
+    }
+    expect(
+      (
+        await post(browser, `/${repo}/labels`, {
+          csrf: browser.csrf,
+          name: "bad",
+          color: "red",
+        })
+      ).headers.get("location"),
+    ).toBe(`/${repo}/issues?error=invalid`);
+
+    // The issue page lists the labels to tick.
+    const page = await (
+      await call("GET", `/${repo}/issues/1`, {
+        headers: { cookie: browser.cookie },
+      })
+    ).text();
+    expect(page).toContain(`action="/${repo}/issues/1/labels"`);
+    expect(page).toContain('value="good first issue"');
+
+    const params = new URLSearchParams({ csrf: browser.csrf });
+    params.append("label", "bug");
+    params.append("label", "good first issue");
+    params.append("assignees", `${owner.login}, ${helper.login}`);
+    const set = await call("POST", `/${repo}/issues/1/labels`, {
+      headers: { "content-type": FORM, origin: BASE, cookie: browser.cookie },
+      rawBody: params.toString(),
+    });
+    expect(set.headers.get("location")).toBe(`/${repo}/issues/1`);
+    const issue = (await (
+      await call("GET", `/api/repos/${repo}/issues/1`, { token: owner.token })
+    ).json()) as { labels: { name: string }[]; assignees: string[] };
+    expect(issue.labels.map((label) => label.name).sort()).toEqual([
+      "bug",
+      "good first issue",
+    ]);
+    expect(issue.assignees.sort()).toEqual([owner.login, helper.login].sort());
+
+    // Unticking every box clears them; an unknown login is refused.
+    await post(browser, `/${repo}/issues/1/labels`, {
+      csrf: browser.csrf,
+      assignees: "",
+    });
+    expect(
+      await (
+        await call("GET", `/api/repos/${repo}/issues/1`, { token: owner.token })
+      ).json(),
+    ).toMatchObject({ labels: [], assignees: [] });
+    expect(
+      (
+        await post(browser, `/${repo}/issues/1/labels`, {
+          csrf: browser.csrf,
+          assignees: "nobody-at-all-here",
+        })
+      ).headers.get("location"),
+    ).toMatch(new RegExp(`^/${repo}/issues/1\\?error=`));
+  });
+
+  it("leaves labels and assignees to writers", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner, undefined, { visibility: "public" });
+    const repo = `${owner.login}/${name}`;
+    await call("POST", `/api/repos/${repo}/issues`, {
+      token: owner.token,
+      body: { title: "Owner's issue" },
+    });
+    const reader = await signIn(await createUser());
+    const page = await (
+      await call("GET", `/${repo}/issues/1`, {
+        headers: { cookie: reader.cookie },
+      })
+    ).text();
+    expect(page).not.toContain(`/issues/1/labels`);
+    const list = await (
+      await call("GET", `/${repo}/issues`, {
+        headers: { cookie: reader.cookie },
+      })
+    ).text();
+    expect(list).not.toContain(`action="/${repo}/labels"`);
+    expect(
+      (
+        await post(reader, `/${repo}/issues/1/labels`, {
+          csrf: reader.csrf,
+          label: "bug",
+        })
+      ).headers.get("location"),
+    ).toBe(`/${repo}/issues/1?error=forbidden`);
+  });
 });

@@ -12,6 +12,7 @@ import {
   GetRepo,
   IssueComments,
   ListIssues,
+  RepoLabels,
 } from "../api";
 import type { Issue } from "../domain";
 import { AppRoute } from "../routes";
@@ -38,6 +39,23 @@ function bodyField<Msg>(h: Html.H<Msg>, id: string, label: string) {
 }
 
 const STATES = ["open", "closed", "all"] as const;
+
+// The longest label name and description the API takes (src/catalog/model.ts).
+const MAX_LABEL_NAME = 50;
+const MAX_LABEL_DESCRIPTION = 100;
+
+// Whether the viewer writes to the repository with a session that writes:
+// what labels and assignees take.
+function writes(
+  session: { readonly scope: string } | null,
+  role: string | undefined,
+): boolean {
+  return (
+    session !== null &&
+    session.scope !== "read" &&
+    (role === "write" || role === "admin")
+  );
+}
 
 function labels<Msg>(h: Html.H<Msg>, issue: Issue) {
   return issue.labels.map((label) =>
@@ -66,6 +84,10 @@ export const IssuesPage = Html.component({
   message: Schema.Never,
   queries: {
     session: { query: CurrentSession, args: () => ({}) },
+    repo: {
+      query: GetRepo,
+      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+    },
     issues: {
       query: ListIssues,
       args: ({ props }) => ({
@@ -114,10 +136,50 @@ export const IssuesPage = Html.component({
                 ),
               ),
       });
+      const listSession = AsyncResult.isSuccess(h.queries.session)
+        ? h.queries.session.value
+        : null;
+      const listRole = AsyncResult.isSuccess(h.queries.repo)
+        ? h.queries.repo.value.yourRole
+        : undefined;
+      const newLabel =
+        listSession === null || !writes(listSession, listRole)
+          ? null
+          : h.details.class("new").children(
+              h.summary("New label"),
+              writeForm(
+                h,
+                `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/labels`,
+                listSession.csrf,
+                h.label.attr("for", "label-name").children("Name"),
+                h.input.attrs({
+                  id: "label-name",
+                  name: "name",
+                  required: "",
+                  maxlength: String(MAX_LABEL_NAME),
+                }),
+                h.label
+                  .attr("for", "label-description")
+                  .children("Description (optional)"),
+                h.input.attrs({
+                  id: "label-description",
+                  name: "description",
+                  maxlength: String(MAX_LABEL_DESCRIPTION),
+                }),
+                h.input.attrs({
+                  type: "color",
+                  name: "color",
+                  value: "#888888",
+                  "aria-label": "Colour",
+                }),
+                h.button.attr("type", "submit").children("Create label"),
+              ),
+            );
       return h.section(
         repoHeader(h, owner, name, "issues"),
         formError(h, h.props.error),
         newIssue,
+        newLabel,
         h.nav
           .class("filters")
           .attr("aria-label", "State")
@@ -174,7 +236,9 @@ export const IssuesPage = Html.component({
       );
     },
   })
-  .pipe(Component.provide([CurrentSession.layer, ListIssues.layer]));
+  .pipe(
+    Component.provide([CurrentSession.layer, GetRepo.layer, ListIssues.layer]),
+  );
 
 export const IssuePage = Html.component({
   name: "IssuePage",
@@ -199,6 +263,19 @@ export const IssuePage = Html.component({
         name: props.name,
         number: props.number,
       }),
+    },
+    // Only for a viewer who may set them.
+    labels: {
+      query: RepoLabels,
+      args: ({ props, queries }) =>
+        writes(
+          AsyncResult.isSuccess(queries.session) ? queries.session.value : null,
+          AsyncResult.isSuccess(queries.repo)
+            ? queries.repo.value.yourRole
+            : undefined,
+        )
+          ? { owner: props.owner, name: props.name }
+          : undefined,
     },
     comments: {
       query: IssueComments,
@@ -287,6 +364,50 @@ export const IssuePage = Html.component({
                       h.button.attr("type", "submit").children("Reopen"),
                     ),
             );
+      const repoLabels = AsyncResult.isSuccess(h.queries.labels)
+        ? h.queries.labels.value.labels
+        : null;
+      const triage =
+        session === null ||
+        issue === null ||
+        repoLabels === null ||
+        !writes(session, role)
+          ? null
+          : h.details.class("new").children(
+              h.summary("Labels and assignees"),
+              writeForm(
+                h,
+                `${base}/labels`,
+                session.csrf,
+                ...(repoLabels.length === 0
+                  ? [h.p.class("muted").children("No labels yet.")]
+                  : repoLabels.map((label) =>
+                      h.label
+                        .key(label.name)
+                        .class("check")
+                        .children(
+                          h.input.attrs({
+                            type: "checkbox",
+                            name: "label",
+                            value: label.name,
+                            ...(issue.labels.some((l) => l.name === label.name)
+                              ? { checked: "" }
+                              : {}),
+                          }),
+                          ` ${label.name}`,
+                        ),
+                    )),
+                h.label
+                  .attr("for", "assignees")
+                  .children("Assignees (logins, separated by commas)"),
+                h.input.attrs({
+                  id: "assignees",
+                  name: "assignees",
+                  value: issue.assignees.join(", "),
+                }),
+                h.button.attr("type", "submit").children("Save"),
+              ),
+            );
       return h.section(
         repoHeader(h, owner, name, "issues"),
         formError(h, h.props.error),
@@ -372,6 +493,7 @@ export const IssuePage = Html.component({
           ],
         }),
         forms,
+        triage,
       );
     },
   })
@@ -380,6 +502,7 @@ export const IssuePage = Html.component({
       CurrentSession.layer,
       GetRepo.layer,
       GetIssue.layer,
+      RepoLabels.layer,
       IssueComments.layer,
     ]),
   );
