@@ -23,6 +23,8 @@ import {
   Pulls,
   BranchRules,
   Branches,
+  CiSecrets,
+  Mirror,
   CiRunDetail,
   CiRuns,
   History,
@@ -559,6 +561,43 @@ export class RepoBranchRules extends Query.Service<RepoBranchRules>()(
       const ore = yield* Ore;
       return ({ owner, name }) =>
         ore.get(`${repoPath(owner, name)}/branch-rules`, BranchRules);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A repository's CI secret names (admins).
+export class RepoCiSecrets extends Query.Service<RepoCiSecrets>()(
+  "ore/RepoCiSecrets",
+  {
+    args: RepoArgs,
+    success: CiSecrets,
+    error: ApiError,
+    staleTime: "0 millis",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name }) =>
+        ore.get(`${repoPath(owner, name)}/ci/secrets`, CiSecrets);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A repository's push mirror (admins); 404 when none is set.
+export class RepoMirror extends Query.Service<RepoMirror>()("ore/RepoMirror", {
+  args: RepoArgs,
+  success: Mirror,
+  error: ApiError,
+  // What the server settled stands: every change is a form post, which
+  // reloads the page, and asking again only logs a 404 when none is set.
+  staleTime: "1 minute",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name }) =>
+        ore.get(`${repoPath(owner, name)}/mirror`, Mirror);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

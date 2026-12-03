@@ -1109,10 +1109,91 @@ describe("web UI forms", () => {
       ).headers.get("location"),
     ).toBe(`${settings}?error=invalid`);
     // The page shows the rules saved, for editing.
-    const after = await (
+    // No mirror is an answer, not a missing page.
+    const afterResponse = await call("GET", settings, {
+      headers: { cookie: browser.cookie },
+    });
+    expect(afterResponse.status).toBe(200);
+    const after = await afterResponse.text();
+    expect(after).toContain("requiredRole");
+  });
+
+  it("sets CI secrets and a mirror from settings, never showing a value", async () => {
+    const { owner, repo } = await fixture();
+    const browser = await signIn(owner);
+    const settings = `/${repo}/settings`;
+    const value = "s3cr3t-value-\r\nline-two";
+    const saved = await post(browser, `/${repo}/secrets`, {
+      csrf: browser.csrf,
+      name: "DEPLOY_TOKEN",
+      value,
+    });
+    expect(saved.headers.get("location")).toBe(`${settings}?done=secrets`);
+    // A bad name comes back refused.
+    expect(
+      (
+        await post(browser, `/${repo}/secrets`, {
+          csrf: browser.csrf,
+          name: "lower",
+          value: "x",
+        })
+      ).headers.get("location"),
+    ).toBe(`${settings}?error=invalid`);
+    // A mirror needs a secret that exists.
+    expect(
+      (
+        await post(browser, `/${repo}/mirror`, {
+          csrf: browser.csrf,
+          url: "https://example.com/mirror.git",
+          tokenSecret: "OTHER",
+        })
+      ).headers.get("location"),
+    ).toBe(`${settings}?error=invalid`);
+    expect(
+      (
+        await post(browser, `/${repo}/mirror`, {
+          csrf: browser.csrf,
+          url: "https://example.com/mirror.git",
+          tokenSecret: "DEPLOY_TOKEN",
+        })
+      ).headers.get("location"),
+    ).toBe(`${settings}?done=mirror`);
+    const html = await (
       await call("GET", settings, { headers: { cookie: browser.cookie } })
     ).text();
-    expect(after).toContain("requiredRole");
+    expect(html).toContain("<code>DEPLOY_TOKEN</code>");
+    expect(html).not.toContain("s3cr3t");
+    expect(html).toContain("<code>https://example.com/mirror.git</code>");
+    expect(html).toContain(`action="/${repo}/secrets/DEPLOY_TOKEN/delete"`);
+    expect(html).toContain(`action="/${repo}/mirror/remove"`);
+    // Remove both; removing again is what was asked too.
+    for (const path of [
+      `/${repo}/mirror/remove`,
+      `/${repo}/mirror/remove`,
+      `/${repo}/secrets/DEPLOY_TOKEN/delete`,
+      `/${repo}/secrets/DEPLOY_TOKEN/delete`,
+    ])
+      expect(
+        (await post(browser, path, { csrf: browser.csrf })).headers.get(
+          "location",
+        ),
+      ).toMatch(/\?done=(mirror|secrets)$/);
+    // No mirror is an answer, not a missing page.
+    const afterResponse = await call("GET", settings, {
+      headers: { cookie: browser.cookie },
+    });
+    expect(afterResponse.status).toBe(200);
+    const after = await afterResponse.text();
+    expect(after).toContain("No secrets.");
+    expect(after).toContain("No mirror.");
+    // A name the route does not take is no route.
+    expect(
+      (
+        await post(browser, `/${repo}/secrets/bad-name/delete`, {
+          csrf: browser.csrf,
+        })
+      ).status,
+    ).toBe(404);
   });
 
   it("leaves a repository's settings to its admins", async () => {

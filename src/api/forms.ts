@@ -18,7 +18,7 @@ import { RESERVED_OWNER_NAMES } from "../catalog/model";
 import { csrfToken, readCookie } from "../auth/session";
 import { HttpError, isHttpError } from "../errors";
 import { pageHeaders } from "../ui/render";
-import { CI_RUN_ID } from "../ci/contract";
+import { CI_RUN_ID, CI_SECRET_NAME } from "../ci/contract";
 import * as ci from "./ci";
 import * as handlers from "./handlers";
 import type { ApiContext, ApiHandler } from "./handlers";
@@ -112,13 +112,15 @@ function formRoute(spec: FormSpec): ApiHandler {
     const token = context.params["token"];
     const login = context.params["login"];
     const run = context.params["run"];
+    const secret = context.params["secret"];
     if (
       RESERVED_OWNER_NAMES.has(context.params["owner"] ?? "") ||
       (number !== undefined && !/^[1-9][0-9]{0,8}$/.test(number)) ||
       (thread !== undefined && !/^[0-9a-f]{12}$/.test(thread)) ||
       (token !== undefined && !/^[a-z0-9]{16}$/.test(token)) ||
       (login !== undefined && !/^[a-z0-9][a-z0-9._-]{0,62}$/.test(login)) ||
-      (run !== undefined && !CI_RUN_ID.test(run))
+      (run !== undefined && !CI_RUN_ID.test(run)) ||
+      (secret !== undefined && !CI_SECRET_NAME.test(secret))
     )
       throw new HttpError("not_found", "no such route");
     if (!sameOrigin(context))
@@ -745,6 +747,62 @@ export const removeCollaborator = formRoute({
   body: () => ({}),
   back: settingsPath,
   done: (params) => `${settingsPath(params)}?done=collaborators`,
+});
+
+// POST /<owner>/<name>/secrets: set or replace a CI secret. The value
+// goes to the API to seal and is never echoed, logged or put in a URL.
+export const setSecret = formRoute({
+  handler: (context) =>
+    context.request.json().then((body) => {
+      const { name, value } = body as { name: string; value: string };
+      return ci.putSecret({
+        ...context,
+        params: { ...context.params, secret: name },
+        request: new Request(context.url.toString(), {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ value }),
+        }),
+      });
+    }),
+  body: (form) => ({
+    name: (form.get("name") ?? "").trim(),
+    value: field(form, "value"),
+  }),
+  back: settingsPath,
+  done: (params) => `${settingsPath(params)}?done=secrets`,
+});
+
+// POST /<owner>/<name>/secrets/<secret>/delete.
+export const deleteSecret = formRoute({
+  handler: ci.deleteSecret,
+  body: () => ({}),
+  back: settingsPath,
+  done: (params) => `${settingsPath(params)}?done=secrets`,
+  // Already gone is what was asked (not a repository hidden from them).
+  refusal: (status, message) =>
+    status === 404 && message === "secret not found" ? "done" : undefined,
+});
+
+// POST /<owner>/<name>/mirror: copy every push to a remote.
+export const setMirror = formRoute({
+  handler: ci.putMirror,
+  body: (form) => ({
+    url: (form.get("url") ?? "").trim(),
+    tokenSecret: (form.get("tokenSecret") ?? "").trim(),
+  }),
+  back: settingsPath,
+  done: (params) => `${settingsPath(params)}?done=mirror`,
+});
+
+// POST /<owner>/<name>/mirror/remove.
+export const removeMirror = formRoute({
+  handler: ci.deleteMirror,
+  body: () => ({}),
+  back: settingsPath,
+  done: (params) => `${settingsPath(params)}?done=mirror`,
+  refusal: (status, message) =>
+    status === 404 && message === "no mirror is set" ? "done" : undefined,
 });
 
 // POST /<owner>/<name>/branch-rules: replace the rules with the JSON in
