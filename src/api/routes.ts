@@ -4,6 +4,7 @@
 import * as ci from "./ci";
 import * as h from "./handlers";
 import * as pulls from "./pulls";
+import * as reviews from "./reviews";
 import * as refs from "./refs";
 import { Router } from "./router";
 
@@ -85,6 +86,51 @@ export function buildRouter(): Router<h.ApiHandler> {
       pulls.listPullFiles,
     )
     .add("PUT", "/api/repos/:owner/:name/pulls/:number/merge", pulls.mergePull)
+    .add(
+      "GET",
+      "/api/repos/:owner/:name/pulls/:number/reviews",
+      reviews.listReviews,
+    )
+    .add(
+      "POST",
+      "/api/repos/:owner/:name/pulls/:number/reviews",
+      reviews.createReview,
+    )
+    .add(
+      "PUT",
+      "/api/repos/:owner/:name/pulls/:number/reviews/:review/dismiss",
+      reviews.dismissReview,
+    )
+    .add(
+      "GET",
+      "/api/repos/:owner/:name/pulls/:number/threads",
+      reviews.listThreads,
+    )
+    .add(
+      "POST",
+      "/api/repos/:owner/:name/pulls/:number/threads",
+      reviews.createThread,
+    )
+    .add(
+      "GET",
+      "/api/repos/:owner/:name/pulls/:number/threads/:thread",
+      reviews.getThread,
+    )
+    .add(
+      "PATCH",
+      "/api/repos/:owner/:name/pulls/:number/threads/:thread",
+      reviews.updateThread,
+    )
+    .add(
+      "POST",
+      "/api/repos/:owner/:name/pulls/:number/threads/:thread/comments",
+      reviews.addComment,
+    )
+    .add(
+      "PATCH",
+      "/api/repos/:owner/:name/pulls/:number/threads/:thread/comments/:comment",
+      reviews.updateComment,
+    )
     .add("GET", "/api/repos/:owner/:name/pushes", h.listPushes)
     .add("GET", "/api/repos/:owner/:name/commits", h.listCommits)
     .add("GET", "/api/repos/:owner/:name/contents/*path", h.getContents);

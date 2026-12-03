@@ -253,10 +253,7 @@ both sides changed differently is a conflict. ore does not merge lines
 inside a file; a conflict answers 409 with the paths, and the user merges
 locally and pushes. ore writes the new trees and commit itself and pushes
 them to Artifacts in a small packfile, so merging needs no container and
-is not exposed to the CI runner's problems. A branch rule with
-`requireCiPass` holds a merge until the head commit's CI run has passed
-(pushes to that branch are not checked; give the rule `requiredRole:
-admin` to make merging the way in).
+is not exposed to the CI runner's problems.
 
 An open pull request whose head commit (as it was when the pull request
 was opened, reopened or retargeted) is now in its base, because it was
@@ -266,6 +263,54 @@ had stays open with no commits. Opening, editing, closing, reopening and
 merging are recorded as `pull_request` events in the repository's outbox,
 next to push events;
 nothing consumes them yet beyond a log line.
+
+### Reviews
+
+ore is built for pull requests that agents write and agents review, with
+people deciding what needs a person. An operator creates an agent user
+(`POST /admin/users` with `kind: "agent"` and an `owner`, the human who
+answers for it); it holds tokens and roles like any user, and every
+review and comment it writes is marked `authorKind: "agent"`.
+
+A review is a verdict on the head commit as it stands: `approve`,
+`request_changes` or `comment`, with a body and structured findings. Each
+finding opens a thread on a line of a file (the head's side, or `old` for
+the merge base's) or on the pull request as a whole, with a `severity`
+(`info`, `warning`, `error`), a `category` slug and, optionally, a
+`suggestion` replacing the line. A finding must name a file and a line
+that exist on its side. Approving or requesting changes needs write
+access, and the author cannot review their own pull request; anyone who
+can read the repository may comment, open threads and reply. Threads are
+resolved by the pull request's author, the thread's author or a writer.
+Comments are edited by their author and never deleted. An admin may
+dismiss a review, with a reason that is kept.
+
+Reviews count as on GitHub: each reviewer's latest approval or request
+for changes stands. Branch rules decide what a merge needs, the strictest
+of every rule matching the base:
+
+- `requiredApprovals: { humans, agents }`: approvals counted apart, so no
+  number of agents stands in for a person, nor the reverse.
+- `requiredChecks`: checks that must have passed for the head commit.
+  `ore/ci` is ore's own pipeline; checks posted by others
+  (`<login>/<name>`) come with the checks API, so until then a rule naming
+  one cannot be met. `requireCiPass` is shorthand for `["ore/ci"]`.
+- `requireResolvedThreads`: every thread resolved.
+- `dismissStaleApprovals` (default true): an approval stops counting once
+  the head moves past the commit it approved. A request for changes stands
+  until its author reviews again or it is dismissed.
+
+Reading an open pull request returns `reviewDecision` (`approved`,
+`changes_requested`, `review_required` or `none`), the `approvals`
+counted, `staleApprovals`, the `requirements` and `blockers`: everything
+still standing between it and a merge (`conflict`, `changes_requested`,
+`approvals_missing`, `check_failed`, `check_missing`,
+`threads_unresolved`), each with what an agent needs to act on it. A merge
+with blockers answers 409 with the same list. Pushes to the base branch
+are not checked by these rules; give the rule `requiredRole: admin` to
+make merging the way in. Reviews, dismissals, comments and resolving or
+reopening a thread are `pull_request` events too (`reviewed`,
+`review_dismissed`, `commented`, `thread_resolved`, `thread_reopened`).
 
 ### CI
 
@@ -427,56 +472,62 @@ response carries `x-request-id`. Bodies are JSON. `ADMIN` means the
 operator token; `PAT` means a personal access token; `(admin)` after a
 route means an admin-scoped token is required.
 
-| Request                                                     | Auth         | Purpose                                                                                                                                                       |
-| ----------------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /health`                                               | none         | liveness                                                                                                                                                      |
-| `POST /admin/users`                                         | ADMIN        | create a user: `{ login, name?, email?, siteAdmin? }`; returns the user's first token                                                                         |
-| `POST /admin/users/:login/tokens`                           | ADMIN        | issue a new token for an existing user: `{ label?, scope?, expiresInDays?, revokeExisting? }`; admin scope and no expiry by default                           |
-| `GET /api/user`                                             | PAT          | the caller and the token in use                                                                                                                               |
-| `GET /api/user/tokens`                                      | PAT          | list the caller's tokens (no secrets)                                                                                                                         |
-| `POST /api/user/tokens`                                     | PAT (admin)  | `{ label?, scope, expiresInDays? }`; the token is returned once                                                                                               |
-| `DELETE /api/user/tokens/:id`                               | PAT (admin)  | revoke a token                                                                                                                                                |
-| `POST /api/orgs`                                            | PAT (admin)  | `{ name }`; the caller becomes its admin                                                                                                                      |
-| `GET /api/orgs/:org/members`                                | member       | the organisation's members and roles                                                                                                                          |
-| `PUT /api/orgs/:org/members/:login`                         | org admin    | `{ role: "member" \| "admin" }`                                                                                                                               |
-| `DELETE /api/orgs/:org/members/:login`                      | org admin    | remove a member                                                                                                                                               |
-| `GET /api/owners/:owner/repos`                              | optional     | repositories the caller may see                                                                                                                               |
-| `POST /api/repos`                                           | PAT (admin)  | `{ owner?, name, description?, visibility?, defaultBranch? }`                                                                                                 |
-| `POST /api/repos/import`                                    | PAT (admin)  | copy a public https git remote: `{ owner?, name, source: { url, branch?, depth? }, description?, visibility? }`; 202 while the copy runs                      |
-| `GET /api/repos/:owner/:name`                               | read         | metadata, clone URL and the caller's role                                                                                                                     |
-| `PATCH /api/repos/:owner/:name`                             | admin        | change description, visibility or default branch                                                                                                              |
-| `DELETE /api/repos/:owner/:name`                            | admin        | delete the repository and its objects                                                                                                                         |
-| `GET`/`PUT /api/repos/:owner/:name/branch-rules`            | read / admin | `{ rules: [{ pattern, requiredRole?, allowDelete?, allowForcePush?, requireCiPass? }], tagRules?: [{ pattern, requiredRole?, allowUpdate?, allowDelete? }] }` |
-| `GET /api/repos/:owner/:name/collaborators`                 | admin        | the collaborators and their roles                                                                                                                             |
-| `PUT`/`DELETE /api/repos/:owner/:name/collaborators/:login` | admin        | `{ role: "read" \| "write" \| "admin" }`                                                                                                                      |
-| `GET /api/repos/:owner/:name/branches`                      | read         | `{ defaultBranch, branches: [{ name, oid, default, ci? }] }`, sorted by name; `ci` is the tip's run (`id`, `status`)                                          |
-| `GET /api/repos/:owner/:name/branches/<branch>`             | read         | one branch with its commit                                                                                                                                    |
-| `PUT /api/repos/:owner/:name/branches/<branch>`             | write        | `{ target }`: create the branch at a commit id or at the commit a branch or tag names; 409 if it exists                                                       |
-| `DELETE /api/repos/:owner/:name/branches/<branch>`          | write        | delete the branch (never the default branch)                                                                                                                  |
-| `GET /api/repos/:owner/:name/tags`                          | read         | `{ tags: [{ name, oid, target, annotated }] }`; `target` is the commit an annotated tag points at                                                             |
-| `GET /api/repos/:owner/:name/tags/<tag>`                    | read         | one tag with its commit                                                                                                                                       |
-| `PUT`/`DELETE /api/repos/:owner/:name/tags/<tag>`           | write        | `{ target }`: create a lightweight tag at a commit; delete a tag                                                                                              |
-| `GET /api/repos/:owner/:name/pulls?state=&before=&limit=`   | read         | pull requests, newest first: `state` is `open` (default), `closed`, `merged` or `all`; `next` is the `before` cursor of the following page                    |
-| `POST /api/repos/:owner/:name/pulls`                        | write        | `{ title, body?, head, base? }` (base defaults to the default branch); 409 if an open pull request already proposes that head into that base                  |
-| `GET /api/repos/:owner/:name/pulls/:number`                 | read         | one pull request with `baseSha`, `headSha`, `mergeBase`, `commits`, `behindBy`, `mergeable` and the head's `ci`                                               |
-| `PATCH /api/repos/:owner/:name/pulls/:number`               | author/write | `{ title?, body?, base?, state?: "open" \| "closed" }`                                                                                                        |
-| `GET /api/repos/:owner/:name/pulls/:number/commits`         | read         | the head's commits, oldest first (up to 250)                                                                                                                  |
-| `GET /api/repos/:owner/:name/pulls/:number/files?patch=`    | read         | changed files with unified diffs (`patch=false` for the list alone); up to 300 files and 1 MiB of patches                                                     |
-| `PUT /api/repos/:owner/:name/pulls/:number/merge`           | write        | `{ method?: "merge" \| "squash" \| "fast-forward", sha?, title?, message?, deleteHeadBranch? }`; 409 with `conflicts` when files clash                        |
-| `GET /api/repos/:owner/:name/pushes`                        | read         | the most recent accepted ref updates (up to 50)                                                                                                               |
-| `GET /api/repos/:owner/:name/ci/runs`                       | read         | the most recent CI runs (up to 50), each with `status`: `queued`, `running`, `passed`, `failed`, `cancelled`, `not_started` or `unknown`                      |
-| `POST /api/repos/:owner/:name/ci/runs`                      | write        | `{ ref }`: run the pipeline at the tip of a branch or tag, whatever its `on` says; 202, or 200 with the existing run if the commit already ran                |
-| `GET /api/repos/:owner/:name/ci/runs/:id`                   | read         | one run with its steps (`status`, `durationMs`, `cacheHit`, `error`)                                                                                          |
-| `GET /api/repos/:owner/:name/ci/runs/:id/steps/:step/log`   | read         | the tail of a step's output, as a download                                                                                                                    |
-| `POST /api/repos/:owner/:name/ci/runs/:id/rerun`            | write        | run the same commit again from the first step; 409 while the run is queued or running                                                                         |
-| `GET /api/repos/:owner/:name/ci/secrets`                    | admin        | the repository's secret names, who set each and when; never a value                                                                                           |
-| `PUT`/`DELETE /api/repos/:owner/:name/ci/secrets/:name`     | admin        | `{ value }` (up to 16 KiB): set or replace a secret; delete it                                                                                                |
-| `GET`/`PUT`/`DELETE /api/repos/:owner/:name/mirror`         | admin        | `{ url, tokenSecret }`: copy every push to an https git remote, with the token in the named repository secret                                                 |
-| `GET /api/repos/:owner/:name/commits?ref=&limit=`           | read         | first-parent history from Artifacts                                                                                                                           |
-| `GET /api/repos/:owner/:name/contents/<path>?ref=`          | read         | file bytes, always as a download (see below)                                                                                                                  |
-| `GET /<owner>/<name>.git/info/refs?service=`                | git          | ref advertisement (v1 or v2)                                                                                                                                  |
-| `POST /<owner>/<name>.git/git-upload-pack`                  | git          | clone, fetch, pull                                                                                                                                            |
-| `POST /<owner>/<name>.git/git-receive-pack`                 | git          | push                                                                                                                                                          |
+| Request                                                                 | Auth             | Purpose                                                                                                                                                                                                                                                                   |
+| ----------------------------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /health`                                                           | none             | liveness                                                                                                                                                                                                                                                                  |
+| `POST /admin/users`                                                     | ADMIN            | create a user: `{ login, name?, email?, siteAdmin?, kind?: "human" \| "agent", owner? }` (an agent needs a human `owner`); returns the user's first token                                                                                                                 |
+| `POST /admin/users/:login/tokens`                                       | ADMIN            | issue a new token for an existing user: `{ label?, scope?, expiresInDays?, revokeExisting? }`; admin scope and no expiry by default                                                                                                                                       |
+| `GET /api/user`                                                         | PAT              | the caller and the token in use                                                                                                                                                                                                                                           |
+| `GET /api/user/tokens`                                                  | PAT              | list the caller's tokens (no secrets)                                                                                                                                                                                                                                     |
+| `POST /api/user/tokens`                                                 | PAT (admin)      | `{ label?, scope, expiresInDays? }`; the token is returned once                                                                                                                                                                                                           |
+| `DELETE /api/user/tokens/:id`                                           | PAT (admin)      | revoke a token                                                                                                                                                                                                                                                            |
+| `POST /api/orgs`                                                        | PAT (admin)      | `{ name }`; the caller becomes its admin                                                                                                                                                                                                                                  |
+| `GET /api/orgs/:org/members`                                            | member           | the organisation's members and roles                                                                                                                                                                                                                                      |
+| `PUT /api/orgs/:org/members/:login`                                     | org admin        | `{ role: "member" \| "admin" }`                                                                                                                                                                                                                                           |
+| `DELETE /api/orgs/:org/members/:login`                                  | org admin        | remove a member                                                                                                                                                                                                                                                           |
+| `GET /api/owners/:owner/repos`                                          | optional         | repositories the caller may see                                                                                                                                                                                                                                           |
+| `POST /api/repos`                                                       | PAT (admin)      | `{ owner?, name, description?, visibility?, defaultBranch? }`                                                                                                                                                                                                             |
+| `POST /api/repos/import`                                                | PAT (admin)      | copy a public https git remote: `{ owner?, name, source: { url, branch?, depth? }, description?, visibility? }`; 202 while the copy runs                                                                                                                                  |
+| `GET /api/repos/:owner/:name`                                           | read             | metadata, clone URL and the caller's role                                                                                                                                                                                                                                 |
+| `PATCH /api/repos/:owner/:name`                                         | admin            | change description, visibility or default branch                                                                                                                                                                                                                          |
+| `DELETE /api/repos/:owner/:name`                                        | admin            | delete the repository and its objects                                                                                                                                                                                                                                     |
+| `GET`/`PUT /api/repos/:owner/:name/branch-rules`                        | read / admin     | `{ rules: [{ pattern, requiredRole?, allowDelete?, allowForcePush?, requireCiPass?, requiredChecks?, requiredApprovals?: { humans?, agents? }, requireResolvedThreads?, dismissStaleApprovals? }], tagRules?: [{ pattern, requiredRole?, allowUpdate?, allowDelete? }] }` |
+| `GET /api/repos/:owner/:name/collaborators`                             | admin            | the collaborators and their roles                                                                                                                                                                                                                                         |
+| `PUT`/`DELETE /api/repos/:owner/:name/collaborators/:login`             | admin            | `{ role: "read" \| "write" \| "admin" }`                                                                                                                                                                                                                                  |
+| `GET /api/repos/:owner/:name/branches`                                  | read             | `{ defaultBranch, branches: [{ name, oid, default, ci? }] }`, sorted by name; `ci` is the tip's run (`id`, `status`)                                                                                                                                                      |
+| `GET /api/repos/:owner/:name/branches/<branch>`                         | read             | one branch with its commit                                                                                                                                                                                                                                                |
+| `PUT /api/repos/:owner/:name/branches/<branch>`                         | write            | `{ target }`: create the branch at a commit id or at the commit a branch or tag names; 409 if it exists                                                                                                                                                                   |
+| `DELETE /api/repos/:owner/:name/branches/<branch>`                      | write            | delete the branch (never the default branch)                                                                                                                                                                                                                              |
+| `GET /api/repos/:owner/:name/tags`                                      | read             | `{ tags: [{ name, oid, target, annotated }] }`; `target` is the commit an annotated tag points at                                                                                                                                                                         |
+| `GET /api/repos/:owner/:name/tags/<tag>`                                | read             | one tag with its commit                                                                                                                                                                                                                                                   |
+| `PUT`/`DELETE /api/repos/:owner/:name/tags/<tag>`                       | write            | `{ target }`: create a lightweight tag at a commit; delete a tag                                                                                                                                                                                                          |
+| `GET /api/repos/:owner/:name/pulls?state=&before=&limit=`               | read             | pull requests, newest first: `state` is `open` (default), `closed`, `merged` or `all`; `next` is the `before` cursor of the following page                                                                                                                                |
+| `POST /api/repos/:owner/:name/pulls`                                    | write            | `{ title, body?, head, base? }` (base defaults to the default branch); 409 if an open pull request already proposes that head into that base                                                                                                                              |
+| `GET /api/repos/:owner/:name/pulls/:number`                             | read             | one pull request with `baseSha`, `headSha`, `mergeBase`, `commits`, `behindBy`, `mergeable`, the head's `ci` and, while open, `reviewDecision` and `blockers`                                                                                                             |
+| `PATCH /api/repos/:owner/:name/pulls/:number`                           | author/write     | `{ title?, body?, base?, state?: "open" \| "closed" }`                                                                                                                                                                                                                    |
+| `GET /api/repos/:owner/:name/pulls/:number/commits`                     | read             | the head's commits, oldest first (up to 250)                                                                                                                                                                                                                              |
+| `GET /api/repos/:owner/:name/pulls/:number/files?patch=`                | read             | changed files with unified diffs (`patch=false` for the list alone); up to 300 files and 1 MiB of patches                                                                                                                                                                 |
+| `PUT /api/repos/:owner/:name/pulls/:number/merge`                       | write            | `{ method?: "merge" \| "squash" \| "fast-forward", sha?, title?, message?, deleteHeadBranch? }`; 409 with `conflicts` when files clash, `blockers` when rules are unmet                                                                                                   |
+| `GET`/`POST /api/repos/:owner/:name/pulls/:number/reviews`              | read / read      | list reviews; post `{ verdict?: "approve" \| "request_changes" \| "comment", body?, commit?, findings?: [{ path?, line?, side?, severity?, category?, suggestion?, body }] }` (verdicts need write and not the author)                                                    |
+| `PUT /api/repos/:owner/:name/pulls/:number/reviews/:id/dismiss`         | admin            | `{ reason }`                                                                                                                                                                                                                                                              |
+| `GET`/`POST /api/repos/:owner/:name/pulls/:number/threads`              | read / read      | list threads (`?resolved=true\|false`); open one `{ path?, line?, side?, severity?, category?, suggestion?, body }`                                                                                                                                                       |
+| `GET`/`PATCH /api/repos/:owner/:name/pulls/:number/threads/:id`         | read / signed in | a thread with its replies; `{ resolved?, body? }` (resolve: the pull request's author, the thread's author or a writer; body: its author)                                                                                                                                 |
+| `POST /api/repos/:owner/:name/pulls/:number/threads/:id/comments`       | read             | reply `{ body }`                                                                                                                                                                                                                                                          |
+| `PATCH /api/repos/:owner/:name/pulls/:number/threads/:id/comments/:cid` | author           | `{ body }`                                                                                                                                                                                                                                                                |
+| `GET /api/repos/:owner/:name/pushes`                                    | read             | the most recent accepted ref updates (up to 50)                                                                                                                                                                                                                           |
+| `GET /api/repos/:owner/:name/ci/runs`                                   | read             | the most recent CI runs (up to 50), each with `status`: `queued`, `running`, `passed`, `failed`, `cancelled`, `not_started` or `unknown`                                                                                                                                  |
+| `POST /api/repos/:owner/:name/ci/runs`                                  | write            | `{ ref }`: run the pipeline at the tip of a branch or tag, whatever its `on` says; 202, or 200 with the existing run if the commit already ran                                                                                                                            |
+| `GET /api/repos/:owner/:name/ci/runs/:id`                               | read             | one run with its steps (`status`, `durationMs`, `cacheHit`, `error`)                                                                                                                                                                                                      |
+| `GET /api/repos/:owner/:name/ci/runs/:id/steps/:step/log`               | read             | the tail of a step's output, as a download                                                                                                                                                                                                                                |
+| `POST /api/repos/:owner/:name/ci/runs/:id/rerun`                        | write            | run the same commit again from the first step; 409 while the run is queued or running                                                                                                                                                                                     |
+| `GET /api/repos/:owner/:name/ci/secrets`                                | admin            | the repository's secret names, who set each and when; never a value                                                                                                                                                                                                       |
+| `PUT`/`DELETE /api/repos/:owner/:name/ci/secrets/:name`                 | admin            | `{ value }` (up to 16 KiB): set or replace a secret; delete it                                                                                                                                                                                                            |
+| `GET`/`PUT`/`DELETE /api/repos/:owner/:name/mirror`                     | admin            | `{ url, tokenSecret }`: copy every push to an https git remote, with the token in the named repository secret                                                                                                                                                             |
+| `GET /api/repos/:owner/:name/commits?ref=&limit=`                       | read             | first-parent history from Artifacts                                                                                                                                                                                                                                       |
+| `GET /api/repos/:owner/:name/contents/<path>?ref=`                      | read             | file bytes, always as a download (see below)                                                                                                                                                                                                                              |
+| `GET /<owner>/<name>.git/info/refs?service=`                            | git              | ref advertisement (v1 or v2)                                                                                                                                                                                                                                              |
+| `POST /<owner>/<name>.git/git-upload-pack`                              | git              | clone, fetch, pull                                                                                                                                                                                                                                                        |
+| `POST /<owner>/<name>.git/git-receive-pack`                             | git              | push                                                                                                                                                                                                                                                                      |
 
 A rule pattern is a name (`main`, `v1.0`), a prefix with one trailing
 wildcard (`release/*`) or `*`. A branch rule refuses deletes and force
@@ -524,6 +575,8 @@ with their own type, and everything else (SVG included) as
 | Open pull requests                                 | 1,000 per repository; titles 256 characters, bodies 32 KiB                 | ore                                                                      |
 | Pull request comparison                            | 2,000 commits walked; 300 files and 1,000 tree reads per diff              | ore                                                                      |
 | Pull request patches                               | 512 KiB per file, 2,000 edits per file, 1 MiB per answer                   | ore                                                                      |
+| Reviews                                            | 200 per pull request, 100 findings each, bodies 32 KiB                     | ore                                                                      |
+| Threads                                            | 500 per pull request, 100 replies each, comments 8 KiB                     | ore                                                                      |
 
 Not supported: SSH, Git LFS, signed pushes (`push-cert`), partial clone
 (`filter`), the dumb HTTP protocol, and push over protocol v2 (git itself
@@ -668,6 +721,7 @@ read for the ore-ci deploy.
 | `src/api/handlers.ts`, `routes.ts`, `router.ts` | The control plane                                              |
 | `src/api/refs.ts`                               | The refs API (branches and tags)                               |
 | `src/api/pulls.ts`                              | Pull requests: open, compare, merge                            |
+| `src/api/reviews.ts`, `blockers.ts`             | Reviews, threads, comments; what stands between a PR and merge |
 | `src/git/graph.ts`, `diff.ts`, `merge.ts`       | Merge base, tree and line diffs, file-level three-way merge    |
 | `src/git/objects.ts`                            | Writing trees, commits and packfiles                           |
 | `src/git/upstream.ts`                           | Artifacts over smart HTTP: tokens, ls-refs, single-ref updates |
@@ -693,7 +747,9 @@ read for the ore-ci deploy.
 | 3c   | Mirror pushes to another remote (GitHub) through ore-ci; GitHub deploys only ore-ci                               | done    |
 | 3d   | Parallel CI steps (`needs`), CI status on branches and tags in the refs API                                       | done    |
 | 4a   | Pull requests: open, compare (commits, diffs), merge, squash or fast-forward, `requireCiPass`                     | done    |
-| 4b   | Reviews and comments: approvals, line comments, required approvals as a branch-rule option                        | planned |
+| 4b-1 | Agent users, reviews with structured findings, threads, required approvals/checks/threads, merge blockers         | done    |
+| 4b-2 | Checks API (`<login>/<name>` with annotations), applying suggestions as a commit                                  | planned |
+| 4b-3 | Event feed: pull request and push events readable by agents                                                       | planned |
 | 4c   | Issues, numbered with pull requests; labels; comments; closing issues from a merge                                | planned |
 | 4d   | Web UI rendered by the Worker                                                                                     | planned |
 | 5    | OAuth login, SSH keys (needs an inbound TCP path such as Spectrum), Git LFS                                       | planned |

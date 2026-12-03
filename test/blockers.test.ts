@@ -1,0 +1,192 @@
+import { describe, expect, it } from "vitest";
+import { blockers, reviewDecision, reviewState } from "../src/api/blockers";
+import type { ReviewSummary } from "../src/catalog/model";
+import { mergeRequirements } from "../src/git/policy";
+
+const HEAD = "a".repeat(40);
+const OLD = "b".repeat(40);
+
+function review(
+  author: string,
+  verdict: ReviewSummary["verdict"],
+  extra: Partial<ReviewSummary> = {},
+): ReviewSummary {
+  return {
+    id: `${author}-${verdict}`,
+    author,
+    authorKind: "human",
+    verdict,
+    commit: HEAD,
+    at: "2026-12-03T00:00:00Z",
+    ...extra,
+  };
+}
+
+describe("merge requirements", () => {
+  it("take the strictest of the matching rules", () => {
+    const requirements = mergeRequirements(
+      {
+        rules: [
+          { pattern: "*", requiredApprovals: { humans: 1 } },
+          {
+            pattern: "main",
+            requireCiPass: true,
+            requiredChecks: ["bot/lint"],
+            requiredApprovals: { humans: 0, agents: 2 },
+            requireResolvedThreads: true,
+            dismissStaleApprovals: false,
+          },
+          { pattern: "release/*", requiredApprovals: { humans: 5 } },
+        ],
+      },
+      "refs/heads/main",
+    );
+    expect(requirements).toEqual({
+      humans: 1,
+      agents: 2,
+      checks: ["bot/lint", "ore/ci"],
+      resolvedThreads: true,
+      // The "*" rule leaves dismissStaleApprovals at its default.
+      dismissStale: true,
+    });
+  });
+
+  it("keep stale approvals only when every matching rule says so", () => {
+    expect(
+      mergeRequirements(
+        { rules: [{ pattern: "main", dismissStaleApprovals: false }] },
+        "refs/heads/main",
+      ).dismissStale,
+    ).toBe(false);
+    expect(mergeRequirements({ rules: [] }, "refs/heads/main")).toEqual({
+      humans: 0,
+      agents: 0,
+      checks: [],
+      resolvedThreads: false,
+      dismissStale: true,
+    });
+  });
+});
+
+describe("review state", () => {
+  it("counts each reviewer's latest standing verdict", () => {
+    const state = reviewState(
+      [
+        review("ann", "request_changes"),
+        review("ann", "approve"),
+        review("bob", "approve"),
+        review("bob", "comment"),
+        review("cat", "approve"),
+        review("cat", "request_changes"),
+        review("dan", "approve", { dismissed: true }),
+        review("bot", "approve", { authorKind: "agent" }),
+      ],
+      HEAD,
+      true,
+    );
+    expect(state).toEqual({
+      approvals: { humans: 2, agents: 1 },
+      changesRequested: ["cat"],
+      staleApprovals: 0,
+    });
+  });
+
+  it("drops approvals of an older commit when stale approvals are dismissed", () => {
+    const reviews = [review("ann", "approve", { commit: OLD })];
+    expect(reviewState(reviews, HEAD, true)).toMatchObject({
+      approvals: { humans: 0, agents: 0 },
+      staleApprovals: 1,
+    });
+    expect(reviewState(reviews, HEAD, false).approvals.humans).toBe(1);
+  });
+
+  it("keeps a request for changes on an older commit", () => {
+    const state = reviewState(
+      [review("ann", "request_changes", { commit: OLD })],
+      HEAD,
+      true,
+    );
+    expect(state.changesRequested).toEqual(["ann"]);
+  });
+});
+
+describe("blockers", () => {
+  const requirements = {
+    humans: 1,
+    agents: 1,
+    checks: ["ore/ci", "bot/lint"],
+    resolvedThreads: true,
+    dismissStale: true,
+  };
+
+  it("list everything missing", () => {
+    expect(
+      blockers({
+        requirements,
+        reviews: [review("ann", "request_changes")],
+        threads: [
+          { id: "t1", resolved: false },
+          { id: "t2", resolved: true },
+        ],
+        head: HEAD,
+        ci: "failed",
+        conflicts: ["a.txt"],
+      }),
+    ).toEqual([
+      { kind: "conflict", paths: ["a.txt"] },
+      { kind: "changes_requested", by: ["ann"] },
+      {
+        kind: "approvals_missing",
+        humans: { required: 1, have: 0 },
+        agents: { required: 1, have: 0 },
+      },
+      { kind: "check_failed", check: "ore/ci", status: "failed" },
+      { kind: "check_missing", check: "bot/lint" },
+      { kind: "threads_unresolved", count: 1 },
+    ]);
+  });
+
+  it("are empty once every requirement is met", () => {
+    const met = { ...requirements, checks: ["ore/ci"] };
+    const reviews = [
+      review("ann", "approve"),
+      review("bot", "approve", { authorKind: "agent" }),
+    ];
+    expect(
+      blockers({
+        requirements: met,
+        reviews,
+        threads: [{ id: "t1", resolved: true }],
+        head: HEAD,
+        ci: "passed",
+      }),
+    ).toEqual([]);
+    expect(reviewDecision(reviewState(reviews, HEAD, true), met)).toBe(
+      "approved",
+    );
+  });
+
+  it("do not let agents stand in for humans", () => {
+    const reviews = [
+      review("bot1", "approve", { authorKind: "agent" }),
+      review("bot2", "approve", { authorKind: "agent" }),
+    ];
+    const found = blockers({
+      requirements: { ...requirements, checks: [], resolvedThreads: false },
+      reviews,
+      threads: [],
+      head: HEAD,
+      ci: undefined,
+    });
+    expect(found).toEqual([
+      {
+        kind: "approvals_missing",
+        humans: { required: 1, have: 0 },
+        agents: { required: 1, have: 2 },
+      },
+    ]);
+    expect(reviewDecision(reviewState(reviews, HEAD, true), requirements)).toBe(
+      "review_required",
+    );
+  });
+});

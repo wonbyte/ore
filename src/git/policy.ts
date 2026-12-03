@@ -50,7 +50,65 @@ export interface BranchRule {
   // Whether a pull request into a matching branch may merge only once the
   // CI run for its head commit has passed. Defaults to false. Pushes are
   // not checked: require admin for pushes to keep merges the only way in.
+  // Shorthand for requiredChecks containing "ore/ci".
   readonly requireCiPass?: boolean;
+  // Checks that must have passed for the head commit before a pull
+  // request merges. "ore/ci" is ore's own pipeline; others are posted
+  // through the checks API as "<login>/<name>" (a later slice).
+  readonly requiredChecks?: readonly string[];
+  // Approvals a pull request needs from current (non-stale) reviews:
+  // from human users and from agent users, counted separately. A human
+  // rule cannot be met by an agent's approval, nor the reverse.
+  readonly requiredApprovals?: {
+    readonly humans?: number;
+    readonly agents?: number;
+  };
+  // Whether every review thread must be resolved before merging.
+  readonly requireResolvedThreads?: boolean;
+  // Whether an approval stops counting once the head branch moves past
+  // the commit it reviewed. Defaults to true.
+  readonly dismissStaleApprovals?: boolean;
+}
+
+// What the rules matching one branch demand of a pull request into it,
+// the strictest of each: the largest approval counts, the union of the
+// required checks, resolved threads if any rule asks, stale approvals
+// dismissed unless every matching rule keeps them.
+export interface MergeRequirements {
+  readonly humans: number;
+  readonly agents: number;
+  readonly checks: readonly string[];
+  readonly resolvedThreads: boolean;
+  readonly dismissStale: boolean;
+}
+
+export function mergeRequirements(
+  rules: BranchRules,
+  ref: string,
+): MergeRequirements {
+  const matching = rules.rules.filter((rule) =>
+    branchPatternMatches(rule.pattern, ref),
+  );
+  const checks = new Set<string>();
+  let humans = 0;
+  let agents = 0;
+  let resolvedThreads = false;
+  let keepStale = matching.length > 0;
+  for (const rule of matching) {
+    if (rule.requireCiPass === true) checks.add("ore/ci");
+    for (const check of rule.requiredChecks ?? []) checks.add(check);
+    humans = Math.max(humans, rule.requiredApprovals?.humans ?? 0);
+    agents = Math.max(agents, rule.requiredApprovals?.agents ?? 0);
+    if (rule.requireResolvedThreads === true) resolvedThreads = true;
+    if (rule.dismissStaleApprovals !== false) keepStale = false;
+  }
+  return {
+    humans,
+    agents,
+    checks: [...checks].sort(),
+    resolvedThreads,
+    dismissStale: !keepStale,
+  };
 }
 
 export interface TagRule {

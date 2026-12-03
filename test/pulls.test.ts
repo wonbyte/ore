@@ -680,7 +680,7 @@ describe("pull requests", () => {
     });
     const refused = await api("PUT", repo, "/pulls/1/merge", repo.writer, {});
     expect(refused.status).toBe(409);
-    expect(refused.body["reason"]).toMatch(/requires CI to pass/);
+    expect(refused.body["reason"]).toMatch(/check ore\/ci has not reported/);
   });
 
   it("refuse a merge the base branch's rules refuse", async () => {
@@ -698,5 +698,374 @@ describe("pull requests", () => {
     expect(
       (await api("PUT", repo, "/pulls/1/merge", repo.owner, {})).body,
     ).toMatchObject({ state: "merged" });
+  });
+});
+
+// An agent user, owned by `owner`, with write access to the repository.
+async function agentFor(repo: Repo): Promise<TestUser> {
+  const login = `bot-${Math.random().toString(36).slice(2, 10)}`;
+  const response = await call("POST", "/admin/users", {
+    admin: true,
+    body: { login, kind: "agent", owner: repo.owner.login },
+  });
+  if (response.status !== 201)
+    throw new Error(`agent: ${response.status} ${await response.text()}`);
+  const { token } = (await response.json()) as { token: string };
+  await call(
+    "PUT",
+    `/api/repos/${repo.owner.login}/${repo.name}/collaborators/${login}`,
+    { token: repo.owner.token, body: { role: "write" } },
+  );
+  return { login, token };
+}
+
+describe("pull request reviews", () => {
+  it("create agent users that belong to a human", async () => {
+    const owner = await createUser();
+    const refused = await call("POST", "/admin/users", {
+      admin: true,
+      body: { login: "bot-orphan-x", kind: "agent" },
+    });
+    expect(refused.status).toBe(422);
+    const admin = await call("POST", "/admin/users", {
+      admin: true,
+      body: {
+        login: "bot-admin-x",
+        kind: "agent",
+        owner: owner.login,
+        siteAdmin: true,
+      },
+    });
+    expect(admin.status).toBe(422);
+    const made = await call("POST", "/admin/users", {
+      admin: true,
+      body: { login: "bot-made-x", kind: "agent", owner: owner.login },
+    });
+    expect(made.status).toBe(201);
+    expect(await made.json()).toMatchObject({
+      user: { login: "bot-made-x", kind: "agent", owner: owner.login },
+    });
+  });
+
+  it("hold a merge until the rules' reviews are in", async () => {
+    const repo = await fixture();
+    const agent = await agentFor(repo);
+    await commitOn(repo, "topic", { "b.txt": "b1\nb2\nb3\n" }, "add b");
+    await api("POST", repo, "/pulls", repo.writer, {
+      title: "Add b",
+      head: "topic",
+    });
+    const rules = await api("PUT", repo, "/branch-rules", repo.owner, {
+      rules: [
+        {
+          pattern: "main",
+          requiredApprovals: { humans: 1, agents: 1 },
+          requireResolvedThreads: true,
+        },
+      ],
+    });
+    expect(rules.status).toBe(200);
+
+    const opened = await api("GET", repo, "/pulls/1", repo.reader);
+    expect(opened.body).toMatchObject({
+      reviewDecision: "review_required",
+      blockers: [
+        {
+          kind: "approvals_missing",
+          humans: { required: 1, have: 0 },
+          agents: { required: 1, have: 0 },
+        },
+      ],
+    });
+
+    // The author cannot approve, a reader cannot approve but may comment.
+    const own = await api("POST", repo, "/pulls/1/reviews", repo.writer, {
+      verdict: "approve",
+    });
+    expect(own.status).toBe(403);
+    const reader = await api("POST", repo, "/pulls/1/reviews", repo.reader, {
+      verdict: "approve",
+    });
+    expect(reader.status).toBe(403);
+
+    // A finding must point at a line the file has.
+    const badLine = await api("POST", repo, "/pulls/1/reviews", agent, {
+      verdict: "request_changes",
+      findings: [{ path: "b.txt", line: 9, body: "no such line" }],
+    });
+    expect(badLine.status).toBe(422);
+    const badPath = await api("POST", repo, "/pulls/1/reviews", agent, {
+      verdict: "request_changes",
+      findings: [{ path: "nope.txt", line: 1, body: "no such file" }],
+    });
+    expect(badPath.status).toBe(422);
+
+    // The agent asks for a change with a structured finding.
+    const asked = await api("POST", repo, "/pulls/1/reviews", agent, {
+      verdict: "request_changes",
+      body: "One problem.",
+      findings: [
+        {
+          path: "b.txt",
+          line: 2,
+          severity: "error",
+          category: "correctness",
+          suggestion: "b2 fixed",
+          body: "b2 is wrong",
+        },
+      ],
+    });
+    expect(asked.status).toBe(201);
+    const findings = asked.body["findings"] as { id: string }[];
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({
+      path: "b.txt",
+      line: 2,
+      side: "new",
+      severity: "error",
+      resolved: false,
+      authorKind: "agent",
+    });
+    const threadId = (findings[0] as { id: string }).id;
+
+    const blocked = await api("PUT", repo, "/pulls/1/merge", repo.writer, {});
+    expect(blocked.status).toBe(409);
+    expect(blocked.body["blockers"]).toEqual([
+      { kind: "changes_requested", by: [agent.login] },
+      {
+        kind: "approvals_missing",
+        humans: { required: 1, have: 0 },
+        agents: { required: 1, have: 0 },
+      },
+      { kind: "threads_unresolved", count: 1 },
+    ]);
+
+    // The author replies and pushes a fix; the reader may reply too.
+    const reply = await api(
+      "POST",
+      repo,
+      `/pulls/1/threads/${threadId}/comments`,
+      repo.writer,
+      { body: "Fixed." },
+    );
+    expect(reply.status).toBe(201);
+    const readerReply = await api(
+      "POST",
+      repo,
+      `/pulls/1/threads/${threadId}/comments`,
+      repo.reader,
+      { body: "Looks right." },
+    );
+    expect(readerReply.status).toBe(201);
+    const edited = await api(
+      "PATCH",
+      repo,
+      `/pulls/1/threads/${threadId}/comments/${reply.body["id"] as string}`,
+      repo.reader,
+      { body: "not mine" },
+    );
+    expect(edited.status).toBe(403);
+    // A reader who neither wrote the thread nor the pull request cannot
+    // resolve it.
+    const readerResolve = await api(
+      "PATCH",
+      repo,
+      `/pulls/1/threads/${threadId}`,
+      repo.reader,
+      { resolved: true },
+    );
+    expect(readerResolve.status).toBe(403);
+
+    const fixed = await commitOn(
+      repo,
+      "topic",
+      { "b.txt": "b1\nb2 fixed\nb3\n" },
+      "fix b",
+    );
+    const resolved = await api(
+      "PATCH",
+      repo,
+      `/pulls/1/threads/${threadId}`,
+      repo.writer,
+      { resolved: true },
+    );
+    expect(resolved.status).toBe(200);
+    expect(resolved.body).toMatchObject({
+      resolved: true,
+      resolvedBy: repo.writer.login,
+    });
+    const thread = await api(
+      "GET",
+      repo,
+      `/pulls/1/threads/${threadId}`,
+      repo.reader,
+    );
+    expect(
+      (thread.body["replies"] as { body: string }[]).map((r) => r.body),
+    ).toEqual(["Fixed.", "Looks right."]);
+
+    // A review of a commit that is no longer the head is refused.
+    const stale = await api("POST", repo, "/pulls/1/reviews", agent, {
+      verdict: "approve",
+      commit: repo.tips.get("main"),
+    });
+    expect(stale.status).toBe(409);
+
+    const agentApproves = await api("POST", repo, "/pulls/1/reviews", agent, {
+      verdict: "approve",
+    });
+    expect(agentApproves.status).toBe(201);
+    expect(agentApproves.body["commit"]).toBe(fixed);
+    const humanApproves = await api(
+      "POST",
+      repo,
+      "/pulls/1/reviews",
+      repo.owner,
+      { verdict: "approve" },
+    );
+    expect(humanApproves.status).toBe(201);
+
+    const ready = await api("GET", repo, "/pulls/1", repo.reader);
+    expect(ready.body).toMatchObject({
+      reviewDecision: "approved",
+      approvals: { humans: 1, agents: 1 },
+      blockers: [],
+    });
+
+    // A new push makes both approvals stale.
+    await commitOn(repo, "topic", { "c.txt": "c\n" }, "add c");
+    const moved = await api("GET", repo, "/pulls/1", repo.reader);
+    expect(moved.body).toMatchObject({
+      reviewDecision: "review_required",
+      staleApprovals: 2,
+    });
+
+    // Approved again, it merges.
+    for (const user of [agent, repo.owner])
+      expect(
+        (
+          await api("POST", repo, "/pulls/1/reviews", user, {
+            verdict: "approve",
+          })
+        ).status,
+      ).toBe(201);
+    const merged = await api("PUT", repo, "/pulls/1/merge", repo.writer, {});
+    expect(merged.status).toBe(200);
+    expect(merged.body["state"]).toBe("merged");
+
+    // Nothing more is reviewed on a merged pull request.
+    const late = await api("POST", repo, "/pulls/1/reviews", repo.owner, {
+      verdict: "comment",
+      body: "late",
+    });
+    expect(late.status).toBe(422);
+
+    const listed = await api("GET", repo, "/pulls/1/reviews", repo.reader);
+    expect(
+      (listed.body["reviews"] as { verdict: string }[]).map((r) => r.verdict),
+    ).toEqual(["request_changes", "approve", "approve", "approve", "approve"]);
+  });
+
+  it("let an admin dismiss a review that blocks", async () => {
+    const repo = await fixture();
+    const agent = await agentFor(repo);
+    await commitOn(repo, "topic", { "b.txt": "b\n" }, "add b");
+    await api("POST", repo, "/pulls", repo.writer, {
+      title: "Add b",
+      head: "topic",
+    });
+    const asked = await api("POST", repo, "/pulls/1/reviews", agent, {
+      verdict: "request_changes",
+      body: "I object.",
+    });
+    const id = asked.body["id"] as string;
+    const notAdmin = await api(
+      "PUT",
+      repo,
+      `/pulls/1/reviews/${id}/dismiss`,
+      repo.writer,
+      { reason: "wrong" },
+    );
+    expect(notAdmin.status).toBe(403);
+    const noReason = await api(
+      "PUT",
+      repo,
+      `/pulls/1/reviews/${id}/dismiss`,
+      repo.owner,
+      {},
+    );
+    expect(noReason.status).toBe(422);
+    const dismissed = await api(
+      "PUT",
+      repo,
+      `/pulls/1/reviews/${id}/dismiss`,
+      repo.owner,
+      { reason: "the agent misread the diff" },
+    );
+    expect(dismissed.status).toBe(200);
+    expect(dismissed.body).toMatchObject({
+      dismissed: true,
+      dismissal: { by: repo.owner.login, reason: "the agent misread the diff" },
+    });
+    const view = await api("GET", repo, "/pulls/1", repo.reader);
+    expect(view.body).toMatchObject({ blockers: [], reviewDecision: "none" });
+    const again = await api(
+      "PUT",
+      repo,
+      `/pulls/1/reviews/${id}/dismiss`,
+      repo.owner,
+      { reason: "again" },
+    );
+    expect(again.status).toBe(409);
+  });
+
+  it("open threads on their own and filter them", async () => {
+    const repo = await fixture();
+    await commitOn(repo, "topic", { "a.txt": "a2\n" }, "change a");
+    await api("POST", repo, "/pulls", repo.writer, {
+      title: "Change a",
+      head: "topic",
+    });
+    const general = await api("POST", repo, "/pulls/1/threads", repo.reader, {
+      body: "Why?",
+    });
+    expect(general.status).toBe(201);
+    expect(general.body).not.toHaveProperty("path");
+    // The old side is the merge base, which has a1.
+    const old = await api("POST", repo, "/pulls/1/threads", repo.reader, {
+      path: "a.txt",
+      line: 1,
+      side: "old",
+      body: "a1 was fine",
+    });
+    expect(old.status).toBe(201);
+    const noPath = await api("POST", repo, "/pulls/1/threads", repo.reader, {
+      line: 1,
+      body: "where?",
+    });
+    expect(noPath.status).toBe(422);
+    const escape = await api("POST", repo, "/pulls/1/threads", repo.reader, {
+      path: "../a.txt",
+      body: "where?",
+    });
+    expect(escape.status).toBe(422);
+    await api(
+      "PATCH",
+      repo,
+      `/pulls/1/threads/${general.body["id"] as string}`,
+      repo.reader,
+      { resolved: true },
+    );
+    const open = await api(
+      "GET",
+      repo,
+      "/pulls/1/threads?resolved=false",
+      repo.reader,
+    );
+    expect((open.body["threads"] as { id: string }[]).map((t) => t.id)).toEqual(
+      [old.body["id"]],
+    );
+    const all = await api("GET", repo, "/pulls/1/threads", repo.reader);
+    expect(all.body["threads"]).toHaveLength(2);
   });
 });
