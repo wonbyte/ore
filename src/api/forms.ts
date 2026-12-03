@@ -54,6 +54,7 @@ export type FormError =
   | "branch-exists"
   | "tag-exists"
   | "not-confirmed"
+  | "delete-failed"
   | "ref-refused";
 
 function errorCode(status: number): FormError | null {
@@ -961,18 +962,27 @@ export const updateRepo = formRoute({
 // POST /<owner>/<name>/delete: delete the repository (admins, with an
 // admin-scoped session), once its full name is typed to confirm.
 export const deleteRepo = formRoute({
-  handler: (context) =>
-    context.request.json().then((body) => {
-      const typed = (body as { confirm: string }).confirm;
-      if (typed !== `${context.params["owner"]}/${context.params["name"]}`)
-        throw new HttpError("unprocessable", "not confirmed");
-      return handlers.deleteRepo(context);
-    }),
+  handler: async (context) => {
+    // Who may comes first: only an admin is asked to retype the name.
+    await handlers.loadRepo(context, "admin", true);
+    const { confirm } = (await context.request.clone().json()) as {
+      confirm: string;
+    };
+    if (confirm !== `${context.params["owner"]}/${context.params["name"]}`)
+      throw new HttpError("unprocessable", "not confirmed");
+    return handlers.deleteRepo(context);
+  },
   body: (form) => ({ confirm: (form.get("confirm") ?? "").trim() }),
-  back: settingsPath,
+  // Its own page, which stays up while a deletion that did not finish
+  // hides the repository everywhere else, so the form can finish it.
+  back: (params) => `${repoPath(params)}/delete`,
   done: () => "/?done=repo-deleted",
   refusal: (status, message) =>
-    status === 422 && message === "not confirmed" ? "not-confirmed" : undefined,
+    status === 422 && message === "not confirmed"
+      ? "not-confirmed"
+      : status >= 500
+        ? "delete-failed"
+        : undefined,
 });
 
 // POST /<owner>/<name>/collaborators: add one or change their role.

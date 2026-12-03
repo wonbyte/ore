@@ -143,6 +143,10 @@ export const AppRoute = Route.union({
       done: Schema.optional(Schema.String),
     },
   }),
+  RepoDelete: Route.make("/:owner/:name/delete", {
+    params: repo,
+    search: formResult,
+  }),
   NotFound: Route.make("/*"),
 });
 export type AppRoute = typeof AppRoute.Type;

@@ -453,23 +453,16 @@ export const RepoSettingsPage = Html.component({
                     .children(
                       "This deletes its git data, issues, pull requests, CI history, secrets and large files for good. It cannot be undone.",
                     ),
-                  writeForm(
-                    h,
-                    `${base}/delete`,
-                    session.csrf,
-                    h.label
-                      .attr("for", "delete-confirm")
-                      .children(`Type ${owner}/${name} to confirm`),
-                    h.input.attrs({
-                      id: "delete-confirm",
-                      name: "confirm",
-                      required: "",
-                      autocomplete: "off",
-                      spellcheck: "false",
-                    }),
-                    h.button
-                      .attrs({ type: "submit", class: "danger" })
-                      .children("Delete repository"),
+                  h.p(
+                    h.a
+                      .attr(
+                        "href",
+                        AppRoute.RepoDelete.href({
+                          params: { owner, name },
+                          search: {},
+                        }),
+                      )
+                      .children("Delete this repository…"),
                   ),
                 ),
         }),
@@ -486,3 +479,87 @@ export const RepoSettingsPage = Html.component({
       RepoMirror.layer,
     ]),
   );
+
+// Deleting a repository, on a page of its own that reads nothing of the
+// repository: one whose deletion did not finish is hidden everywhere
+// else, and the form here finishes it. The API decides who may.
+export const RepoDeletePage = Html.component({
+  name: "RepoDeletePage",
+  props: Schema.Struct({
+    owner: Schema.String,
+    name: Schema.String,
+    error: Schema.optional(Schema.String),
+  }),
+  model: Schema.Null,
+  message: Schema.Never,
+  queries: {
+    session: { query: CurrentSession, args: () => ({}) },
+  },
+})
+  .make({
+    init: () => null,
+    update: () => null,
+    head: ({ props }) => [Head.title(`Delete ${props.owner}/${props.name}`)],
+    view: (h) => {
+      const { owner, name } = h.props;
+      const full = `${owner}/${name}`;
+      const here = AppRoute.RepoDelete.href({
+        params: { owner, name },
+        search: {},
+      });
+      return h.section(
+        h.p(
+          h.a
+            .attr(
+              "href",
+              AppRoute.RepoSettings.href({
+                params: { owner, name },
+                search: {},
+              }),
+            )
+            .children(`${full} settings`),
+        ),
+        h.h2(`Delete ${full}`),
+        formError(h, h.props.error),
+        AsyncResult.match(h.queries.session, {
+          onInitial: () => loading(h, "session"),
+          onFailure: (result) => failed(h, result, "session", here),
+          onSuccess: ({ value: session }) =>
+            session === null
+              ? h.p(
+                  h.a
+                    .attr(
+                      "href",
+                      AppRoute.Login.href({ search: { next: here } }),
+                    )
+                    .children("Sign in"),
+                  " to delete this repository.",
+                )
+              : [
+                  h.p(
+                    "This deletes its git data, issues, pull requests, CI history, secrets and large files for good. It cannot be undone. Only its admins can, with a session from an admin-scoped token.",
+                  ),
+                  writeForm(
+                    h,
+                    `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/delete`,
+                    session.csrf,
+                    h.label
+                      .attr("for", "delete-confirm")
+                      .children(`Type ${full} to confirm`),
+                    h.input.attrs({
+                      id: "delete-confirm",
+                      name: "confirm",
+                      required: "",
+                      autocomplete: "off",
+                      spellcheck: "false",
+                    }),
+                    h.button
+                      .attrs({ type: "submit", class: "danger" })
+                      .children("Delete repository"),
+                  ),
+                ],
+        }),
+      );
+    },
+  })
+  .pipe(Component.provide([CurrentSession.layer]));
