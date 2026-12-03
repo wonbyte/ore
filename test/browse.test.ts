@@ -40,15 +40,26 @@ async function fixture() {
   const code = await blob("export const x = 1;\n");
   const binary = await gitObject("blob", new Uint8Array([0, 1, 2, 255]));
   const link = await blob("README.md");
+  const bom = await blob("\uFEFFhi\n");
   const src = await tree([{ mode: "100644", name: "index.ts", oid: code.oid }]);
   const root = await tree([
     { mode: "100644", name: "README.md", oid: readme.oid },
+    { mode: "100644", name: "bom.txt", oid: bom.oid },
     { mode: "100644", name: "data.bin", oid: binary.oid },
     { mode: "100644", name: "link", oid: link.oid },
     { mode: "40000", name: "src", oid: src.oid },
   ]);
   const head = await commit({ tree: root.oid, message: "first" });
-  const objects: GitObject[] = [head, root, src, readme, code, binary, link];
+  const objects: GitObject[] = [
+    head,
+    root,
+    src,
+    readme,
+    code,
+    binary,
+    link,
+    bom,
+  ];
   const response = await call(
     "POST",
     `/${owner.login}/${name}.git/git-receive-pack`,
@@ -91,6 +102,7 @@ describe("browsing", () => {
     ).toEqual([
       ["src", "tree"],
       ["README.md", "blob"],
+      ["bom.txt", "blob"],
       ["data.bin", "blob"],
       ["link", "blob"],
     ]);
@@ -101,6 +113,14 @@ describe("browsing", () => {
     expect(
       (await get(owner, `${base}/tree?ref=${head.oid}&path=src/`)).status,
     ).toBe(200);
+    expect(
+      (await get(owner, `${base}/tree?ref=${head.oid.toUpperCase()}`)).body[
+        "commit"
+      ],
+    ).toBe(head.oid);
+    expect(
+      (await get(owner, `${base}/tree?ref=${"0".repeat(40)}`)).status,
+    ).toBe(404);
     expect((await get(owner, `${base}/tree?path=nope`)).status).toBe(404);
     expect((await get(owner, `${base}/tree?path=README.md`)).status).toBe(422);
     expect((await get(owner, `${base}/tree?path=../x`)).status).toBe(422);
@@ -121,6 +141,10 @@ describe("browsing", () => {
     const binary = await get(owner, `${base}/blob?path=data.bin`);
     expect(binary.body).toMatchObject({ binary: true, size: 4 });
     expect(binary.body["text"]).toBeUndefined();
+    expect((await get(owner, `${base}/blob?path=bom.txt`)).body).toMatchObject({
+      size: 6,
+      text: "\uFEFFhi\n",
+    });
     expect((await get(owner, `${base}/blob?path=src`)).status).toBe(422);
     expect((await get(owner, `${base}/blob`)).status).toBe(422);
     expect((await get(owner, `${base}/blob?path=gone.txt`)).status).toBe(404);

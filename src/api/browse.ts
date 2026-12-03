@@ -13,7 +13,7 @@ import { TREE_MODE } from "../git/objects";
 import { json } from "../http";
 import { loadRepo, type ApiContext, type ApiHandler } from "./handlers";
 import { withArtifacts } from "./pulls";
-import { resolveRefName } from "./refs";
+import { commitOrNull, resolveRefName } from "./refs";
 
 // The most text a blob view carries; a larger file is reported without
 // its content.
@@ -57,31 +57,28 @@ interface Resolved {
 async function resolve(
   context: ApiContext,
   repo: RepoRecord,
-  artifacts: ArtifactsRepo,
   raw: string | null,
 ): Promise<Resolved> {
-  const ref = raw ?? repo.defaultBranch;
+  // Commit ids are lowercase in git; an uppercase one means the same.
+  const given = raw ?? repo.defaultBranch;
+  const ref = /^[0-9a-fA-F]{40}$/.test(given) ? given.toLowerCase() : given;
   if (ref.length === 0 || ref.length > 256)
     throw new HttpError("unprocessable", "invalid ref");
-  let oid: string;
-  if (/^[0-9a-f]{40}$/.test(ref)) oid = ref;
-  else {
+  const named = !/^[0-9a-f]{40}$/.test(ref);
+  let oid = ref;
+  if (named) {
     const found = await resolveRefName(context, repo, ref);
     if (found === null)
       throw new HttpError("not_found", `no branch, tag or commit ${ref}`);
     oid = found.oid;
   }
-  let commit: ArtifactsCommitMetadata | null;
-  try {
-    commit = await artifacts.readCommit(oid);
-  } catch (error) {
-    // A tag of a tree or a blob, or an id that is not a commit.
-    if (artifactsErrorCode(error) === "INTERNAL_ERROR")
-      throw new HttpError("unprocessable", `${ref} does not name a commit`);
-    throw error;
-  }
+  // Null for a missing object or one that is not a commit (a tag of a
+  // tree or a blob); a storage failure is a 502.
+  const commit = await commitOrNull(context, repo, oid);
   if (commit === null)
-    throw new HttpError("not_found", `no branch, tag or commit ${ref}`);
+    throw named
+      ? new HttpError("unprocessable", `${ref} does not name a commit`)
+      : new HttpError("not_found", `no commit ${ref}`);
   return { ref, commit: oid, tree: commit.treeHash };
 }
 
@@ -123,7 +120,7 @@ export const getTree: ApiHandler = async (context) => {
   const search = context.url.searchParams;
   const path = parsePath(search.get("path"));
   return withArtifacts(context, repo, async (artifacts) => {
-    const at = await resolve(context, repo, artifacts, search.get("ref"));
+    const at = await resolve(context, repo, search.get("ref"));
     const found = await walk(artifacts, at.tree, path);
     if (found === null)
       throw new HttpError("not_found", `no directory ${path} at ${at.ref}`);
@@ -167,11 +164,12 @@ export const getTree: ApiHandler = async (context) => {
   });
 };
 
-// Text is UTF-8 without a NUL in its first bytes.
+// Text is UTF-8 without a NUL in its first bytes. A byte order mark is
+// kept, so the text is the file exactly.
 function asText(bytes: Uint8Array): string | null {
   if (bytes.subarray(0, BINARY_PROBE_BYTES).includes(0)) return null;
   try {
-    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
       bytes,
     );
   } catch {
@@ -185,7 +183,7 @@ export const getBlob: ApiHandler = async (context) => {
   const path = parsePath(search.get("path"));
   if (path === "") throw new HttpError("unprocessable", "path is required");
   return withArtifacts(context, repo, async (artifacts) => {
-    const at = await resolve(context, repo, artifacts, search.get("ref"));
+    const at = await resolve(context, repo, search.get("ref"));
     const found = await walk(artifacts, at.tree, path);
     if (found === null)
       throw new HttpError("not_found", `no file ${path} at ${at.ref}`);
@@ -201,7 +199,8 @@ export const getBlob: ApiHandler = async (context) => {
       mode: found.mode,
     };
     // A submodule is a commit of another repository: nothing to read.
-    if (type === "submodule") return json({ ...base, size: null });
+    if (type === "submodule")
+      return json({ ...base, size: null, binary: null });
     let blob: Blob | null;
     try {
       blob = await artifacts.readBlob(found.oid);
@@ -217,6 +216,8 @@ export const getBlob: ApiHandler = async (context) => {
         {},
         found.oid,
       );
+    // Artifacts has no size-only read, so a large file is read whole (up
+    // to its own memory limit) before it is reported as too large.
     if (blob.size > MAX_BLOB_TEXT_BYTES)
       return json({ ...base, size: blob.size, binary: null, tooLarge: true });
     const text = asText(new Uint8Array(await blob.arrayBuffer()));
