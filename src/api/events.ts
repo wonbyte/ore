@@ -33,7 +33,7 @@ function intParam(
 ): number | null {
   const raw = url.searchParams.get(name);
   if (raw === null) return null;
-  const value = /^[0-9]{1,15}$/.test(raw) ? Number(raw) : NaN;
+  const value = /^[0-9]{1,16}$/.test(raw) ? Number(raw) : NaN;
   if (!Number.isSafeInteger(value) || value < min || value > max)
     throw new HttpError(
       "unprocessable",
@@ -53,6 +53,11 @@ export const listEvents: ApiHandler = async (context) => {
     typesParam === null
       ? null
       : new Set(typesParam.split(",").filter((type) => type !== ""));
+  if (types?.size === 0)
+    throw new HttpError(
+      "unprocessable",
+      "types lists push, pull_request or check",
+    );
   if (types !== null)
     for (const type of types)
       if (!TYPES.has(type as FeedEvent["type"]))
@@ -63,15 +68,31 @@ export const listEvents: ApiHandler = async (context) => {
   if (waitSeconds > 0 && after === null)
     throw new HttpError("unprocessable", "wait needs an after cursor");
 
-  const page = await context.env.REPO_OBJECT.getByName(
-    repo.artifactsName,
-  ).readFeed(after, limit, waitSeconds * 1000);
+  const object = context.env.REPO_OBJECT.getByName(repo.artifactsName);
   // The object is named after the repository's name, which a deleted and
   // re-created repository shares: only this incarnation's events are shown.
-  const events = page.events.filter(
-    (event) =>
-      event.generation === repo.generation &&
-      (types === null || types.has(event.type)),
-  );
-  return json({ events, next: page.next, gap: page.gap });
+  const wanted = (event: FeedEvent) =>
+    event.generation === repo.generation &&
+    (types === null || types.has(event.type));
+  // A held read is held until a wanted event arrives: events the filter
+  // drops move the cursor on and the wait goes on for the time left.
+  const deadline = Date.now() + waitSeconds * 1000;
+  let cursor = after;
+  for (;;) {
+    const page = await object.readFeed(
+      cursor,
+      limit,
+      Math.max(0, deadline - Date.now()),
+    );
+    const events = page.events.filter(wanted);
+    if (
+      events.length > 0 ||
+      page.gap ||
+      page.events.length === 0 ||
+      waitSeconds === 0 ||
+      Date.now() >= deadline
+    )
+      return json({ events, next: page.next, gap: page.gap });
+    cursor = page.next;
+  }
 };

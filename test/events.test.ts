@@ -15,6 +15,7 @@ import {
 } from "./helpers/api";
 import { simpleCommit } from "./helpers/git-objects";
 import { pushBody, ZERO } from "./helpers/push";
+import { FEED_RETAIN } from "../src/artifacts/repo-object";
 
 function pushEvent(n: number, generation = "g1"): PushEvent {
   return {
@@ -83,12 +84,29 @@ describe("the event feed in the repository object", () => {
     expect(all.gap).toBe(false);
     const none = await stub.readFeed(3, 10, 0);
     expect(none).toEqual({ events: [], next: 3, gap: false });
-    // A cursor past the end (a cleared feed) starts over.
-    expect(await stub.readFeed(9, 10, 0)).toEqual({
+    // A cursor past the end starts over, at once even with a wait.
+    const started = Date.now();
+    expect(await stub.readFeed(9, 10, 10_000)).toEqual({
       events: [],
       next: 3,
       gap: true,
     });
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
+  it("prunes back to the newest events after a large append", async () => {
+    const stub = env.REPO_OBJECT.getByName(`prune${Date.now().toString(36)}`);
+    const count = FEED_RETAIN + 300;
+    await stub.enqueuePushEvents(
+      Array.from({ length: count }, (_, index) => pushEvent(index + 1)),
+    );
+    await runInDurableObject(stub, async (_, state) => {
+      const kept = await state.storage.list({ prefix: "feed:" });
+      expect(kept.size).toBe(FEED_RETAIN);
+    });
+    const page = await stub.readFeed(0, 1, 0);
+    expect(page.events[0]?.seq).toBe(301);
+    expect(page.gap).toBe(true);
   });
 
   it("reports pruned events as a gap", async () => {
@@ -116,15 +134,19 @@ describe("the event feed in the repository object", () => {
     expect((await stub.readFeed(2, 10, 50)).events).toEqual([]);
   });
 
-  it("is cleared on request", async () => {
+  it("is cleared on request and keeps numbering after it", async () => {
     const stub = env.REPO_OBJECT.getByName(`clear${Date.now().toString(36)}`);
     await stub.enqueuePushEvents([pushEvent(1)]);
     await stub.clearFeed();
     expect(await stub.readFeed(null, 10, 0)).toEqual({
       events: [],
-      next: 0,
+      next: 1,
       gap: false,
     });
+    await stub.enqueuePushEvents([pushEvent(2)]);
+    expect(
+      (await stub.readFeed(1, 10, 0)).events.map((event) => event.seq),
+    ).toEqual([2]);
   });
 });
 
@@ -177,6 +199,31 @@ describe("the events route", () => {
     expect((await events(owner, owner.login, name, "?types=nope")).status).toBe(
       422,
     );
+    expect((await events(owner, owner.login, name, "?types=,")).status).toBe(
+      422,
+    );
+    expect(
+      (await events(owner, owner.login, name, "?after=9007199254740991"))
+        .status,
+    ).toBe(200);
+
+    // A filtered held read waits past events the filter drops.
+    const held = events(
+      owner,
+      owner.login,
+      name,
+      "?after=2&types=check&wait=1",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const other = await call(
+      "PUT",
+      `/api/repos/${owner.login}/${name}/branches/other`,
+      { token: owner.token, body: { target: "main" } },
+    );
+    expect(other.status).toBe(201);
+    const startedHeld = Date.now();
+    expect((await held).body).toMatchObject({ events: [], next: 3 });
+    expect(Date.now() - startedHeld).toBeGreaterThan(500);
     expect((await events(owner, owner.login, name, "?wait=5")).status).toBe(
       422,
     );
@@ -199,7 +246,7 @@ describe("the events route", () => {
     expect(deleted.status).toBe(204);
     await createRepo(owner, name);
     const fresh = await events(owner, owner.login, name, "?after=1");
-    expect(fresh.body).toMatchObject({ events: [], next: 0, gap: true });
+    expect(fresh.body).toMatchObject({ events: [], next: 1, gap: false });
     // Another incarnation's events are hidden even if they were left.
     await env.REPO_OBJECT.getByName(
       artifactsRepoName(owner.login, name),
