@@ -600,7 +600,8 @@ describe("web UI forms", () => {
     expect(both.indexOf("Why drop this?")).toBeLessThan(
       both.indexOf("<strong>more</strong>"),
     );
-    // A line outside the diff is refused back on the files page.
+    // A line past the end of the file is refused, back at that line
+    // with its form open.
     const outside = await comment({
       path: "README.md",
       line: "99",
@@ -609,8 +610,55 @@ describe("web UI forms", () => {
     });
     expect(outside.status).toBe(303);
     expect(outside.headers.get("location")).toBe(
+      `/${repo}/pulls/1/files?path=README.md&line=99&side=new&error=invalid`,
+    );
+    // Anything but a line number is refused, not a whole-file thread.
+    const garbled = await comment({
+      path: "README.md",
+      line: "abc",
+      side: "new",
+      body: "where?",
+    });
+    expect(garbled.headers.get("location")).toBe(
       `/${repo}/pulls/1/files?error=invalid`,
     );
+    // A form drawn from an older head is a conflict, not a thread on a
+    // line that moved.
+    const stale = await comment({
+      path: "README.md",
+      line: "1",
+      side: "new",
+      commit: "0".repeat(40),
+      body: "late",
+    });
+    expect(stale.headers.get("location")).toBe(
+      `/${repo}/pulls/1/files?path=README.md&line=1&side=new&error=conflict`,
+    );
+    const writingNow = await get(
+      `/${repo}/pulls/1/files?path=README.md&line=1&side=new`,
+    );
+    expect(writingNow).toContain(`name="commit" value="${headSha}"`);
+    const listed = (await (
+      await call("GET", `/api/repos/${repo}/pulls/1/threads`, {
+        headers: { cookie: browser.cookie },
+      })
+    ).json()) as { threads: unknown[] };
+    expect(listed.threads).toHaveLength(2);
+    // A closed pull request takes no new threads, so offers no form.
+    expect(
+      (
+        await post(browser, `/${repo}/pulls/1/state`, {
+          csrf: browser.csrf,
+          state: "closed",
+        })
+      ).status,
+    ).toBe(303);
+    const closed = await get(
+      `/${repo}/pulls/1/files?path=README.md&line=1&side=new`,
+    );
+    expect(closed).not.toContain(`action="/${repo}/pulls/1/threads"`);
+    expect(closed).not.toContain("Select a line number");
+    expect(closed).toContain("Why drop this?");
   });
 
   it("shows a repository's history, branches and tags", async () => {
