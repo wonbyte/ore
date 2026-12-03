@@ -189,9 +189,10 @@ the rule allows it.
   where to return, travel in a signed 10-minute cookie (`__Host-ore_oauth`)
   bound to the browser that started it. ore asks for no scope, reads the
   account's numeric id (which never changes, unlike its login) and
-  discards GitHub's token. A GitHub session acts with write scope (a
-  link is made only from an admin-scoped session); like any session it
-  writes only through CSRF-checked forms. Unlinking the account (on `/settings` or with
+  discards GitHub's token. A GitHub session acts with write scope
+  while the admin-scoped token that made the link lives (deleted,
+  expired or revoked, it reads); like any session it writes only through
+  CSRF-checked forms. Unlinking the account (on `/settings` or with
   `DELETE /api/user/github`) ends its sessions, and linking it again
   does not bring them back. Revoking all of the user's tokens (an
   operator's `revokeExisting` included) also revokes every link made

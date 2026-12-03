@@ -6,7 +6,13 @@ import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { CurrentSession, GetIssue, IssueComments, ListIssues } from "../api";
+import {
+  CurrentSession,
+  GetIssue,
+  GetRepo,
+  IssueComments,
+  ListIssues,
+} from "../api";
 import type { Issue } from "../domain";
 import { AppRoute } from "../routes";
 import {
@@ -87,7 +93,8 @@ export const IssuesPage = Html.component({
         onInitial: () => null,
         onFailure: () => null,
         onSuccess: ({ value: session }) =>
-          session === null
+          // A read-scoped session cannot write: no form it would lose.
+          session === null || session.scope === "read"
             ? null
             : h.details.class("new").children(
                 h.summary("New issue"),
@@ -181,6 +188,10 @@ export const IssuePage = Html.component({
   message: Schema.Never,
   queries: {
     session: { query: CurrentSession, args: () => ({}) },
+    repo: {
+      query: GetRepo,
+      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+    },
     issue: {
       query: GetIssue,
       args: ({ props }) => ({
@@ -211,11 +222,23 @@ export const IssuePage = Html.component({
       const session = AsyncResult.isSuccess(h.queries.session)
         ? h.queries.session.value
         : null;
-      const issueState = AsyncResult.isSuccess(h.queries.issue)
-        ? h.queries.issue.value.state
+      const issue = AsyncResult.isSuccess(h.queries.issue)
+        ? h.queries.issue.value
         : null;
+      const role = AsyncResult.isSuccess(h.queries.repo)
+        ? h.queries.repo.value.yourRole
+        : undefined;
+      // Only what the API would accept: a read-scoped session writes
+      // nothing, and only the author or a writer closes or reopens.
+      const mayChange =
+        session !== null &&
+        issue !== null &&
+        (issue.author === session.login ||
+          role === "write" ||
+          role === "admin");
+      const issueState = issue?.state ?? null;
       const forms =
-        session === null || issueState === null
+        session === null || session.scope === "read" || issueState === null
           ? null
           : h.div.class("issue-forms").children(
               writeForm(
@@ -225,42 +248,44 @@ export const IssuePage = Html.component({
                 ...bodyField(h, "comment", "Comment (Markdown)"),
                 h.button.attr("type", "submit").children("Comment"),
               ),
-              issueState === "open"
-                ? writeForm(
-                    h,
-                    `${base}/state`,
-                    session.csrf,
-                    h.input.attrs({
-                      type: "hidden",
-                      name: "state",
-                      value: "closed",
-                    }),
-                    h.button
-                      .attrs({
-                        type: "submit",
-                        name: "reason",
-                        value: "completed",
-                      })
-                      .children("Close as completed"),
-                    h.button
-                      .attrs({
-                        type: "submit",
-                        name: "reason",
-                        value: "not_planned",
-                      })
-                      .children("Close as not planned"),
-                  )
-                : writeForm(
-                    h,
-                    `${base}/state`,
-                    session.csrf,
-                    h.input.attrs({
-                      type: "hidden",
-                      name: "state",
-                      value: "open",
-                    }),
-                    h.button.attr("type", "submit").children("Reopen"),
-                  ),
+              !mayChange
+                ? null
+                : issueState === "open"
+                  ? writeForm(
+                      h,
+                      `${base}/state`,
+                      session.csrf,
+                      h.input.attrs({
+                        type: "hidden",
+                        name: "state",
+                        value: "closed",
+                      }),
+                      h.button
+                        .attrs({
+                          type: "submit",
+                          name: "reason",
+                          value: "completed",
+                        })
+                        .children("Close as completed"),
+                      h.button
+                        .attrs({
+                          type: "submit",
+                          name: "reason",
+                          value: "not_planned",
+                        })
+                        .children("Close as not planned"),
+                    )
+                  : writeForm(
+                      h,
+                      `${base}/state`,
+                      session.csrf,
+                      h.input.attrs({
+                        type: "hidden",
+                        name: "state",
+                        value: "open",
+                      }),
+                      h.button.attr("type", "submit").children("Reopen"),
+                    ),
             );
       return h.section(
         repoHeader(h, owner, name, "issues"),
@@ -353,6 +378,7 @@ export const IssuePage = Html.component({
   .pipe(
     Component.provide([
       CurrentSession.layer,
+      GetRepo.layer,
       GetIssue.layer,
       IssueComments.layer,
     ]),

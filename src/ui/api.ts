@@ -132,7 +132,9 @@ export class CurrentSession extends Query.Service<CurrentSession>()(
   {
     success: Schema.NullOr(SessionInfo),
     error: ApiError,
-    staleTime: "5 minutes",
+    // Never cached: signing in again (in another tab) starts a new
+    // session, whose CSRF token is different.
+    staleTime: "0 millis",
   },
 ) {
   static readonly layer = this.toLayer(

@@ -211,11 +211,58 @@ describe("web UI forms", () => {
     expect(await page.text()).toContain("That was not accepted");
   });
 
-  it("leaves reserved paths alone", async () => {
+  it("leaves reserved paths, other methods and odd numbers alone", async () => {
     const response = await call("POST", "/api/whatever/issues", {
       headers: { "content-type": FORM, origin: BASE },
       rawBody: "",
     });
     expect(response.status).toBe(404);
+    // A form pattern does not turn another method's 404 into a mismatch.
+    expect((await call("DELETE", "/someone/repo/issues/1/state")).status).toBe(
+      404,
+    );
+    const { owner, repo } = await fixture();
+    const browser = await signIn(owner);
+    for (const number of ["1%0D%0Ax", "1%23x", "0", "abc"]) {
+      const odd = await post(browser, `/${repo}/issues/${number}/comments`, {
+        csrf: browser.csrf,
+        body: "hi",
+      });
+      expect(odd.status).toBe(404);
+    }
+  });
+
+  it("shows only the forms the API would accept", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner, undefined, { visibility: "public" });
+    const repo = `${owner.login}/${name}`;
+    await call("POST", `/api/repos/${repo}/issues`, {
+      token: owner.token,
+      body: { title: "Owner's issue" },
+    });
+    // A reader of the public repository may comment, not close.
+    const reader = await signIn(await createUser());
+    const html = await (
+      await call("GET", `/${repo}/issues/1`, {
+        headers: { cookie: reader.cookie },
+      })
+    ).text();
+    expect(html).toContain(`action="/${repo}/issues/1/comments"`);
+    expect(html).not.toContain("Close as completed");
+    // A read-scoped session sees no form at all.
+    const created = await call("POST", "/api/user/tokens", {
+      token: owner.token,
+      body: { scope: "read" },
+    });
+    const readOnly = await signIn({
+      login: owner.login,
+      token: ((await created.json()) as { token: string }).token,
+    });
+    const page = await (
+      await call("GET", `/${repo}/issues/1`, {
+        headers: { cookie: readOnly.cookie },
+      })
+    ).text();
+    expect(page).not.toContain('class="write"');
   });
 });

@@ -307,6 +307,10 @@ export interface GithubLink {
   readonly id: string;
   readonly login: string;
   readonly linkedAt: string;
+  // The admin-scoped token whose session made the link. A GitHub session
+  // writes only while that token lives (src/auth/principal.ts); absent on
+  // links made before the field existed, which read only.
+  readonly patId?: string;
 }
 
 // Names the web UI uses for its own pages, which no user or organisation
