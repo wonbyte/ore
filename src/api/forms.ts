@@ -59,6 +59,7 @@ export type FormError =
   | "org-exists"
   | "last-admin"
   | "member-exists"
+  | "import-refused"
   | "too-many-members"
   | "ref-refused";
 
@@ -733,6 +734,42 @@ export const createRepo = formRoute({
       ? `/${encodeURIComponent(created.owner)}/${encodeURIComponent(created.name)}`
       : "/";
   },
+});
+
+// POST /new/import: import a public https git repository (admin-scoped
+// sessions). An import may still be running when the page opens; the
+// repository's page says so until it is done.
+export const importRepo = formRoute({
+  handler: handlers.importRepo,
+  body: (form) => {
+    const owner = (form.get("owner") ?? "").trim().toLowerCase();
+    const branch = (form.get("branch") ?? "").trim();
+    return {
+      name: (form.get("name") ?? "").trim(),
+      description: field(form, "description"),
+      visibility: form.get("visibility") ?? "private",
+      ...(owner !== "" ? { owner } : {}),
+      source: {
+        url: (form.get("url") ?? "").trim(),
+        ...(branch !== "" ? { branch } : {}),
+      },
+    };
+  },
+  back: () => "/",
+  done: (_params, answer) => {
+    const created = answer as { owner?: unknown; name?: unknown } | null;
+    return typeof created?.owner === "string" &&
+      typeof created.name === "string"
+      ? `/${encodeURIComponent(created.owner)}/${encodeURIComponent(created.name)}`
+      : "/";
+  },
+  // The source's own problems (private, unreachable, not git, too large,
+  // not https) say so; a failed import is the same.
+  refusal: (status, message) =>
+    (status === 422 && /^(the source|source\.)/.test(message)) ||
+    (status === 502 && message.startsWith("import failed"))
+      ? "import-refused"
+      : undefined,
 });
 
 function escapeHtml(text: string): string {

@@ -6,15 +6,64 @@ import { AsyncResult } from "effect/reactivity";
 import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { GetBlob, GetRepo, GetTree } from "../api";
-import type { TreeEntry } from "../domain";
+import type { Repo, TreeEntry } from "../domain";
 import { AppRoute } from "../routes";
-import { administers, failed, loading, markdown, repoHeader } from "../views";
+import {
+  administers,
+  date,
+  failed,
+  loading,
+  markdown,
+  repoHeader,
+} from "../views";
 
 const README = /^readme(\.(md|markdown|txt))?$/i;
 
 function parent(path: string): string {
   const at = path.lastIndexOf("/");
   return at === -1 ? "" : path.slice(0, at);
+}
+
+// A repository still being imported, or whose import failed: what its
+// admins (the only ones who see it) can do.
+function importState<Msg>(h: Html.H<Msg>, repo: Repo) {
+  const source = repo.import;
+  const here = AppRoute.Repo.href({
+    params: { owner: repo.owner, name: repo.name },
+  });
+  return repo.state === "importing"
+    ? h.div(
+        h.p(
+          h.span.class("badge").children("importing"),
+          " Copying ",
+          source === undefined ? "the source" : h.code(source.url),
+          source?.branch == null ? "" : ` (${source.branch})`,
+          source === undefined ? "" : ` since ${date(source.startedAt)}`,
+          ". Its code shows here once the import is done.",
+        ),
+        h.p(h.a.attr("href", here).children("Refresh")),
+      )
+    : h.div(
+        h.p
+          .attr("role", "alert")
+          .children(
+            "The import ",
+            source === undefined ? "" : ["from ", h.code(source.url), " "],
+            `failed: ${source?.failure ?? "unknown reason"}.`,
+          ),
+        h.p(
+          h.a
+            .attr(
+              "href",
+              AppRoute.RepoDelete.href({
+                params: { owner: repo.owner, name: repo.name },
+                search: {},
+              }),
+            )
+            .children("Delete it"),
+          " to free the name, then import again.",
+        ),
+      );
 }
 
 export const TreePage = Html.component({
@@ -32,14 +81,20 @@ export const TreePage = Html.component({
       query: GetRepo,
       args: ({ props }) => ({ owner: props.owner, name: props.name }),
     },
+    // Only once there is code: an import still running, or one that
+    // failed, has none to list.
     tree: {
       query: GetTree,
-      args: ({ props }) => ({
-        owner: props.owner,
-        name: props.name,
-        ref: props.ref,
-        path: props.path,
-      }),
+      args: ({ props, queries }) =>
+        AsyncResult.isSuccess(queries.repo) &&
+        (queries.repo.value.state ?? "active") === "active"
+          ? {
+              owner: props.owner,
+              name: props.name,
+              ref: props.ref,
+              path: props.path,
+            }
+          : undefined,
     },
     // The README of the listed directory, once the tree names one.
     readme: {
@@ -73,6 +128,13 @@ export const TreePage = Html.component({
     ],
     view: (h) => {
       const { owner, name, ref, path } = h.props;
+      const here =
+        path === ""
+          ? AppRoute.Repo.href({ params: { owner, name } })
+          : AppRoute.Tree.href({
+              params: { owner, name },
+              search: { ref, path },
+            });
       const link = (entry: TreeEntry) =>
         entry.type === "tree"
           ? AppRoute.Tree.href({
@@ -96,106 +158,115 @@ export const TreePage = Html.component({
                 h.p.class("muted").children(h.code(value.cloneUrl)),
               ),
         }),
-        AsyncResult.match(h.queries.tree, {
-          onInitial: () => loading(h, "files"),
-          onFailure: (result) =>
-            failed(
-              h,
-              result,
-              "path",
-              path === ""
-                ? AppRoute.Repo.href({ params: { owner, name } })
-                : AppRoute.Tree.href({
-                    params: { owner, name },
-                    search: { ref, path },
-                  }),
-            ),
-          onSuccess: ({ value: tree }) =>
-            h.div(
-              h.p.class("crumbs").children(
-                h.span.class("badge").children(tree.ref),
-                tree.commit === null
-                  ? null
-                  : [
-                      " ",
-                      h.code
-                        .attr("title", tree.commit)
-                        .children(tree.commit.slice(0, 7)),
-                    ],
-                tree.path === "" ? null : ` / ${tree.path}`,
-                tree.commit === null
-                  ? null
-                  : [
-                      " · ",
-                      h.a
-                        .attr(
-                          "href",
-                          AppRoute.Commits.href({
-                            params: { owner, name },
-                            search: { ref: tree.ref },
-                          }),
-                        )
-                        .children("History"),
-                      " · ",
-                      h.a
-                        .attr(
-                          "href",
-                          AppRoute.Branches.href({
-                            params: { owner, name },
-                          }),
-                        )
-                        .children("Branches"),
-                    ],
-              ),
-              tree.commit === null
-                ? h.div(
-                    h.p("This repository is empty. Push a branch to start:"),
-                    AsyncResult.isSuccess(h.queries.repo)
-                      ? h.pre
-                          .class("text")
-                          .children(
-                            h.code(
-                              `git remote add origin ${h.queries.repo.value.cloneUrl}\ngit push -u origin ${tree.ref}`,
-                            ),
-                          )
-                      : null,
-                  )
-                : h.ul.class("files").children(
-                    tree.path === ""
-                      ? null
-                      : h.li.key("..").children(
-                          h.a
-                            .attr(
-                              "href",
-                              AppRoute.Tree.href({
-                                params: { owner, name },
-                                search: {
-                                  ref,
-                                  path: parent(tree.path) || undefined,
-                                },
-                              }),
-                            )
-                            .children(".."),
-                        ),
-                    ...tree.entries.map((entry) =>
-                      h.li
-                        .key(entry.path)
-                        .class(`entry-${entry.type}`)
-                        .children(
-                          entry.type === "submodule"
-                            ? h.span(`${entry.name} (submodule)`)
-                            : h.a
-                                .attr("href", link(entry))
-                                .children(
-                                  entry.type === "tree"
-                                    ? `${entry.name}/`
-                                    : entry.name,
-                                ),
-                        ),
-                    ),
+        // The tree waits for the repository, so a repository the viewer
+        // cannot see answers for both.
+        AsyncResult.isFailure(h.queries.repo)
+          ? failed(h, h.queries.repo, "path", here)
+          : AsyncResult.isSuccess(h.queries.repo) &&
+              (h.queries.repo.value.state ?? "active") !== "active"
+            ? importState(h, h.queries.repo.value)
+            : AsyncResult.match(h.queries.tree, {
+                onInitial: () => loading(h, "files"),
+                onFailure: (result) =>
+                  failed(
+                    h,
+                    result,
+                    "path",
+                    path === ""
+                      ? AppRoute.Repo.href({ params: { owner, name } })
+                      : AppRoute.Tree.href({
+                          params: { owner, name },
+                          search: { ref, path },
+                        }),
                   ),
-            ),
-        }),
+                onSuccess: ({ value: tree }) =>
+                  h.div(
+                    h.p.class("crumbs").children(
+                      h.span.class("badge").children(tree.ref),
+                      tree.commit === null
+                        ? null
+                        : [
+                            " ",
+                            h.code
+                              .attr("title", tree.commit)
+                              .children(tree.commit.slice(0, 7)),
+                          ],
+                      tree.path === "" ? null : ` / ${tree.path}`,
+                      tree.commit === null
+                        ? null
+                        : [
+                            " · ",
+                            h.a
+                              .attr(
+                                "href",
+                                AppRoute.Commits.href({
+                                  params: { owner, name },
+                                  search: { ref: tree.ref },
+                                }),
+                              )
+                              .children("History"),
+                            " · ",
+                            h.a
+                              .attr(
+                                "href",
+                                AppRoute.Branches.href({
+                                  params: { owner, name },
+                                }),
+                              )
+                              .children("Branches"),
+                          ],
+                    ),
+                    tree.commit === null
+                      ? h.div(
+                          h.p(
+                            "This repository is empty. Push a branch to start:",
+                          ),
+                          AsyncResult.isSuccess(h.queries.repo)
+                            ? h.pre
+                                .class("text")
+                                .children(
+                                  h.code(
+                                    `git remote add origin ${h.queries.repo.value.cloneUrl}\ngit push -u origin ${tree.ref}`,
+                                  ),
+                                )
+                            : null,
+                        )
+                      : h.ul.class("files").children(
+                          tree.path === ""
+                            ? null
+                            : h.li.key("..").children(
+                                h.a
+                                  .attr(
+                                    "href",
+                                    AppRoute.Tree.href({
+                                      params: { owner, name },
+                                      search: {
+                                        ref,
+                                        path: parent(tree.path) || undefined,
+                                      },
+                                    }),
+                                  )
+                                  .children(".."),
+                              ),
+                          ...tree.entries.map((entry) =>
+                            h.li
+                              .key(entry.path)
+                              .class(`entry-${entry.type}`)
+                              .children(
+                                entry.type === "submodule"
+                                  ? h.span(`${entry.name} (submodule)`)
+                                  : h.a
+                                      .attr("href", link(entry))
+                                      .children(
+                                        entry.type === "tree"
+                                          ? `${entry.name}/`
+                                          : entry.name,
+                                      ),
+                              ),
+                          ),
+                        ),
+                  ),
+              }),
         AsyncResult.match(h.queries.readme, {
           onInitial: () => null,
           onFailure: () => null,

@@ -75,6 +75,18 @@ export const OwnerPage = Html.component({
                         .children(h.strong(repo.name)),
                       " ",
                       h.span.class("badge").children(repo.visibility),
+                      (repo.state ?? "active") === "active"
+                        ? null
+                        : [
+                            " ",
+                            h.span
+                              .class("badge")
+                              .children(
+                                repo.state === "importing"
+                                  ? "importing"
+                                  : "import failed",
+                              ),
+                          ],
                       repo.description === ""
                         ? null
                         : h.p.class("muted").children(repo.description),
