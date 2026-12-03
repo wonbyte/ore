@@ -8,7 +8,7 @@ import { Markdown, MarkdownParser, type Html } from "effect/ui/html";
 import type { ApiError, Commit } from "./domain";
 import { AppRoute } from "./routes";
 
-export type Tab = "code" | "pulls" | "issues" | "settings";
+export type Tab = "code" | "pulls" | "issues" | "ci" | "settings";
 
 // Whether a repository query says its viewer administers it (for the
 // Settings tab).
@@ -59,6 +59,11 @@ export function repoHeader<Msg>(
           "issues",
           "Issues",
           AppRoute.Issues.href({ params: { owner, name }, search: {} }),
+        ),
+        tab(
+          "ci",
+          "CI",
+          AppRoute.CiRuns.href({ params: { owner, name }, search: {} }),
         ),
         admin
           ? tab(
@@ -156,6 +161,10 @@ const FORM_ERRORS: Record<string, string> = {
   "branch-kept": "Merged, but the branch could not be deleted.",
   "pull-exists": "An open pull request already proposes these branches.",
   "label-exists": "A label with that name already exists.",
+  "no-pipeline":
+    "Nothing to run there: it has no .ore/ci.json, the file is not valid, or no step runs on that ref.",
+  "ci-unavailable": "CI is not answering right now. Try again shortly.",
+  "run-active": "That run has not finished yet: re-run it once it has.",
 };
 
 export function formError<Msg>(

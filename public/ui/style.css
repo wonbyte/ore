@@ -312,3 +312,17 @@ pre.diff > .hunk,
 pre.diff > .note {
   color: var(--muted);
 }
+.ci-passed {
+  color: var(--open);
+  border-color: var(--open);
+}
+.ci-failed,
+.ci-not_started {
+  color: var(--closed);
+  border-color: var(--closed);
+}
+.ci-queued,
+.ci-running {
+  color: var(--accent);
+  border-color: var(--accent);
+}

@@ -77,6 +77,11 @@ export const AppRoute = Route.union({
     },
   }),
   Branches: Route.make("/:owner/:name/branches", { params: repo }),
+  CiRuns: Route.make("/:owner/:name/ci", { params: repo, search: formResult }),
+  CiRun: Route.make("/:owner/:name/ci/:run", {
+    params: { ...repo, run: Schema.String },
+    search: formResult,
+  }),
   Pulls: Route.make("/:owner/:name/pulls", {
     params: repo,
     search: { ...pullState, ...formResult },
