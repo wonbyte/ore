@@ -131,6 +131,7 @@ const FORM_ERRORS: Record<string, string> = {
   "cannot-merge":
     "This cannot merge now: see what blocks it, or reload the page if the branch moved.",
   "branch-kept": "Merged, but the branch could not be deleted.",
+  "pull-exists": "An open pull request already proposes these branches.",
 };
 
 export function formError<Msg>(

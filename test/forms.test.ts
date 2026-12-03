@@ -702,7 +702,7 @@ describe("web UI forms", () => {
           base: "main",
         })
       ).headers.get("location"),
-    ).toBe(`/${repo}/pulls?error=conflict`);
+    ).toBe(`/${repo}/pulls?error=pull-exists`);
     await call("PATCH", `/api/repos/${repo}/pulls/1`, {
       token: owner.token,
       body: { state: "closed" },

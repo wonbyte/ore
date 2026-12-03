@@ -38,7 +38,8 @@ export type FormError =
   | "conflict"
   | "too-large"
   | "cannot-merge"
-  | "branch-kept";
+  | "branch-kept"
+  | "pull-exists";
 
 function errorCode(status: number): FormError | null {
   switch (status) {
@@ -239,6 +240,12 @@ export const createPull = formRoute({
   back: (params) => `${repoPath(params)}/pulls`,
   done: (params, answer) =>
     `${repoPath(params)}/pulls/${String((answer as { number?: unknown } | null)?.number ?? "")}`,
+  // The catalog's duplicate refusal: another open pull request already
+  // proposes these branches, which no retry changes.
+  refusal: (status, message) =>
+    status === 409 && / already proposes /.test(message)
+      ? "pull-exists"
+      : undefined,
 });
 
 function pullPath(params: RouteParams): string {
