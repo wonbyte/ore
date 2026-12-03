@@ -1326,6 +1326,32 @@ describe("web UI forms", () => {
     expect(after).toContain(`Dismissed by ${owner.login} on`);
     expect(after).toContain(": Addressed in chat");
     expect(after).not.toContain(`${blocking.id}/dismiss`);
+    // Dismissed already is what was asked.
+    expect(
+      (
+        await post(admin, `${pull}/reviews/${blocking.id}/dismiss`, {
+          csrf: admin.csrf,
+          reason: "again",
+        })
+      ).headers.get("location"),
+    ).toBe(`${pull}#review-${blocking.id}`);
+    // A review its author has since replaced is not offered.
+    await post(reviewer, `${pull}/reviews`, {
+      csrf: reviewer.csrf,
+      verdict: "approve",
+      commit: headSha,
+    });
+    await post(reviewer, `${pull}/reviews`, {
+      csrf: reviewer.csrf,
+      verdict: "request_changes",
+      commit: headSha,
+      body: "Changed my mind",
+    });
+    const replaced = await page(admin);
+    expect(replaced.match(/\/dismiss"/g)).toHaveLength(1);
+    // A closed pull request offers none.
+    await post(admin, `${pull}/state`, { csrf: admin.csrf, state: "closed" });
+    expect(await page(admin)).not.toContain('/dismiss"');
     // A review id the route does not take is no route.
     expect(
       (

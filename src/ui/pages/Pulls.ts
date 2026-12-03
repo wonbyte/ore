@@ -564,8 +564,15 @@ export const PullPage = Html.component({
         AsyncResult.match(h.queries.reviews, {
           onInitial: () => null,
           onFailure: (result) => failed(h, result, "reviews", here),
-          onSuccess: ({ value }) =>
-            value.reviews.length === 0
+          onSuccess: ({ value }) => {
+            // Only each author's latest approval or request for changes
+            // counts (src/api/blockers.ts): the one worth dismissing.
+            const counting = new Map<string, string>();
+            for (const review of value.reviews)
+              if (review.verdict !== "comment")
+                counting.set(review.author, review.id);
+            const latest = new Set(counting.values());
+            return value.reviews.length === 0
               ? null
               : [
                   h.h3("Reviews"),
@@ -599,7 +606,9 @@ export const PullPage = Html.component({
                           csrf === null ||
                             role !== "admin" ||
                             review.dismissal !== undefined ||
-                            review.verdict === "comment"
+                            review.verdict === "comment" ||
+                            !latest.has(review.id) ||
+                            pull?.state !== "open"
                             ? null
                             : h.details.children(
                                 h.summary("Dismiss"),
@@ -609,7 +618,7 @@ export const PullPage = Html.component({
                                   csrf,
                                   h.label
                                     .attr("for", `dismiss-${review.id}`)
-                                    .children("Reason"),
+                                    .children("Reason (up to 1 KiB)"),
                                   h.input.attrs({
                                     id: `dismiss-${review.id}`,
                                     name: "reason",
@@ -624,7 +633,8 @@ export const PullPage = Html.component({
                         ),
                     ),
                   ),
-                ],
+                ];
+          },
         }),
         AsyncResult.match(h.queries.threads, {
           onInitial: () => null,
