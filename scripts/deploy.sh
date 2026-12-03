@@ -24,6 +24,11 @@
 #                    both Workers. Changing it makes every stored secret
 #                    unreadable: they must all be set again.
 #
+# Optional:
+#   OAUTH_CLIENT_ID, OAUTH_CLIENT_SECRET
+#                    a GitHub OAuth app's client id and secret, which turn
+#                    on signing in with GitHub. Set both or neither.
+#
 # ore-ci (ci/) is deployed first, then ore, whose CI service binding needs
 # ore-ci to exist.
 #
@@ -66,6 +71,10 @@ if [ "${#CI_SECRETS_KEY}" -lt 32 ]; then
   echo "deploy: CI_SECRETS_KEY must be at least 32 characters" >&2
   exit 2
 fi
+if { [ -n "${OAUTH_CLIENT_ID:-}" ] && [ -z "${OAUTH_CLIENT_SECRET:-}" ]; } || { [ -z "${OAUTH_CLIENT_ID:-}" ] && [ -n "${OAUTH_CLIENT_SECRET:-}" ]; }; then
+  echo "deploy: set both OAUTH_CLIENT_ID and OAUTH_CLIENT_SECRET, or neither" >&2
+  exit 1
+fi
 if [ "${#PAT_PEPPER}" -lt 32 ]; then
   echo "deploy: PAT_PEPPER must be at least 32 characters" >&2
   exit 2
@@ -88,6 +97,9 @@ SECRETS_FILE="${secrets_file}" CI_SECRETS_FILE="${ci_secrets_file}" node -e '
       ADMIN_TOKEN: env.ADMIN_TOKEN,
       PAT_PEPPER: env.PAT_PEPPER,
       CI_SECRETS_KEY: env.CI_SECRETS_KEY,
+      // Absent values are left out of the file.
+      OAUTH_CLIENT_ID: env.OAUTH_CLIENT_ID || undefined,
+      OAUTH_CLIENT_SECRET: env.OAUTH_CLIENT_SECRET || undefined,
     })
   );
   writeFileSync(

@@ -29,6 +29,7 @@ import {
   type OwnerRecord,
   type CiRunRecord,
   type CiSecretIndex,
+  type GithubLink,
   type MirrorConfig,
   MAX_CI_SECRETS,
   MAX_OPEN_PULLS,
@@ -187,6 +188,76 @@ export class Catalog {
         ifMatch: current.version,
       });
     });
+  }
+
+  // ---- linked GitHub accounts -------------------------------------------
+
+  // The user a GitHub account signs in as, or null. Both records must
+  // agree: a link or unlink that crashed between its two writes leaves
+  // one of them, which signs no one in.
+  async userForGithub(githubId: string): Promise<string | null> {
+    const login = parse<string>(await this.#db.get(keys.github(githubId)));
+    if (login === null) return null;
+    const link = await this.getGithubLink(login.value);
+    return link?.id === githubId ? login.value : null;
+  }
+
+  async getGithubLink(login: string): Promise<GithubLink | null> {
+    return (
+      parse<GithubLink>(await this.#db.get(keys.userGithub(login)))?.value ??
+      null
+    );
+  }
+
+  // Links a GitHub account to a user, replacing the user's earlier link.
+  // The account's own record is claimed first, so two users cannot both
+  // link one account; a claim left by a crash (no matching user record)
+  // or already the user's own is taken over. Returns false when another
+  // user holds the account.
+  async linkGithub(login: string, link: GithubLink): Promise<boolean> {
+    const claimed = await withRetry(RETRIES, async () => {
+      const current = parse<string>(await this.#db.get(keys.github(link.id)));
+      if (current !== null && current.value !== login) {
+        const holder = await this.getGithubLink(current.value);
+        if (holder?.id === link.id) return false;
+      }
+      if (current?.value === login) return true;
+      await this.#db.put(
+        keys.github(link.id),
+        JSON.stringify(login),
+        writeOptions(current),
+      );
+      return true;
+    });
+    if (!claimed) return false;
+    const previous = await this.getGithubLink(login);
+    await this.#db.put(keys.userGithub(login), JSON.stringify(link));
+    if (previous !== null && previous.id !== link.id)
+      await this.#releaseGithub(previous.id, login);
+    return true;
+  }
+
+  // Unlinks the user's GitHub account: the user's record goes first, so
+  // the account stops signing in before its claim is released.
+  async unlinkGithub(login: string): Promise<GithubLink | null> {
+    const link = await this.getGithubLink(login);
+    if (link === null) return null;
+    await this.#db.delete(keys.userGithub(login));
+    await this.#releaseGithub(link.id, login);
+    return link;
+  }
+
+  async #releaseGithub(githubId: string, login: string): Promise<void> {
+    const current = parse<string>(await this.#db.get(keys.github(githubId)));
+    if (current === null || current.value !== login) return;
+    try {
+      await this.#db.delete(keys.github(githubId), {
+        ifMatch: current.version,
+      });
+    } catch (error) {
+      // Claimed by someone else meanwhile: theirs now.
+      if (!(error instanceof StrataConflict)) throw error;
+    }
   }
 
   async getPat(id: string): Promise<PatRecord | null> {

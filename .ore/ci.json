@@ -33,7 +33,9 @@
         "STRATADB_TOKEN",
         "ADMIN_TOKEN",
         "PAT_PEPPER",
-        "CI_SECRETS_KEY"
+        "CI_SECRETS_KEY",
+        "OAUTH_CLIENT_ID",
+        "OAUTH_CLIENT_SECRET"
       ],
       "timeoutMinutes": 4,
       "needs": ["check", "e2e"]

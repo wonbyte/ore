@@ -13,6 +13,7 @@ import { IssuePage, IssuesPage } from "./pages/Issues";
 import { LoginPage } from "./pages/Login";
 import { OwnerPage } from "./pages/Owner";
 import { PullPage, PullsPage } from "./pages/Pulls";
+import { SettingsPage } from "./pages/Settings";
 import { TreePage } from "./pages/Repo";
 import { AppRoute } from "./routes";
 
@@ -67,6 +68,9 @@ export const App = Html.component({
                         }),
                       )
                       .children(value.user.login),
+                    h.a
+                      .attr("href", AppRoute.Settings.href({ search: {} }))
+                      .children("Settings"),
                     // A plain form: signing out ends the session on the
                     // server and reloads the page.
                     h.form
@@ -85,6 +89,11 @@ export const App = Html.component({
               LoginPage(h, {
                 key: AppRoute.printPath(r),
                 props: { error: r.search.error, next: r.search.next },
+              }),
+            Settings: (r) =>
+              SettingsPage(h, {
+                key: AppRoute.printPath(r),
+                props: { error: r.search.error, done: r.search.done },
               }),
             Owner: (r) =>
               OwnerPage(h, {

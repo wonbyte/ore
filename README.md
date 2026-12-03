@@ -173,7 +173,19 @@ the rule allows it.
   cannot make a signed-in browser change anything. A stale cookie reads
   as signed out. `POST /logout` ends the session; signing in over a live
   session ends that one; a user keeps at most 20 sessions (the oldest
-  ends) and expired ones are pruned at each sign-in. Owner names the UI
+  ends) and expired ones are pruned at each sign-in.
+- The web UI can also sign in with GitHub, when the server has a GitHub
+  OAuth app (`OAUTH_CLIENT_ID` and `OAUTH_CLIENT_SECRET`). GitHub never
+  creates an ore account: a signed-in user links a GitHub account on
+  `/settings`, and from then on that account signs in as them. The flow
+  is the authorization code flow with PKCE and a state value; both, with
+  where to return, travel in a signed 10-minute cookie (`__Host-ore_oauth`)
+  bound to the browser that started it. ore asks for no scope, reads the
+  account's numeric id (which never changes, unlike its login) and
+  discards GitHub's token. A GitHub session reads with read scope, like
+  any session; unlinking the account (on `/settings` or with
+  `DELETE /api/user/github`) or revoking all of the user's tokens ends
+  it. One GitHub account links to one user. Owner names the UI
   uses for its own paths (`login`, `logout`, `api`, `admin`, `assets`,
   `health`, `new`, `settings`, `ui`, `favicon.ico`, `robots.txt`,
   `.well-known`) cannot be taken by new users or organisations.
@@ -566,10 +578,10 @@ admin-scoped personal access token:
    curl -X PUT https://git.wonbyte.dev/api/repos/greg/ore/branch-rules -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' -d '{"rules":[{"pattern":"main","requiredRole":"admin"}]}'
    ```
 
-3. Set the deploy step's six secrets, the same values as the GitHub
+3. Set the deploy step's eight secrets, the same values as the GitHub
    `production` environment and repository secrets: `CLOUDFLARE_API_TOKEN`,
-   `CLOUDFLARE_ACCOUNT_ID`, `STRATADB_TOKEN`, `ADMIN_TOKEN`, `PAT_PEPPER`
-   and `CI_SECRETS_KEY`. For each, put the value in the environment
+   `CLOUDFLARE_ACCOUNT_ID`, `STRATADB_TOKEN`, `ADMIN_TOKEN`, `PAT_PEPPER`,
+   `CI_SECRETS_KEY`, `OAUTH_CLIENT_ID` and `OAUTH_CLIENT_SECRET`. For each, put the value in the environment
    variable `VALUE` without echoing it (`read -s VALUE` in bash,
    `read -s -x VALUE` in fish), then send it as JSON so it never appears in
    a command line:
@@ -606,6 +618,12 @@ route means an admin-scoped token is required.
 | `POST /login`                                                           | none             | form `token`, `next`: start a browser session (same-origin only); 303 to `next`                                                                                                                                                                                           |
 | `POST /<owner>/<name>.git/info/lfs/objects/batch`                       | token (as git)   | Git LFS batch API; actions carry 30-minute transfer tokens                                                                                                                                                                                                                |
 | `POST /logout`                                                          | session          | end the browser session; 303 to `/`                                                                                                                                                                                                                                       |
+| `GET /login/oauth/github`                                               | none             | `?next=`: sign in with a linked GitHub account; 302 to GitHub, which returns to `GET /login/oauth/callback`                                                                                                                                                               |
+| `POST /login/oauth/github/link`                                         | session          | link a GitHub account to the signed-in user (same-origin only); 303 to GitHub, back to `/settings`                                                                                                                                                                        |
+| `POST /login/oauth/github/unlink`                                       | session          | unlink it (same-origin only); 303 to `/settings`                                                                                                                                                                                                                          |
+| `GET /api/auth/providers`                                               | none             | `{ github }`: whether signing in with GitHub is on                                                                                                                                                                                                                        |
+| `GET /api/user/github`                                                  | PAT              | `{ available, account: { id, login, linkedAt } \| null }`: the caller's linked GitHub account                                                                                                                                                                             |
+| `DELETE /api/user/github`                                               | PAT (admin)      | unlink it; ends sessions it started                                                                                                                                                                                                                                       |
 | `GET /api/user`                                                         | PAT              | the caller and the token in use                                                                                                                                                                                                                                           |
 | `GET /api/user/tokens`                                                  | PAT              | list the caller's tokens (no secrets)                                                                                                                                                                                                                                     |
 | `POST /api/user/tokens`                                                 | PAT (admin)      | `{ label?, scope, expiresInDays? }`; the token is returned once                                                                                                                                                                                                           |
@@ -807,6 +825,8 @@ needs the environment variables it lists.
 | Environment `production`, secret   | `CI_SECRETS_KEY`        | another `openssl rand -hex 32`; changing it makes every stored CI secret unreadable                                                        |
 | Environment `production`, secret   | `R2_ACCESS_KEY_ID`      | an R2 API token's access key id, Object Read & Write on the bucket `ore-ci-production` only                                                |
 | Environment `production`, secret   | `R2_SECRET_ACCESS_KEY`  | the same token's secret access key                                                                                                         |
+| Environment `production`, secret   | `OAUTH_CLIENT_ID`       | optional: a GitHub OAuth app's client id (callback URL `https://git.wonbyte.dev/login/oauth/callback`); turns on signing in with GitHub    |
+| Environment `production`, secret   | `OAUTH_CLIENT_SECRET`   | optional: that app's client secret; set both or neither                                                                                    |
 | Environment `production`, variable | `WORKER_URL`            | `https://git.wonbyte.dev`                                                                                                                  |
 
 Before the first deploy, create the queues once (the consumer
@@ -874,6 +894,7 @@ read for the ore-ci deploy.
 | `src/auth/credentials.ts`                         | Basic and Bearer parsing                                       |
 | `src/auth/principal.ts`                           | Who is calling, and the scope cap                              |
 | `src/auth/session.ts`, `src/api/session.ts`       | Browser sessions; signing in and out                           |
+| `src/auth/github.ts`, `src/api/oauth.ts`          | Signing in with a linked GitHub account (OAuth with PKCE)      |
 | `src/ui/App.ts`, `routes.ts`, `pages/*.ts`        | The web UI: root component, routes and pages (Effect UI)       |
 | `src/ui/api.ts`, `domain.ts`, `views.ts`          | The UI's API queries and their schemas; shared views           |
 | `src/ui/render.ts`                                | Server rendering of a page request                             |
@@ -927,7 +948,8 @@ read for the ore-ci deploy.
 | 4d-2 | Browser sessions: sign in with a token into a read-only session cookie                                            | done    |
 | 4d-3 | Web UI rendered by the Worker with Effect UI: repositories, files, pull requests, issues; hydrated in the browser | done    |
 | 5a   | Git LFS: batch API and basic transfers, objects in R2                                                             | done    |
-| 5    | OAuth login, SSH keys (needs an inbound TCP path such as Spectrum)                                                | planned |
+| 5b   | Sign in with GitHub: OAuth with PKCE for linked accounts; a settings page to link and unlink                      | done    |
+| 5    | SSH keys (needs an inbound TCP path such as Spectrum)                                                             | planned |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

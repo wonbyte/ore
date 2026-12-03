@@ -26,7 +26,8 @@
 #   Repository variable    RUNNER (optional; the self-hosted runner label)
 #   Environment "production"  secrets STRATADB_TOKEN, ADMIN_TOKEN,
 #                             PAT_PEPPER, CI_SECRETS_KEY, R2_ACCESS_KEY_ID and
-#                             R2_SECRET_ACCESS_KEY, variable WORKER_URL,
+#                             R2_SECRET_ACCESS_KEY, OAUTH_CLIENT_ID and
+#                             OAUTH_CLIENT_SECRET, variable WORKER_URL,
 #                             and required reviewers for the approval step
 #
 # The job deploys ore-ci (ci/) first, then ore: ore's CI service binding
@@ -92,6 +93,8 @@ jobs:
           CI_SECRETS_KEY: ${{ secrets.CI_SECRETS_KEY }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          OAUTH_CLIENT_ID: ${{ secrets.OAUTH_CLIENT_ID }}
+          OAUTH_CLIENT_SECRET: ${{ secrets.OAUTH_CLIENT_SECRET }}
 
       # Liveness and the error shape. No data is ever written to production.
       - name: Smoke test production (read-only)

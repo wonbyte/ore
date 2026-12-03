@@ -50,6 +50,8 @@ describe("ore's own .ore/ci.json", () => {
       "CI_SECRETS_KEY",
       "CLOUDFLARE_ACCOUNT_ID",
       "CLOUDFLARE_API_TOKEN",
+      "OAUTH_CLIENT_ID",
+      "OAUTH_CLIENT_SECRET",
       "PAT_PEPPER",
       "STRATADB_TOKEN",
     ]);

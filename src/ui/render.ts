@@ -52,6 +52,8 @@ export function isPagePath(method: string, pathname: string): boolean {
     pathname === "/admin" ||
     pathname.startsWith("/admin/") ||
     pathname.startsWith("/ui/") ||
+    // Signing in with GitHub: redirects, not pages.
+    pathname.startsWith("/login/oauth/") ||
     // Asked for by browsers and crawlers on their own; they are not
     // owners' pages.
     pathname === "/favicon.ico" ||

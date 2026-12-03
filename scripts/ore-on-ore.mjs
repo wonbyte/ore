@@ -31,6 +31,8 @@ const DEPLOY_SECRETS = [
   "ADMIN_TOKEN",
   "PAT_PEPPER",
   "CI_SECRETS_KEY",
+  "OAUTH_CLIENT_ID",
+  "OAUTH_CLIENT_SECRET",
 ];
 
 const env = process.env;

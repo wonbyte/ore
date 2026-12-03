@@ -18,7 +18,7 @@ import type { ApiContext, ApiHandler } from "./handlers";
 
 const MAX_FORM_BYTES = 4096;
 
-function sameOrigin(context: ApiContext): boolean {
+export function sameOrigin(context: ApiContext): boolean {
   const origin =
     context.request.headers.get("origin") ??
     (() => {
@@ -48,7 +48,7 @@ export function safeNext(value: string | null): string {
   return value;
 }
 
-function redirect(location: string, cookie?: string): Response {
+export function redirect(location: string, cookie?: string): Response {
   const headers: Record<string, string> = {
     location,
     "cache-control": "no-store",
@@ -57,7 +57,7 @@ function redirect(location: string, cookie?: string): Response {
   return new Response(null, { status: 303, headers });
 }
 
-async function readForm(request: Request): Promise<URLSearchParams> {
+export async function readForm(request: Request): Promise<URLSearchParams> {
   const type = request.headers.get("content-type") ?? "";
   if (!type.startsWith("application/x-www-form-urlencoded"))
     throw new HttpError("unprocessable", "send the form urlencoded");
@@ -70,7 +70,7 @@ async function readForm(request: Request): Promise<URLSearchParams> {
 }
 
 // The session the request's cookie names, if it is live.
-async function currentSession(context: ApiContext) {
+export async function currentSession(context: ApiContext) {
   const value = readCookie(context.request, cookieName(context.url));
   if (value === null) return null;
   return findSession(context.catalog, context.env.PAT_PEPPER, value);
@@ -110,7 +110,7 @@ export const login: ApiHandler = async (context) => {
     context.catalog,
     context.env.PAT_PEPPER,
     principal.user.login,
-    principal.pat.id,
+    { patId: principal.pat.id },
   );
   context.logger.info("session.created", { login: principal.user.login });
   return redirect(next, sessionCookie(context.url, value));

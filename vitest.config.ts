@@ -26,6 +26,12 @@ export default defineConfig({
     cloudflareTest({
       wrangler: { configPath: "./wrangler.jsonc" },
       miniflare: {
+        // Signing in with GitHub is optional; the suite turns it on, with
+        // the client test/helpers/fake-github.ts expects.
+        bindings: {
+          OAUTH_CLIENT_ID: "test-oauth-client",
+          OAUTH_CLIENT_SECRET: "test-oauth-secret",
+        },
         serviceBindings: {
           STRATADB: (request: Request) => fake.fetch(request),
           CI: (request: Request) => ci.fetch(request),
