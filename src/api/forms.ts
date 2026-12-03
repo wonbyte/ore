@@ -114,6 +114,7 @@ function formRoute(spec: FormSpec): ApiHandler {
     const login = context.params["login"];
     const run = context.params["run"];
     const secret = context.params["secret"];
+    const comment = context.params["comment"];
     if (
       RESERVED_OWNER_NAMES.has(context.params["owner"] ?? "") ||
       (number !== undefined && !/^[1-9][0-9]{0,8}$/.test(number)) ||
@@ -121,7 +122,8 @@ function formRoute(spec: FormSpec): ApiHandler {
       (token !== undefined && !/^[a-z0-9]{16}$/.test(token)) ||
       (login !== undefined && !/^[a-z0-9][a-z0-9._-]{0,62}$/.test(login)) ||
       (run !== undefined && !CI_RUN_ID.test(run)) ||
-      (secret !== undefined && !CI_SECRET_NAME.test(secret))
+      (secret !== undefined && !CI_SECRET_NAME.test(secret)) ||
+      (comment !== undefined && !/^[0-9a-z]{9}[0-9a-f]{8}$/.test(comment))
     )
       throw new HttpError("not_found", "no such route");
     if (!sameOrigin(context))
@@ -237,6 +239,34 @@ export const setIssueState = formRoute({
   },
   back: (params) => issuePath(params),
   done: (params) => issuePath(params),
+});
+
+// POST /<owner>/<name>/issues/<n>/edit: change an issue's title and
+// description (its author or a writer).
+export const editIssue = formRoute({
+  handler: issues.updateIssue,
+  body: (form) => ({ title: field(form, "title"), body: field(form, "body") }),
+  back: (params) => `${issuePath(params)}/edit`,
+  done: (params) => issuePath(params),
+});
+
+// POST /<owner>/<name>/issues/<n>/comments/<id>/edit: change a comment
+// (its author).
+export const editIssueComment = formRoute({
+  handler: issues.updateComment,
+  body: (form) => ({ body: field(form, "body") }),
+  back: (params) =>
+    `${issuePath(params)}/comments/${params["comment"] ?? ""}/edit`,
+  done: (params) => `${issuePath(params)}#comment-${params["comment"] ?? ""}`,
+});
+
+// POST /<owner>/<name>/pulls/<n>/edit: change a pull request's title and
+// description (its author or a writer).
+export const editPull = formRoute({
+  handler: pulls.updatePull,
+  body: (form) => ({ title: field(form, "title"), body: field(form, "body") }),
+  back: (params) => `${repoPath(params)}/pulls/${params["number"] ?? ""}/edit`,
+  done: (params) => `${repoPath(params)}/pulls/${params["number"] ?? ""}`,
 });
 
 function ciPath(params: RouteParams, run?: unknown): string {

@@ -584,6 +584,17 @@ export const addComment: ApiHandler = async (context) => {
   return json(comment, 201);
 };
 
+export const getComment: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "read");
+  const issue = await loadIssue(context, repo);
+  const id = param(context, "comment");
+  const comment = COMMENT_ID.test(id)
+    ? await context.catalog.getIssueComment(repo, issue.number, id)
+    : null;
+  if (comment === null) throw new HttpError("not_found", "comment not found");
+  return json(comment);
+};
+
 export const updateComment: ApiHandler = async (context) => {
   const { repo, principal: maybe } = await loadRepo(context, "read");
   const principal = participant(maybe);

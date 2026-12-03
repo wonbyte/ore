@@ -524,6 +524,19 @@ export const PullPage = Html.component({
                 ` · opened ${date(pull.createdAt)}`,
               ),
               markdown(h, pull.body),
+              mayChangeState
+                ? h.p(
+                    h.a
+                      .attr(
+                        "href",
+                        AppRoute.PullEdit.href({
+                          params: { owner, name, number },
+                          search: {},
+                        }),
+                      )
+                      .children("Edit"),
+                  )
+                : null,
               pull.state !== "open"
                 ? null
                 : h.aside

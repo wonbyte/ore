@@ -1,14 +1,27 @@
 // View functions the pages share: a repository's header and tabs,
 // Markdown, and how a failed or loading query reads.
 
-import { Option } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import type { View } from "effect/ui";
+import { Mount, type View } from "effect/ui";
 import { Markdown, MarkdownParser, type Html } from "effect/ui/html";
 import type { ApiError, Commit } from "./domain";
 import { AppRoute } from "./routes";
 
 export type Tab = "code" | "pulls" | "issues" | "ci" | "settings";
+
+// Hydration adopts the server's textarea, finds its controlled value
+// already equal and skips writing it, then drops the text child, which
+// empties a textarea whose value was never set. This puts the text back
+// once the element is mounted (mounts run only in the browser).
+export const RestoreText = Mount.make(
+  "RestoreText",
+  { args: { text: Schema.String } },
+  (node: { value: string }, { text }) =>
+    Effect.sync(() => {
+      if (node.value !== text) node.value = text;
+    }),
+);
 
 // Whether a repository query says its viewer administers it (for the
 // Settings tab).

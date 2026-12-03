@@ -621,6 +621,154 @@ describe("web UI forms", () => {
     expect(await get(`/${repo}/commits?ref=nope`)).toContain("No commits.");
   });
 
+  it("edits issues, comments and pull requests by who may", async () => {
+    const { owner, writer, repo } = await pullFixture();
+    const author = await signIn(owner);
+    const other = await signIn(writer);
+    const stranger = await createUser();
+    await call("PUT", `/api/repos/${repo}/collaborators/${stranger.login}`, {
+      token: owner.token,
+      body: { role: "read" },
+    });
+    const reader = await signIn(stranger);
+    const get = async (browser: Browser, path: string) => {
+      const response = await call("GET", path, {
+        headers: { cookie: browser.cookie },
+      });
+      expect(response.status).toBe(200);
+      return response.text();
+    };
+    // An issue with a comment, both the owner's.
+    // Issues and pull requests share numbers: the pull request is #1.
+    const opened = await post(author, `/${repo}/issues`, {
+      csrf: author.csrf,
+      title: "Typo",
+      body: "Old body",
+    });
+    expect(opened.headers.get("location")).toBe(`/${repo}/issues/2`);
+    await post(author, `/${repo}/issues/2/comments`, {
+      csrf: author.csrf,
+      body: "First take",
+    });
+    const comments = (await (
+      await call("GET", `/api/repos/${repo}/issues/2/comments`, {
+        token: owner.token,
+      })
+    ).json()) as { comments: { id: string }[] };
+    const id = comments.comments[0]!.id;
+    // The single-comment read.
+    const one = await call(
+      "GET",
+      `/api/repos/${repo}/issues/2/comments/${id}`,
+      {
+        token: stranger.token,
+      },
+    );
+    expect(await one.json()).toMatchObject({ id, body: "First take" });
+    expect(
+      (
+        await call(
+          "GET",
+          `/api/repos/${repo}/issues/2/comments/zzzzzzzzz00000000`,
+          {
+            token: stranger.token,
+          },
+        )
+      ).status,
+    ).toBe(404);
+    const page = await get(author, `/${repo}/issues/2`);
+    expect(page).toContain(`href="/${repo}/issues/2/edit"`);
+    expect(page).toContain(`href="/${repo}/issues/2/comments/${id}/edit"`);
+    // The edit page shows the saved text.
+    const editing = await get(author, `/${repo}/issues/2/edit`);
+    expect(editing).toContain('value="Typo"');
+    expect(editing).toContain(">Old body</textarea>");
+    expect(
+      (
+        await post(author, `/${repo}/issues/2/edit`, {
+          csrf: author.csrf,
+          title: "Typo fixed",
+          body: "New\r\nbody",
+        })
+      ).headers.get("location"),
+    ).toBe(`/${repo}/issues/2`);
+    expect(
+      await (
+        await call("GET", `/api/repos/${repo}/issues/2`, { token: owner.token })
+      ).json(),
+    ).toMatchObject({ title: "Typo fixed", body: "New\nbody" });
+    // An empty title is refused, back to the edit page.
+    expect(
+      (
+        await post(author, `/${repo}/issues/2/edit`, {
+          csrf: author.csrf,
+          title: "",
+          body: "x",
+        })
+      ).headers.get("location"),
+    ).toBe(`/${repo}/issues/2/edit?error=invalid`);
+    // The comment: its author edits; a writer may not.
+    expect(
+      (
+        await post(author, `/${repo}/issues/2/comments/${id}/edit`, {
+          csrf: author.csrf,
+          body: "Second take",
+        })
+      ).headers.get("location"),
+    ).toBe(`/${repo}/issues/2#comment-${id}`);
+    expect(
+      (
+        await post(other, `/${repo}/issues/2/comments/${id}/edit`, {
+          csrf: other.csrf,
+          body: "Hijack",
+        })
+      ).headers.get("location"),
+    ).toBe(`/${repo}/issues/2/comments/${id}/edit?error=forbidden`);
+    expect(await get(other, `/${repo}/issues/2/comments/${id}/edit`)).toContain(
+      "Only its author can edit this comment.",
+    );
+    expect(await get(other, `/${repo}/issues/2`)).not.toContain(
+      `/comments/${id}/edit`,
+    );
+    // A writer edits someone else's issue; a reader does not see Edit.
+    expect(await get(other, `/${repo}/issues/2`)).toContain(
+      `href="/${repo}/issues/2/edit"`,
+    );
+    expect(await get(reader, `/${repo}/issues/2`)).not.toContain(
+      `/issues/2/edit"`,
+    );
+    expect(await get(reader, `/${repo}/issues/2/edit`)).toContain(
+      "Only its author or a writer can edit this issue.",
+    );
+    // The pull request.
+    expect(await get(author, `/${repo}/pulls/1`)).toContain(
+      `href="/${repo}/pulls/1/edit"`,
+    );
+    expect(
+      (
+        await post(other, `/${repo}/pulls/1/edit`, {
+          csrf: other.csrf,
+          title: "A better change",
+          body: "Why",
+        })
+      ).headers.get("location"),
+    ).toBe(`/${repo}/pulls/1`);
+    expect(
+      await (
+        await call("GET", `/api/repos/${repo}/pulls/1`, { token: owner.token })
+      ).json(),
+    ).toMatchObject({ title: "A better change", body: "Why" });
+    // A comment id the route does not take is no route.
+    expect(
+      (
+        await post(author, `/${repo}/issues/2/comments/NOPE/edit`, {
+          csrf: author.csrf,
+          body: "x",
+        })
+      ).status,
+    ).toBe(404);
+  });
+
   it("counts a head already merged outside ore as merged", async () => {
     const { owner, writer, name, repo, baseSha, headSha } = await pullFixture();
     // main moves to the head commit without ore's merge.

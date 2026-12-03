@@ -474,6 +474,19 @@ export const IssuePage = Html.component({
                     .class("muted")
                     .children(`Assigned to ${issue.assignees.join(", ")}`),
               markdown(h, issue.body),
+              mayChange && session !== null && session.scope !== "read"
+                ? h.p(
+                    h.a
+                      .attr(
+                        "href",
+                        AppRoute.IssueEdit.href({
+                          params: { owner, name, number },
+                          search: {},
+                        }),
+                      )
+                      .children("Edit"),
+                  )
+                : null,
             ),
         }),
         AsyncResult.match(h.queries.comments, {
@@ -494,11 +507,30 @@ export const IssuePage = Html.component({
                   .key(comment.id)
                   .attr("id", `comment-${comment.id}`)
                   .children(
-                    h.p
-                      .class("muted")
-                      .children(
-                        `${comment.author} · ${date(comment.createdAt)}`,
-                      ),
+                    h.p.class("muted").children(
+                      `${comment.author} · ${date(comment.createdAt)}`,
+                      session !== null &&
+                        session.scope !== "read" &&
+                        comment.author === session.login
+                        ? [
+                            " · ",
+                            h.a
+                              .attr(
+                                "href",
+                                AppRoute.IssueCommentEdit.href({
+                                  params: {
+                                    owner,
+                                    name,
+                                    number,
+                                    comment: comment.id,
+                                  },
+                                  search: {},
+                                }),
+                              )
+                              .children("Edit"),
+                          ]
+                        : null,
+                    ),
                     markdown(h, comment.body),
                   ),
               ),
