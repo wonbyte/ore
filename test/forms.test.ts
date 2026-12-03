@@ -96,7 +96,14 @@ async function pullFixture() {
     token: owner.token,
     body: { role: "write" },
   });
-  return { owner, writer, repo, headSha: head.commitOid };
+  return {
+    owner,
+    writer,
+    name,
+    repo,
+    baseSha: base.commitOid,
+    headSha: head.commitOid,
+  };
 }
 
 describe("web UI forms", () => {
@@ -328,9 +335,20 @@ describe("web UI forms", () => {
         })
       ).headers.get("location"),
     ).toBe(`${pull}?error=forbidden`);
+    // An approval names the commit the page showed: another is refused.
+    expect(
+      (
+        await post(reviewer, `${pull}/reviews`, {
+          csrf: reviewer.csrf,
+          verdict: "approve",
+          commit: "0".repeat(40),
+        })
+      ).headers.get("location"),
+    ).toBe(`${pull}?error=conflict`);
     const approved = await post(reviewer, `${pull}/reviews`, {
       csrf: reviewer.csrf,
       verdict: "approve",
+      commit: headSha,
       body: "Looks good",
     });
     expect(approved.headers.get("location")).toBe(pull);
@@ -364,6 +382,15 @@ describe("web UI forms", () => {
         resolved: "true",
       },
     );
+    // Only true or false: anything else is refused, not a reopen.
+    expect(
+      (
+        await post(author, `${pull}/threads/${thread.id}/resolve`, {
+          csrf: author.csrf,
+          resolved: "yes",
+        })
+      ).headers.get("location"),
+    ).toBe(`${pull}?error=invalid`);
     expect(resolved.headers.get("location")).toBe(
       `${pull}#thread-${thread.id}`,
     );
@@ -375,7 +402,11 @@ describe("web UI forms", () => {
       threads: { resolved: boolean; replies: { body: string }[] }[];
     };
     expect(threads.threads).toMatchObject([
-      { resolved: true, replies: [{ body: "Because\nof this" }] },
+      {
+        resolved: true,
+        replies: [{ body: "Because\nof this" }],
+        repliesOmitted: 0,
+      },
     ]);
     expect(
       (
@@ -461,5 +492,38 @@ describe("web UI forms", () => {
         })
       ).status,
     ).toBe(404);
+  });
+
+  it("counts a head already merged outside ore as merged", async () => {
+    const { owner, writer, name, repo, baseSha, headSha } = await pullFixture();
+    // main moves to the head commit without ore's merge.
+    const pushed = await call(
+      "POST",
+      `/${owner.login}/${name}.git/git-receive-pack`,
+      {
+        headers: {
+          authorization: basic(owner.token),
+          "content-type": "application/x-git-receive-pack-request",
+        },
+        rawBody: await pushBody(
+          [{ ref: "refs/heads/main", oldOid: baseSha, newOid: headSha }],
+          [],
+          "report-status",
+        ),
+      },
+    );
+    await pushed.arrayBuffer();
+    const reviewer = await signIn(writer);
+    const merged = await post(reviewer, `/${repo}/pulls/1/merge`, {
+      csrf: reviewer.csrf,
+      method: "merge",
+      sha: headSha,
+    });
+    expect(merged.headers.get("location")).toBe(`/${repo}/pulls/1`);
+    expect(
+      await (
+        await call("GET", `/api/repos/${repo}/pulls/1`, { token: owner.token })
+      ).json(),
+    ).toMatchObject({ state: "merged" });
   });
 });

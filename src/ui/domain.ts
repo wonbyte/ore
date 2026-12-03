@@ -16,6 +16,8 @@ export const Me = Schema.Struct({ user: User });
 export const SessionInfo = Schema.Struct({
   login: Schema.String,
   scope: Schema.String,
+  // The human an agent's session acts for.
+  owner: Schema.optional(Schema.String),
   csrf: Schema.String,
 });
 
@@ -126,6 +128,8 @@ export const Pull = Schema.Struct({
   // The head branch's commit now, which a merge form names so a push
   // since the page loaded is not merged unseen; null when it is gone.
   headSha: Schema.optional(Schema.NullOr(Schema.String)),
+  // The human who owns an agent author.
+  authorOwner: Schema.optional(Schema.String),
   reviewDecision: Schema.optional(Schema.String),
   // Each blocker is described with src/api/blockers.ts's describeBlocker.
   blockers: Schema.optional(Schema.Array(Schema.Unknown)),
@@ -162,6 +166,8 @@ export const Thread = Schema.Struct({
   resolved: Schema.Boolean,
   resolvedBy: Schema.optional(Schema.String),
   replies: Schema.Array(ThreadReply),
+  // Earlier replies the listing left out.
+  repliesOmitted: Schema.optional(Schema.Number),
 });
 export type Thread = typeof Thread.Type;
 export const Threads = Schema.Struct({ threads: Schema.Array(Thread) });
