@@ -237,12 +237,30 @@ const VERDICTS: Record<string, string> = {
   comment: "commented",
 };
 
+// The form that applies the suggestions checked on the page (its
+// checkboxes sit in each thread, joined to it by the form attribute).
+const APPLY_FORM = "apply-suggestions";
+
+// A suggestion the API can still apply: on a line of the head's side,
+// open, and not yet applied.
+function applicable(thread: Thread): boolean {
+  return (
+    thread.suggestion !== undefined &&
+    thread.path !== undefined &&
+    thread.line !== undefined &&
+    (thread.side ?? "new") === "new" &&
+    !thread.resolved &&
+    thread.applied === undefined
+  );
+}
+
 function threadView<Msg>(
   h: Html.H<Msg>,
   base: string,
   csrf: string | null,
   mayResolve: boolean,
   thread: Thread,
+  mayApply = false,
 ) {
   const where =
     thread.path === undefined
@@ -265,6 +283,28 @@ function threadView<Msg>(
       thread.suggestion === undefined
         ? null
         : h.pre.class("suggestion").children(h.code(thread.suggestion)),
+      thread.applied === undefined
+        ? null
+        : h.p
+            .class("muted")
+            .children(
+              "Suggestion applied in ",
+              h.code(thread.applied.commit.slice(0, 7)),
+              ".",
+            ),
+      mayApply && applicable(thread)
+        ? h.p(
+            h.label(
+              h.input.attrs({
+                type: "checkbox",
+                name: "threads",
+                value: thread.id,
+                form: APPLY_FORM,
+              }),
+              " Include this suggestion in the commit",
+            ),
+          )
+        : null,
       (thread.repliesOmitted ?? 0) === 0
         ? null
         : h.p
@@ -643,7 +683,44 @@ export const PullPage = Html.component({
             value.threads.length === 0
               ? null
               : [
-                  h.h3("Threads"),
+                  h.h3.attr("id", "threads").children("Threads"),
+                  // Writers commit suggestions to the head branch while
+                  // the pull request is open, as the API allows.
+                  csrf !== null &&
+                  writer &&
+                  pull?.state === "open" &&
+                  value.threads.some(applicable)
+                    ? h.form
+                        .attrs({
+                          id: APPLY_FORM,
+                          method: "post",
+                          action: `${base}/suggestions`,
+                        })
+                        .class("write")
+                        .children(
+                          h.input.attrs({
+                            type: "hidden",
+                            name: "csrf",
+                            value: csrf,
+                          }),
+                          h.p
+                            .class("muted")
+                            .children(
+                              "Check the suggestions below to commit them to the head branch as one commit; their threads are resolved.",
+                            ),
+                          h.label
+                            .attr("for", "apply-message")
+                            .children("Commit message (optional)"),
+                          h.input.attrs({
+                            id: "apply-message",
+                            name: "message",
+                            autocomplete: "off",
+                          }),
+                          h.button
+                            .attr("type", "submit")
+                            .children("Apply checked suggestions"),
+                        )
+                    : null,
                   h.ol
                     .class("comments threads")
                     .children(
@@ -657,6 +734,7 @@ export const PullPage = Html.component({
                             (session !== null &&
                               thread.author === session.login),
                           thread,
+                          csrf !== null && writer && pull?.state === "open",
                         ),
                       ),
                     ),

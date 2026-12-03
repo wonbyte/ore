@@ -331,6 +331,8 @@ export const Thread = Schema.Struct({
   path: Schema.optional(Schema.String),
   line: Schema.optional(Schema.Number),
   side: Schema.optional(Schema.String),
+  // Set once its suggestion was committed to the head branch.
+  applied: Schema.optional(Schema.Struct({ commit: Schema.String })),
   severity: Schema.optional(Schema.String),
   suggestion: Schema.optional(Schema.String),
   resolved: Schema.Boolean,

@@ -1472,6 +1472,64 @@ describe("web UI forms", () => {
     expect(readerHtml).not.toContain('class="write"');
   });
 
+  it("applies checked suggestions from the pull request page", async () => {
+    const { owner, writer, repo, headSha } = await pullFixture();
+    const author = await signIn(owner);
+    const pull = `/${repo}/pulls/1`;
+    const thread = async (suggestion: string) =>
+      (
+        (await (
+          await call("POST", `/api/repos/${repo}/pulls/1/threads`, {
+            token: writer.token,
+            body: { body: "Try this", path: "README.md", line: 1, suggestion },
+          })
+        ).json()) as { id: string }
+      ).id;
+    const first = await thread("hello, world");
+    const second = await thread("hi there");
+    const page = await (
+      await call("GET", pull, { headers: { cookie: author.cookie } })
+    ).text();
+    expect(page).toContain(`action="${pull}/suggestions"`);
+    expect(page).toContain(
+      `name="threads" value="${first}" form="apply-suggestions"`,
+    );
+    const apply = (fields: Record<string, string>, threads: string[]) => {
+      const body = new URLSearchParams({ csrf: author.csrf, ...fields });
+      for (const id of threads) body.append("threads", id);
+      return call("POST", `${pull}/suggestions`, {
+        headers: {
+          "content-type": FORM,
+          origin: BASE,
+          cookie: author.cookie,
+        },
+        rawBody: body.toString(),
+      });
+    };
+    expect((await apply({}, [])).headers.get("location")).toBe(
+      `${pull}?error=none-checked`,
+    );
+    const applied = await apply({ message: "Apply the greeting" }, [first]);
+    expect(applied.headers.get("location")).toBe(`${pull}#threads`);
+    const branch = (await (
+      await call("GET", `/api/repos/${repo}/branches/feature`, {
+        token: owner.token,
+      })
+    ).json()) as { oid: string };
+    expect(branch.oid).not.toBe(headSha);
+    const after = await (
+      await call("GET", pull, { headers: { cookie: author.cookie } })
+    ).text();
+    expect(after).toContain(
+      `Suggestion applied in <code>${branch.oid.slice(0, 7)}</code>`,
+    );
+    expect(after).not.toContain(`value="${first}" form=`);
+    // One made before its file changed is outdated.
+    expect((await apply({}, [second])).headers.get("location")).toBe(
+      `${pull}?error=suggestion-outdated`,
+    );
+  });
+
   it("counts a head already merged outside ore as merged", async () => {
     const { owner, writer, name, repo, baseSha, headSha } = await pullFixture();
     // main moves to the head commit without ore's merge.

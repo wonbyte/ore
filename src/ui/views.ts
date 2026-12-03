@@ -187,6 +187,9 @@ const FORM_ERRORS: Record<string, string> = {
   "import-refused":
     "That could not be imported: it must be a public https git remote that ore can reach, within the repository limits.",
   "import-branch": "That is not a valid branch name.",
+  "none-checked": "Check at least one suggestion to apply.",
+  "suggestion-outdated":
+    "A checked suggestion is outdated: its file changed since it was made. Apply the others, or edit the file.",
   "member-exists":
     "They already belong: change their role in the list instead.",
   "too-many-members": "This organization has as many members as it may.",
