@@ -24,6 +24,17 @@ describe("ore's own .ore/ci.json", () => {
     ).toEqual(["install", "check", "e2e", "deploy", "smoke"]);
   });
 
+  it("runs check and e2e side by side, and deploys only after both", () => {
+    const byName = new Map(config.steps.map((step) => [step.name, step]));
+    expect(byName.get("check")?.needs).toEqual(["install"]);
+    expect(byName.get("e2e")?.needs).toEqual(["install"]);
+    expect(byName.get("deploy")?.needs).toEqual(["check", "e2e"]);
+    expect(byName.get("smoke")?.needs).toEqual(["deploy"]);
+    // On a topic branch, deploy and smoke are left out and the rest fits.
+    const topic = stepsFor(config, "refs/heads/topic");
+    expect(topic.map((step) => step.name)).toEqual(["install", "check", "e2e"]);
+  });
+
   it("keeps deploy and smoke short, and smoke off the previous workspace", () => {
     const byName = new Map(config.steps.map((step) => [step.name, step]));
     expect(byName.get("deploy")?.timeoutMinutes).toBeLessThanOrEqual(5);

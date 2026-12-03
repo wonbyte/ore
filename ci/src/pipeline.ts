@@ -19,6 +19,7 @@ import type { SourceControlAdapter } from "@cloudflare/ci/worker/source-control"
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
 import type { CiStartRequest, CiStepSpec } from "../../src/ci/contract";
 import { recordStepEnd, recordStepStart } from "./records";
+import { planSteps } from "../../src/ci/plan";
 import { openSecrets, runnerOptions } from "./steps";
 
 // @cloudflare/ci's runtime contract plus this Worker's own bindings. Its
@@ -62,16 +63,27 @@ export class OreCI extends CIWorkflow<CloudflareArtifacts, Bindings> {
         ? { secrets: payload.ore.secrets }
         : {}),
     });
-    let previous: CiRunnerResult | undefined;
-    for (const spec of steps) {
-      const options = runnerOptions(spec, secrets);
-      // A fresh step, like the first, starts from a clean checkout; later
-      // steps chain from whichever step ran last.
-      previous =
-        previous === undefined || spec.fresh === true
-          ? await ci.runner(options)
-          : await previous.runner(options);
-    }
+    const plan = planSteps(steps);
+    if (!plan.ok) throw new Error(plan.error);
+    // Each step starts once the steps it waits for have finished, from the
+    // workspace of the first of them (or a clean checkout). Steps whose
+    // dependencies are done run at the same time.
+    const results: Promise<CiRunnerResult>[] = [];
+    plan.plans.forEach((stepPlan, position) => {
+      const spec = steps[position] as CiStepSpec;
+      results[position] = (async () => {
+        const waited = await Promise.all(
+          stepPlan.waitFor.map(
+            (index) => results[index] as Promise<CiRunnerResult>,
+          ),
+        );
+        const options = runnerOptions(spec, secrets);
+        if (stepPlan.workspaceFrom === null) return ci.runner(options);
+        const parent = waited[stepPlan.waitFor.indexOf(stepPlan.workspaceFrom)];
+        return (parent as CiRunnerResult).runner(options);
+      })();
+    });
+    await Promise.all(results);
   }
 }
 

@@ -36,6 +36,7 @@ export async function runId(
     step.secrets ?? [],
     step.sourceControl === true,
     step.fresh === true,
+    step.needs ?? null,
   ]);
   const digest = await crypto.subtle.digest(
     "SHA-256",

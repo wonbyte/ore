@@ -524,6 +524,26 @@ describe("the runs API", () => {
     ).toBe(404);
   });
 
+  it("shows each branch tip's run in the refs API", async () => {
+    const { owner, name, id } = await repoWithRun();
+    await control(`runs/${id}`, { status: "passed" });
+    const list = (await (
+      await call("GET", `/api/repos/${owner.login}/${name}/branches`, {
+        token: owner.token,
+      })
+    ).json()) as { branches: { name: string; ci?: unknown }[] };
+    expect(list.branches.find((branch) => branch.name === "main")?.ci).toEqual({
+      id,
+      status: "passed",
+    });
+    const one = (await (
+      await call("GET", `/api/repos/${owner.login}/${name}/branches/main`, {
+        token: owner.token,
+      })
+    ).json()) as { ci?: unknown };
+    expect(one.ci).toEqual({ id, status: "passed" });
+  });
+
   it("only looks a run up under the repository that owns it", async () => {
     const first = await repoWithRun();
     const other = await createUser();

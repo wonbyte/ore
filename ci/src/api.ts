@@ -20,6 +20,7 @@ import {
   type CiStartRequest,
   type CiStartResponse,
 } from "../../src/ci/contract";
+import { planSteps } from "../../src/ci/plan";
 import {
   listSteps,
   markRestart,
@@ -172,11 +173,16 @@ function parseStart(value: unknown): CiStartRequest {
           body.secrets === undefined)) ||
       (step.sourceControl !== undefined &&
         typeof step.sourceControl !== "boolean") ||
-      (step.fresh !== undefined && typeof step.fresh !== "boolean")
+      (step.fresh !== undefined && typeof step.fresh !== "boolean") ||
+      (step.needs !== undefined &&
+        (!Array.isArray(step.needs) ||
+          !step.needs.every((need: unknown) => typeof need === "string")))
     )
       throw new BadRequest("malformed step in start request");
     names.add(step.name);
   }
+  const plan = planSteps(body.steps);
+  if (!plan.ok) throw new BadRequest(`steps cannot run: ${plan.error}`);
   if (
     body.key !== undefined &&
     (typeof body.key !== "string" || !CI_RUN_KEY.test(body.key))

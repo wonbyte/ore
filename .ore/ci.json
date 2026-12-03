@@ -12,12 +12,14 @@
     {
       "name": "check",
       "run": "node --version && npm run check",
-      "timeoutMinutes": 30
+      "timeoutMinutes": 30,
+      "needs": ["install"]
     },
     {
       "name": "e2e",
       "run": "scripts/e2e.sh",
-      "timeoutMinutes": 20
+      "timeoutMinutes": 20,
+      "needs": ["install"]
     },
     {
       "name": "deploy",
@@ -33,7 +35,8 @@
         "PAT_PEPPER",
         "CI_SECRETS_KEY"
       ],
-      "timeoutMinutes": 4
+      "timeoutMinutes": 4,
+      "needs": ["check", "e2e"]
     },
     {
       "name": "smoke",
@@ -42,7 +45,8 @@
         "branches": ["main"]
       },
       "timeoutMinutes": 3,
-      "fresh": true
+      "fresh": true,
+      "needs": ["deploy"]
     }
   ]
 }

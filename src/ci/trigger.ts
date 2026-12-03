@@ -19,6 +19,7 @@ import {
   stepsFor,
 } from "./config";
 import { startMirror } from "./mirror";
+import { planSteps } from "./plan";
 import { sealRunSecrets } from "./secrets";
 
 export interface RunRequest {
@@ -85,6 +86,18 @@ export async function startRun(
   // pipeline with none left has nothing to run here.
   const steps = stepsFor(parsed.config, run.ref);
   if (steps.length === 0) return { kind: "no_steps" };
+  // Leaving steps out can change who waits for whom; the plan for this ref
+  // must still fit.
+  const plan = planSteps(steps);
+  if (!plan.ok) {
+    const record: CiRunRecord = {
+      ...base,
+      id: null,
+      error: `${CI_CONFIG_PATH}: for ${run.ref}: ${plan.error}`,
+    };
+    await catalog.recordCiRun(repo, record);
+    return { kind: "invalid", record };
+  }
   const secrets = await sealRunSecrets(
     catalog,
     env.CI_SECRETS_KEY,

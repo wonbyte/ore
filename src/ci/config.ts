@@ -21,7 +21,9 @@
 // narrowing where it runs (a deploy step on main only), and may name
 // repository secrets it receives as environment variables; see secrets.ts
 // for which runs may have them. A step with "fresh": true starts from a
-// clean checkout instead of the previous step's workspace. Unknown fields are refused, so
+// clean checkout instead of the previous step's workspace, and "needs"
+// lists earlier steps it waits for (plan.ts): steps whose needs are done
+// run at the same time. Unknown fields are refused, so
 // a typo ("step", "timeout") is an error rather than silently ignored.
 
 import { isValidBranchPattern, tagPatternMatches } from "../git/refs";
@@ -36,6 +38,7 @@ import {
   MAX_CI_TIMEOUT_MINUTES,
   type CiStepSpec,
 } from "./contract";
+import { planSteps } from "./plan";
 
 export {
   MAX_CI_CACHE_PATHS,
@@ -45,6 +48,9 @@ export {
 };
 
 export const CI_CONFIG_PATH = ".ore/ci.json";
+
+// The most steps one step may wait for.
+export const MAX_CI_NEEDS = 5;
 
 export const MAX_CI_CONFIG_BYTES = 64 * 1024;
 export const DEFAULT_CI_TIMEOUT_MINUTES = 15;
@@ -88,6 +94,8 @@ export function parseCiConfig(text: string): CiConfigResult {
         : patterns(on["branches"], "branches");
     const tags = on["tags"] === undefined ? [] : patterns(on["tags"], "tags");
     const steps = parseSteps(root["steps"]);
+    const plan = planSteps(steps);
+    if (!plan.ok) throw new Invalid(plan.error);
     return { ok: true, config: { branches, tags, steps } };
   } catch (error) {
     if (error instanceof Invalid) return invalid(error.message);
@@ -102,14 +110,19 @@ export function ciRunsOn(config: CiConfig, ref: string): boolean {
 
 // The steps a run for `ref` executes, as ore-ci receives them: steps whose
 // own filters exclude the ref are left out.
+// A step that needs a left-out step no longer waits for it; one left with
+// no needs waits for the step before it, as any step without needs does.
 export function stepsFor(config: CiConfig, ref: string): CiStepSpec[] {
-  return config.steps
-    .filter(
-      (step) =>
-        (step.branches === undefined && step.tags === undefined) ||
-        refMatches(step.branches ?? [], step.tags ?? [], ref),
-    )
-    .map(({ branches: _branches, tags: _tags, ...spec }) => spec);
+  const kept = config.steps.filter(
+    (step) =>
+      (step.branches === undefined && step.tags === undefined) ||
+      refMatches(step.branches ?? [], step.tags ?? [], ref),
+  );
+  const names = new Set(kept.map((step) => step.name));
+  return kept.map(({ branches: _branches, tags: _tags, needs, ...spec }) => {
+    const remaining = needs?.filter((need) => names.has(need)) ?? [];
+    return remaining.length > 0 ? { ...spec, needs: remaining } : spec;
+  });
 }
 
 function refMatches(
@@ -170,7 +183,16 @@ function parseSteps(value: unknown): CiConfigStep[] {
     const step = object(raw, what);
     only(
       step,
-      ["name", "run", "cache", "timeoutMinutes", "on", "secrets", "fresh"],
+      [
+        "name",
+        "run",
+        "cache",
+        "timeoutMinutes",
+        "on",
+        "secrets",
+        "fresh",
+        "needs",
+      ],
       what,
     );
     const name = step["name"];
@@ -206,6 +228,19 @@ function parseSteps(value: unknown): CiConfigStep[] {
       if (typeof step["fresh"] !== "boolean")
         throw new Invalid(`${what}: "fresh" must be true or false`);
       if (step["fresh"]) spec = { ...spec, fresh: true };
+    }
+    if (step["needs"] !== undefined) {
+      const needs = step["needs"];
+      if (
+        !Array.isArray(needs) ||
+        needs.length === 0 ||
+        needs.length > MAX_CI_NEEDS ||
+        !needs.every((need) => typeof need === "string" && need !== name)
+      )
+        throw new Invalid(
+          `${what}: "needs" must be a list of 1 to ${MAX_CI_NEEDS} earlier step names`,
+        );
+      spec = { ...spec, needs: [...new Set(needs as string[])] };
     }
     if (step["secrets"] !== undefined)
       spec = { ...spec, secrets: secretNames(step["secrets"], what) };
