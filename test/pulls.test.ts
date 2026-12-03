@@ -1068,4 +1068,82 @@ describe("pull request reviews", () => {
     const all = await api("GET", repo, "/pulls/1/threads", repo.reader);
     expect(all.body["threads"]).toHaveLength(2);
   });
+
+  it("refuse approvals between an agent and its owner", async () => {
+    const repo = await fixture();
+    // The repository owner's agent; the owner opens the pull request.
+    const agent = await agentFor(repo);
+    await commitOn(repo, "topic", { "b.txt": "b\n" }, "add b");
+    await api("POST", repo, "/pulls", repo.owner, {
+      title: "Add b",
+      head: "topic",
+    });
+    const own = await api("POST", repo, "/pulls/1/reviews", agent, {
+      verdict: "approve",
+    });
+    expect(own.status).toBe(403);
+    // The agent opens one; its owner cannot approve it either.
+    await commitOn(repo, "agent-topic", { "c.txt": "c\n" }, "add c");
+    const opened = await api("POST", repo, "/pulls", agent, {
+      title: "Add c",
+      head: "agent-topic",
+    });
+    expect(opened.status).toBe(201);
+    const owner = await api("POST", repo, "/pulls/2/reviews", repo.owner, {
+      verdict: "approve",
+    });
+    expect(owner.status).toBe(403);
+    // Anyone else may.
+    const other = await api("POST", repo, "/pulls/2/reviews", repo.writer, {
+      verdict: "approve",
+    });
+    expect(other.status).toBe(201);
+  });
+
+  it("stop counting approvals from reviewers who lost write access", async () => {
+    const repo = await fixture();
+    await commitOn(repo, "topic", { "b.txt": "b\n" }, "add b");
+    await api("POST", repo, "/pulls", repo.owner, {
+      title: "Add b",
+      head: "topic",
+    });
+    await api("PUT", repo, "/branch-rules", repo.owner, {
+      rules: [{ pattern: "main", requiredApprovals: { humans: 1 } }],
+    });
+    const approved = await api("POST", repo, "/pulls/1/reviews", repo.writer, {
+      verdict: "approve",
+    });
+    expect(approved.status).toBe(201);
+    expect(
+      (await api("GET", repo, "/pulls/1", repo.owner)).body["blockers"],
+    ).toEqual([]);
+    await call(
+      "PUT",
+      `/api/repos/${repo.owner.login}/${repo.name}/collaborators/${repo.writer.login}`,
+      { token: repo.owner.token, body: { role: "read" } },
+    );
+    const view = await api("GET", repo, "/pulls/1", repo.owner);
+    expect(view.body).toMatchObject({
+      reviewDecision: "review_required",
+      approvals: { humans: 0, agents: 0 },
+    });
+  });
+
+  it("reconcile a pull request merged outside ore despite its blockers", async () => {
+    const repo = await fixture();
+    const head = await commitOn(repo, "topic", { "b.txt": "b\n" }, "add b");
+    await api("POST", repo, "/pulls", repo.writer, {
+      title: "Add b",
+      head: "topic",
+    });
+    await api("PUT", repo, "/branch-rules", repo.owner, {
+      rules: [{ pattern: "main", requiredApprovals: { humans: 2 } }],
+    });
+    // Fast-forward main to the head with a plain push.
+    await push(repo, "main", [], head);
+    const merged = await api("PUT", repo, "/pulls/1/merge", repo.owner, {});
+    expect(merged.status).toBe(409);
+    expect(merged.body["reason"]).toMatch(/is now merged/);
+    expect(merged.body).not.toHaveProperty("blockers");
+  });
 });

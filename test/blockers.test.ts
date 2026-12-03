@@ -100,6 +100,22 @@ describe("review state", () => {
     expect(reviewState(reviews, HEAD, false).approvals.humans).toBe(1);
   });
 
+  it("does not bring back an approval when a later review is dismissed", () => {
+    const state = reviewState(
+      [
+        review("ann", "approve"),
+        review("ann", "request_changes", { dismissed: true }),
+      ],
+      HEAD,
+      false,
+    );
+    expect(state).toEqual({
+      approvals: { humans: 0, agents: 0 },
+      changesRequested: [],
+      staleApprovals: 0,
+    });
+  });
+
   it("keeps a request for changes on an older commit", () => {
     const state = reviewState(
       [review("ann", "request_changes", { commit: OLD })],
