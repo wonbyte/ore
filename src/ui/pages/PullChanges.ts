@@ -12,6 +12,7 @@ import { Html } from "effect/ui/html";
 import {
   CurrentSession,
   GetPullCommits,
+  GetPull,
   GetPullFiles,
   GetRepo,
   PullThreads,
@@ -109,6 +110,8 @@ interface Annotations {
   readonly threads: ReadonlyMap<string, ReadonlyArray<Thread>>;
   readonly target: Place | undefined;
   readonly csrf: string | null;
+  // The head the page shows, which a new thread names.
+  readonly head: string;
 }
 
 function inlineThread<Msg>(
@@ -133,6 +136,13 @@ function inlineThread<Msg>(
       thread.suggestion === undefined
         ? null
         : h.pre.class("suggestion").children(h.code(thread.suggestion)),
+      (thread.repliesOmitted ?? 0) === 0
+        ? null
+        : h.p
+            .class("muted")
+            .children(
+              `${thread.repliesOmitted} earlier repl${thread.repliesOmitted === 1 ? "y is" : "ies are"} not shown.`,
+            ),
       thread.replies.map((reply) =>
         h.div
           .key(reply.id)
@@ -216,6 +226,11 @@ function lineView<Msg>(
                 type: "hidden",
                 name: "path",
                 value: place.path,
+              }),
+              h.input.attrs({
+                type: "hidden",
+                name: "commit",
+                value: notes.head,
               }),
               h.input.attrs({
                 type: "hidden",
@@ -317,6 +332,15 @@ export const PullFilesPage = Html.component({
         number: props.number,
       }),
     },
+    // Whether it is open: only an open pull request takes new threads.
+    pull: {
+      query: GetPull,
+      args: ({ props }) => ({
+        owner: props.owner,
+        name: props.name,
+        number: props.number,
+      }),
+    },
     threads: {
       query: PullThreads,
       args: ({ props }) => ({
@@ -340,8 +364,13 @@ export const PullFilesPage = Html.component({
         : null;
       // As the API: anyone signed in who reads the repository may start
       // a thread, with a token that writes.
+      const open =
+        AsyncResult.isSuccess(h.queries.pull) &&
+        h.queries.pull.value.state === "open";
       const csrf =
-        session === null || session.scope === "read" ? null : session.csrf;
+        session === null || session.scope === "read" || !open
+          ? null
+          : session.csrf;
       const target =
         h.props.path !== undefined && h.props.line !== undefined
           ? {
@@ -372,22 +401,37 @@ export const PullFilesPage = Html.component({
             const all = AsyncResult.isSuccess(h.queries.threads)
               ? h.queries.threads.value.threads
               : [];
+            // The lines this page shows, so a thread on any other line
+            // (outside the hunks, or in a file without a diff here) is
+            // counted rather than lost.
+            const shown = new Set<string>();
+            for (const file of value.files)
+              if (file.patch !== undefined)
+                for (const line of numberLines(file.patch))
+                  if (line.side !== undefined && line.line !== undefined)
+                    shown.add(
+                      placeKey({
+                        path: file.path,
+                        side: line.side,
+                        line: line.line,
+                      }),
+                    );
             const threads = new Map<string, Array<Thread>>();
             let elsewhere = 0;
             for (const thread of all) {
               if (thread.path === undefined) continue;
-              if (
-                thread.commit !== value.headSha ||
-                thread.line === undefined
-              ) {
+              const key =
+                thread.line === undefined || thread.commit !== value.headSha
+                  ? undefined
+                  : placeKey({
+                      path: thread.path,
+                      side: thread.side === "old" ? "old" : "new",
+                      line: thread.line,
+                    });
+              if (key === undefined || !shown.has(key)) {
                 elsewhere++;
                 continue;
               }
-              const key = placeKey({
-                path: thread.path,
-                side: thread.side === "old" ? "old" : "new",
-                line: thread.line,
-              });
               threads.set(key, [...(threads.get(key) ?? []), thread]);
             }
             const notes: Annotations = {
@@ -397,6 +441,7 @@ export const PullFilesPage = Html.component({
               threads,
               target,
               csrf,
+              head: value.headSha,
             };
             const uncounted = value.files.some(
               (file) => file.additions === undefined,
@@ -424,10 +469,25 @@ export const PullFilesPage = Html.component({
                 : h.p
                     .class("muted")
                     .children("Select a line number to comment on it."),
+              AsyncResult.isFailure(h.queries.threads)
+                ? h.p.class("muted").children(
+                    "Review threads could not be loaded. ",
+                    h.a
+                      .attr(
+                        "href",
+                        AppRoute.Pull.href({
+                          params: { owner, name, number },
+                          search: {},
+                        }),
+                      )
+                      .children("See the conversation"),
+                    ".",
+                  )
+                : null,
               elsewhere === 0
                 ? null
                 : h.p.class("muted").children(
-                    `${elsewhere} thread(s) on files are not shown here: they are on an earlier commit or on a whole file. `,
+                    `${elsewhere} thread(s) on files are not shown here: they are on an earlier commit, a whole file or lines outside these diffs. `,
                     h.a
                       .attr(
                         "href",
@@ -458,6 +518,7 @@ export const PullFilesPage = Html.component({
     Component.provide([
       CurrentSession.layer,
       GetRepo.layer,
+      GetPull.layer,
       GetPullFiles.layer,
       PullThreads.layer,
     ]),

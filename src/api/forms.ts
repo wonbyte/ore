@@ -81,15 +81,16 @@ function safeEqual(given: string, expected: string): boolean {
 }
 
 function withError(path: string, code: FormError): string {
-  return `${path}?error=${code}`;
+  return `${path}${path.includes("?") ? "&" : "?"}error=${code}`;
 }
 
 interface FormSpec {
   readonly handler: ApiHandler;
   // The JSON body for the API, from the form's fields.
   readonly body: (form: URLSearchParams) => Record<string, unknown>;
-  // The page the form is on.
-  readonly back: (params: RouteParams) => string;
+  // The page the form is on; once the form is read, from its fields too
+  // (to reopen what was being written).
+  readonly back: (params: RouteParams, form?: URLSearchParams) => string;
   // Where to go once the API accepted it, from its JSON answer.
   readonly done: (params: RouteParams, answer: unknown) => string;
   // An answer of the form's own instead of the redirect to `done`, for an
@@ -149,9 +150,10 @@ function formRoute(spec: FormSpec): ApiHandler {
       if (code === null) throw error;
       return redirect(withError(back, code));
     }
+    const backHere = spec.back(context.params, form);
     const expected = await csrfToken(context.env.PAT_PEPPER, found.sessionId);
     if (!safeEqual(form.get("csrf") ?? "", expected))
-      return redirect(withError(back, "expired"));
+      return redirect(withError(backHere, "expired"));
 
     const apiContext: ApiContext = {
       ...context,
@@ -168,7 +170,7 @@ function formRoute(spec: FormSpec): ApiHandler {
       redirect(
         code === "done"
           ? spec.done(context.params, null)
-          : withError(back, code),
+          : withError(backHere, code),
       );
     let response: Response;
     try {
@@ -438,15 +440,27 @@ export const rerunRun = formRoute({
 export const createThread = formRoute({
   handler: reviews.createThread,
   body: (form) => {
-    const line = Number(form.get("line") ?? "");
+    const line = form.get("line");
+    const commit = form.get("commit");
     return {
       path: form.get("path") ?? "",
-      ...(Number.isInteger(line) && line > 0 ? { line } : {}),
+      // Anything but a line number is the API's to refuse, not a thread
+      // on the whole file.
+      ...(line === null || line === "" ? {} : { line: Number(line) }),
       side: form.get("side") ?? "new",
+      ...(commit === null ? {} : { commit }),
       body: field(form, "body"),
     };
   },
-  back: (params) => `${repoPath(params)}/pulls/${params["number"] ?? ""}/files`,
+  // Back to the line, so its form is open again.
+  back: (params, form) => {
+    const files = `${repoPath(params)}/pulls/${params["number"] ?? ""}/files`;
+    const path = form?.get("path");
+    const line = form?.get("line");
+    if (!path || !line || !/^[1-9][0-9]{0,7}$/.test(line)) return files;
+    const side = form?.get("side") === "old" ? "old" : "new";
+    return `${files}?${new URLSearchParams({ path, line, side }).toString()}`;
+  },
   done: (params, answer) =>
     `${repoPath(params)}/pulls/${params["number"] ?? ""}/files#thread-${String((answer as { id?: unknown } | null)?.id ?? "")}`,
 });

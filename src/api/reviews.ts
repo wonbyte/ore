@@ -540,8 +540,17 @@ export const createThread: ApiHandler = async (context) => {
   const principal = requirePrincipal(maybe);
   const pull = await loadPull(context, repo);
   mustBeOpen(pull);
-  const finding = parseFinding(await readJson(context.request), "thread");
+  const body = await readJson(context.request);
+  const finding = parseFinding(body, "thread");
   const head = await currentHead(context, repo, pull);
+  // As a review: a thread placed by what a page showed names that head,
+  // so it cannot land on a line that has since moved.
+  const commit = (body as Record<string, unknown>)["commit"];
+  if (commit !== undefined && commit !== head)
+    throw new HttpError(
+      "conflict",
+      `the head branch is at ${head}, not ${String(commit).slice(0, 40)}; comment on the current commit`,
+    );
   await checkLocations(context, repo, pull, head, [finding]);
   const thread = threadFrom(finding, principal, head, new Date().toISOString());
   await context.catalog.createThread(repo, pull.number, thread, mustBeOpen);
