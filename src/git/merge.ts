@@ -38,6 +38,14 @@ interface Entry {
   readonly hash: string;
 }
 
+// The three-way choice for one field: the side that changed it, or null
+// when both changed it differently.
+function pick(base: string, ours: string, theirs: string): string | null {
+  if (ours === theirs || theirs === base) return ours;
+  if (ours === base) return theirs;
+  return null;
+}
+
 const same = (a: Entry | undefined, b: Entry | undefined) =>
   a === b ||
   (a !== undefined &&
@@ -102,6 +110,18 @@ export async function mergeTrees(
         }
         if (merged === EMPTY) continue;
         chosen = { mode: TREE_MODE, hash: merged };
+      } else if (
+        was !== undefined &&
+        mine !== undefined &&
+        other !== undefined &&
+        pick(was.mode, mine.mode, other.mode) !== null &&
+        pick(was.hash, mine.hash, other.hash) !== null
+      ) {
+        // One side changed the mode (chmod +x), the other the content.
+        chosen = {
+          mode: pick(was.mode, mine.mode, other.mode) as string,
+          hash: pick(was.hash, mine.hash, other.hash) as string,
+        };
       } else {
         if (conflicts.length < MAX_CONFLICTS)
           conflicts.push(`${prefix}${name}`);

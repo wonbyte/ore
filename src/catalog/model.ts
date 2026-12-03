@@ -21,7 +21,7 @@
 //   {ore:repo:<owner>/<name>}:<generation>:mirror         MirrorConfig
 //   {ore:repo:<owner>/<name>}:<generation>:numbers        NumberCounter (pull requests, later issues)
 //   {ore:repo:<owner>/<name>}:<generation>:pull:<n>       PullRequestRecord
-//   {ore:repo:<owner>/<name>}:<generation>:pulls-open     number[] of open pull requests
+//   {ore:repo:<owner>/<name>}:<generation>:pulls-open     OpenPull[]: the open pull requests and their branches
 //
 // The generation is a random id minted when a repository is created. Every
 // per-repository record other than the metadata lives under it, so a
@@ -162,6 +162,14 @@ export interface NumberCounter {
 
 export type PullRequestState = "open" | "closed" | "merged";
 
+// One entry of the open index: enough to refuse a duplicate without
+// reading every record.
+export interface OpenPull {
+  readonly number: number;
+  readonly base: string;
+  readonly head: string;
+}
+
 export type MergeMethod = "merge" | "squash" | "fast-forward";
 
 // A pull request: a request to bring the head branch's commits into the
@@ -176,6 +184,11 @@ export interface PullRequestRecord {
   // Branch names, without refs/heads/.
   readonly base: string;
   readonly head: string;
+  // The head commit when the pull request was opened, reopened or
+  // retargeted. Once it is in the base, the pull request was merged
+  // outside ore; a head branch reset to a commit the base already had is
+  // not taken for a merge.
+  readonly trackedHead: string;
   readonly createdAt: string;
   readonly updatedAt: string;
   // Set when the state is closed.
