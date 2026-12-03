@@ -487,6 +487,7 @@ describe("repository import", () => {
     expect(importing.html).toContain(">importing</span>");
     expect(importing.html).toContain("https://example.com/x.git");
     expect(importing.html).not.toContain("This repository is empty");
+    expect(importing.html).toContain('rel="external">Refresh</a>');
     expect((await page(`/${owner.login}`)).html).toContain(">importing</span>");
     // Failed: the reason, and the way to free the name.
     const failed = unique("imp");
@@ -515,5 +516,19 @@ describe("repository import", () => {
       }).toString(),
     });
     expect(refused.headers.get("location")).toBe("/?error=import-refused");
+    const badBranch = await call("POST", "/new/import", {
+      headers: {
+        cookie,
+        origin: BASE,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      rawBody: new URLSearchParams({
+        csrf,
+        name: unique("imp"),
+        url: "https://example.com/x.git",
+        branch: "a..b",
+      }).toString(),
+    });
+    expect(badBranch.headers.get("location")).toBe("/?error=import-branch");
   });
 });
