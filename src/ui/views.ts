@@ -186,6 +186,35 @@ export function writeForm<Msg>(
     );
 }
 
+// The tabs of one pull request: its conversation, commits and files.
+export function pullTabs<Msg>(
+  h: Html.H<Msg>,
+  owner: string,
+  name: string,
+  number: number,
+  active: "conversation" | "commits" | "files",
+): View.Content<Msg> {
+  const params = { owner, name, number };
+  const tab = (id: typeof active, label: string, href: string) =>
+    h.a
+      .attr("href", href)
+      .class("filter", active === id && "active")
+      .attr("aria-current", active === id ? "page" : "false")
+      .children(label);
+  return h.nav
+    .class("filters")
+    .attr("aria-label", "Pull request")
+    .children(
+      tab(
+        "conversation",
+        "Conversation",
+        AppRoute.Pull.href({ params, search: {} }),
+      ),
+      tab("commits", "Commits", AppRoute.PullCommits.href({ params })),
+      tab("files", "Files changed", AppRoute.PullFiles.href({ params })),
+    );
+}
+
 export function stateBadge<Msg>(
   h: Html.H<Msg>,
   state: string,

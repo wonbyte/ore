@@ -170,6 +170,32 @@ export const Pull = Schema.Struct({
 });
 export type Pull = typeof Pull.Type;
 
+export const PullCommit = Schema.Struct({
+  hash: Schema.String,
+  message: Schema.String,
+  author: Schema.Struct({ name: Schema.String }),
+  authoredAt: Schema.Number,
+});
+export const PullCommits = Schema.Struct({
+  commits: Schema.Array(PullCommit),
+  truncated: Schema.Boolean,
+});
+
+export const PullFile = Schema.Struct({
+  path: Schema.String,
+  status: Schema.String,
+  additions: Schema.optional(Schema.Number),
+  deletions: Schema.optional(Schema.Number),
+  patch: Schema.optional(Schema.String),
+  // too_large, binary, submodule or unavailable.
+  patchOmitted: Schema.optional(Schema.String),
+});
+export type PullFile = typeof PullFile.Type;
+export const PullFiles = Schema.Struct({
+  files: Schema.Array(PullFile),
+  truncated: Schema.Boolean,
+});
+
 export const Review = Schema.Struct({
   id: Schema.String,
   author: Schema.String,
