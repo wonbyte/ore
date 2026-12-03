@@ -19,9 +19,8 @@
 // is involved.
 
 import type { Principal } from "../auth/principal";
-import { httpErrorForArtifacts } from "../artifacts/errors";
+import { artifactsErrorCode, httpErrorForArtifacts } from "../artifacts/errors";
 import {
-  MAX_OPEN_PULLS,
   MAX_PULL_BODY_BYTES,
   MAX_PULL_TITLE,
   type MergeMethod,
@@ -30,7 +29,12 @@ import {
   type RepoRecord,
 } from "../catalog/model";
 import { HttpError } from "../errors";
-import { diffTrees, unifiedDiff, type FileChange } from "../git/diff";
+import {
+  diffTrees,
+  MAX_PATCH_FILE_BYTES,
+  unifiedDiff,
+  type FileChange,
+} from "../git/diff";
 import { compareCommits, type Comparison } from "../git/graph";
 import { mergeTrees } from "../git/merge";
 import {
@@ -55,7 +59,9 @@ type Commit = ArtifactsCommitMetadata;
 // bytes of patches its file list carries in one answer.
 export const MAX_PULL_COMMITS = 250;
 export const MAX_PATCH_TOTAL_BYTES = 1024 * 1024;
-const PARALLEL_BLOB_READS = 8;
+// Files whose two sides are read at once, each side at most
+// MAX_PATCH_FILE_BYTES: at most 2 MiB of file content in memory.
+const PARALLEL_BLOB_READS = 2;
 
 const STATES: ReadonlySet<PullRequestState> = new Set([
   "open",
@@ -236,12 +242,15 @@ interface Live {
   readonly comparison: Compared | null;
 }
 
-// An open pull request whose head is already in its base was merged
-// outside ore (pushed or merged locally): it is marked merged, as GitHub
-// does. Returns the record as it now stands.
+// An open pull request whose tracked head commit is now in its base was
+// merged outside ore (merged locally and pushed): it is marked merged, as
+// GitHub does. A head branch merely reset to a commit the base already
+// had adds no commits but is not a merge, so it stays open. Returns the
+// record as it now stands.
 async function reconcile(
   context: ApiContext,
   repo: RepoRecord,
+  artifacts: ArtifactsRepo,
   pull: PullRequestRecord,
   live: Live,
 ): Promise<PullRequestRecord> {
@@ -256,6 +265,19 @@ async function reconcile(
     return pull;
   const head = live.tips.head;
   const base = live.tips.base;
+  if (pull.trackedHead !== head) {
+    const tracked = await compareCommits<Commit>(
+      artifacts,
+      base,
+      pull.trackedHead,
+    );
+    if (
+      tracked.kind !== "compared" ||
+      tracked.mergeBase === null ||
+      tracked.ahead.length > 0
+    )
+      return pull;
+  }
   const updated = await context.catalog.updatePull(
     repo,
     pull.number,
@@ -297,7 +319,10 @@ async function liveView(
   const head = tips.head;
   const result = await withArtifacts(context, repo, async (artifacts) => {
     const comparison = await compare(artifacts, base, head);
-    const current = await reconcile(context, repo, pull, { tips, comparison });
+    const current = await reconcile(context, repo, artifacts, pull, {
+      tips,
+      comparison,
+    });
     const merge =
       current.state === "open" && comparison.ahead.length > 0
         ? await mergeability(artifacts, { base, head }, comparison)
@@ -366,28 +391,15 @@ async function emit(
 
 // ---- handlers ------------------------------------------------------------------
 
-// The open pull request from `head` into `base`, if there is one.
-async function openDuplicate(
-  context: ApiContext,
-  repo: RepoRecord,
-  base: string,
-  head: string,
-  except?: number,
-): Promise<PullRequestRecord | undefined> {
-  return (await context.catalog.listOpenPulls(repo)).find(
-    (pull) =>
-      pull.base === base && pull.head === head && pull.number !== except,
-  );
-}
-
 // Checks that `head` can be proposed into `base`: both exist, they share
-// history and the head has commits the base lacks.
+// history and the head has commits the base lacks. Returns the head
+// commit.
 async function checkProposal(
   context: ApiContext,
   repo: RepoRecord,
   base: string,
   head: string,
-): Promise<void> {
+): Promise<string> {
   if (base === head)
     throw new HttpError(
       "unprocessable",
@@ -410,6 +422,7 @@ async function checkProposal(
       "unprocessable",
       `${head} has no commits that ${base} does not have`,
     );
+  return headOid;
 }
 
 export const createPull: ApiHandler = async (context) => {
@@ -422,13 +435,7 @@ export const createPull: ApiHandler = async (context) => {
     body["base"] === undefined
       ? repo.defaultBranch
       : parseBranch(body["base"], "base");
-  await checkProposal(context, repo, base, head);
-  const duplicate = await openDuplicate(context, repo, base, head);
-  if (duplicate !== undefined)
-    throw new HttpError(
-      "conflict",
-      `pull request #${duplicate.number} already proposes ${head} into ${base}`,
-    );
+  const trackedHead = await checkProposal(context, repo, base, head);
   const now = new Date().toISOString();
   const pull = await context.catalog.createPull(repo, {
     title,
@@ -437,6 +444,7 @@ export const createPull: ApiHandler = async (context) => {
     author: login(principal),
     base,
     head,
+    trackedHead,
     createdAt: now,
     updatedAt: now,
   });
@@ -463,19 +471,8 @@ export const listPulls: ApiHandler = async (context) => {
       "unprocessable",
       "before must be a pull request number",
     );
-  if (state === "open") {
-    // The open index holds at most MAX_OPEN_PULLS numbers; it is paged in
-    // memory.
-    const open = (await context.catalog.listOpenPulls(repo)).filter(
-      (pull) => before === null || pull.number < before,
-    );
-    const page = open.slice(0, limit);
-    const last = page[page.length - 1];
-    return json({
-      pulls: page,
-      next: open.length > limit && last !== undefined ? last.number : null,
-    });
-  }
+  if (state === "open")
+    return json(await context.catalog.listOpenPulls(repo, before, limit));
   const states: ReadonlySet<PullRequestState> =
     state === "all" ? STATES : new Set([state as PullRequestState]);
   const { pulls, next } = await context.catalog.listPulls(
@@ -521,29 +518,11 @@ export const updatePull: ApiHandler = async (context) => {
   const targetBase = base ?? pull.base;
   const stillOpen =
     state === "open" || (state === undefined && pull.state === "open");
-  if (reopening || (base !== undefined && stillOpen)) {
-    if (
-      reopening &&
-      (await context.catalog.listOpenPulls(repo)).length >= MAX_OPEN_PULLS
-    )
-      throw new HttpError(
-        "unprocessable",
-        `a repository may have at most ${MAX_OPEN_PULLS} open pull requests`,
-      );
-    await checkProposal(context, repo, targetBase, pull.head);
-    const duplicate = await openDuplicate(
-      context,
-      repo,
-      targetBase,
-      pull.head,
-      pull.number,
-    );
-    if (duplicate !== undefined)
-      throw new HttpError(
-        "conflict",
-        `pull request #${duplicate.number} already proposes ${pull.head} into ${targetBase}`,
-      );
-  }
+  // Reopening or retargeting an open pull request checks the proposal
+  // again; the catalog refuses a duplicate and the open limit.
+  let trackedHead: string | undefined;
+  if (reopening || (base !== undefined && stillOpen))
+    trackedHead = await checkProposal(context, repo, targetBase, pull.head);
 
   const now = new Date().toISOString();
   let action: PullRequestAction | null = null;
@@ -564,6 +543,7 @@ export const updatePull: ApiHandler = async (context) => {
         ...(title !== undefined ? { title } : {}),
         ...(text !== undefined ? { body: text } : {}),
         ...(base !== undefined ? { base } : {}),
+        ...(trackedHead !== undefined ? { trackedHead } : {}),
       };
       action =
         title !== undefined || text !== undefined || base !== undefined
@@ -626,21 +606,33 @@ export const listPullCommits: ApiHandler = async (context) => {
   });
 };
 
+// Why a file has no patch, besides binary content and the diff's own
+// bounds: a side too large to read into memory, a submodule (a commit in
+// another repository), or a read that failed.
+type Omitted = "too_large" | "submodule" | "unavailable";
+
+// One side of a file, or null when that side does not exist. The size is
+// checked before the bytes are copied out of the blob, so a large file is
+// never held as an array.
 async function blobBytes(
   artifacts: ArtifactsRepo,
   oid: string | undefined,
   mode: string | undefined,
-): Promise<Uint8Array | null | "unavailable"> {
+): Promise<Uint8Array | null | { omitted: Omitted }> {
   if (oid === undefined) return null;
-  // A submodule entry names a commit in another repository.
-  if (mode === "160000") return "unavailable";
+  if (mode === "160000") return { omitted: "submodule" };
   try {
     const blob = await artifacts.readBlob(oid);
-    return blob === null
-      ? "unavailable"
-      : new Uint8Array(await blob.arrayBuffer());
-  } catch {
-    return "unavailable";
+    if (blob === null) return { omitted: "unavailable" };
+    if (blob.size > MAX_PATCH_FILE_BYTES) return { omitted: "too_large" };
+    return new Uint8Array(await blob.arrayBuffer());
+  } catch (error) {
+    return {
+      omitted:
+        artifactsErrorCode(error) === "MEMORY_LIMIT"
+          ? "too_large"
+          : "unavailable",
+    };
   }
 }
 
@@ -670,12 +662,13 @@ export const listPullFiles: ApiHandler = async (context) => {
       const patched = await Promise.all(
         slice.map(async (file) => {
           if (!withPatches || budget <= 0) return fileView(file, null);
-          const [before, after] = await Promise.all([
-            blobBytes(artifacts, file.oldOid, file.oldMode),
-            blobBytes(artifacts, file.newOid, file.newMode),
-          ]);
-          if (before === "unavailable" || after === "unavailable")
-            return fileView(file, { kind: "binary" as const });
+          // One side is enough to say why: read it before the other.
+          const before = await blobBytes(artifacts, file.oldOid, file.oldMode);
+          if (before !== null && !(before instanceof Uint8Array))
+            return fileView(file, { kind: before.omitted });
+          const after = await blobBytes(artifacts, file.newOid, file.newMode);
+          if (after !== null && !(after instanceof Uint8Array))
+            return fileView(file, { kind: after.omitted });
           return fileView(file, unifiedDiff(before, after));
         }),
       );
@@ -704,7 +697,7 @@ export const listPullFiles: ApiHandler = async (context) => {
 
 function fileView(
   file: FileChange,
-  patch: ReturnType<typeof unifiedDiff> | null,
+  patch: ReturnType<typeof unifiedDiff> | { kind: Omitted } | null,
 ): Record<string, unknown> {
   const view: Record<string, unknown> = { ...file };
   if (patch === null) return view;
@@ -887,18 +880,22 @@ export const mergePull: ApiHandler = async (context) => {
       409,
     );
   if (planned.kind === "already") {
-    const current = await reconcile(context, repo, pull, {
-      tips,
-      comparison: {
-        kind: "compared",
-        mergeBase: headOid,
-        ahead: [],
-        behindBy: 0,
-      },
-    });
+    const current = await withArtifacts(context, repo, (artifacts) =>
+      reconcile(context, repo, artifacts, pull, {
+        tips,
+        comparison: {
+          kind: "compared",
+          mergeBase: headOid,
+          ahead: [],
+          behindBy: 0,
+        },
+      }),
+    );
     throw new HttpError(
       "conflict",
-      `${pull.head} is already in ${pull.base}; pull request #${current.number} is now ${current.state}`,
+      current.state === "merged"
+        ? `${pull.head} is already in ${pull.base}; pull request #${current.number} is now merged`
+        : `${pull.head} adds no commits to ${pull.base}; nothing to merge`,
     );
   }
 

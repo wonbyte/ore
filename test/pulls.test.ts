@@ -514,6 +514,109 @@ describe("pull requests", () => {
     });
   });
 
+  it("keep a pull request open when its head is reset to a commit the base has", async () => {
+    const repo = await fixture();
+    await commitOn(repo, "topic", { "b.txt": "b\n" }, "b");
+    await api("POST", repo, "/pulls", repo.writer, {
+      title: "Reset",
+      head: "topic",
+    });
+    // Force the head branch back to main's tip, as `git reset` would.
+    const response = await call(
+      "POST",
+      `/${repo.owner.login}/${repo.name}.git/git-receive-pack`,
+      {
+        headers: {
+          authorization: basic(repo.owner.token),
+          "content-type": "application/x-git-receive-pack-request",
+        },
+        rawBody: await pushBody(
+          [
+            {
+              ref: "refs/heads/topic",
+              oldOid: repo.tips.get("topic") as string,
+              newOid: repo.tips.get("main") as string,
+            },
+          ],
+          [],
+          "report-status",
+        ),
+      },
+    );
+    expect(response.status).toBe(200);
+    const view = await api("GET", repo, "/pulls/1", repo.reader);
+    expect(view.body).toMatchObject({ state: "open", commits: 0 });
+    const merge = await api("PUT", repo, "/pulls/1/merge", repo.writer, {});
+    expect(merge.status).toBe(409);
+    expect(merge.body["reason"]).toMatch(/nothing to merge/);
+    expect(
+      (await api("GET", repo, "/pulls/1", repo.reader)).body,
+    ).toMatchObject({ state: "open" });
+  });
+
+  it("list large files without reading them into a patch", async () => {
+    const repo = await fixture();
+    const big = `${"x".repeat(99)}\n`.repeat(6000);
+    await commitOn(
+      repo,
+      "topic",
+      { "big.txt": big, "small.txt": "s\n" },
+      "big",
+    );
+    await api("POST", repo, "/pulls", repo.writer, {
+      title: "Big",
+      head: "topic",
+    });
+    const files = await api("GET", repo, "/pulls/1/files", repo.reader);
+    expect(files.body["files"]).toEqual([
+      expect.objectContaining({
+        path: "big.txt",
+        status: "added",
+        patchOmitted: "too_large",
+      }),
+      expect.objectContaining({
+        path: "small.txt",
+        patch: "@@ -0,0 +1 @@\n+s\n",
+      }),
+    ]);
+  });
+
+  it("refuse retargeting onto a base another open pull request uses", async () => {
+    const repo = await fixture();
+    await commitOn(repo, "topic", { "b.txt": "b\n" }, "b");
+    await commitOn(repo, "release", { "r.txt": "r\n" }, "release", "main");
+    await api("POST", repo, "/pulls", repo.writer, {
+      title: "Into main",
+      head: "topic",
+    });
+    await api("POST", repo, "/pulls", repo.writer, {
+      title: "Into release",
+      head: "topic",
+      base: "release",
+    });
+    const clash = await api("PATCH", repo, "/pulls/2", repo.writer, {
+      base: "main",
+    });
+    expect(clash.status).toBe(409);
+    expect(clash.body["reason"]).toMatch(/#1 already proposes topic into main/);
+    // Once #1 is closed, #2 may take main.
+    await api("PATCH", repo, "/pulls/1", repo.writer, { state: "closed" });
+    expect(
+      (await api("PATCH", repo, "/pulls/2", repo.writer, { base: "main" }))
+        .body,
+    ).toMatchObject({ base: "main" });
+    expect(
+      (await api("PATCH", repo, "/pulls/1", repo.writer, { state: "open" }))
+        .status,
+    ).toBe(409);
+    expect(
+      (await api("GET", repo, "/pulls?limit=1", repo.reader)).body,
+    ).toMatchObject({
+      pulls: [{ number: 2 }],
+      next: null,
+    });
+  });
+
   it("close, reopen and retarget, by the author or a writer only", async () => {
     const repo = await fixture();
     await commitOn(repo, "topic", { "b.txt": "b\n" }, "b");

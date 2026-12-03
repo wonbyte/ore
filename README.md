@@ -228,10 +228,12 @@ Reading one pull request compares the branches: the merge base, the
 commits only the head has, how many the base gained meanwhile, whether it
 merges cleanly and the head commit's CI run. The comparison walks both
 histories through the Artifacts binding, newest commit first, up to 2,000
-commits. The file list is the head's changes since the merge base (a
+commits; in a repository imported with a depth, it stops at the import's
+boundary. The file list is the head's changes since the merge base (a
 "three-dot" diff), each with a unified diff computed in the Worker;
-binary files, files over 512 KiB and diffs past 2,000 edits are listed
-without one.
+files are listed without one, and say why in `patchOmitted`: `binary`,
+`too_large` (a side over 512 KiB, a diff past 2,000 edits, or the answer's
+1 MiB of patches used up), `submodule` or `unavailable` (a read failed).
 
 Merging is a write to the base branch, so it goes through what a push
 does: the base's branch rules and the caller's role, the push lock, and a
@@ -256,10 +258,13 @@ is not exposed to the CI runner's problems. A branch rule with
 (pushes to that branch are not checked; give the rule `requiredRole:
 admin` to make merging the way in).
 
-An open pull request whose head is already in its base (merged locally
-and pushed) is marked merged, with method `external`, the next time it
-is read. Opening, editing, closing, reopening and merging are recorded as
-`pull_request` events in the repository's outbox, next to push events;
+An open pull request whose head commit (as it was when the pull request
+was opened, reopened or retargeted) is now in its base, because it was
+merged locally and pushed, is marked merged, with method `external`, the
+next time it is read. A head branch reset to a commit the base already
+had stays open with no commits. Opening, editing, closing, reopening and
+merging are recorded as `pull_request` events in the repository's outbox,
+next to push events;
 nothing consumes them yet beyond a log line.
 
 ### CI

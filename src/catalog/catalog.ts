@@ -33,6 +33,7 @@ import {
   MAX_CI_SECRETS,
   MAX_OPEN_PULLS,
   type NumberCounter,
+  type OpenPull,
   type PullRequestRecord,
   type PullRequestState,
   type PushRecord,
@@ -780,7 +781,9 @@ export class Catalog {
 
   // Gives a new pull request the repository's next number and writes it,
   // the counter and the open index in one transaction (one hash tag), so
-  // two concurrent opens get different numbers and neither is lost.
+  // two concurrent opens get different numbers and neither is lost. An
+  // open pull request already proposing the same head into the same base
+  // is refused inside the same transaction.
   async createPull(
     repo: RepoRef,
     draft: Omit<PullRequestRecord, "number">,
@@ -802,8 +805,10 @@ export class Catalog {
       )
         throw new HttpError("not_found", "repository not found");
       const numbers = parse<NumberCounter>(rawNumbers);
-      const open = parse<number[]>(rawOpen);
-      if ((open?.value.length ?? 0) >= MAX_OPEN_PULLS)
+      const open = parse<OpenPull[]>(rawOpen);
+      const entries = open?.value ?? [];
+      refuseDuplicate(entries, draft.base, draft.head, null);
+      if (entries.length >= MAX_OPEN_PULLS)
         throw new HttpError(
           "unprocessable",
           `a repository may have at most ${MAX_OPEN_PULLS} open pull requests`,
@@ -825,7 +830,10 @@ export class Catalog {
           },
           {
             key: openKey,
-            value: JSON.stringify([...(open?.value ?? []), number]),
+            value: JSON.stringify([
+              ...entries,
+              { number, base: draft.base, head: draft.head },
+            ] satisfies OpenPull[]),
           },
           { key: pullKey, value: JSON.stringify(record) },
         ],
@@ -845,8 +853,10 @@ export class Catalog {
   }
 
   // Changes a pull request under its version and keeps the open index in
-  // step with its state, in one transaction. `change` may throw an
-  // HttpError to refuse; it sees the current record on every retry.
+  // step with its state and branches, in one transaction. `change` may
+  // throw an HttpError to refuse; it sees the current record on every
+  // retry. A change that would leave two open pull requests proposing the
+  // same head into the same base is refused (409).
   async updatePull(
     repo: RepoRef,
     number: number,
@@ -867,23 +877,34 @@ export class Catalog {
         number,
         updatedAt: new Date().toISOString(),
       };
-      const open = parse<number[]>(rawOpen);
-      const numbers = (open?.value ?? []).filter((entry) => entry !== number);
-      if (next.state === "open") {
-        if (numbers.length >= MAX_OPEN_PULLS)
-          throw new HttpError(
-            "unprocessable",
-            `a repository may have at most ${MAX_OPEN_PULLS} open pull requests`,
-          );
-        numbers.push(number);
-      }
+      const open = parse<OpenPull[]>(rawOpen);
+      const others = (open?.value ?? []).filter(
+        (entry) => entry.number !== number,
+      );
+      const wasOpen = current.value.state === "open";
+      const isOpen = next.state === "open";
+      const indexChanged =
+        wasOpen !== isOpen ||
+        (isOpen &&
+          (next.base !== current.value.base ||
+            next.head !== current.value.head));
       const writes: { key: string; value: string }[] = [
         { key: pullKey, value: JSON.stringify(next) },
       ];
-      const indexChanged =
-        (current.value.state === "open") !== (next.state === "open");
-      if (indexChanged)
-        writes.push({ key: openKey, value: JSON.stringify(numbers) });
+      if (indexChanged) {
+        if (isOpen) {
+          refuseDuplicate(others, next.base, next.head, number);
+          if (others.length >= MAX_OPEN_PULLS)
+            throw new HttpError(
+              "unprocessable",
+              `a repository may have at most ${MAX_OPEN_PULLS} open pull requests`,
+            );
+        }
+        const entries: OpenPull[] = isOpen
+          ? [...others, { number, base: next.base, head: next.head }]
+          : others;
+        writes.push({ key: openKey, value: JSON.stringify(entries) });
+      }
       await this.#db.commit(
         [
           { key: pullKey, version: current.version },
@@ -897,20 +918,33 @@ export class Catalog {
     });
   }
 
-  // Open pull requests, newest first.
-  async listOpenPulls(repo: RepoRef): Promise<PullRequestRecord[]> {
+  // Open pull requests numbered below `before` (all when null), newest
+  // first, at most `limit`; only those records are read. `next` is the
+  // cursor for the following page, null at the end.
+  async listOpenPulls(
+    repo: RepoRef,
+    before: number | null,
+    limit: number,
+  ): Promise<{ pulls: PullRequestRecord[]; next: number | null }> {
     const open =
-      parse<number[]>(await this.#db.get(keys.repoOpenPulls(repo)))?.value ??
+      parse<OpenPull[]>(await this.#db.get(keys.repoOpenPulls(repo)))?.value ??
       [];
+    const numbers = open
+      .map((entry) => entry.number)
+      .filter((number) => before === null || number < before)
+      .sort((a, b) => b - a);
+    const page = numbers.slice(0, limit);
     const records = await Promise.all(
-      [...open]
-        .sort((a, b) => b - a)
-        .map((number) => this.getPull(repo, number)),
+      page.map((number) => this.getPull(repo, number)),
     );
-    return records.filter(
-      (record): record is PullRequestRecord =>
-        record !== null && record.state === "open",
-    );
+    const last = page[page.length - 1];
+    return {
+      pulls: records.filter(
+        (record): record is PullRequestRecord =>
+          record !== null && record.state === "open",
+      ),
+      next: numbers.length > limit && last !== undefined ? last : null,
+    };
   }
 
   // Pull requests numbered below `before` (all when null), newest first,
@@ -953,6 +987,23 @@ export class Catalog {
       []
     );
   }
+}
+
+function refuseDuplicate(
+  open: readonly OpenPull[],
+  base: string,
+  head: string,
+  except: number | null,
+): void {
+  const duplicate = open.find(
+    (entry) =>
+      entry.base === base && entry.head === head && entry.number !== except,
+  );
+  if (duplicate !== undefined)
+    throw new HttpError(
+      "conflict",
+      `pull request #${duplicate.number} already proposes ${head} into ${base}`,
+    );
 }
 
 function trimRuns(records: readonly CiRunRecord[]): CiRunRecord[] {

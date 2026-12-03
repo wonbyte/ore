@@ -187,6 +187,36 @@ describe("comparing histories", () => {
     ]);
   });
 
+  it("stop at the boundary of a shallow history below the merge base", async () => {
+    // b's parent was never imported (a depth-limited import).
+    const reader = graph({ b: ["gone"], c: ["b"], d: ["b"] });
+    expect(await compareCommits(reader, "c", "d")).toMatchObject({
+      kind: "compared",
+      mergeBase: "b",
+      behindBy: 1,
+    });
+  });
+
+  it("let stale paint reach commits with out-of-order timestamps", async () => {
+    // h merges x and c; b builds on c; c -> d -> x. x carries a newer
+    // time than its descendants c and d, so it is visited before the
+    // stale paint from c gets to it through d.
+    const commits: Record<string, GraphCommit> = {
+      b: { hash: "b", parents: ["c"], committedAt: 30 },
+      h: { hash: "h", parents: ["x", "c"], committedAt: 29 },
+      x: { hash: "x", parents: [], committedAt: 20 },
+      c: { hash: "c", parents: ["d"], committedAt: 10 },
+      d: { hash: "d", parents: ["x"], committedAt: 5 },
+    };
+    const reader = {
+      readCommit: async (hash: string) => commits[hash] ?? null,
+    };
+    const result = await compareCommits(reader, "b", "h");
+    if (result.kind !== "compared") throw new Error(result.kind);
+    expect(result.ahead.map((entry) => entry.hash)).toEqual(["h"]);
+    expect(result.behindBy).toBe(1);
+  });
+
   it("report unrelated histories, missing commits and the bound", async () => {
     expect(
       await compareCommits(graph({ a: [], b: [] }), "a", "b"),
@@ -348,6 +378,36 @@ describe("merging trees", () => {
     expect(await mergeTrees(trees, base, ours, theirs)).toMatchObject({
       kind: "merged",
       tree: expected,
+    });
+  });
+
+  it("combine a mode change on one side with a content change on the other", async () => {
+    // Trees built by hand: Trees.build only writes mode 100644.
+    const store = new Map<
+      string,
+      { name: string; mode: string; hash: string }[]
+    >();
+    const reader = {
+      readTree: async (hash: string) => store.get(hash) ?? null,
+    };
+    const put = async (mode: string, oid: string) => {
+      const object = await tree([{ name: "run.sh", mode, oid }]);
+      store.set(object.oid, [{ name: "run.sh", mode, hash: oid }]);
+      return object.oid;
+    };
+    const base = await put("100644", id(1));
+    const ours = await put("100755", id(1));
+    const theirs = await put("100644", id(2));
+    const expected = await put("100755", id(2));
+    expect(await mergeTrees(reader, base, ours, theirs)).toMatchObject({
+      kind: "merged",
+      tree: expected,
+    });
+    const clash = await put("100755", id(3));
+    const other = await put("100644", id(4));
+    expect(await mergeTrees(reader, base, clash, other)).toEqual({
+      kind: "conflict",
+      paths: ["run.sh"],
     });
   });
 
