@@ -433,32 +433,33 @@ network round trip. The HTML carries the settled query results;
 `/ui/client.js` hydrates them without fetching again and handles later
 navigation in the page. Pages: home (your repositories), sign-in, an
 owner's repositories, a repository's tree and README (Markdown, without
-raw HTML), a file, pull requests (with their merge blockers) and issues
-(with comments), and settings. Signed in, the issue pages have forms to
-open an issue, comment, and close (as completed or not planned) or
-reopen one; writers also create labels and set an issue's labels and
-assignees; the pull request list has a form to open one from two of the
-repository's branches (writers); the pull request page has forms to
-comment on it, approve it or request changes (writers other than its
-author), merge it at the head commit the page showed (writers), close or
-reopen it (its author or a writer), and reply to or resolve its threads.
-A repository's admins get a settings page (`/<owner>/<name>/settings`)
-with forms for its description, visibility and default branch, its
-collaborators, and its branch and tag rules (edited as the API's JSON).
-The home page has a form to create a repository, and settings list your
-tokens with forms to create and revoke them (admin-scoped sessions only,
-as in the API). A new token's secret is shown once at
-`/settings/new-token`: the form's answer carries it there in a
-five-minute cookie sealed to the session and sent only to that path,
-which the first view clears, so it never goes in a URL and reloading
-cannot mint another. Every form, sign-in and sign-out included, is a
-plain form post that answers with a redirect, so it works before the
-script loads; a form the API refuses comes back to its page with a fixed
-error code (`expired`, `invalid`, `forbidden`, `missing`, `conflict`,
-`too-large`, `cannot-merge` when a merge is blocked or the branch moved,
-and `branch-kept` when a merged branch could not be deleted). Pages are
-`no-store` and send a Content-Security-Policy that allows scripts and
-styles from ore only.
+raw HTML), a file, pull requests (with their merge blockers, commits and
+changed files as unified diffs; commits show author names, not email
+addresses) and issues (with comments), and settings. Signed in, the
+issue pages have forms to open an issue, comment, and close (as
+completed or not planned) or reopen one; writers also create labels and
+set an issue's labels and assignees; the pull request list has a form to
+open one from two of the repository's branches (writers); the pull
+request page has forms to comment on it, approve it or request changes
+(writers other than its author), merge it at the head commit the page
+showed (writers), close or reopen it (its author or a writer), and reply
+to or resolve its threads. A repository's admins get a settings page
+(`/<owner>/<name>/settings`) with forms for its description, visibility
+and default branch, its collaborators, and its branch and tag rules
+(edited as the API's JSON). The home page has a form to create a
+repository, and settings list your tokens with forms to create and
+revoke them (admin-scoped sessions only, as in the API). A new token's
+secret is shown once at `/settings/new-token`: the form's answer carries
+it there in a five-minute cookie sealed to the session and sent only to
+that path, which the first view clears, so it never goes in a URL and
+reloading cannot mint another. Every form, sign-in and sign-out
+included, is a plain form post that answers with a redirect, so it works
+before the script loads; a form the API refuses comes back to its page
+with a fixed error code (`expired`, `invalid`, `forbidden`, `missing`,
+`conflict`, `too-large`, `cannot-merge` when a merge is blocked or the
+branch moved, and `branch-kept` when a merged branch could not be
+deleted). Pages are `no-store` and send a Content-Security-Policy that
+allows scripts and styles from ore only.
 
 The browser bundle is built by `npm run build:ui` (Vite, `ui/`) into
 `public/ui/`, which Workers static assets serve; `check`, `test`, `dev`,
@@ -1022,6 +1023,7 @@ read for the ore-ci deploy.
 | 6d   | Open a pull request from the web UI, choosing its branches                                                        | done     |
 | 6e   | Labels and assignees from the web UI: create labels, set an issue's labels and assignees                          | done     |
 | 6f   | Repository settings from the web UI: description, visibility, default branch, collaborators, branch rules         | done     |
+| 6g   | A pull request's commits and changed files (unified diffs) in the web UI                                          | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

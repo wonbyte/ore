@@ -290,3 +290,25 @@ form.write input[type="number"] {
   padding: 0.3rem;
   width: 9rem;
 }
+pre.diff {
+  margin: 0.5rem 0 0;
+  padding: 0.5rem 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow-x: auto;
+}
+pre.diff > span {
+  display: block;
+  padding: 0 0.75rem;
+  white-space: pre;
+}
+pre.diff > .add {
+  background: color-mix(in srgb, #2da44e 18%, transparent);
+}
+pre.diff > .del {
+  background: color-mix(in srgb, #cf222e 18%, transparent);
+}
+pre.diff > .hunk,
+pre.diff > .note {
+  color: var(--muted);
+}

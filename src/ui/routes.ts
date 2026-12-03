@@ -76,6 +76,12 @@ export const AppRoute = Route.union({
     params: numbered,
     search: formResult,
   }),
+  PullCommits: Route.make("/:owner/:name/pulls/:number/commits", {
+    params: numbered,
+  }),
+  PullFiles: Route.make("/:owner/:name/pulls/:number/files", {
+    params: numbered,
+  }),
   Issues: Route.make("/:owner/:name/issues", {
     params: repo,
     search: { ...issueState, ...formResult },

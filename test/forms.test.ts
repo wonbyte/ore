@@ -494,6 +494,45 @@ describe("web UI forms", () => {
     ).toBe(404);
   });
 
+  it("shows a pull request's commits and changed files", async () => {
+    const { owner, repo, headSha } = await pullFixture();
+    const browser = await signIn(owner);
+    const get = async (path: string) => {
+      const response = await call("GET", path, {
+        headers: { cookie: browser.cookie },
+      });
+      expect(response.status).toBe(200);
+      return response.text();
+    };
+    const commits = await get(`/${repo}/pulls/1/commits`);
+    expect(commits).toContain("second");
+    expect(commits).toContain(headSha.slice(0, 7));
+    expect(commits).toContain(`href="/${repo}/tree?ref=${headSha}"`);
+    // Names only: no author's email address.
+    expect(commits).not.toContain("@example");
+    expect(commits).toContain('aria-current="page"');
+    const files = await get(`/${repo}/pulls/1/files`);
+    expect(files).toContain("README.md");
+    expect(files).toContain('<span class="del">-hello\n</span>');
+    expect(files).toContain('<span class="add">+hello again\n</span>');
+    expect(files).toContain("1 file(s) changed, +1 −1");
+    // The conversation links to both.
+    const conversation = await get(`/${repo}/pulls/1`);
+    expect(conversation).toContain(`href="/${repo}/pulls/1/files"`);
+    // Signed out, a private repository's changes stay hidden.
+    const hidden = await (await call("GET", `/${repo}/pulls/1/files`)).text();
+    expect(hidden).toContain("Sign in to see this pull request.");
+    expect(hidden).not.toContain("hello again");
+    // A pull request that does not exist is a 404.
+    expect(
+      (
+        await call("GET", `/${repo}/pulls/9/commits`, {
+          headers: { cookie: browser.cookie },
+        })
+      ).status,
+    ).toBe(404);
+  });
+
   it("counts a head already merged outside ore as merged", async () => {
     const { owner, writer, name, repo, baseSha, headSha } = await pullFixture();
     // main moves to the head commit without ore's merge.

@@ -18,6 +18,8 @@ import {
   Issues,
   Me,
   Pull,
+  PullCommits,
+  PullFiles,
   Pulls,
   BranchRules,
   Branches,
@@ -320,6 +322,47 @@ export class GetPull extends Query.Service<GetPull>()("ore/GetPull", {
       const ore = yield* Ore;
       return ({ owner, name, number }) =>
         ore.get(`${repoPath(owner, name)}/pulls/${number}`, Pull);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A pull request's commits, oldest first.
+export class GetPullCommits extends Query.Service<GetPullCommits>()(
+  "ore/GetPullCommits",
+  {
+    args: { ...RepoArgs, number: Schema.Number },
+    success: PullCommits,
+    error: ApiError,
+    staleTime: "15 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, number }) =>
+        ore.get(
+          `${repoPath(owner, name)}/pulls/${number}/commits`,
+          PullCommits,
+        );
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// The files a pull request changes, with their patches.
+export class GetPullFiles extends Query.Service<GetPullFiles>()(
+  "ore/GetPullFiles",
+  {
+    args: { ...RepoArgs, number: Schema.Number },
+    success: PullFiles,
+    error: ApiError,
+    staleTime: "15 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, number }) =>
+        ore.get(`${repoPath(owner, name)}/pulls/${number}/files`, PullFiles);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

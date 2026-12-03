@@ -26,6 +26,7 @@ import {
   loading,
   markdown,
   pager,
+  pullTabs,
   administers,
   repoHeader,
   stateBadge,
@@ -500,6 +501,7 @@ export const PullPage = Html.component({
 
       return h.section(
         repoHeader(h, owner, name, "pulls", administers(h.queries.repo)),
+        pullTabs(h, owner, name, number, "conversation"),
         formError(h, h.props.error),
         AsyncResult.match(h.queries.pull, {
           onInitial: () => loading(h, "pull request"),
