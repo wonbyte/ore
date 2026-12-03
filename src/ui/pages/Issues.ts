@@ -12,6 +12,7 @@ import {
   failed,
   loading,
   markdown,
+  pager,
   repoHeader,
   stateBadge,
 } from "../views";
@@ -38,6 +39,7 @@ export const IssuesPage = Html.component({
     owner: Schema.String,
     name: Schema.String,
     state: Schema.Literals(STATES),
+    before: Schema.optional(Schema.Number),
   }),
   model: Schema.Null,
   message: Schema.Never,
@@ -48,6 +50,7 @@ export const IssuesPage = Html.component({
         owner: props.owner,
         name: props.name,
         state: props.state,
+        before: props.before,
       }),
       dropPrevious: true,
     },
@@ -58,7 +61,12 @@ export const IssuesPage = Html.component({
     update: () => null,
     head: ({ props }) => [Head.title(`Issues · ${props.owner}/${props.name}`)],
     view: (h) => {
-      const { owner, name, state } = h.props;
+      const { owner, name, state, before } = h.props;
+      const here = (at: number | undefined) =>
+        AppRoute.Issues.href({
+          params: { owner, name },
+          search: { state: state === "open" ? undefined : state, before: at },
+        });
       return h.section(
         repoHeader(h, owner, name, "issues"),
         h.nav
@@ -82,8 +90,8 @@ export const IssuesPage = Html.component({
           ),
         AsyncResult.match(h.queries.issues, {
           onInitial: () => loading(h, "issues"),
-          onFailure: (result) => failed(h, result, "repository"),
-          onSuccess: ({ value }) =>
+          onFailure: (result) => failed(h, result, "repository", here(before)),
+          onSuccess: ({ value }) => [
             value.issues.length === 0
               ? h.p
                   .class("muted")
@@ -111,6 +119,8 @@ export const IssuesPage = Html.component({
                     ),
                   ),
                 ),
+            pager(h, before, value.next, here),
+          ],
         }),
       );
     },
@@ -157,7 +167,15 @@ export const IssuePage = Html.component({
         repoHeader(h, owner, name, "issues"),
         AsyncResult.match(h.queries.issue, {
           onInitial: () => loading(h, "issue"),
-          onFailure: (result) => failed(h, result, "issue"),
+          onFailure: (result) =>
+            failed(
+              h,
+              result,
+              "issue",
+              AppRoute.Issue.href({
+                params: { owner, name, number: h.props.number },
+              }),
+            ),
           onSuccess: ({ value: issue }) =>
             h.article(
               h.h2(
@@ -194,8 +212,16 @@ export const IssuePage = Html.component({
         }),
         AsyncResult.match(h.queries.comments, {
           onInitial: () => null,
-          onFailure: (result) => failed(h, result, "comments"),
-          onSuccess: ({ value }) =>
+          onFailure: (result) =>
+            failed(
+              h,
+              result,
+              "comments",
+              AppRoute.Issue.href({
+                params: { owner, name, number: h.props.number },
+              }),
+            ),
+          onSuccess: ({ value }) => [
             h.ol
               .class("comments")
               .children(
@@ -212,6 +238,14 @@ export const IssuePage = Html.component({
                     ),
                 ),
               ),
+            value.next === null
+              ? null
+              : h.p
+                  .class("muted")
+                  .children(
+                    `Only the first ${value.comments.length} comments are shown.`,
+                  ),
+          ],
         }),
       );
     },

@@ -14,11 +14,15 @@ import { AppRoute } from "./routes";
 // loading state, and the browser fetches it after hydration.
 const BUDGET = "3 seconds";
 
-// Scripts and styles come only from ore itself; the state is a JSON data
-// block, which a script-src policy does not govern.
+// Scripts and stylesheets come only from ore itself; the state is a JSON
+// data block, which a script-src policy does not govern. Style attributes
+// carry label colours (validated hex values) and Effect UI's own inline
+// styles. Images in Markdown may come from any HTTPS host (badges and
+// screenshots in READMEs).
 export const PAGE_CSP = [
   "default-src 'self'",
-  "img-src 'self' data:",
+  "style-src-attr 'unsafe-inline'",
+  "img-src 'self' data: https:",
   "object-src 'none'",
   "form-action 'self'",
   "frame-ancestors 'none'",
@@ -47,7 +51,11 @@ export function isPagePath(method: string, pathname: string): boolean {
     pathname.startsWith("/api/") ||
     pathname === "/admin" ||
     pathname.startsWith("/admin/") ||
-    pathname.startsWith("/ui/")
+    pathname.startsWith("/ui/") ||
+    // Asked for by browsers and crawlers on their own; they are not
+    // owners' pages.
+    pathname === "/favicon.ico" ||
+    pathname === "/robots.txt"
   );
 }
 
@@ -67,6 +75,15 @@ export async function renderPage(
       status: invalid.length > 0 ? 302 : 301,
       headers: { location: AppRoute.print(route), "cache-control": "no-store" },
     });
+  // A page whose data the API answered 404 for (no such owner,
+  // repository, path or number, or one hidden from this viewer) is a 404
+  // too, though it renders the page's own message.
+  let missing = false;
+  const recording = async (path: string) => {
+    const response = await apiFetch(path);
+    if (response.status === 404) missing = true;
+    return response;
+  };
   const rendered = await Effect.runPromise(
     HtmlServer.renderToHtml(App, Router.props(AppRoute), {
       budget: BUDGET,
@@ -74,7 +91,7 @@ export async function renderPage(
       Effect.provide(
         Layer.mergeAll(
           Router.static({ routes: AppRoute, url: target }),
-          Layer.succeed(ApiFetch, apiFetch),
+          Layer.succeed(ApiFetch, recording),
         ),
       ),
     ),
@@ -94,7 +111,7 @@ ${rendered.head}
 </body>
 </html>`;
   return new Response(request.method === "HEAD" ? null : html, {
-    status: notFound ? 404 : 200,
+    status: notFound || missing ? 404 : 200,
     headers: pageHeaders({ vary: "cookie" }),
   });
 }

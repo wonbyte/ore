@@ -33,7 +33,8 @@ export type TreeEntry = typeof TreeEntry.Type;
 
 export const Tree = Schema.Struct({
   ref: Schema.String,
-  commit: Schema.String,
+  // Null for the root of a repository with nothing pushed yet.
+  commit: Schema.NullOr(Schema.String),
   path: Schema.String,
   entries: Schema.Array(TreeEntry),
 });

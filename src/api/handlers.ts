@@ -1064,6 +1064,14 @@ export const listOwnerRepos: ApiHandler = async (context) => {
   );
   const owner = param(context, "owner");
   const names = await context.catalog.listRepos(owner);
+  // An owner with no repositories may still exist; one that is neither a
+  // user nor an organisation is a 404, like a missing repository.
+  if (
+    names.length === 0 &&
+    (await context.catalog.getUser(owner)) === null &&
+    (await context.catalog.getOrg(owner)) === null
+  )
+    throw new HttpError("not_found", `no user or organisation ${owner}`);
   const views = await mapLimited(names, 6, async (name) => {
     const repo = await context.catalog.getRepo(owner, name);
     if (repo === null || repo.state === "deleting") return null;

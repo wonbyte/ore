@@ -72,7 +72,7 @@ export const TreePage = Html.component({
       ),
     ],
     view: (h) => {
-      const { owner, name, ref } = h.props;
+      const { owner, name, ref, path } = h.props;
       const link = (entry: TreeEntry) =>
         entry.type === "tree"
           ? AppRoute.Tree.href({
@@ -98,21 +98,47 @@ export const TreePage = Html.component({
         }),
         AsyncResult.match(h.queries.tree, {
           onInitial: () => loading(h, "files"),
-          onFailure: (result) => failed(h, result, "path"),
+          onFailure: (result) =>
+            failed(
+              h,
+              result,
+              "path",
+              path === ""
+                ? AppRoute.Repo.href({ params: { owner, name } })
+                : AppRoute.Tree.href({
+                    params: { owner, name },
+                    search: { ref, path },
+                  }),
+            ),
           onSuccess: ({ value: tree }) =>
             h.div(
               h.p
                 .class("crumbs")
                 .children(
                   h.span.class("badge").children(tree.ref),
-                  " ",
-                  h.code
-                    .attr("title", tree.commit)
-                    .children(tree.commit.slice(0, 7)),
+                  tree.commit === null
+                    ? null
+                    : [
+                        " ",
+                        h.code
+                          .attr("title", tree.commit)
+                          .children(tree.commit.slice(0, 7)),
+                      ],
                   tree.path === "" ? null : ` / ${tree.path}`,
                 ),
-              tree.entries.length === 0 && tree.path === ""
-                ? h.p.class("muted").children("This repository is empty.")
+              tree.commit === null
+                ? h.div(
+                    h.p("This repository is empty. Push a branch to start:"),
+                    AsyncResult.isSuccess(h.queries.repo)
+                      ? h.pre
+                          .class("text")
+                          .children(
+                            h.code(
+                              `git remote add origin ${h.queries.repo.value.cloneUrl}\ngit push -u origin ${tree.ref}`,
+                            ),
+                          )
+                      : null,
+                  )
                 : h.ul.class("files").children(
                     tree.path === ""
                       ? null
@@ -135,7 +161,7 @@ export const TreePage = Html.component({
                         .key(entry.path)
                         .class(`entry-${entry.type}`)
                         .children(
-                          entry.type === "commit"
+                          entry.type === "submodule"
                             ? h.span(`${entry.name} (submodule)`)
                             : h.a
                                 .attr("href", link(entry))

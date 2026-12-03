@@ -117,14 +117,22 @@ export const App = Html.component({
             Pulls: (r) =>
               PullsPage(h, {
                 key: AppRoute.printPath(r),
-                props: { ...r.params, state: r.search.state ?? "open" },
+                props: {
+                  ...r.params,
+                  state: r.search.state ?? "open",
+                  before: r.search.before,
+                },
               }),
             Pull: (r) =>
               PullPage(h, { key: AppRoute.printPath(r), props: r.params }),
             Issues: (r) =>
               IssuesPage(h, {
                 key: AppRoute.printPath(r),
-                props: { ...r.params, state: r.search.state ?? "open" },
+                props: {
+                  ...r.params,
+                  state: r.search.state ?? "open",
+                  before: r.search.before,
+                },
               }),
             Issue: (r) =>
               IssuePage(h, { key: AppRoute.printPath(r), props: r.params }),

@@ -9,6 +9,7 @@ import { Query } from "effect/ui";
 import {
   ApiError,
   Blob,
+  type Comment,
   Comments,
   Issue,
   Issues,
@@ -192,7 +193,11 @@ export class GetBlob extends Query.Service<GetBlob>()("ore/GetBlob", {
 }
 
 export class ListPulls extends Query.Service<ListPulls>()("ore/ListPulls", {
-  args: { ...RepoArgs, state: Schema.String },
+  args: {
+    ...RepoArgs,
+    state: Schema.String,
+    before: Schema.optional(Schema.Number),
+  },
   success: Pulls,
   error: ApiError,
   staleTime: "15 seconds",
@@ -200,8 +205,11 @@ export class ListPulls extends Query.Service<ListPulls>()("ore/ListPulls", {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const ore = yield* Ore;
-      return ({ owner, name, state }) =>
-        ore.get(`${repoPath(owner, name)}/pulls${query({ state })}`, Pulls);
+      return ({ owner, name, state, before }) =>
+        ore.get(
+          `${repoPath(owner, name)}/pulls${query({ state, before: before?.toString() })}`,
+          Pulls,
+        );
     }),
   ).pipe(Layer.provide(Ore.layer));
 }
@@ -222,7 +230,11 @@ export class GetPull extends Query.Service<GetPull>()("ore/GetPull", {
 }
 
 export class ListIssues extends Query.Service<ListIssues>()("ore/ListIssues", {
-  args: { ...RepoArgs, state: Schema.String },
+  args: {
+    ...RepoArgs,
+    state: Schema.String,
+    before: Schema.optional(Schema.Number),
+  },
   success: Issues,
   error: ApiError,
   staleTime: "15 seconds",
@@ -230,8 +242,11 @@ export class ListIssues extends Query.Service<ListIssues>()("ore/ListIssues", {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const ore = yield* Ore;
-      return ({ owner, name, state }) =>
-        ore.get(`${repoPath(owner, name)}/issues${query({ state })}`, Issues);
+      return ({ owner, name, state, before }) =>
+        ore.get(
+          `${repoPath(owner, name)}/issues${query({ state, before: before?.toString() })}`,
+          Issues,
+        );
     }),
   ).pipe(Layer.provide(Ore.layer));
 }
@@ -251,6 +266,8 @@ export class GetIssue extends Query.Service<GetIssue>()("ore/GetIssue", {
   ).pipe(Layer.provide(Ore.layer));
 }
 
+const MAX_COMMENT_PAGES = 10;
+
 export class IssueComments extends Query.Service<IssueComments>()(
   "ore/IssueComments",
   {
@@ -263,8 +280,24 @@ export class IssueComments extends Query.Service<IssueComments>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const ore = yield* Ore;
+      // Every page, up to MAX_COMMENT_PAGES; `next` is left set when more
+      // remain past those.
       return ({ owner, name, number }) =>
-        ore.get(`${repoPath(owner, name)}/issues/${number}/comments`, Comments);
+        Effect.gen(function* () {
+          const path = `${repoPath(owner, name)}/issues/${number}/comments`;
+          const comments: Comment[] = [];
+          let next: string | null = null;
+          for (let page = 0; page < MAX_COMMENT_PAGES; page++) {
+            const got: typeof Comments.Type = yield* ore.get(
+              `${path}${query({ limit: "100", after: next ?? undefined })}`,
+              Comments,
+            );
+            comments.push(...got.comments);
+            next = got.next;
+            if (next === null) break;
+          }
+          return { comments, next };
+        });
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

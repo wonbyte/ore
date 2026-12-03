@@ -13,6 +13,7 @@ import {
   failed,
   loading,
   markdown,
+  pager,
   repoHeader,
   stateBadge,
 } from "../views";
@@ -25,6 +26,7 @@ export const PullsPage = Html.component({
     owner: Schema.String,
     name: Schema.String,
     state: Schema.Literals(STATES),
+    before: Schema.optional(Schema.Number),
   }),
   model: Schema.Null,
   message: Schema.Never,
@@ -35,6 +37,7 @@ export const PullsPage = Html.component({
         owner: props.owner,
         name: props.name,
         state: props.state,
+        before: props.before,
       }),
       dropPrevious: true,
     },
@@ -47,7 +50,12 @@ export const PullsPage = Html.component({
       Head.title(`Pull requests · ${props.owner}/${props.name}`),
     ],
     view: (h) => {
-      const { owner, name, state } = h.props;
+      const { owner, name, state, before } = h.props;
+      const here = (at: number | undefined) =>
+        AppRoute.Pulls.href({
+          params: { owner, name },
+          search: { state: state === "open" ? undefined : state, before: at },
+        });
       return h.section(
         repoHeader(h, owner, name, "pulls"),
         h.nav
@@ -71,8 +79,8 @@ export const PullsPage = Html.component({
           ),
         AsyncResult.match(h.queries.pulls, {
           onInitial: () => loading(h, "pull requests"),
-          onFailure: (result) => failed(h, result, "repository"),
-          onSuccess: ({ value }) =>
+          onFailure: (result) => failed(h, result, "repository", here(before)),
+          onSuccess: ({ value }) => [
             value.pulls.length === 0
               ? h.p
                   .class("muted")
@@ -100,6 +108,8 @@ export const PullsPage = Html.component({
                     ),
                   ),
                 ),
+            pager(h, before, value.next, here),
+          ],
         }),
       );
     },
@@ -138,7 +148,15 @@ export const PullPage = Html.component({
         repoHeader(h, owner, name, "pulls"),
         AsyncResult.match(h.queries.pull, {
           onInitial: () => loading(h, "pull request"),
-          onFailure: (result) => failed(h, result, "pull request"),
+          onFailure: (result) =>
+            failed(
+              h,
+              result,
+              "pull request",
+              AppRoute.Pull.href({
+                params: { owner, name, number: h.props.number },
+              }),
+            ),
           onSuccess: ({ value: pull }) =>
             h.article(
               h.h2(
