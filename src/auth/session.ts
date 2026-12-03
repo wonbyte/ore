@@ -1,8 +1,10 @@
-// Browser sessions. A person signs in to the web UI once with a personal
-// access token; ore answers with a session cookie and never stores or
-// echoes the token. The session is tied to that token: revoking or
-// expiring the token ends the session, and the token's scope caps what
-// the session may see.
+// Browser sessions. A person signs in to the web UI once, with a personal
+// access token or with a linked GitHub account (src/api/oauth.ts); ore
+// answers with a session cookie and never stores or echoes the token. A
+// token's session is tied to that token: revoking or expiring the token
+// ends the session, and the token's scope caps what the session may see.
+// A GitHub session reads with the user's full access and ends when the
+// account is unlinked or the user revokes all tokens.
 //
 // A session only reads. The cookie authenticates GET and HEAD requests to
 // the web UI and the JSON API, never git and never a write, so a page on
@@ -52,13 +54,16 @@ export function clearedCookie(url: URL): string {
   return `${cookieName(url)}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`;
 }
 
-// Starts a session for the token `patId` of `login`; returns the cookie
-// value.
+// How a session was started: with a token or a linked GitHub account.
+export type SessionOrigin =
+  { readonly patId: string } | { readonly githubId: string };
+
+// Starts a session for `login`; returns the cookie value.
 export async function createSession(
   catalog: Catalog,
   pepper: string,
   login: string,
-  patId: string,
+  origin: SessionOrigin,
   now = new Date(),
 ): Promise<string> {
   // The token alphabet and lengths serve sessions as well.
@@ -67,7 +72,7 @@ export async function createSession(
     id,
     hash: await hashSessionSecret(pepper, secret),
     login,
-    patId,
+    ...origin,
     createdAt: now.toISOString(),
     expiresAt: new Date(
       now.getTime() + SESSION_TTL_SECONDS * 1000,

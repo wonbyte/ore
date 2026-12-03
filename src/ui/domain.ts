@@ -12,6 +12,19 @@ export type User = typeof User.Type;
 
 export const Me = Schema.Struct({ user: User });
 
+export const AuthProviders = Schema.Struct({ github: Schema.Boolean });
+
+export const GithubLink = Schema.Struct({
+  available: Schema.Boolean,
+  account: Schema.NullOr(
+    Schema.Struct({
+      id: Schema.String,
+      login: Schema.String,
+      linkedAt: Schema.String,
+    }),
+  ),
+});
+
 export const Repo = Schema.Struct({
   owner: Schema.String,
   name: Schema.String,

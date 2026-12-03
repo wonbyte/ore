@@ -43,6 +43,12 @@ export const AppRoute = Route.union({
       next: Schema.optional(Schema.String),
     },
   }),
+  Settings: Route.make("/settings", {
+    search: {
+      error: Schema.optional(Schema.String),
+      done: Schema.optional(Schema.String),
+    },
+  }),
   Owner: Route.make("/:owner", { params: { owner: Schema.String } }),
   Repo: Route.make("/:owner/:name", { params: repo }),
   Tree: Route.make("/:owner/:name/tree", {

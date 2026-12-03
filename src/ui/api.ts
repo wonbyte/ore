@@ -8,7 +8,9 @@ import { Context, Effect, Layer, Schema } from "effect";
 import { Query } from "effect/ui";
 import {
   ApiError,
+  AuthProviders,
   Blob,
+  GithubLink,
   type Comment,
   Comments,
   Issue,
@@ -118,6 +120,32 @@ export class CurrentUser extends Query.Service<CurrentUser>()(
             () => Effect.succeed(null),
           ),
         );
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// Which ways of signing in are on.
+export class SignInProviders extends Query.Service<SignInProviders>()(
+  "ore/SignInProviders",
+  { success: AuthProviders, error: ApiError, staleTime: "5 minutes" },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return () => ore.get("/auth/providers", AuthProviders);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// The signed-in user's linked GitHub account.
+export class LinkedGithub extends Query.Service<LinkedGithub>()(
+  "ore/LinkedGithub",
+  { success: GithubLink, error: ApiError, staleTime: "30 seconds" },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return () => ore.get("/user/github", GithubLink);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

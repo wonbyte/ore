@@ -11,6 +11,7 @@ import * as events from "./events";
 import * as suggestions from "./suggestions";
 import * as refs from "./refs";
 import * as browse from "./browse";
+import * as oauth from "./oauth";
 import * as session from "./session";
 import { Router } from "./router";
 
@@ -19,12 +20,19 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("GET", "/health", h.health)
     .add("POST", "/login", session.login)
     .add("POST", "/logout", session.logout)
+    .add("GET", "/login/oauth/github", oauth.startGithubLogin)
+    .add("POST", "/login/oauth/github/link", oauth.startGithubLink)
+    .add("POST", "/login/oauth/github/unlink", oauth.unlinkGithubForm)
+    .add("GET", "/login/oauth/callback", oauth.githubCallback)
+    .add("GET", "/api/auth/providers", oauth.authProviders)
     .add("POST", "/admin/users", h.createUser)
     .add("POST", "/admin/users/:login/tokens", h.issueUserToken)
     .add("GET", "/api/user", h.whoami)
     .add("GET", "/api/user/tokens", h.listTokens)
     .add("POST", "/api/user/tokens", h.createToken)
     .add("DELETE", "/api/user/tokens/:id", h.deleteToken)
+    .add("GET", "/api/user/github", oauth.getGithubLink)
+    .add("DELETE", "/api/user/github", oauth.deleteGithubLink)
     .add("POST", "/api/orgs", h.createOrg)
     .add("GET", "/api/orgs/:org/members", h.listMembers)
     .add("PUT", "/api/orgs/:org/members/:login", h.setMember)

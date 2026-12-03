@@ -80,7 +80,9 @@ main {
 .narrow {
   max-width: 24rem;
 }
-button {
+button,
+a.button {
+  display: inline-block;
   font: inherit;
   padding: 0.25rem 0.75rem;
   border: 1px solid var(--line);
@@ -88,6 +90,9 @@ button {
   background: var(--panel);
   color: var(--fg);
   cursor: pointer;
+}
+a.button:hover {
+  text-decoration: none;
 }
 form label {
   display: block;

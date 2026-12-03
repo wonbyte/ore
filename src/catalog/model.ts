@@ -6,7 +6,9 @@
 //
 //   {ore:user:<login>}:profile                    UserRecord
 //   {ore:user:<login>}:pats                       string[] of the user's token ids
+//   {ore:user:<login>}:github                     GithubLink: the GitHub account the user signs in with
 //   {ore:pat:<id>}                                PatRecord (looked up straight from a token)
+//   {ore:github:<id>}                             login of the user a GitHub account id is linked to
 //   {ore:owner:<name>}                            OwnerRecord: reserves a name for a user or an org
 //   {ore:owner:<name>}:repos                      string[] of repository names under the owner
 //   {ore:org:<name>}:profile                      OrgRecord
@@ -285,14 +287,26 @@ export const MAX_LABEL_DESCRIPTION = 100;
 export const MAX_CLOSED_BY_PULL = 20;
 
 // A browser session (src/auth/session.ts): the HMAC of its secret, whose
-// it is and the token it was started with.
+// it is and how it was started: with a token (patId) or by signing in
+// with GitHub (githubId, the linked account's numeric id). Exactly one of
+// the two is set.
 export interface SessionRecord {
   readonly id: string;
   readonly hash: string;
   readonly login: string;
-  readonly patId: string;
+  readonly patId?: string;
+  readonly githubId?: string;
   readonly createdAt: string;
   readonly expiresAt: string;
+}
+
+// The GitHub account a user may sign in with (src/api/oauth.ts). The id
+// is GitHub's numeric user id, which never changes; the login is as it
+// was when the account was linked, for display only.
+export interface GithubLink {
+  readonly id: string;
+  readonly login: string;
+  readonly linkedAt: string;
 }
 
 // Names the web UI uses for its own pages, which no user or organisation
@@ -475,6 +489,8 @@ export const keys = {
   userProfile: (login: string) => `{ore:user:${login}}:profile`,
   userPats: (login: string) => `{ore:user:${login}}:pats`,
   pat: (id: string) => `{ore:pat:${id}}`,
+  userGithub: (login: string) => `{ore:user:${login}}:github`,
+  github: (id: string) => `{ore:github:${id}}`,
   session: (id: string) => `{ore:session:${id}}`,
   userSessions: (login: string) => `{ore:user:${login}}:sessions`,
   owner: (name: string) => `{ore:owner:${name}}`,

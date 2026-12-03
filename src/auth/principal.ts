@@ -1,5 +1,7 @@
 // Who is calling. A principal is a user acting through one personal access
-// token; the token's scope caps the role the user would otherwise have.
+// token; the token's scope caps the role the user would otherwise have. A
+// browser session started with GitHub has no token of its own and acts
+// through a stand-in one with read scope (githubSessionPat).
 //
 // There are three outcomes for a request: no credential at all (anonymous,
 // which public repositories allow for reading), a valid credential, or a
@@ -9,7 +11,7 @@
 // authenticated).
 
 import type { Catalog } from "../catalog/catalog";
-import type { UserRecord } from "../catalog/model";
+import type { SessionRecord, UserRecord } from "../catalog/model";
 import { unauthorized } from "../errors";
 import type { Role } from "../git/policy";
 import { minRole } from "../git/policy";
@@ -72,12 +74,38 @@ async function sessionPrincipal(
   if (value === null) return null;
   const session = await findSession(catalog, pepper, value, now);
   if (session === null) return null;
+  if (session.githubId !== undefined) {
+    // Unlinking the account, or revoking all of the user's tokens, ends
+    // the session.
+    if ((await catalog.userForGithub(session.githubId)) !== session.login)
+      return null;
+    const user = await catalog.getUser(session.login);
+    if (user === null) return null;
+    const pat = githubSessionPat(session);
+    if (isRevokedBy(pat, user.tokensValidFrom)) return null;
+    return { user, pat };
+  }
+  if (session.patId === undefined) return null;
   const pat = await catalog.getPat(session.patId);
   if (pat === null || pat.login !== session.login || isExpired(pat, now))
     return null;
   const user = await catalog.getUser(pat.login);
   if (user === null || isRevokedBy(pat, user.tokensValidFrom)) return null;
   return { user, pat };
+}
+
+// The token a GitHub session acts through: read scope, living as long as
+// the session, never stored and never usable outside it.
+function githubSessionPat(session: SessionRecord): PatRecord {
+  return {
+    id: `session-${session.id}`,
+    login: session.login,
+    label: "GitHub sign-in",
+    scope: "read",
+    hash: "",
+    createdAt: session.createdAt,
+    expiresAt: session.expiresAt,
+  };
 }
 
 // The role a principal has on a repository, after the token's scope cap.

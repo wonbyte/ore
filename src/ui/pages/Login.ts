@@ -1,9 +1,25 @@
-// Sign in with a personal access token. A plain form that posts to
-// /login, so it works before (and without) the script.
+// Sign in with a personal access token, or with a linked GitHub account
+// when that is on. A plain form that posts to /login and a plain link, so
+// both work before (and without) the script.
 
 import { Schema } from "effect";
-import { Head } from "effect/ui";
+import { AsyncResult } from "effect/reactivity";
+import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { SignInProviders } from "../api";
+
+// Only a known code shows, in ore's words: a link cannot put text of its
+// choosing on the sign-in page.
+const ERRORS: Record<string, string> = {
+  invalid: "That token was not accepted.",
+  "github-off": "Signing in with GitHub is not set up on this server.",
+  "github-unlinked":
+    "That GitHub account is not linked to an ore account. Sign in with a token and link it from your settings.",
+  "github-denied": "GitHub did not grant access.",
+  "github-failed": "Signing in with GitHub failed. Try again.",
+  "github-expired":
+    "That sign-in took too long or was started elsewhere. Try again.",
+};
 
 export const LoginPage = Html.component({
   name: "LoginPage",
@@ -13,47 +29,71 @@ export const LoginPage = Html.component({
   }),
   model: Schema.Null,
   message: Schema.Never,
-}).make({
-  init: () => null,
-  update: () => null,
-  head: () => [Head.title("Sign in")],
-  view: (h) =>
-    h.section.class("narrow").children(
-      h.h1("Sign in"),
-      // Only a known code shows, in ore's words: a link cannot put text of
-      // its choosing on the sign-in page.
-      h.props.error === "invalid"
-        ? h.p
-            .attr("role", "alert")
-            .class("error")
-            .children("That token was not accepted.")
-        : null,
-      h.form
-        .attr("method", "post")
-        .attr("action", "/login")
-        .children(
-          h.label.attr("for", "token").children("Personal access token"),
-          h.input.attrs({
-            id: "token",
-            name: "token",
-            type: "password",
-            autocomplete: "current-password",
-            required: "",
-            spellcheck: "false",
-          }),
-          h.props.next === undefined
-            ? null
-            : h.input.attrs({
-                type: "hidden",
-                name: "next",
-                value: h.props.next,
-              }),
-          h.button.attr("type", "submit").children("Sign in"),
-        ),
-      h.p
-        .class("muted")
-        .children(
-          "Use a token from POST /api/user/tokens, or ask an administrator for one. The browser keeps a session cookie, never the token.",
-        ),
-    ),
-});
+  queries: { providers: { query: SignInProviders, args: () => ({}) } },
+})
+  .make({
+    init: () => null,
+    update: () => null,
+    head: () => [Head.title("Sign in")],
+    view: (h) => {
+      const error =
+        h.props.error !== undefined && Object.hasOwn(ERRORS, h.props.error)
+          ? ERRORS[h.props.error]
+          : undefined;
+      const github = AsyncResult.match(h.queries.providers, {
+        onInitial: () => null,
+        onFailure: () => null,
+        onSuccess: ({ value }) =>
+          value.github
+            ? h.p.children(
+                h.a
+                  .class("button")
+                  .attr(
+                    "href",
+                    `/login/oauth/github${
+                      h.props.next === undefined
+                        ? ""
+                        : `?next=${encodeURIComponent(h.props.next)}`
+                    }`,
+                  )
+                  .children("Sign in with GitHub"),
+              )
+            : null,
+      });
+      return h.section.class("narrow").children(
+        h.h1("Sign in"),
+        error === undefined
+          ? null
+          : h.p.attr("role", "alert").class("error").children(error),
+        github,
+        h.form
+          .attr("method", "post")
+          .attr("action", "/login")
+          .children(
+            h.label.attr("for", "token").children("Personal access token"),
+            h.input.attrs({
+              id: "token",
+              name: "token",
+              type: "password",
+              autocomplete: "current-password",
+              required: "",
+              spellcheck: "false",
+            }),
+            h.props.next === undefined
+              ? null
+              : h.input.attrs({
+                  type: "hidden",
+                  name: "next",
+                  value: h.props.next,
+                }),
+            h.button.attr("type", "submit").children("Sign in"),
+          ),
+        h.p
+          .class("muted")
+          .children(
+            "Use a token from POST /api/user/tokens, or ask an administrator for one. The browser keeps a session cookie, never the token.",
+          ),
+      );
+    },
+  })
+  .pipe(Component.provide(SignInProviders.layer));

@@ -61,7 +61,9 @@ export type ApiHandler = (context: ApiContext) => Promise<Response>;
 
 // ---- helpers ------------------------------------------------------------
 
-async function requirePrincipal(context: ApiContext): Promise<Principal> {
+export async function requirePrincipal(
+  context: ApiContext,
+): Promise<Principal> {
   const principal = await authenticate(
     context.request,
     context.catalog,
@@ -71,7 +73,7 @@ async function requirePrincipal(context: ApiContext): Promise<Principal> {
   return principal;
 }
 
-function requireAdminScope(principal: Principal, action: string): void {
+export function requireAdminScope(principal: Principal, action: string): void {
   if (principal.pat.scope !== "admin")
     throw new HttpError(
       "forbidden",
