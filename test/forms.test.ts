@@ -1363,6 +1363,93 @@ describe("web UI forms", () => {
     ).toBe(404);
   });
 
+  it("edits and deletes labels from the labels page", async () => {
+    const { owner, writer, repo } = await fixture().then(async (f) => {
+      const writer = await createUser();
+      await call("PUT", `/api/repos/${f.repo}/collaborators/${writer.login}`, {
+        token: f.owner.token,
+        body: { role: "write" },
+      });
+      return { ...f, writer };
+    });
+    await call("POST", `/api/repos/${repo}/labels`, {
+      token: owner.token,
+      body: { name: "needs review", color: "d73a4a", description: "old" },
+    });
+    const browser = await signIn(writer);
+    const page = `/${repo}/labels`;
+    const html = await (
+      await call("GET", page, { headers: { cookie: browser.cookie } })
+    ).text();
+    expect(html).toContain(">needs review</span>");
+    expect(html).toContain(`action="/${repo}/labels/edit"`);
+    const issues = await (
+      await call("GET", `/${repo}/issues`, {
+        headers: { cookie: browser.cookie },
+      })
+    ).text();
+    expect(issues).toContain(`href="/${repo}/labels"`);
+    const location = async (path: string, fields: Record<string, string>) =>
+      (
+        await post(browser, path, { csrf: browser.csrf, ...fields })
+      ).headers.get("location");
+    expect(
+      await location(`/${repo}/labels/edit`, {
+        name: "needs review",
+        color: "#00ff00",
+        description: "new",
+      }),
+    ).toBe(`${page}?done=saved`);
+    const { labels } = (await (
+      await call("GET", `/api/repos/${repo}/labels`, { token: owner.token })
+    ).json()) as {
+      labels: { name: string; color: string; description: string }[];
+    };
+    expect(labels).toMatchObject([
+      { name: "needs review", color: "00ff00", description: "new" },
+    ]);
+    expect(
+      await location(`/${repo}/labels/edit`, {
+        name: "needs review",
+        color: "green",
+        description: "",
+      }),
+    ).toBe(`${page}?error=invalid`);
+    expect(
+      await location(`/${repo}/labels/edit`, {
+        name: "nope",
+        color: "#000000",
+        description: "",
+      }),
+    ).toBe(`${page}?error=missing`);
+    expect(
+      await location(`/${repo}/labels/delete`, { name: "needs review" }),
+    ).toBe(`${page}?done=deleted`);
+    expect(
+      await location(`/${repo}/labels/delete`, { name: "needs review" }),
+    ).toBe(`${page}?done=deleted`);
+    expect(await location(`/${repo}/labels/delete`, { name: "" })).toBe(
+      `${page}?error=invalid`,
+    );
+    // A reader sees labels but no forms.
+    const reader = await createUser();
+    await call("PUT", `/api/repos/${repo}/collaborators/${reader.login}`, {
+      token: owner.token,
+      body: { role: "read" },
+    });
+    await call("POST", `/api/repos/${repo}/labels`, {
+      token: owner.token,
+      body: { name: "bug", color: "d73a4a" },
+    });
+    const readerHtml = await (
+      await call("GET", page, {
+        headers: { cookie: (await signIn(reader)).cookie },
+      })
+    ).text();
+    expect(readerHtml).toContain(">bug</span>");
+    expect(readerHtml).not.toContain('class="write"');
+  });
+
   it("counts a head already merged outside ore as merged", async () => {
     const { owner, writer, name, repo, baseSha, headSha } = await pullFixture();
     // main moves to the head commit without ore's merge.

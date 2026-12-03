@@ -181,6 +181,14 @@ export const IssuesPage = Html.component({
         formError(h, h.props.error),
         newIssue,
         newLabel,
+        h.p(
+          h.a
+            .attr(
+              "href",
+              AppRoute.Labels.href({ params: { owner, name }, search: {} }),
+            )
+            .children("Labels"),
+        ),
         h.nav
           .class("filters")
           .attr("aria-label", "State")

@@ -229,6 +229,8 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/:owner/:name/pulls/:number/edit", forms.editPull)
     .add("POST", "/:owner/:name/issues/:number/labels", forms.setIssueLabels)
     .add("POST", "/:owner/:name/labels", forms.createLabel)
+    .add("POST", "/:owner/:name/labels/edit", forms.updateLabel)
+    .add("POST", "/:owner/:name/labels/delete", forms.deleteLabel)
     .add("POST", "/:owner/:name/settings", forms.updateRepo)
     .add("POST", "/:owner/:name/collaborators", forms.setCollaborator)
     .add(
