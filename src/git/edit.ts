@@ -136,7 +136,15 @@ export function replaceLines(
     parts.push(bytes.subarray(lineEnd, tail));
     if (edit.text !== null) {
       const ending = bytes.subarray(contentEnd, lineEnd);
-      const eol = ending.length === 2 ? "\r\n" : "\n";
+      // The line's own ending, or (on a last line without one) the
+      // file's first.
+      const sample =
+        ending.length > 0
+          ? ending
+          : lines[0] !== undefined
+            ? bytes.subarray(lines[0][1], lines[0][2])
+            : ending;
+      const eol = sample.length === 2 ? "\r\n" : "\n";
       const text = edit.text
         .replace(/\r?\n$/, "")
         .split(/\r?\n/)

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { blockers, reviewDecision, reviewState } from "../src/api/blockers";
 import type { ReviewSummary } from "../src/catalog/model";
+import { ciCheck } from "../src/api/checks";
 import { mergeRequirements } from "../src/git/policy";
 
 const HEAD = "a".repeat(40);
@@ -237,5 +238,22 @@ describe("required checks", () => {
     ).toEqual([
       { kind: "check_failed", check: "d/w", conclusion: "timed_out" },
     ]);
+  });
+});
+
+describe("ore/ci as a check", () => {
+  it("counts a run that cannot pass by waiting as failed", () => {
+    expect(ciCheck(undefined)).toBeUndefined();
+    expect(ciCheck("passed")).toEqual({
+      status: "completed",
+      conclusion: "success",
+    });
+    expect(ciCheck("running")).toEqual({ status: "in_progress" });
+    expect(ciCheck("queued")).toEqual({ status: "queued" });
+    for (const status of ["not_started", "unknown", "failed"])
+      expect(ciCheck(status)).toEqual({
+        status: "completed",
+        conclusion: "failure",
+      });
   });
 });

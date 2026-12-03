@@ -187,9 +187,13 @@ export function ciCheck(status: string | undefined): CheckState | undefined {
       return { status: "completed", conclusion: "cancelled" };
     case "queued":
       return { status: "queued" };
-    default:
-      // running, or unknown while ore-ci cannot be asked.
+    case "running":
       return { status: "in_progress" };
+    default:
+      // not_started (the run could not be dispatched) or unknown (expired,
+      // or ore-ci could not be asked): it will not pass by waiting, so it
+      // counts as failed until CI is run again.
+      return { status: "completed", conclusion: "failure" };
   }
 }
 
@@ -282,6 +286,9 @@ export const putCheck: ApiHandler = async (context) => {
       "unprocessable",
       "conclusion must be success, failure, neutral, cancelled, skipped or timed_out",
     );
+  // Neither given: an update keeps the check's status and conclusion (a
+  // new check starts in progress).
+  const keep = body["status"] === undefined && conclusion === undefined;
   const status =
     body["status"] ?? (conclusion !== undefined ? "completed" : "in_progress");
   if (!STATUSES.has(status as CheckStatus))
@@ -314,21 +321,25 @@ export const putCheck: ApiHandler = async (context) => {
     sha,
     id,
     (current) => {
+      const nextStatus =
+        keep && current !== null ? current.status : (status as CheckStatus);
+      const nextConclusion =
+        keep && current !== null
+          ? current.conclusion
+          : (conclusion as CheckConclusion | undefined);
       const next: CheckRecord = {
         id,
         sha,
         by: login,
         byKind: principal.user.kind ?? "human",
-        status: status as CheckStatus,
-        ...(conclusion !== undefined
-          ? { conclusion: conclusion as CheckConclusion }
-          : {}),
+        status: nextStatus,
+        ...(nextConclusion !== undefined ? { conclusion: nextConclusion } : {}),
         title: title ?? current?.title,
         summary: summary ?? current?.summary,
         detailsUrl: detailsUrl ?? current?.detailsUrl,
         annotations: annotations ?? current?.annotations ?? [],
         startedAt: current?.startedAt ?? now,
-        ...(status === "completed"
+        ...(nextStatus === "completed"
           ? {
               completedAt:
                 current?.status === "completed" && current.completedAt
@@ -374,6 +385,14 @@ export const getCheck: ApiHandler = async (context) => {
   const { repo } = await loadRepo(context, "read");
   const sha = shaParam(context);
   const id = `${param(context, "checkOwner")}/${param(context, "checkName")}`;
+  if (id === ORE_CI) {
+    const ci = (await commitChecks(context, repo, sha)).find(
+      (entry) => entry.id === ORE_CI,
+    );
+    if (ci === undefined)
+      throw new HttpError("not_found", "no CI run for this commit");
+    return json({ id, sha, ...ci.state });
+  }
   const check = await context.catalog.getCheck(repo, sha, id);
   if (check === null) throw new HttpError("not_found", "check not found");
   return json(check);

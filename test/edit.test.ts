@@ -25,6 +25,7 @@ describe("replaceLines", () => {
       "x\r\ny\r\nb\r\n",
     );
     expect(edit("a\nb", [{ line: 2, text: "B" }])).toBe("a\nB");
+    expect(edit("a\r\nb", [{ line: 2, text: "x\ny" }])).toBe("a\r\nx\r\ny");
   });
 
   it("refuses lines past the end and lines edited twice", () => {
