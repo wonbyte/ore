@@ -14,6 +14,7 @@ import {
   GetPull,
   GetRepo,
 } from "../api";
+import { editedDigest } from "../digest";
 import type { ApiError } from "../domain";
 import { AppRoute } from "../routes";
 import {
@@ -31,6 +32,10 @@ const EditMessage = UiSchema.TaggedEnum({
 });
 
 const Kind = Schema.Literals(["issue", "pull", "comment"]);
+
+// The longest title the API takes (MAX_ISSUE_TITLE and MAX_PULL_TITLE in
+// src/catalog/model.ts).
+const MAX_TITLE = 256;
 
 export const EditPage = Html.component({
   name: "EditPage",
@@ -139,9 +144,17 @@ export const EditPage = Html.component({
       const editor = (saved: string) => {
         const text = draft ?? saved;
         return [
-          h.label.attr("for", "edit-body").children("Description"),
+          h.label
+            .attr("for", "edit-body")
+            .children(kind === "comment" ? "Comment" : "Description"),
           h.textarea
-            .attrs({ id: "edit-body", name: "body", rows: "12" })
+            .attrs({
+              id: "edit-body",
+              name: "body",
+              rows: "12",
+              // The API takes no empty comment.
+              ...(kind === "comment" ? { required: "" } : {}),
+            })
             .value(text)
             .onMount(
               RestoreText({ text }).pipe(Mount.map(() => Component.noop)),
@@ -163,19 +176,35 @@ export const EditPage = Html.component({
           onInitial: () => loading(h, what),
           onFailure: (failure) => failed(h, failure, what, here),
           onSuccess: ({ value }) => {
-            // As the API decides: comments are their author's alone;
-            // issues and pull requests also their writers'.
+            // Wait for who is asking before saying who may.
+            if (
+              AsyncResult.isInitial(h.queries.session) ||
+              AsyncResult.isInitial(h.queries.repo)
+            )
+              return loading(h, what);
+            if (session === null)
+              return h.p(
+                h.a
+                  .attr("href", AppRoute.Login.href({ search: { next: here } }))
+                  .children("Sign in"),
+                ` to edit this ${what}.`,
+              );
+            // As the API decides: a read-only session writes nothing;
+            // comments are their author's alone; issues and pull requests
+            // also their writers'.
             const allowed =
-              session !== null &&
+              session.scope !== "read" &&
               (value.author === session.login ||
                 (kind !== "comment" && writer));
-            if (!allowed || session === null)
+            if (!allowed)
               return h.p
                 .class("muted")
                 .children(
-                  kind === "comment"
-                    ? "Only its author can edit this comment."
-                    : `Only its author or a writer can edit this ${what}.`,
+                  session.scope === "read"
+                    ? "This session is read-only: sign in with a token that writes to edit."
+                    : kind === "comment"
+                      ? "Only its author can edit this comment."
+                      : `Only its author or a writer can edit this ${what}.`,
                 );
             const action =
               kind === "comment"
@@ -195,8 +224,16 @@ export const EditPage = Html.component({
                       name: "title",
                       value: title,
                       required: "",
+                      maxlength: String(MAX_TITLE),
                     }),
                   ]),
+              // What the form was filled with, so a save cannot quietly
+              // overwrite a newer edit.
+              h.input.attrs({
+                type: "hidden",
+                name: "shown",
+                value: editedDigest(title, value.body),
+              }),
               ...editor(value.body),
               h.p(
                 h.button.attr("type", "submit").children("Save"),

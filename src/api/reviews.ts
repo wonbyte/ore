@@ -190,6 +190,12 @@ function kindOf(principal: Principal): UserKind {
 function requirePrincipal(principal: Principal | null): Principal {
   if (principal === null)
     throw new HttpError("unauthorized", "sign in to take part in a review");
+  // As for issues: a read-only token writes nothing.
+  if (principal.pat.scope === "read")
+    throw new HttpError(
+      "forbidden",
+      "a read-only token cannot take part in a review",
+    );
   return principal;
 }
 
