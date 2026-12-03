@@ -1,0 +1,270 @@
+// The web UI's only way to reach ore: GET requests to the JSON API, made
+// with the `ApiFetch` the host provides. In the browser that is the
+// page's own fetch, which sends the session cookie; on the server it
+// calls the API in the same Worker, with the page request's cookie, so a
+// render makes no network round trip.
+
+import { Context, Effect, Layer, Schema } from "effect";
+import { Query } from "effect/ui";
+import {
+  ApiError,
+  Blob,
+  Comments,
+  Issue,
+  Issues,
+  Me,
+  Pull,
+  Pulls,
+  Repo,
+  Repos,
+  Tree,
+} from "./domain";
+
+export class ApiFetch extends Context.Service<
+  ApiFetch,
+  (path: string) => Promise<Response>
+>()("ore/ui/ApiFetch") {
+  // Same-origin requests carry the session cookie by default.
+  static readonly browser = Layer.succeed(ApiFetch, (path: string) =>
+    fetch(path),
+  );
+}
+
+const segment = encodeURIComponent;
+
+function query(params: Record<string, string | undefined>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params))
+    if (value !== undefined) search.set(key, value);
+  const text = search.toString();
+  return text === "" ? "" : `?${text}`;
+}
+
+export class Ore extends Context.Service<
+  Ore,
+  {
+    get<S extends Schema.Top>(
+      path: string,
+      schema: S,
+    ): Effect.Effect<S["Type"], ApiError, S["DecodingServices"]>;
+  }
+>()("ore/ui/Ore") {
+  static readonly layer = Layer.effect(
+    Ore,
+    Effect.gen(function* () {
+      const apiFetch = yield* ApiFetch;
+      return Ore.of({
+        get: <S extends Schema.Top>(path: string, schema: S) =>
+          Effect.gen(function* () {
+            const response = yield* Effect.tryPromise({
+              try: () => apiFetch(`/api${path}`),
+              catch: (cause) =>
+                new ApiError({ status: 0, message: String(cause) }),
+            });
+            const body = yield* Effect.tryPromise({
+              try: () => response.json() as Promise<unknown>,
+              catch: () =>
+                new ApiError({
+                  status: response.status,
+                  message: "the answer was not JSON",
+                }),
+            });
+            if (!response.ok) {
+              const reason =
+                typeof body === "object" &&
+                body !== null &&
+                typeof (body as { reason?: unknown }).reason === "string"
+                  ? (body as { reason: string }).reason
+                  : response.statusText;
+              return yield* new ApiError({
+                status: response.status,
+                message: reason,
+              });
+            }
+            return yield* Schema.decodeUnknownEffect(schema)(body).pipe(
+              Effect.mapError(
+                (error) =>
+                  new ApiError({
+                    status: response.status,
+                    message: error.message,
+                  }),
+              ),
+            );
+          }),
+      });
+    }),
+  );
+}
+
+// ---- queries -----------------------------------------------------------------
+
+// The signed-in user, or null when signed out.
+export class CurrentUser extends Query.Service<CurrentUser>()(
+  "ore/CurrentUser",
+  {
+    success: Schema.NullOr(Me),
+    error: ApiError,
+    staleTime: "5 minutes",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return () =>
+        ore.get("/user", Me).pipe(
+          Effect.catchIf(
+            (error) => error.status === 401,
+            () => Effect.succeed(null),
+          ),
+        );
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+export class OwnerRepos extends Query.Service<OwnerRepos>()("ore/OwnerRepos", {
+  args: { owner: Schema.String },
+  success: Repos,
+  error: ApiError,
+  staleTime: "30 seconds",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner }) => ore.get(`/owners/${segment(owner)}/repos`, Repos);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+const RepoArgs = { owner: Schema.String, name: Schema.String };
+const repoPath = (owner: string, name: string) =>
+  `/repos/${segment(owner)}/${segment(name)}`;
+
+export class GetRepo extends Query.Service<GetRepo>()("ore/GetRepo", {
+  args: RepoArgs,
+  success: Repo,
+  error: ApiError,
+  staleTime: "30 seconds",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name }) => ore.get(repoPath(owner, name), Repo);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+export class GetTree extends Query.Service<GetTree>()("ore/GetTree", {
+  args: {
+    ...RepoArgs,
+    ref: Schema.optional(Schema.String),
+    path: Schema.String,
+  },
+  success: Tree,
+  error: ApiError,
+  staleTime: "30 seconds",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, ref, path }) =>
+        ore.get(`${repoPath(owner, name)}/tree${query({ ref, path })}`, Tree);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+export class GetBlob extends Query.Service<GetBlob>()("ore/GetBlob", {
+  args: {
+    ...RepoArgs,
+    ref: Schema.optional(Schema.String),
+    path: Schema.String,
+  },
+  success: Blob,
+  error: ApiError,
+  staleTime: "30 seconds",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, ref, path }) =>
+        ore.get(`${repoPath(owner, name)}/blob${query({ ref, path })}`, Blob);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+export class ListPulls extends Query.Service<ListPulls>()("ore/ListPulls", {
+  args: { ...RepoArgs, state: Schema.String },
+  success: Pulls,
+  error: ApiError,
+  staleTime: "15 seconds",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, state }) =>
+        ore.get(`${repoPath(owner, name)}/pulls${query({ state })}`, Pulls);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+export class GetPull extends Query.Service<GetPull>()("ore/GetPull", {
+  args: { ...RepoArgs, number: Schema.Number },
+  success: Pull,
+  error: ApiError,
+  staleTime: "15 seconds",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, number }) =>
+        ore.get(`${repoPath(owner, name)}/pulls/${number}`, Pull);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+export class ListIssues extends Query.Service<ListIssues>()("ore/ListIssues", {
+  args: { ...RepoArgs, state: Schema.String },
+  success: Issues,
+  error: ApiError,
+  staleTime: "15 seconds",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, state }) =>
+        ore.get(`${repoPath(owner, name)}/issues${query({ state })}`, Issues);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+export class GetIssue extends Query.Service<GetIssue>()("ore/GetIssue", {
+  args: { ...RepoArgs, number: Schema.Number },
+  success: Issue,
+  error: ApiError,
+  staleTime: "15 seconds",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, number }) =>
+        ore.get(`${repoPath(owner, name)}/issues/${number}`, Issue);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+export class IssueComments extends Query.Service<IssueComments>()(
+  "ore/IssueComments",
+  {
+    args: { ...RepoArgs, number: Schema.Number },
+    success: Comments,
+    error: ApiError,
+    staleTime: "15 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, number }) =>
+        ore.get(`${repoPath(owner, name)}/issues/${number}/comments`, Comments);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}

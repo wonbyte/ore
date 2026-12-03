@@ -2,3 +2,5 @@ node_modules/
 .wrangler/
 .dev.vars
 *.tsbuildinfo
+# The web UI's built bundle (npm run build:ui)
+public/ui/client.js

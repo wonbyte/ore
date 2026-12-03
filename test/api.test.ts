@@ -15,7 +15,7 @@ describe("health and routing", () => {
   });
 
   it("maps unknown routes and wrong methods to JSON errors", async () => {
-    const missing = await call("GET", "/nope");
+    const missing = await call("GET", "/api/nope");
     expect(missing.status).toBe(404);
     expect(await missing.json()).toMatchObject({ error: "not_found" });
     const wrongMethod = await call("DELETE", "/health");

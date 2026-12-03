@@ -8,19 +8,24 @@
     "node": ">=26.0.0"
   },
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "npm run build:ui && wrangler dev",
     "deploy": "scripts/deploy.sh production",
     "types": "wrangler types",
-    "typecheck": "tsc && tsc -p test",
+    "typecheck": "tsc && tsc -p test && tsc -p ui",
     "format": "prettier --write .",
-    "test": "vitest run",
-    "check": "wrangler types --check && tsc && tsc -p test && prettier --check . && vitest run && npm --prefix ci run check"
+    "test": "npm run build:ui && vitest run",
+    "check": "wrangler types --check && tsc && tsc -p test && tsc -p ui && prettier --check . && npm run build:ui && vitest run && npm --prefix ci run check",
+    "build:ui": "vite build -c ui/vite.config.ts --logLevel warn"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.10.1",
     "prettier": "3.10.1",
     "typescript": "7.0.2",
+    "vite": "8.4.0",
     "vitest": "5.1.2",
     "wrangler": "4.169.1"
+  },
+  "dependencies": {
+    "effect": "4.2.0"
   }
 }

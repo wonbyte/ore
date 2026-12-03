@@ -1,0 +1,140 @@
+// The web UI's root: the header with who is signed in, and the page the
+// route picks. The server renders it into the first HTML; the browser
+// hydrates it and takes over navigation.
+
+import { Schema } from "effect";
+import { AsyncResult } from "effect/reactivity";
+import { Component, Head, Router, UiSchema } from "effect/ui";
+import { Html, HtmlHead } from "effect/ui/html";
+import { CurrentUser } from "./api";
+import { BlobPage } from "./pages/Blob";
+import { HomePage } from "./pages/Home";
+import { IssuePage, IssuesPage } from "./pages/Issues";
+import { LoginPage } from "./pages/Login";
+import { OwnerPage } from "./pages/Owner";
+import { PullPage, PullsPage } from "./pages/Pulls";
+import { TreePage } from "./pages/Repo";
+import { AppRoute } from "./routes";
+
+export const AppMessage = UiSchema.TaggedEnum({
+  ChangedRoute: { route: AppRoute },
+});
+
+export const App = Html.component({
+  name: "App",
+  props: Schema.Struct({ route: AppRoute }),
+  model: Schema.Struct({ route: AppRoute }),
+  message: AppMessage,
+  queries: { me: { query: CurrentUser, args: () => ({}) } },
+})
+  .make({
+    init: ($) => ({ route: $.props.route }),
+    update: (_, { route }) => ({ route }),
+    subscriptions: ({ model }) => [
+      Router.subscription(AppRoute, model.route, (route) =>
+        AppMessage.ChangedRoute({ route }),
+      ),
+    ],
+    head: () => [
+      Head.titleTemplate((title) => `${title} · ore`),
+      HtmlHead.lang("en"),
+    ],
+    view: (h, { route }) =>
+      h.div.class("app").children(
+        h.header.class("top").children(
+          h.a.class("brand").attr("href", AppRoute.Home.href()).children("ore"),
+          AsyncResult.match(h.queries.me, {
+            onInitial: () => null,
+            onFailure: () => null,
+            onSuccess: ({ value }) =>
+              value === null
+                ? route._tag === "Login"
+                  ? null
+                  : h.a
+                      .attr(
+                        "href",
+                        AppRoute.Login.href({
+                          search: { next: AppRoute.print(route) },
+                        }),
+                      )
+                      .children("Sign in")
+                : h.div.class("who").children(
+                    h.a
+                      .attr(
+                        "href",
+                        AppRoute.Owner.href({
+                          params: { owner: value.user.login },
+                        }),
+                      )
+                      .children(value.user.login),
+                    // A plain form: signing out ends the session on the
+                    // server and reloads the page.
+                    h.form
+                      .attr("method", "post")
+                      .attr("action", "/logout")
+                      .children(
+                        h.button.attr("type", "submit").children("Sign out"),
+                      ),
+                  ),
+          }),
+        ),
+        h.main(
+          AppRoute.match(route, {
+            Home: (r) => HomePage(h, { key: AppRoute.printPath(r) }),
+            Login: (r) =>
+              LoginPage(h, {
+                key: AppRoute.printPath(r),
+                props: { error: r.search.error, next: r.search.next },
+              }),
+            Owner: (r) =>
+              OwnerPage(h, {
+                key: AppRoute.printPath(r),
+                props: { owner: r.params.owner },
+              }),
+            Repo: (r) =>
+              TreePage(h, {
+                key: AppRoute.printPath(r),
+                props: { ...r.params, ref: undefined, path: "" },
+              }),
+            Tree: (r) =>
+              TreePage(h, {
+                key: AppRoute.print(r),
+                props: {
+                  ...r.params,
+                  ref: r.search.ref,
+                  path: r.search.path ?? "",
+                },
+              }),
+            Blob: (r) =>
+              BlobPage(h, {
+                key: AppRoute.print(r),
+                props: {
+                  ...r.params,
+                  ref: r.search.ref,
+                  path: r.search.path ?? "",
+                },
+              }),
+            Pulls: (r) =>
+              PullsPage(h, {
+                key: AppRoute.printPath(r),
+                props: { ...r.params, state: r.search.state ?? "open" },
+              }),
+            Pull: (r) =>
+              PullPage(h, { key: AppRoute.printPath(r), props: r.params }),
+            Issues: (r) =>
+              IssuesPage(h, {
+                key: AppRoute.printPath(r),
+                props: { ...r.params, state: r.search.state ?? "open" },
+              }),
+            Issue: (r) =>
+              IssuePage(h, { key: AppRoute.printPath(r), props: r.params }),
+            NotFound: () =>
+              h.section(
+                h.h1("Page not found"),
+                h.p(h.a.attr("href", AppRoute.Home.href()).children("Go home")),
+              ),
+          }),
+        ),
+      ),
+  })
+  .pipe(Component.provide(CurrentUser.layer));

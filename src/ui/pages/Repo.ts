@@ -1,0 +1,170 @@
+// A repository's code: the tree at a path and ref, with the README below
+// the root listing.
+
+import { Schema } from "effect";
+import { AsyncResult } from "effect/reactivity";
+import { Component, Head } from "effect/ui";
+import { Html } from "effect/ui/html";
+import { GetBlob, GetRepo, GetTree } from "../api";
+import type { TreeEntry } from "../domain";
+import { AppRoute } from "../routes";
+import { failed, loading, markdown, repoHeader } from "../views";
+
+const README = /^readme(\.(md|markdown|txt))?$/i;
+
+function parent(path: string): string {
+  const at = path.lastIndexOf("/");
+  return at === -1 ? "" : path.slice(0, at);
+}
+
+export const TreePage = Html.component({
+  name: "TreePage",
+  props: Schema.Struct({
+    owner: Schema.String,
+    name: Schema.String,
+    ref: Schema.optional(Schema.String),
+    path: Schema.String,
+  }),
+  model: Schema.Null,
+  message: Schema.Never,
+  queries: {
+    repo: {
+      query: GetRepo,
+      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+    },
+    tree: {
+      query: GetTree,
+      args: ({ props }) => ({
+        owner: props.owner,
+        name: props.name,
+        ref: props.ref,
+        path: props.path,
+      }),
+    },
+    // The README of the listed directory, once the tree names one.
+    readme: {
+      query: GetBlob,
+      args: ({ props, queries }) => {
+        if (!AsyncResult.isSuccess(queries.tree)) return undefined;
+        const entry = queries.tree.value.entries.find(
+          (e) => e.type === "blob" && README.test(e.name),
+        );
+        return entry === undefined
+          ? undefined
+          : {
+              owner: props.owner,
+              name: props.name,
+              ref: props.ref,
+              path: entry.path,
+            };
+      },
+    },
+  },
+})
+  .make({
+    init: () => null,
+    update: () => null,
+    head: ({ props }) => [
+      Head.title(
+        props.path === ""
+          ? `${props.owner}/${props.name}`
+          : `${props.path} · ${props.owner}/${props.name}`,
+      ),
+    ],
+    view: (h) => {
+      const { owner, name, ref } = h.props;
+      const link = (entry: TreeEntry) =>
+        entry.type === "tree"
+          ? AppRoute.Tree.href({
+              params: { owner, name },
+              search: { ref, path: entry.path },
+            })
+          : AppRoute.Blob.href({
+              params: { owner, name },
+              search: { ref, path: entry.path },
+            });
+      return h.section(
+        repoHeader(h, owner, name, "code"),
+        AsyncResult.match(h.queries.repo, {
+          onInitial: () => null,
+          onFailure: () => null,
+          onSuccess: ({ value }) =>
+            h.div
+              .class("repo-meta")
+              .children(
+                value.description === "" ? null : h.p(value.description),
+                h.p.class("muted").children(h.code(value.cloneUrl)),
+              ),
+        }),
+        AsyncResult.match(h.queries.tree, {
+          onInitial: () => loading(h, "files"),
+          onFailure: (result) => failed(h, result, "path"),
+          onSuccess: ({ value: tree }) =>
+            h.div(
+              h.p
+                .class("crumbs")
+                .children(
+                  h.span.class("badge").children(tree.ref),
+                  " ",
+                  h.code
+                    .attr("title", tree.commit)
+                    .children(tree.commit.slice(0, 7)),
+                  tree.path === "" ? null : ` / ${tree.path}`,
+                ),
+              tree.entries.length === 0 && tree.path === ""
+                ? h.p.class("muted").children("This repository is empty.")
+                : h.ul.class("files").children(
+                    tree.path === ""
+                      ? null
+                      : h.li.key("..").children(
+                          h.a
+                            .attr(
+                              "href",
+                              AppRoute.Tree.href({
+                                params: { owner, name },
+                                search: {
+                                  ref,
+                                  path: parent(tree.path) || undefined,
+                                },
+                              }),
+                            )
+                            .children(".."),
+                        ),
+                    ...tree.entries.map((entry) =>
+                      h.li
+                        .key(entry.path)
+                        .class(`entry-${entry.type}`)
+                        .children(
+                          entry.type === "commit"
+                            ? h.span(`${entry.name} (submodule)`)
+                            : h.a
+                                .attr("href", link(entry))
+                                .children(
+                                  entry.type === "tree"
+                                    ? `${entry.name}/`
+                                    : entry.name,
+                                ),
+                        ),
+                    ),
+                  ),
+            ),
+        }),
+        AsyncResult.match(h.queries.readme, {
+          onInitial: () => null,
+          onFailure: () => null,
+          onSuccess: ({ value }) =>
+            value.text === undefined
+              ? null
+              : h.article
+                  .class("readme")
+                  .children(
+                    h.h2(value.path.split("/").pop() ?? value.path),
+                    /\.(md|markdown)$/i.test(value.path)
+                      ? markdown(h, value.text)
+                      : h.pre.class("text").children(value.text),
+                  ),
+        }),
+      );
+    },
+  })
+  .pipe(Component.provide([GetRepo.layer, GetTree.layer, GetBlob.layer]));

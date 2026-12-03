@@ -68,7 +68,8 @@ say "starting wrangler dev on port ${port}"
 # to a temporary copy of the project so the checkout stays clean.
 ore_dir="${work}/ore"
 mkdir -p "${ore_dir}"
-cp -r "$(pwd)/src" "$(pwd)/wrangler.jsonc" "$(pwd)/package.json" "$(pwd)/worker-configuration.d.ts" "${ore_dir}/"
+npm run --silent build:ui
+cp -r "$(pwd)/src" "$(pwd)/public" "$(pwd)/wrangler.jsonc" "$(pwd)/package.json" "$(pwd)/worker-configuration.d.ts" "${ore_dir}/"
 ln -s "$(pwd)/node_modules" "${ore_dir}/node_modules"
 cp "${ore_vars}" "${ore_dir}/.dev.vars"
 if probe "${base}/health" > /dev/null 2>&1 || curl -s --max-time 2 "${base}/" > /dev/null 2>&1; then
@@ -289,5 +290,17 @@ refused="$(curl -s --max-time 5 -o /dev/null -w '%{http_code}' -X DELETE "${base
 deleted="$(curl -s --max-time 5 -o /dev/null -w '%{http_code}' -X DELETE "${base}/api/repos/${login}/hello/branches/api/made" -H "Authorization: Bearer ${write_token}")"
 [ "${deleted}" = "204" ] || fail "deleting the API-made branch answered ${deleted}"
 [ -z "$(git "${git_auth[@]}" ls-remote "${clone_url}" refs/heads/api/made)" ] || fail "API-deleted branch still exists"
+
+# -- the web UI, signed in through the form ----------------------------------
+say "signing in to the web UI and rendering the repository"
+jar="${work}/cookies"
+status="$(curl -s --max-time 5 -o /dev/null -w '%{http_code}' -c "${jar}" -X POST "${base}/login" \
+  -H "Origin: ${base}" --data-urlencode "token=${token}" --data-urlencode "next=/${login}/hello")"
+[ "${status}" = "303" ] || fail "signing in answered ${status}, not 303"
+page="$(probe -b "${jar}" "${base}/${login}/hello")"
+contains "${page}" 'README.md' || fail "the repository page does not list README.md"
+contains "${page}" 'hello from ore' || fail "the repository page does not show the README"
+contains "$(probe "${base}/${login}/hello")" 'Sign in to see this path.' || fail "a signed-out viewer saw the private repository"
+probe -o /dev/null "${base}/ui/client.js" || fail "the browser bundle is not served"
 
 say "e2e passed"

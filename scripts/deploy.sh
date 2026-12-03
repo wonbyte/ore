@@ -112,6 +112,9 @@ else
   echo "deploy: --ore-only, leaving ore-ci as it is"
 fi
 
+# The web UI's browser bundle ships as static assets with the Worker.
+npm run --silent build:ui
+
 # Always `wrangler deploy`: the configuration declares the Durable Object
 # class in `exports`, which `wrangler versions upload` and gradual rollouts
 # reject.

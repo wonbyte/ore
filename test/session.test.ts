@@ -141,21 +141,6 @@ describe("sessions", () => {
     ).toBe(401);
   });
 
-  it("serves the sign-in and home pages", async () => {
-    const user = await createUser();
-    const form = await call("GET", "/login?error=invalid&next=%2F%22%3E");
-    expect(form.status).toBe(200);
-    const html = await form.text();
-    expect(html).toContain('action="/login"');
-    expect(html).toContain("not accepted");
-    expect(html).toContain('value="/&quot;&gt;"');
-    expect(await (await call("GET", "/")).text()).toContain('href="/login"');
-    const cookie = cookieOf(await signIn(user.token));
-    expect(
-      await (await call("GET", "/", { headers: { cookie } })).text(),
-    ).toContain(`Signed in as ${user.login}`);
-  });
-
   it("replaces a session signed in over and keeps at most twenty", async () => {
     const user = await createUser();
     const first = cookieOf(await signIn(user.token));

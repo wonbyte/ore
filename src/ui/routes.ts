@@ -1,0 +1,60 @@
+// The web UI's pages. The union has its own module because pages build
+// links from it and App imports the pages. Paths the Worker answers
+// itself (/api, /admin, /health, git's /<owner>/<name>.git/...) never
+// reach the UI, and owner names that would clash with these paths are
+// reserved (RESERVED_OWNER_NAMES).
+
+import { Schema } from "effect";
+import { Route } from "effect/ui";
+
+const repo = { owner: Schema.String, name: Schema.String };
+const numbered = {
+  ...repo,
+  number: Schema.FiniteFromString.check(
+    Schema.isInt(),
+    Schema.isBetween({ minimum: 1, maximum: 999_999_999 }),
+  ),
+};
+// A state the API does not accept decodes as absent, and the Router drops
+// it from the URL.
+const pullState = {
+  state: Schema.optional(Schema.Literals(["open", "closed", "merged", "all"])),
+};
+const issueState = {
+  state: Schema.optional(Schema.Literals(["open", "closed", "all"])),
+};
+
+export const AppRoute = Route.union({
+  Home: Route.make("/"),
+  Login: Route.make("/login", {
+    search: {
+      error: Schema.optional(Schema.String),
+      next: Schema.optional(Schema.String),
+    },
+  }),
+  Owner: Route.make("/:owner", { params: { owner: Schema.String } }),
+  Repo: Route.make("/:owner/:name", { params: repo }),
+  Tree: Route.make("/:owner/:name/tree", {
+    params: repo,
+    search: {
+      ref: Schema.optional(Schema.String),
+      path: Schema.optional(Schema.String),
+    },
+  }),
+  Blob: Route.make("/:owner/:name/blob", {
+    params: repo,
+    search: {
+      ref: Schema.optional(Schema.String),
+      path: Schema.optional(Schema.String),
+    },
+  }),
+  Pulls: Route.make("/:owner/:name/pulls", { params: repo, search: pullState }),
+  Pull: Route.make("/:owner/:name/pulls/:number", { params: numbered }),
+  Issues: Route.make("/:owner/:name/issues", {
+    params: repo,
+    search: issueState,
+  }),
+  Issue: Route.make("/:owner/:name/issues/:number", { params: numbered }),
+  NotFound: Route.make("/*"),
+});
+export type AppRoute = typeof AppRoute.Type;

@@ -1,0 +1,109 @@
+// View functions the pages share: a repository's header and tabs,
+// Markdown, and how a failed or loading query reads.
+
+import { Option } from "effect";
+import { AsyncResult } from "effect/reactivity";
+import type { View } from "effect/ui";
+import { Markdown, MarkdownParser, type Html } from "effect/ui/html";
+import type { ApiError } from "./domain";
+import { AppRoute } from "./routes";
+
+export type Tab = "code" | "pulls" | "issues";
+
+export function repoHeader<Msg>(
+  h: Html.H<Msg>,
+  owner: string,
+  name: string,
+  active: Tab,
+): View.Content<Msg> {
+  const tab = (id: Tab, label: string, href: string) =>
+    h.a
+      .attr("href", href)
+      .class("tab", active === id && "active")
+      .attr("aria-current", active === id ? "page" : "false")
+      .children(label);
+  return h.header.class("repo-header").children(
+    h.h1(
+      h.a
+        .attr("href", AppRoute.Owner.href({ params: { owner } }))
+        .children(owner),
+      " / ",
+      h.a
+        .attr("href", AppRoute.Repo.href({ params: { owner, name } }))
+        .children(h.strong(name)),
+    ),
+    h.nav
+      .class("tabs")
+      .attr("aria-label", "Repository")
+      .children(
+        tab("code", "Code", AppRoute.Repo.href({ params: { owner, name } })),
+        tab(
+          "pulls",
+          "Pull requests",
+          AppRoute.Pulls.href({ params: { owner, name }, search: {} }),
+        ),
+        tab(
+          "issues",
+          "Issues",
+          AppRoute.Issues.href({ params: { owner, name }, search: {} }),
+        ),
+      ),
+  );
+}
+
+// Markdown past this size is shown as plain text: parsing it on every
+// render would cost more than it shows.
+const MAX_MARKDOWN_CHARS = 200_000;
+
+// User-written Markdown, rendered without raw HTML and with only safe
+// URLs (the parser's rules).
+export function markdown<Msg>(h: Html.H<Msg>, text: string): View.Content<Msg> {
+  if (text.trim() === "") return h.p.class("muted").children("No description.");
+  if (text.length > MAX_MARKDOWN_CHARS)
+    return h.pre.class("text").children(text);
+  const parsed = MarkdownParser.parseMarkdownLenient(text, { islands: {} });
+  return h.div.class("markdown").children(Markdown.view(h, parsed.document));
+}
+
+export function loading<Msg>(h: Html.H<Msg>, what: string): View.Content<Msg> {
+  return h.p.class("muted").attr("role", "status").children(`Loading ${what}…`);
+}
+
+// A failed query: not found (or hidden from this user), signed out, or
+// something that may pass on a retry.
+export function failed<Msg>(
+  h: Html.H<Msg>,
+  result: AsyncResult.Failure<unknown, ApiError>,
+  what: string,
+): View.Content<Msg> {
+  const error = Option.getOrUndefined(AsyncResult.error(result));
+  if (error?.status === 404)
+    return h.p
+      .attr("role", "alert")
+      .children(`No such ${what}, or it is private.`);
+  if (error?.status === 401)
+    return h.p
+      .attr("role", "alert")
+      .children(
+        `Sign in to see this ${what}. `,
+        h.a
+          .attr("href", AppRoute.Login.href({ search: {} }))
+          .children("Sign in"),
+      );
+  return h.p
+    .attr("role", "alert")
+    .children(
+      `The ${what} could not be loaded${error ? `: ${error.message}` : ""}.`,
+    );
+}
+
+export function stateBadge<Msg>(
+  h: Html.H<Msg>,
+  state: string,
+): View.Content<Msg> {
+  return h.span.class("badge", `state-${state}`).children(state);
+}
+
+export function date(iso: string): string {
+  return iso.slice(0, 10);
+}

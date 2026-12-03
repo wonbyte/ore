@@ -376,6 +376,28 @@ A pull request whose title or body says `closes #N`, `fixes #N` or
 is merged into the default branch, by ore or outside it, recording
 `closedByPull`. Issue activity is in the event feed as `issue` events.
 
+### Web UI
+
+The Worker serves the web UI itself, built with
+[Effect UI](https://ui.effect.website). A `GET` for any path that is not
+git, `/api/...`, `/admin/...` or `/health` is a page: the route is
+resolved (an unknown path answers 404, a bad search value a redirect to
+the clean URL), the `App` component renders on the server, and its
+queries read the JSON API in the same Worker with the request's session
+cookie, so a page shows exactly what the viewer's browser could read and
+makes no network round trip. The HTML carries the settled query results;
+`/ui/client.js` hydrates them without fetching again and handles later
+navigation in the page. Pages: home (your repositories), sign-in, an
+owner's repositories, a repository's tree and README (Markdown, without
+raw HTML), a file, pull requests (with their merge blockers) and issues
+(with comments). Sign-in and sign-out are plain form posts, so they work
+before the script loads. Pages are `no-store` and send a
+Content-Security-Policy that allows scripts and styles from ore only.
+
+The browser bundle is built by `npm run build:ui` (Vite, `ui/`) into
+`public/ui/`, which Workers static assets serve; `check`, `test`, `dev`,
+`scripts/deploy.sh` and `scripts/e2e.sh` build it first.
+
 ### Event feed
 
 Everything that happens in a repository is also an event in its feed:
@@ -698,6 +720,7 @@ development.
 npm ci
 npm run check                    # types, formatting and the full test suite
 cp .dev.vars.example .dev.vars   # local secrets, ignored by git
+npm run build:ui                 # the web UI's browser bundle
 npx wrangler dev -c wrangler.jsonc -c ../stratadb/wrangler.jsonc
 ```
 
@@ -719,8 +742,9 @@ It covers clone, push, protocol v2 pull, refused anonymous and bad-token
 clones, a branch rule rejection with its reason, a 3 MiB push with git's
 default 1 MiB `http.postBuffer` (probe plus chunked body), 150 tags in one
 push reaching the history, a rejection of 900 refs, and delete then
-re-create leaving nothing of the old repository. CI runs it after the
-gate.
+re-create leaving nothing of the old repository, and a sign-in through
+the web UI's form followed by a server-rendered repository page. CI runs
+it after the gate.
 
 ## Deploying
 
@@ -801,49 +825,54 @@ read for the ore-ci deploy.
 
 ## Code layout
 
-| File                                            | Purpose                                                        |
-| ----------------------------------------------- | -------------------------------------------------------------- |
-| `src/index.ts`                                  | Worker entry: git routes first, then the API; queue handler    |
-| `src/ci/config.ts`                              | The `.ore/ci.json` format and its validation                   |
-| `src/ci/trigger.ts`, `client.ts`, `contract.ts` | Starting runs, the ore-ci client and the shared contract       |
-| `src/ci/secrets.ts`, `sealed.ts`                | Which runs get secrets; AES-GCM sealing shared with ore-ci     |
-| `src/api/ci.ts`                                 | The CI runs API                                                |
-| `ci/src/pipeline.ts`                            | ore-ci's Workflow: the steps, in order, in Sandbox containers  |
-| `ci/src/api.ts`, `records.ts`                   | ore-ci's internal routes and step records in R2                |
-| `src/git/proxy.ts`                              | The smart HTTP proxy: auth, forwarding, push inspection, probe |
-| `src/git/receive.ts`                            | Push command list and status report parsing, with size caps    |
-| `src/git/policy.ts`                             | Roles and branch rules                                         |
-| `src/git/refs.ts`                               | Ref name validation and branch patterns                        |
-| `src/pktline.ts`                                | pkt-line encoder, streaming reader, side-band framing          |
-| `src/auth/pat.ts`                               | Personal access tokens: mint, hash, verify                     |
-| `src/auth/credentials.ts`                       | Basic and Bearer parsing                                       |
-| `src/auth/principal.ts`                         | Who is calling, and the scope cap                              |
-| `src/auth/session.ts`, `src/api/session.ts`     | Browser sessions; signing in and out                           |
-| `src/catalog/stratadb.ts`                       | Typed stratadb HTTP client with conditions and retries         |
-| `src/catalog/model.ts`                          | Records and key layout                                         |
-| `src/catalog/catalog.ts`                        | Every catalog read and write                                   |
-| `src/artifacts/repo-object.ts`                  | Durable Object: token cache, event outbox and feed, push lock  |
-| `src/artifacts/errors.ts`                       | Artifacts error codes to HTTP errors                           |
-| `src/api/handlers.ts`, `routes.ts`, `router.ts` | The control plane                                              |
-| `src/api/refs.ts`                               | The refs API (branches and tags)                               |
-| `src/api/pulls.ts`                              | Pull requests: open, compare, merge                            |
-| `src/api/reviews.ts`, `blockers.ts`             | Reviews, threads, comments; what stands between a PR and merge |
-| `src/api/checks.ts`, `suggestions.ts`           | Posted checks; applying suggestions as a commit                |
-| `src/api/issues.ts`                             | Issues, comments, labels; closing issues from a merge          |
-| `src/api/events.ts`                             | The event feed                                                 |
-| `src/api/browse.ts`                             | Directory listings and file text for browsing                  |
-| `src/git/edit.ts`                               | Looking up and replacing files and lines in a tree             |
-| `src/git/graph.ts`, `diff.ts`, `merge.ts`       | Merge base, tree and line diffs, file-level three-way merge    |
-| `src/git/objects.ts`                            | Writing trees, commits and packfiles                           |
-| `src/git/upstream.ts`                           | Artifacts over smart HTTP: tokens, ls-refs, single-ref updates |
-| `src/events/*.ts`                               | Push, pull request, check and issue events                     |
-| `src/events/consumer.ts`                        | The queue consumer                                             |
-| `src/http.ts`, `errors.ts`, `log.ts`            | Responses, errors, structured logs                             |
-| `test/helpers/fake-stratadb.ts`                 | In-memory stratadb for the suite                               |
-| `test/helpers/git-objects.ts`                   | Git objects and packfiles in TypeScript                        |
-| `scripts/e2e.sh`                                | Real git client against `wrangler dev`                         |
-| `scripts/deploy.sh`, `scripts/smoke.mjs`        | Deploy with secrets; read-only smoke test                      |
-| `docs/runbook.md`                               | Operating instructions                                         |
+| File                                              | Purpose                                                        |
+| ------------------------------------------------- | -------------------------------------------------------------- |
+| `src/index.ts`                                    | Worker entry: git, then UI pages, then the API; queue handler  |
+| `src/ci/config.ts`                                | The `.ore/ci.json` format and its validation                   |
+| `src/ci/trigger.ts`, `client.ts`, `contract.ts`   | Starting runs, the ore-ci client and the shared contract       |
+| `src/ci/secrets.ts`, `sealed.ts`                  | Which runs get secrets; AES-GCM sealing shared with ore-ci     |
+| `src/api/ci.ts`                                   | The CI runs API                                                |
+| `ci/src/pipeline.ts`                              | ore-ci's Workflow: the steps, in order, in Sandbox containers  |
+| `ci/src/api.ts`, `records.ts`                     | ore-ci's internal routes and step records in R2                |
+| `src/git/proxy.ts`                                | The smart HTTP proxy: auth, forwarding, push inspection, probe |
+| `src/git/receive.ts`                              | Push command list and status report parsing, with size caps    |
+| `src/git/policy.ts`                               | Roles and branch rules                                         |
+| `src/git/refs.ts`                                 | Ref name validation and branch patterns                        |
+| `src/pktline.ts`                                  | pkt-line encoder, streaming reader, side-band framing          |
+| `src/auth/pat.ts`                                 | Personal access tokens: mint, hash, verify                     |
+| `src/auth/credentials.ts`                         | Basic and Bearer parsing                                       |
+| `src/auth/principal.ts`                           | Who is calling, and the scope cap                              |
+| `src/auth/session.ts`, `src/api/session.ts`       | Browser sessions; signing in and out                           |
+| `src/ui/App.ts`, `routes.ts`, `pages/*.ts`        | The web UI: root component, routes and pages (Effect UI)       |
+| `src/ui/api.ts`, `domain.ts`, `views.ts`          | The UI's API queries and their schemas; shared views           |
+| `src/ui/render.ts`                                | Server rendering of a page request                             |
+| `ui/client.ts`, `ui/vite.config.ts`               | The browser entry (hydration) and its build                    |
+| `public/ui/style.css`                             | The UI's stylesheet, served as a static asset                  |
+| `src/catalog/stratadb.ts`                         | Typed stratadb HTTP client with conditions and retries         |
+| `src/catalog/model.ts`                            | Records and key layout                                         |
+| `src/catalog/catalog.ts`                          | Every catalog read and write                                   |
+| `src/artifacts/repo-object.ts`                    | Durable Object: token cache, event outbox and feed, push lock  |
+| `src/artifacts/errors.ts`                         | Artifacts error codes to HTTP errors                           |
+| `src/api/handlers.ts`, `routes.ts`, `router.ts`   | The control plane                                              |
+| `src/api/refs.ts`                                 | The refs API (branches and tags)                               |
+| `src/api/pulls.ts`                                | Pull requests: open, compare, merge                            |
+| `src/api/reviews.ts`, `blockers.ts`, `blocker.ts` | Reviews, threads, comments; what stands between a PR and merge |
+| `src/api/checks.ts`, `suggestions.ts`             | Posted checks; applying suggestions as a commit                |
+| `src/api/issues.ts`                               | Issues, comments, labels; closing issues from a merge          |
+| `src/api/events.ts`                               | The event feed                                                 |
+| `src/api/browse.ts`                               | Directory listings and file text for browsing                  |
+| `src/git/edit.ts`                                 | Looking up and replacing files and lines in a tree             |
+| `src/git/graph.ts`, `diff.ts`, `merge.ts`         | Merge base, tree and line diffs, file-level three-way merge    |
+| `src/git/objects.ts`                              | Writing trees, commits and packfiles                           |
+| `src/git/upstream.ts`                             | Artifacts over smart HTTP: tokens, ls-refs, single-ref updates |
+| `src/events/*.ts`                                 | Push, pull request, check and issue events                     |
+| `src/events/consumer.ts`                          | The queue consumer                                             |
+| `src/http.ts`, `errors.ts`, `log.ts`              | Responses, errors, structured logs                             |
+| `test/helpers/fake-stratadb.ts`                   | In-memory stratadb for the suite                               |
+| `test/helpers/git-objects.ts`                     | Git objects and packfiles in TypeScript                        |
+| `scripts/e2e.sh`                                  | Real git client against `wrangler dev`                         |
+| `scripts/deploy.sh`, `scripts/smoke.mjs`          | Deploy with secrets; read-only smoke test                      |
+| `docs/runbook.md`                                 | Operating instructions                                         |
 
 ## Roadmap
 
@@ -865,7 +894,7 @@ read for the ore-ci deploy.
 | 4c   | Issues, numbered with pull requests; labels; comments; closing issues from a merge                                | done    |
 | 4d-1 | Browsing API: directory listings and file text at a branch, tag or commit                                         | done    |
 | 4d-2 | Browser sessions: sign in with a token into a read-only session cookie                                            | done    |
-| 4d   | Web UI rendered by the Worker with Effect UI                                                                      | planned |
+| 4d-3 | Web UI rendered by the Worker with Effect UI: repositories, files, pull requests, issues; hydrated in the browser | done    |
 | 5    | OAuth login, SSH keys (needs an inbound TCP path such as Spectrum), Git LFS                                       | planned |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
