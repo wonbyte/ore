@@ -1070,6 +1070,13 @@ describe("web UI forms", () => {
         })
       ).status,
     ).toBe(200);
+    // Its Delete is not offered, and a post anyway is refused.
+    const kept = await (
+      await call("GET", page, { headers: { cookie: browser.cookie } })
+    ).text();
+    expect(kept).toContain(">v1.0</a>");
+    expect(kept).not.toContain('aria-label="Delete tag v1.0"');
+    expect(kept).toContain('aria-label="Delete feature"');
     expect(await location(`/${repo}/tags/delete`, { name: "v1.0" })).toBe(
       `${page}?error=ref-refused`,
     );
