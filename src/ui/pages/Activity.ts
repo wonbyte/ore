@@ -73,16 +73,21 @@ function describe<Msg>(
   switch (event.type) {
     case "push": {
       const ref = event.ref ?? "";
-      const tag = ref.startsWith("refs/tags/");
-      const short = ref.replace(/^refs\/(heads|tags)\//, "");
-      const what = tag ? "tag" : "branch";
+      const what = ref.startsWith("refs/heads/")
+        ? "branch"
+        : ref.startsWith("refs/tags/")
+          ? "tag"
+          : "ref";
+      const short = what === "ref" ? ref : ref.replace(/^refs\/\w+\//, "");
+      // Linked to the commit pushed, not the name: a branch and a tag can
+      // share one, and the ref may be gone since.
       const named =
         event.kind === "delete" || event.after === undefined
           ? h.code(short)
           : h.a
               .attr(
                 "href",
-                AppRoute.Commits.href({ params, search: { ref: short } }),
+                AppRoute.Commits.href({ params, search: { ref: event.after } }),
               )
               .children(h.code(short));
       if (event.kind === "create")
@@ -229,41 +234,49 @@ export const ActivityPage = Html.component({
               before === undefined
                 ? Math.max(0, value.next - PAGE)
                 : (window(before).after ?? 0);
-            // Without a type, an empty page means nothing older belongs
-            // to this repository (a deleted one of the same name's events
-            // are not shown).
+            // A page past the newest number: the feed never got there.
+            const pastEnd = start > value.next;
+            // Older numbers hold this repository's events down to the
+            // earliest the feed keeps.
             const older =
-              start > 0 &&
+              !pastEnd &&
               !value.gap &&
-              (type !== undefined || shown.length > 0);
+              value.earliest !== null &&
+              start >= value.earliest;
             return [
-              shown.length === 0
+              pastEnd
                 ? h.p
                     .class("muted")
-                    .children(
-                      before === undefined
-                        ? "No activity yet."
-                        : "No activity here.",
-                    )
-                : h.ol
-                    .class("list")
-                    .children(
-                      shown.map((event) =>
-                        h.li
-                          .key(String(event.seq))
-                          .children(
-                            describe(h, owner, name, event),
-                            h.p
-                              .class("muted")
-                              .children(
-                                h.time
-                                  .attr("datetime", event.at)
-                                  .children(when(event.at)),
-                              ),
-                          ),
+                    .children("This page is past the newest activity.")
+                : shown.length === 0
+                  ? h.p
+                      .class("muted")
+                      .children(
+                        type !== undefined
+                          ? `None of ${before === undefined ? "the newest" : "this page's"} activity is of this type.`
+                          : before === undefined
+                            ? "No activity yet."
+                            : "No activity here.",
+                      )
+                  : h.ol
+                      .class("list")
+                      .children(
+                        shown.map((event) =>
+                          h.li
+                            .key(String(event.seq))
+                            .children(
+                              describe(h, owner, name, event),
+                              h.p
+                                .class("muted")
+                                .children(
+                                  h.time
+                                    .attr("datetime", event.at)
+                                    .children(when(event.at)),
+                                ),
+                            ),
+                        ),
                       ),
-                    ),
-              value.gap
+              value.gap && !pastEnd
                 ? h.p
                     .class("muted")
                     .children("Older activity is no longer kept.")

@@ -469,20 +469,21 @@ to create an organization, whose page (`/settings/orgs/<org>`, linked
 from its owner page for its members) lists its members, with forms for
 its admins to add, re-role and remove them; and settings list your
 tokens with forms to create and revoke them (admin-scoped sessions only,
-as in the API). A new token's secret is shown once at `/settings/new-
-token`: the form's answer carries it there in a five-minute cookie
-sealed to the session and sent only to that path, which the first view
-clears, so it never goes in a URL and reloading cannot mint another.
-Every form, sign-in and sign-out included, is a plain form post that
-answers with a redirect, so it works before the script loads; a form the
-API refuses comes back to its page with a fixed error code (`expired`,
-`invalid`, `forbidden`, `missing`, `conflict`, `too-large`, `cannot-
-merge` when a merge is blocked or the branch moved, `no-pipeline` when a
-ref has nothing to run, `run-active` for a re-run of an unfinished run,
-`ci-secrets` when the pipeline's secrets are missing or withheld from
-that ref, `ci-unavailable`, and `branch-kept` when a merged branch could
-not be deleted). Pages are `no-store` and send a Content-Security-Policy
-that allows scripts and styles from ore only.
+as in the API). A new token's secret is shown once at
+`/settings/new-token`: the form's answer carries it there in a
+five-minute cookie sealed to the session and sent only to that path,
+which the first view clears, so it never goes in a URL and reloading
+cannot mint another. Every form, sign-in and sign-out included, is a
+plain form post that answers with a redirect, so it works before the
+script loads; a form the API refuses comes back to its page with a fixed
+error code (`expired`, `invalid`, `forbidden`, `missing`, `conflict`,
+`too-large`, `cannot-merge` when a merge is blocked or the branch moved,
+`no-pipeline` when a ref has nothing to run, `run-active` for a re-run
+of an unfinished run, `ci-secrets` when the pipeline's secrets are
+missing or withheld from that ref, `ci-unavailable`, and `branch-kept`
+when a merged branch could not be deleted). Pages are `no-store` and
+send a Content-Security-Policy that allows scripts and styles from ore
+only.
 
 The browser bundle is built by `npm run build:ui` (Vite, `ui/`) into
 `public/ui/`, which Workers static assets serve; `check`, `test`, `dev`,
@@ -503,7 +504,9 @@ list to `push`, `pull_request`, `check` or `issue`.
 The repository's Durable Object numbers each event as it takes it into
 the outbox, in the same storage write, and keeps the newest 10,000. A
 reader whose cursor fell behind what was kept gets `gap: true` and should
-re-read the state it follows. Deleting a repository clears its feed; a
+re-read the state it follows. Each answer also carries `earliest`, the
+first of this repository's events still kept (null for none), so a
+reader paging back knows where to stop. Deleting a repository clears its feed; a
 repository made again under the same name shows only its own events, and
 its numbers carry on from the old feed's, so an old cursor never skips
 new events.

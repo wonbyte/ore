@@ -270,6 +270,41 @@ export class RepoObject extends DurableObject<Env> {
     }
   }
 
+  // The first event of `generation` the feed still keeps, or null when it
+  // keeps none. Older numbers belong to a deleted repository of the same
+  // name, or were pruned. Where a generation starts is found once, by a
+  // scan from the oldest kept event, and remembered.
+  async feedEarliest(generation: string): Promise<number | null> {
+    const key = `feed-first:${generation}`;
+    let first = await this.ctx.storage.get<number>(key);
+    if (first === undefined) {
+      let start: string | undefined;
+      scan: for (;;) {
+        const page = await this.ctx.storage.list<FeedEvent>({
+          prefix: FEED_PREFIX,
+          ...(start === undefined ? {} : { start }),
+          limit: 128,
+        });
+        for (const event of page.values()) {
+          if (event.generation === generation) {
+            first = event.seq;
+            break scan;
+          }
+          start = feedKey(event.seq + 1);
+        }
+        if (page.size < 128) break;
+      }
+      if (first === undefined) return null;
+      await this.ctx.storage.put(key, first);
+    }
+    const oldest = (
+      await this.ctx.storage.list<FeedEvent>({ prefix: FEED_PREFIX, limit: 1 })
+    )
+      .values()
+      .next().value;
+    return oldest === undefined ? null : Math.max(first, oldest.seq);
+  }
+
   async #feedPage(after: number | null, limit: number): Promise<FeedPage> {
     const last = (await this.ctx.storage.get<number>(FEED_SEQ)) ?? 0;
     // A cursor past the end was never handed out by this feed: start over
@@ -321,6 +356,8 @@ export class RepoObject extends DurableObject<Env> {
       if (page.size === 0) break;
       await this.ctx.storage.delete([...page.keys()]);
     }
+    const firsts = await this.ctx.storage.list({ prefix: "feed-first:" });
+    if (firsts.size > 0) await this.ctx.storage.delete([...firsts.keys()]);
     // The sequence number is kept, so numbers only grow across a delete
     // and re-create: an old cursor never lands inside the new feed.
   }

@@ -371,6 +371,8 @@ export const Feed = Schema.Struct({
   events: Schema.Array(FeedEvent),
   next: Schema.Number,
   gap: Schema.Boolean,
+  // This repository's first event the feed keeps.
+  earliest: Schema.NullOr(Schema.Number),
 });
 
 export const Pulls = Schema.Struct({

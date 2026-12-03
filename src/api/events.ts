@@ -6,6 +6,9 @@
 // is held until an event arrives (up to 25 seconds), so a loop of reads
 // sees changes as they happen.
 //
+// `earliest` is the first event of this repository the feed still keeps
+// (null for none), so a reader paging back knows where to stop.
+//
 // The feed keeps the newest 10,000 events of a repository. A reader that
 // falls further behind is told so with `gap: true` and should re-read the
 // state it cares about.
@@ -93,7 +96,12 @@ export const listEvents: ApiHandler = async (context) => {
       waitSeconds === 0 ||
       Date.now() >= deadline
     )
-      return json({ events, next: page.next, gap: page.gap });
+      return json({
+        events,
+        next: page.next,
+        gap: page.gap,
+        earliest: await object.feedEarliest(repo.generation),
+      });
     cursor = page.next;
   }
 };

@@ -230,10 +230,16 @@ describe("web UI", () => {
     expect(older.html).toContain('issues/6">#6<');
     expect(older.html).not.toContain('issues/7">#7<');
     expect(older.html).toContain(`href="${base}"`);
+    // The push is the repository's earliest event: nothing is older.
     expect(older.html).not.toContain(">Older<");
+    const past = await page(`${base}?before=500`, cookie);
+    expect(past.html).toContain("This page is past the newest activity.");
+    expect(past.html).not.toContain("no longer kept");
     // Narrowed to pushes, the newest page's numbers hold none.
     const pushes = await page(`${base}?type=push`, cookie);
-    expect(pushes.html).toContain("No activity yet.");
+    expect(pushes.html).toContain(
+      "None of the newest activity is of this type.",
+    );
     expect(pushes.html).toContain(`href="${base}?before=8&amp;type=push"`);
     const pushesOlder = await page(`${base}?before=8&type=push`, cookie);
     expect(pushesOlder.html).toContain("created branch ");
