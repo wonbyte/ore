@@ -29,6 +29,7 @@ import * as issues from "./issues";
 import * as pulls from "./pulls";
 import * as refs from "./refs";
 import * as reviews from "./reviews";
+import * as suggestions from "./suggestions";
 import type { RouteParams } from "./router";
 import { readForm, redirect, sameOrigin } from "./session";
 
@@ -61,6 +62,8 @@ export type FormError =
   | "member-exists"
   | "import-refused"
   | "import-branch"
+  | "none-checked"
+  | "suggestion-outdated"
   | "too-many-members"
   | "ref-refused";
 
@@ -536,6 +539,34 @@ export const dismissReview = formRoute({
     `${repoPath(params)}/pulls/${params["number"] ?? ""}#review-${params["review"] ?? ""}`,
   // Another admin got there first: what was asked is done.
   refusal: (status) => (status === 409 ? "done" : undefined),
+});
+
+// POST /<owner>/<name>/pulls/<n>/suggestions: commit the checked
+// suggestions to the head branch and resolve their threads (writers).
+export const applySuggestions = formRoute({
+  handler: async (context) => {
+    const { threads } = (await context.request.clone().json()) as {
+      threads: string[];
+    };
+    if (threads.length === 0)
+      throw new HttpError("unprocessable", "none checked");
+    return suggestions.applySuggestions(context);
+  },
+  body: (form) => {
+    const message = field(form, "message").trim();
+    return {
+      threads: form.getAll("threads"),
+      ...(message !== "" ? { message } : {}),
+    };
+  },
+  back: (params) => pullPath(params),
+  done: (params) => `${pullPath(params)}#threads`,
+  refusal: (status, message) =>
+    status === 422 && message === "none checked"
+      ? "none-checked"
+      : status === 409 && message.includes(" is outdated")
+        ? "suggestion-outdated"
+        : undefined,
 });
 
 // POST /<owner>/<name>/pulls: open a pull request.

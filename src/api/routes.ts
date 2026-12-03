@@ -262,6 +262,11 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/:owner/:name/pulls/:number/threads", forms.createThread)
     .add(
       "POST",
+      "/:owner/:name/pulls/:number/suggestions",
+      forms.applySuggestions,
+    )
+    .add(
+      "POST",
       "/:owner/:name/pulls/:number/reviews/:review/dismiss",
       forms.dismissReview,
     )

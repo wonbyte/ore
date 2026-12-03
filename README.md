@@ -448,7 +448,8 @@ pull request list has a form to open one from two of the repository's
 branches (writers); the pull request page has forms to comment on it,
 approve it or request changes (writers other than its author), merge it
 at the head commit the page showed (writers), close or reopen it (its
-author or a writer), reply to or resolve its threads, and dismiss an
+author or a writer), reply to or resolve its threads, commit the
+suggestions checked in them to the head branch (writers), and dismiss an
 approval or a request for changes with a reason (admins). Its Files
 changed tab numbers each line; selecting a number opens a form to start
 a review thread on that line (a removed line on the old side), and
@@ -720,6 +721,7 @@ route means an admin-scoped token is required.
 | `POST /:owner/:name/ci/:run/rerun`                                      | session + CSRF   | form `csrf`: re-run a finished run (writers); `?error=run-active` while it runs                                                                                                                                                                                                                                             |
 | `POST /:owner/:name/pulls/:number/reviews`                              | session + CSRF   | form `csrf`, `verdict` (`comment`, `approve`, `request_changes`), `commit?`, `body`: review; a moved head comes back as `conflict`                                                                                                                                                                                          |
 | `POST /:owner/:name/pulls/:number/threads`                              | session + CSRF   | form `csrf`, `path`, `line`, `side` (`new`, `old`), `commit`, `body`: a review thread on a line of the diff; a moved head comes back as `conflict`                                                                                                                                                                          |
+| `POST /:owner/:name/pulls/:number/suggestions`                          | session + CSRF   | form `csrf`, `threads` (repeated), `message?`: commit the checked suggestions to the head branch (writers); `?error=none-checked` / `suggestion-outdated`                                                                                                                                                                   |
 | `POST /:owner/:name/pulls/:number/reviews/:review/dismiss`              | session + CSRF   | form `csrf`, `reason`: dismiss an approval or a request for changes (admins); 303 to the review                                                                                                                                                                                                                             |
 | `POST /:owner/:name/pulls/:number/merge`                                | session + CSRF   | form `csrf`, `method`, `sha`, `deleteHeadBranch?` (`on`): merge; a blocked merge or a moved head comes back as `cannot-merge`                                                                                                                                                                                               |
 | `POST /:owner/:name/pulls/:number/state`                                | session + CSRF   | form `csrf`, `state`: close or reopen; 303 to the pull request                                                                                                                                                                                                                                                              |
@@ -1082,6 +1084,7 @@ read for the ore-ci deploy.
 | 6q   | Import a repository from the web UI, and show an import's state                                                   | done     |
 | 6r   | Dismiss a review from the web UI, and show who dismissed it and why                                               | done     |
 | 6s   | A labels page: change a label's colour and description, or delete it                                              | done     |
+| 6t   | Apply review suggestions from the web UI as one commit                                                            | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be
