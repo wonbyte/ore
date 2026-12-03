@@ -26,6 +26,7 @@ import {
   loading,
   markdown,
   pager,
+  administers,
   repoHeader,
   stateBadge,
   writeForm,
@@ -161,7 +162,7 @@ export const PullsPage = Html.component({
               ),
             );
       return h.section(
-        repoHeader(h, owner, name, "pulls"),
+        repoHeader(h, owner, name, "pulls", administers(h.queries.repo)),
         formError(h, h.props.error),
         newPull,
         h.nav
@@ -498,7 +499,7 @@ export const PullPage = Html.component({
             );
 
       return h.section(
-        repoHeader(h, owner, name, "pulls"),
+        repoHeader(h, owner, name, "pulls", administers(h.queries.repo)),
         formError(h, h.props.error),
         AsyncResult.match(h.queries.pull, {
           onInitial: () => loading(h, "pull request"),

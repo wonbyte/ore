@@ -4,9 +4,9 @@ import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { GetBlob } from "../api";
+import { GetBlob, GetRepo } from "../api";
 import { AppRoute } from "../routes";
-import { failed, loading, repoHeader } from "../views";
+import { administers, failed, loading, repoHeader } from "../views";
 
 export const BlobPage = Html.component({
   name: "BlobPage",
@@ -19,6 +19,10 @@ export const BlobPage = Html.component({
   model: Schema.Null,
   message: Schema.Never,
   queries: {
+    repo: {
+      query: GetRepo,
+      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+    },
     blob: {
       query: GetBlob,
       args: ({ props }) => ({
@@ -41,7 +45,7 @@ export const BlobPage = Html.component({
       const at = path.lastIndexOf("/");
       const dir = at === -1 ? undefined : path.slice(0, at);
       return h.section(
-        repoHeader(h, owner, name, "code"),
+        repoHeader(h, owner, name, "code", administers(h.queries.repo)),
         h.p.class("crumbs").children(
           h.a
             .attr(
@@ -88,4 +92,4 @@ export const BlobPage = Html.component({
       );
     },
   })
-  .pipe(Component.provide(GetBlob.layer));
+  .pipe(Component.provide([GetRepo.layer, GetBlob.layer]));

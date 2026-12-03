@@ -23,6 +23,7 @@ import {
   loading,
   markdown,
   pager,
+  administers,
   repoHeader,
   stateBadge,
   writeForm,
@@ -176,7 +177,7 @@ export const IssuesPage = Html.component({
               ),
             );
       return h.section(
-        repoHeader(h, owner, name, "issues"),
+        repoHeader(h, owner, name, "issues", administers(h.queries.repo)),
         formError(h, h.props.error),
         newIssue,
         newLabel,
@@ -428,7 +429,7 @@ export const IssuePage = Html.component({
               ),
             );
       return h.section(
-        repoHeader(h, owner, name, "issues"),
+        repoHeader(h, owner, name, "issues", administers(h.queries.repo)),
         formError(h, h.props.error),
         AsyncResult.match(h.queries.issue, {
           onInitial: () => loading(h, "issue"),
