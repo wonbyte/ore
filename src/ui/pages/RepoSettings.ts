@@ -5,7 +5,8 @@
 
 import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { Component, Head } from "effect/ui";
+import { Effect } from "effect";
+import { Component, Head, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
   CurrentSession,
@@ -14,7 +15,14 @@ import {
   RepoCollaborators,
 } from "../api";
 import { AppRoute } from "../routes";
-import { failed, formError, loading, repoHeader, writeForm } from "../views";
+import {
+  administers,
+  failed,
+  formError,
+  loading,
+  repoHeader,
+  writeForm,
+} from "../views";
 
 // The longest description the API takes (MAX_DESCRIPTION in
 // src/api/handlers.ts).
@@ -28,6 +36,32 @@ const DONE: Record<string, string> = {
 
 const ROLES = ["read", "write", "admin"] as const;
 
+const RepoSettingsMessage = UiSchema.TaggedEnum({
+  EditedRules: { value: Schema.String },
+});
+
+// Hydration adopts the server's textarea, finds its controlled value
+// already equal and skips writing it, then drops the text child, which
+// empties a textarea whose value was never set. This puts the text back
+// once the element is mounted (mounts run only in the browser).
+const RestoreText = Mount.make(
+  "RestoreText",
+  { args: { text: Schema.String } },
+  (node: { value: string }, { text }) =>
+    Effect.sync(() => {
+      if (node.value !== text) node.value = text;
+    }),
+);
+
+function parses(text: string): boolean {
+  try {
+    const value: unknown = JSON.parse(text);
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 export const RepoSettingsPage = Html.component({
   name: "RepoSettingsPage",
   props: Schema.Struct({
@@ -36,8 +70,10 @@ export const RepoSettingsPage = Html.component({
     error: Schema.optional(Schema.String),
     done: Schema.optional(Schema.String),
   }),
-  model: Schema.Null,
-  message: Schema.Never,
+  // The rules being edited; null until the admin types, when the saved
+  // rules show.
+  model: Schema.NullOr(Schema.String),
+  message: RepoSettingsMessage,
   queries: {
     session: { query: CurrentSession, args: () => ({}) },
     repo: {
@@ -65,11 +101,13 @@ export const RepoSettingsPage = Html.component({
 })
   .make({
     init: () => null,
-    update: () => null,
+    update: {
+      EditedRules: (_$, { value }) => value,
+    },
     head: ({ props }) => [
       Head.title(`Settings · ${props.owner}/${props.name}`),
     ],
-    view: (h) => {
+    view: (h, draft) => {
       const { owner, name } = h.props;
       const here = AppRoute.RepoSettings.href({
         params: { owner, name },
@@ -96,7 +134,7 @@ export const RepoSettingsPage = Html.component({
           ),
         );
       return h.section(
-        repoHeader(h, owner, name, "settings", true),
+        repoHeader(h, owner, name, "settings", administers(h.queries.repo)),
         formError(h, h.props.error),
         done === undefined ? null : h.p.attr("role", "status").children(done),
         AsyncResult.match(h.queries.repo, {
@@ -207,15 +245,19 @@ export const RepoSettingsPage = Html.component({
                   h.p
                     .class("muted")
                     .children(
-                      "The rules as the API takes them (see the README's branch rules): ",
-                      h.code("{ rules: [...], tagRules?: [...] }"),
-                      ". Saving replaces them all.",
+                      "The rules as JSON, as the API takes them (see the README's branch rules), such as ",
+                      h.code(
+                        '{"rules": [{"pattern": "main", "requiredRole": "write"}]}',
+                      ),
+                      "; tagRules is optional. Saving replaces them all.",
                     ),
                   AsyncResult.match(h.queries.rules, {
                     onInitial: () => loading(h, "rules"),
                     onFailure: (result) => failed(h, result, "rules", here),
-                    onSuccess: ({ value }) =>
-                      writeForm(
+                    onSuccess: ({ value }) => {
+                      const text = draft ?? JSON.stringify(value, null, 2);
+                      const valid = parses(text);
+                      return writeForm(
                         h,
                         `${base}/branch-rules`,
                         session.csrf,
@@ -229,9 +271,33 @@ export const RepoSettingsPage = Html.component({
                             rows: "12",
                             spellcheck: "false",
                           })
-                          .value(JSON.stringify(value, null, 2)),
-                        h.button.attr("type", "submit").children("Save rules"),
-                      ),
+                          .value(text)
+                          .onMount(
+                            RestoreText({ text }).pipe(
+                              Mount.map(() => Component.noop),
+                            ),
+                          )
+                          .on("input", ({ value: edited }) =>
+                            RepoSettingsMessage.EditedRules({ value: edited }),
+                          ),
+                        // Checked as it is typed, so a stray comma is
+                        // caught before the save would lose the edit.
+                        ...(valid
+                          ? []
+                          : [
+                              h.p
+                                .attr("role", "alert")
+                                .class("error")
+                                .children("This is not a JSON object yet."),
+                            ]),
+                        h.button
+                          .attrs({
+                            type: "submit",
+                            ...(valid ? {} : { disabled: "" }),
+                          })
+                          .children("Save rules"),
+                      );
+                    },
                   }),
                 ),
         }),

@@ -10,6 +10,17 @@ import { AppRoute } from "./routes";
 
 export type Tab = "code" | "pulls" | "issues" | "settings";
 
+// Whether a repository query says its viewer administers it (for the
+// Settings tab).
+export function administers(
+  repo: AsyncResult.AsyncResult<
+    { readonly yourRole?: string | undefined },
+    unknown
+  >,
+): boolean {
+  return AsyncResult.isSuccess(repo) && repo.value.yourRole === "admin";
+}
+
 export function repoHeader<Msg>(
   h: Html.H<Msg>,
   owner: string,

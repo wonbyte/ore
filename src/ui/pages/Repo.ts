@@ -8,7 +8,7 @@ import { Html } from "effect/ui/html";
 import { GetBlob, GetRepo, GetTree } from "../api";
 import type { TreeEntry } from "../domain";
 import { AppRoute } from "../routes";
-import { failed, loading, markdown, repoHeader } from "../views";
+import { administers, failed, loading, markdown, repoHeader } from "../views";
 
 const README = /^readme(\.(md|markdown|txt))?$/i;
 
@@ -84,14 +84,7 @@ export const TreePage = Html.component({
               search: { ref, path: entry.path },
             });
       return h.section(
-        repoHeader(
-          h,
-          owner,
-          name,
-          "code",
-          AsyncResult.isSuccess(h.queries.repo) &&
-            h.queries.repo.value.yourRole === "admin",
-        ),
+        repoHeader(h, owner, name, "code", administers(h.queries.repo)),
         AsyncResult.match(h.queries.repo, {
           onInitial: () => null,
           onFailure: () => null,
