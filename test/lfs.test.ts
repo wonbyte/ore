@@ -218,6 +218,27 @@ describe("git lfs", () => {
       ).status,
     ).toBe(404);
     expect((await call("GET", path)).status).toBe(401);
+    // HEAD answers the size without the body.
+    const head = await call("HEAD", path, {
+      headers: { authorization: basic(owner.token) },
+    });
+    expect(head.status).toBe(200);
+    expect(head.headers.get("content-length")).toBe(String(size));
+    // A token for another operation beside valid credentials: the
+    // credentials decide.
+    const up = await batch(owner, repo, "upload", [
+      { oid: "b".repeat(64), size: 1 },
+    ]);
+    const uploadHeader = up.body.objects![0]!.actions!.upload!.header
+      .Authorization as string;
+    const mixed = await call("GET", path, {
+      headers: { authorization: `${uploadHeader}, ${basic(owner.token)}` },
+    });
+    expect(mixed.status).toBe(200);
+    const strangerMixed = await call("GET", path, {
+      headers: { authorization: `${uploadHeader}, ${basic(stranger.token)}` },
+    });
+    expect(strangerMixed.status).toBe(404);
   });
 
   it("forgets a deleted repository's objects", async () => {

@@ -67,14 +67,23 @@ export function repoPrefix(repo: RepoRecord): string {
 
 type Operation = "download" | "upload" | "verify";
 
-async function transferKey(pepper: string): Promise<CryptoKey> {
-  return crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(`lfs-transfer:${pepper}`),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign", "verify"],
-  );
+// One imported key per pepper for the isolate's life: a batch signs up to
+// 200 tokens.
+const transferKeys = new Map<string, Promise<CryptoKey>>();
+
+function transferKey(pepper: string): Promise<CryptoKey> {
+  let key = transferKeys.get(pepper);
+  if (key === undefined) {
+    key = crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(`lfs-transfer:${pepper}`),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign", "verify"],
+    );
+    transferKeys.set(pepper, key);
+  }
+  return key;
 }
 
 function claims(
@@ -372,18 +381,34 @@ async function authorizeTransfer(
   // The repository must still be the one the token was issued for (the
   // generation is in the token's claims).
   const repo = await deps.catalog.getRepo(route.owner, route.name);
-  if (repo === null || repo.state !== "active")
-    throw new HttpError("not_found", "repository not found");
-  return {
-    repo,
-    size: await checkTransfer(
-      request,
-      deps.env.PAT_PEPPER,
-      operation,
+  try {
+    if (repo === null || repo.state !== "active")
+      throw new HttpError("not_found", "repository not found");
+    return {
       repo,
-      oid,
-    ),
-  };
+      size: await checkTransfer(
+        request,
+        deps.env.PAT_PEPPER,
+        operation,
+        repo,
+        oid,
+      ),
+    };
+  } catch (error) {
+    // A stale token beside valid credentials: the credentials decide.
+    const credential = header
+      .split(/,\s*(?=(?:Basic|Bearer|RemoteAuth) )/)
+      .find((part) => /^(?:Basic|Bearer) /.test(part));
+    if (!isHttpError(error) || credential === undefined) throw error;
+    const { repo: allowed } = await authorizeRepo(
+      new Request(request.url, { headers: { authorization: credential } }),
+      route.owner,
+      route.name,
+      operation === "download" ? "read" : "write",
+      deps,
+    );
+    return { repo: allowed, size: null };
+  }
 }
 
 async function download(
@@ -399,17 +424,24 @@ async function download(
     oid,
     deps,
   );
-  const object = await deps.env.LFS.get(objectKey(repo, oid));
+  const key = objectKey(repo, oid);
+  const object =
+    request.method === "HEAD"
+      ? await deps.env.LFS.head(key)
+      : await deps.env.LFS.get(key);
   if (object === null)
     throw new HttpError("not_found", "object does not exist");
-  return new Response(request.method === "HEAD" ? null : object.body, {
-    headers: {
-      "content-type": "application/octet-stream",
-      "content-length": String(object.size),
-      "cache-control": "private, max-age=0",
-      "x-content-type-options": "nosniff",
+  return new Response(
+    request.method === "HEAD" ? null : (object as R2ObjectBody).body,
+    {
+      headers: {
+        "content-type": "application/octet-stream",
+        "content-length": String(object.size),
+        "cache-control": "private, max-age=0",
+        "x-content-type-options": "nosniff",
+      },
     },
-  });
+  );
 }
 
 async function upload(
@@ -448,9 +480,13 @@ async function upload(
       httpMetadata: { contentType: "application/octet-stream" },
     });
   } catch (error) {
-    deps.logger.warn("lfs.upload_refused", {
-      reason: error instanceof Error ? error.message : String(error),
-    });
+    // Only a body that is not the object is the client's fault (R2's
+    // BadDigest, 10037, or a body of the wrong length); anything else is
+    // a 5xx git-lfs retries.
+    const reason = error instanceof Error ? error.message : String(error);
+    if (!/\(10037\)|checksum|FixedLengthStream|length/i.test(reason))
+      throw error;
+    deps.logger.warn("lfs.upload_refused", { reason });
     throw new HttpError(
       "unprocessable",
       "the object's content does not match its oid and size",
