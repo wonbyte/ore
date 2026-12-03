@@ -534,6 +534,8 @@ export const dismissReview = formRoute({
   back: (params) => `${repoPath(params)}/pulls/${params["number"] ?? ""}`,
   done: (params) =>
     `${repoPath(params)}/pulls/${params["number"] ?? ""}#review-${params["review"] ?? ""}`,
+  // Another admin got there first: what was asked is done.
+  refusal: (status) => (status === 409 ? "done" : undefined),
 });
 
 // POST /<owner>/<name>/pulls: open a pull request.
