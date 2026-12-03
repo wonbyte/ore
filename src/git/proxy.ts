@@ -81,7 +81,7 @@ export function matchGitRoute(pathname: string): GitRoute | null {
   };
 }
 
-interface ProxyDeps extends UpstreamDeps {
+export interface ProxyDeps extends UpstreamDeps {
   readonly catalog: Catalog;
 }
 
@@ -91,6 +91,66 @@ const GIT_RESPONSE_HEADERS: Readonly<Record<string, string>> = {
   pragma: "no-cache",
   "x-content-type-options": "nosniff",
 };
+
+// Who is calling and whether they may act on the repository with the
+// given role: git's rules, shared by the smart HTTP proxy and Git LFS.
+// Existence is only revealed to callers who may read the repository, and
+// an anonymous caller is challenged so the client retries with
+// credentials.
+export async function authorizeRepo(
+  request: Request,
+  owner: string,
+  name: string,
+  required: Role,
+  deps: ProxyDeps,
+): Promise<{ repo: RepoRecord; principal: Principal | null; role: Role }> {
+  const principal = await authenticate(
+    request,
+    deps.catalog,
+    deps.env.PAT_PEPPER,
+  );
+  let found = await deps.catalog.getRepo(owner, name);
+  if (found?.state === "importing") {
+    found = await reconcileImport(deps.env, deps.catalog, found, deps.logger);
+  }
+  // A repository that is not active is invisible, like a missing one, with
+  // one exception: its admins get a 503 while an import is still running,
+  // so a clone started early simply retries.
+  if (found !== null && found.state === "importing" && principal !== null) {
+    const asActive: RepoRecord = { ...found, state: "active" };
+    const adminRole = effectiveRole(
+      principal,
+      await deps.catalog.resolveRole(asActive, principal.user),
+    );
+    if (roleAtLeast(adminRole, "admin")) {
+      throw new HttpError(
+        "unavailable",
+        "repository is still being imported; retry shortly",
+        { "retry-after": "5" },
+      );
+    }
+  }
+  const repo = found?.state === "active" ? found : null;
+
+  // Existence is only revealed to callers who may read the repository.
+  // An anonymous caller is challenged, so git retries with credentials.
+  if (repo === null) {
+    if (principal === null) throw unauthorized();
+    throw new HttpError("not_found", "repository not found");
+  }
+  const role = effectiveRole(
+    principal,
+    await deps.catalog.resolveRole(repo, principal?.user ?? null),
+  );
+  if (!roleAtLeast(role, required)) {
+    if (principal === null) throw unauthorized();
+    if (role === "none")
+      throw new HttpError("not_found", "repository not found");
+    throw new HttpError("forbidden", `${required} access required`);
+  }
+
+  return { repo, principal, role };
+}
 
 export async function handleGit(
   request: Request,
@@ -118,51 +178,14 @@ export async function handleGit(
     service = route.endpoint as GitService;
   }
 
-  const principal = await authenticate(
-    request,
-    deps.catalog,
-    deps.env.PAT_PEPPER,
-  );
-  let found = await deps.catalog.getRepo(route.owner, route.name);
-  if (found?.state === "importing") {
-    found = await reconcileImport(deps.env, deps.catalog, found, deps.logger);
-  }
-  // A repository that is not active is invisible, like a missing one, with
-  // one exception: its admins get a 503 while an import is still running,
-  // so a clone started early simply retries.
-  if (found !== null && found.state === "importing" && principal !== null) {
-    const asActive: RepoRecord = { ...found, state: "active" };
-    const adminRole = effectiveRole(
-      principal,
-      await deps.catalog.resolveRole(asActive, principal.user),
-    );
-    if (roleAtLeast(adminRole, "admin")) {
-      throw new HttpError(
-        "unavailable",
-        "repository is still being imported; retry shortly",
-        { "retry-after": "5" },
-      );
-    }
-  }
-  const repo = found?.state === "active" ? found : null;
   const required: Role = service === "git-upload-pack" ? "read" : "write";
-
-  // Existence is only revealed to callers who may read the repository.
-  // An anonymous caller is challenged, so git retries with credentials.
-  if (repo === null) {
-    if (principal === null) throw unauthorized();
-    throw new HttpError("not_found", "repository not found");
-  }
-  const role = effectiveRole(
-    principal,
-    await deps.catalog.resolveRole(repo, principal?.user ?? null),
+  const { repo, principal, role } = await authorizeRepo(
+    request,
+    route.owner,
+    route.name,
+    required,
+    deps,
   );
-  if (!roleAtLeast(role, required)) {
-    if (principal === null) throw unauthorized();
-    if (role === "none")
-      throw new HttpError("not_found", "repository not found");
-    throw new HttpError("forbidden", `${required} access required`);
-  }
 
   if (route.endpoint === "info/refs") {
     const token = await upstreamToken(

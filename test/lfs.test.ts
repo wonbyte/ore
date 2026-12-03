@@ -1,0 +1,255 @@
+// Git LFS: the batch API authenticated as git is, transfers authorised by
+// short-lived tokens, objects checked against their oid.
+
+import { describe, expect, it } from "vitest";
+import {
+  basic,
+  call,
+  createRepo,
+  createUser,
+  type TestUser,
+} from "./helpers/api";
+
+const LFS_TYPE = "application/vnd.git-lfs+json";
+
+async function sha256(bytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+interface Action {
+  href: string;
+  header: Record<string, string>;
+  expires_in: number;
+}
+
+interface BatchObject {
+  oid: string;
+  size: number;
+  actions?: Record<string, Action>;
+  error?: { code: number; message: string };
+}
+
+async function batch(
+  user: TestUser | null,
+  repo: string,
+  operation: "download" | "upload",
+  objects: { oid: string; size: number }[],
+): Promise<{
+  status: number;
+  body: { objects?: BatchObject[]; message?: string };
+  response: Response;
+}> {
+  const response = await call("POST", `/${repo}.git/info/lfs/objects/batch`, {
+    headers: {
+      accept: LFS_TYPE,
+      "content-type": LFS_TYPE,
+      ...(user === null ? {} : { authorization: basic(user.token) }),
+    },
+    rawBody: JSON.stringify({ operation, transfers: ["basic"], objects }),
+  });
+  return {
+    status: response.status,
+    body: (await response.json()) as { objects?: BatchObject[] },
+    response,
+  };
+}
+
+function pathOf(href: string): string {
+  const url = new URL(href);
+  return url.pathname + url.search;
+}
+
+async function send(
+  action: Action,
+  method: string,
+  body?: BodyInit,
+  extra: Record<string, string> = {},
+) {
+  return call(method, pathOf(action.href), {
+    headers: { ...action.header, ...extra },
+    ...(body === undefined ? {} : { rawBody: body }),
+  });
+}
+
+async function fixture() {
+  const owner = await createUser();
+  const name = await createRepo(owner, undefined, { visibility: "private" });
+  const content = new TextEncoder().encode("large file contents\n".repeat(50));
+  return {
+    owner,
+    repo: `${owner.login}/${name}`,
+    content,
+    oid: await sha256(content),
+  };
+}
+
+describe("git lfs", () => {
+  it("uploads, verifies and downloads an object", async () => {
+    const { owner, repo, content, oid } = await fixture();
+    const size = content.byteLength;
+    const up = await batch(owner, repo, "upload", [{ oid, size }]);
+    expect(up.status).toBe(200);
+    expect(up.response.headers.get("content-type")).toBe(LFS_TYPE);
+    const actions = up.body.objects?.[0]?.actions;
+    expect(actions?.upload?.header.Authorization).toMatch(/^RemoteAuth /);
+    expect(actions?.verify).toBeDefined();
+
+    // git-lfs may send the action's header together with an
+    // http.extraHeader one; the runtime joins them.
+    const put = await send(actions!.upload!, "PUT", content, {
+      "content-type": "application/octet-stream",
+      "content-length": String(size),
+      authorization: `${actions!.upload!.header.Authorization}, ${basic(owner.token)}`,
+    });
+    expect(put.status).toBe(200);
+    const verified = await send(
+      actions!.verify!,
+      "POST",
+      JSON.stringify({ oid, size }),
+      { "content-type": LFS_TYPE },
+    );
+    expect(verified.status).toBe(200);
+
+    // A second upload batch has nothing to send.
+    const again = await batch(owner, repo, "upload", [{ oid, size }]);
+    expect(again.body.objects?.[0]?.actions).toBeUndefined();
+
+    const down = await batch(owner, repo, "download", [{ oid, size }]);
+    const action = down.body.objects?.[0]?.actions?.download;
+    expect(action).toBeDefined();
+    const got = await send(action!, "GET");
+    expect(got.status).toBe(200);
+    expect(new Uint8Array(await got.arrayBuffer())).toEqual(content);
+  });
+
+  it("authenticates the batch request as git does", async () => {
+    const { owner, repo, oid } = await fixture();
+    const anonymous = await batch(null, repo, "download", [{ oid, size: 1 }]);
+    expect(anonymous.status).toBe(401);
+    expect(anonymous.response.headers.get("www-authenticate")).toContain(
+      "Basic",
+    );
+    expect(anonymous.body.message).toBe("authentication required");
+
+    const stranger = await createUser();
+    expect(
+      (await batch(stranger, repo, "download", [{ oid, size: 1 }])).status,
+    ).toBe(404);
+
+    const created = await call("POST", "/api/user/tokens", {
+      token: owner.token,
+      body: { scope: "read" },
+    });
+    const reader: TestUser = {
+      login: owner.login,
+      token: ((await created.json()) as { token: string }).token,
+    };
+    expect(
+      (await batch(reader, repo, "download", [{ oid, size: 1 }])).status,
+    ).toBe(200);
+    expect(
+      (await batch(reader, repo, "upload", [{ oid, size: 1 }])).status,
+    ).toBe(403);
+  });
+
+  it("refuses content that does not match the oid or the size", async () => {
+    const { owner, repo, content, oid } = await fixture();
+    const size = content.byteLength;
+    const up = await batch(owner, repo, "upload", [{ oid, size }]);
+    const action = up.body.objects![0]!.actions!.upload!;
+    const wrong = new Uint8Array(content);
+    wrong[0] = 0x58;
+    expect(
+      (await send(action, "PUT", wrong, { "content-length": String(size) }))
+        .status,
+    ).toBe(422);
+    expect(
+      (
+        await send(action, "PUT", content.slice(1), {
+          "content-length": String(size - 1),
+        })
+      ).status,
+    ).toBe(400);
+    const down = await batch(owner, repo, "download", [{ oid, size }]);
+    expect(down.body.objects?.[0]?.error?.code).toBe(404);
+  });
+
+  it("binds a transfer token to its object and operation", async () => {
+    const { owner, repo, content, oid } = await fixture();
+    const size = content.byteLength;
+    const up = await batch(owner, repo, "upload", [{ oid, size }]);
+    const action = up.body.objects![0]!.actions!.upload!;
+    const other = "0".repeat(64);
+    const forged = { ...action, href: action.href.replace(oid, other) };
+    expect(
+      (await send(forged, "PUT", content, { "content-length": String(size) }))
+        .status,
+    ).toBe(401);
+    // An upload token does not download.
+    expect((await send(action, "GET")).status).toBe(401);
+  });
+
+  it("accepts the repository's own credentials on transfers", async () => {
+    // git-lfs sends http.extraHeader credentials in place of the action's.
+    const { owner, repo, content, oid } = await fixture();
+    const size = content.byteLength;
+    const path = `/${repo}.git/info/lfs/objects/${oid}`;
+    const put = await call("PUT", path, {
+      headers: {
+        authorization: basic(owner.token),
+        "content-length": String(size),
+      },
+      rawBody: content,
+    });
+    expect(put.status).toBe(200);
+    const got = await call("GET", path, {
+      headers: { authorization: basic(owner.token) },
+    });
+    expect(new Uint8Array(await got.arrayBuffer())).toEqual(content);
+    const stranger = await createUser();
+    expect(
+      (
+        await call("GET", path, {
+          headers: { authorization: basic(stranger.token) },
+        })
+      ).status,
+    ).toBe(404);
+    expect((await call("GET", path)).status).toBe(401);
+  });
+
+  it("forgets a deleted repository's objects", async () => {
+    const { owner, repo, content, oid } = await fixture();
+    const size = content.byteLength;
+    const up = await batch(owner, repo, "upload", [{ oid, size }]);
+    await send(up.body.objects![0]!.actions!.upload!, "PUT", content, {
+      "content-length": String(size),
+    });
+    const name = repo.split("/")[1] as string;
+    expect(
+      (await call("DELETE", `/api/repos/${repo}`, { token: owner.token }))
+        .status,
+    ).toBe(204);
+    await createRepo(owner, name, { visibility: "private" });
+    const down = await batch(owner, repo, "download", [{ oid, size }]);
+    expect(down.body.objects?.[0]?.error?.code).toBe(404);
+  });
+
+  it("validates batches and answers locks with a 404", async () => {
+    const { owner, repo } = await fixture();
+    const bad = await batch(owner, repo, "upload", [{ oid: "xyz", size: 1 }]);
+    expect(bad.status).toBe(422);
+    const big = await batch(owner, repo, "upload", [
+      { oid: "a".repeat(64), size: 100_000_001 },
+    ]);
+    expect(big.body.objects?.[0]?.error?.code).toBe(422);
+    const locks = await call("POST", `/${repo}.git/info/lfs/locks/verify`, {
+      headers: { authorization: basic(owner.token), "content-type": LFS_TYPE },
+      rawBody: "{}",
+    });
+    expect(locks.status).toBe(404);
+    expect(locks.headers.get("content-type")).toBe(LFS_TYPE);
+  });
+});
