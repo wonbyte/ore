@@ -727,7 +727,7 @@ with their own type, and everything else (SVG included) as
 | Issues closed by one merge                         | 20                                                                         | ore                                                                      |
 | Git LFS object                                     | 100 MB (uploads stream through the Worker); 100 objects per batch          | Workers request body limit on ore's plan; ore                            |
 
-Not supported: SSH, Git LFS, signed pushes (`push-cert`), partial clone
+Not supported: SSH, Git LFS file locking, signed pushes (`push-cert`), partial clone
 (`filter`), the dumb HTTP protocol, and push over protocol v2 (git itself
 uses v1 for push).
 

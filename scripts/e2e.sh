@@ -301,7 +301,9 @@ if git lfs version > /dev/null 2>&1; then
   lfs_sum="$(sha256sum asset.bin | cut -d' ' -f1)"
   git add .gitattributes asset.bin
   git commit --quiet -m "an LFS object"
-  git "${git_auth[@]}" push --quiet origin lfs 2>&1 | grep -v 'locking API\|locksverify\|^$' || true
+  # git-lfs notes that the remote has no locking API; only a failed push
+  # matters.
+  lfs_push="$(git "${git_auth[@]}" push --quiet origin lfs 2>&1)" || { printf '%s\n' "${lfs_push}"; fail "the LFS push failed"; }
   # The clone fetches pointers; the object comes with `git lfs pull`, so
   # this needs no global git-lfs install on the machine.
   git "${git_auth[@]}" clone --quiet -b lfs "${clone_url}" "${work}/lfs"
