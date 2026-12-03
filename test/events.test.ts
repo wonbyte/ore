@@ -207,7 +207,10 @@ describe("the events route", () => {
         .status,
     ).toBe(200);
 
-    // A filtered held read waits past events the filter drops.
+    // A filtered held read waits past events the filter drops, for its
+    // whole second. Timed from the read's start: on a slow machine the
+    // branch write below alone can take most of that second.
+    const startedHeld = Date.now();
     const held = events(
       owner,
       owner.login,
@@ -221,9 +224,8 @@ describe("the events route", () => {
       { token: owner.token, body: { target: "main" } },
     );
     expect(other.status).toBe(201);
-    const startedHeld = Date.now();
     expect((await held).body).toMatchObject({ events: [], next: 3 });
-    expect(Date.now() - startedHeld).toBeGreaterThan(500);
+    expect(Date.now() - startedHeld).toBeGreaterThanOrEqual(950);
     expect((await events(owner, owner.login, name, "?wait=5")).status).toBe(
       422,
     );
