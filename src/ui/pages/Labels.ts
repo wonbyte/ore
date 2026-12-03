@@ -9,6 +9,7 @@ import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { CurrentSession, GetRepo, RepoLabels } from "../api";
 import { AppRoute } from "../routes";
+import { MAX_LABEL_DESCRIPTION } from "../../catalog/limits";
 import {
   administers,
   failed,
@@ -16,10 +17,8 @@ import {
   loading,
   repoHeader,
   writeForm,
+  writes,
 } from "../views";
-
-// As the API (src/api/issues.ts).
-const MAX_LABEL_DESCRIPTION = 100;
 
 const DONE: Record<string, string> = {
   saved: "Label saved.",
@@ -69,13 +68,8 @@ export const LabelsPage = Html.component({
       const role = AsyncResult.isSuccess(h.queries.repo)
         ? h.queries.repo.value.yourRole
         : undefined;
-      // As the API: writers, with a session that writes.
       const csrf =
-        session !== null &&
-        session.scope !== "read" &&
-        (role === "write" || role === "admin")
-          ? session.csrf
-          : null;
+        session !== null && writes(session, role) ? session.csrf : null;
       const done =
         h.props.done !== undefined && Object.hasOwn(DONE, h.props.done)
           ? DONE[h.props.done]
@@ -117,6 +111,17 @@ export const LabelsPage = Html.component({
                                 name: "name",
                                 value: label.name,
                               }),
+                              // What the page showed: only changes go.
+                              h.input.attrs({
+                                type: "hidden",
+                                name: "shownColor",
+                                value: `#${colour(label.color)}`,
+                              }),
+                              h.input.attrs({
+                                type: "hidden",
+                                name: "shownDescription",
+                                value: label.description,
+                              }),
                               h.label
                                 .attr("for", `label-description-${i}`)
                                 .children("Description"),
@@ -139,21 +144,31 @@ export const LabelsPage = Html.component({
                                 })
                                 .children("Save"),
                             ),
-                            writeForm(
-                              h,
-                              `${base}/labels/delete`,
-                              csrf,
-                              h.input.attrs({
-                                type: "hidden",
-                                name: "name",
-                                value: label.name,
-                              }),
-                              h.button
-                                .attrs({
-                                  type: "submit",
-                                  "aria-label": `Delete ${label.name}`,
-                                })
-                                .children("Delete"),
+                            // Deleting takes it off every issue for good:
+                            // one step further away than Save.
+                            h.details.children(
+                              h.summary(`Delete ${label.name}…`),
+                              h.p
+                                .class("muted")
+                                .children(
+                                  "This takes the label off every issue that has it. Making it again does not put it back.",
+                                ),
+                              writeForm(
+                                h,
+                                `${base}/labels/delete`,
+                                csrf,
+                                h.input.attrs({
+                                  type: "hidden",
+                                  name: "name",
+                                  value: label.name,
+                                }),
+                                h.button
+                                  .attrs({
+                                    type: "submit",
+                                    "aria-label": `Delete ${label.name}`,
+                                  })
+                                  .children("Delete"),
+                              ),
                             ),
                           ],
                     ),

@@ -27,7 +27,9 @@ import {
   repoHeader,
   stateBadge,
   writeForm,
+  writes,
 } from "../views";
+import { MAX_LABEL_DESCRIPTION, MAX_LABEL_NAME } from "../../catalog/limits";
 
 // The longest title the API takes (MAX_ISSUE_TITLE in src/catalog/model.ts).
 const MAX_TITLE = 256;
@@ -42,21 +44,6 @@ function bodyField<Msg>(h: Html.H<Msg>, id: string, label: string) {
 const STATES = ["open", "closed", "all"] as const;
 
 // The longest label name and description the API takes (src/catalog/model.ts).
-const MAX_LABEL_NAME = 50;
-const MAX_LABEL_DESCRIPTION = 100;
-
-// Whether the viewer writes to the repository with a session that writes:
-// what labels and assignees take.
-function writes(
-  session: { readonly scope: string } | null,
-  role: string | undefined,
-): boolean {
-  return (
-    session !== null &&
-    session.scope !== "read" &&
-    (role === "write" || role === "admin")
-  );
-}
 
 function labels<Msg>(h: Html.H<Msg>, issue: Issue) {
   return issue.labels.map((label) =>

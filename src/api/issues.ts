@@ -685,11 +685,15 @@ export const updateLabel: ApiHandler = async (context) => {
       return updated;
     });
     if (updated === undefined)
-      throw new HttpError("not_found", "label not found");
+      throw new HttpError("not_found", LABEL_NOT_FOUND);
     return next;
   });
   return json(updated);
 };
+
+// The answer for a label that is not there, which the web UI's delete
+// form takes as done.
+export const LABEL_NOT_FOUND = "label not found";
 
 export const deleteLabel: ApiHandler = async (context) => {
   const { repo, principal } = await loadRepo(context, "write");
@@ -697,7 +701,7 @@ export const deleteLabel: ApiHandler = async (context) => {
   const name = param(context, "label").toLowerCase();
   await context.catalog.updateLabels(repo, (current) => {
     if (!current.some((label) => label.name.toLowerCase() === name))
-      throw new HttpError("not_found", "label not found");
+      throw new HttpError("not_found", LABEL_NOT_FOUND);
     return current.filter((label) => label.name.toLowerCase() !== name);
   });
   return noContent();

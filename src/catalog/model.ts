@@ -281,8 +281,8 @@ export const MAX_COMMENTS_PER_ISSUE = 1000;
 export const MAX_LABELS_PER_REPO = 100;
 export const MAX_LABELS_PER_ISSUE = 20;
 export const MAX_ASSIGNEES_PER_ISSUE = 10;
-export const MAX_LABEL_NAME = 50;
-export const MAX_LABEL_DESCRIPTION = 100;
+// Shared with the web UI, which cannot import this module.
+export { MAX_LABEL_DESCRIPTION, MAX_LABEL_NAME } from "./limits";
 // The most issues one pull request's merge closes.
 export const MAX_CLOSED_BY_PULL = 20;
 
