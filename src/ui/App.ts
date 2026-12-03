@@ -14,6 +14,7 @@ import { LoginPage } from "./pages/Login";
 import { OwnerPage } from "./pages/Owner";
 import { PullPage, PullsPage } from "./pages/Pulls";
 import { SettingsPage } from "./pages/Settings";
+import { RepoSettingsPage } from "./pages/RepoSettings";
 import { TreePage } from "./pages/Repo";
 import { AppRoute } from "./routes";
 
@@ -156,6 +157,15 @@ export const App = Html.component({
               IssuePage(h, {
                 key: AppRoute.printPath(r),
                 props: { ...r.params, error: r.search.error },
+              }),
+            RepoSettings: (r) =>
+              RepoSettingsPage(h, {
+                key: AppRoute.printPath(r),
+                props: {
+                  ...r.params,
+                  error: r.search.error,
+                  done: r.search.done,
+                },
               }),
             NotFound: () =>
               h.section(

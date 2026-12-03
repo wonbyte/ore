@@ -84,6 +84,13 @@ export const AppRoute = Route.union({
     params: numbered,
     search: formResult,
   }),
+  RepoSettings: Route.make("/:owner/:name/settings", {
+    params: repo,
+    search: {
+      error: Schema.optional(Schema.String),
+      done: Schema.optional(Schema.String),
+    },
+  }),
   NotFound: Route.make("/*"),
 });
 export type AppRoute = typeof AppRoute.Type;

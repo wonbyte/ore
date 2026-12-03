@@ -104,11 +104,13 @@ function formRoute(spec: FormSpec): ApiHandler {
     const number = context.params["number"];
     const thread = context.params["thread"];
     const token = context.params["token"];
+    const login = context.params["login"];
     if (
       RESERVED_OWNER_NAMES.has(context.params["owner"] ?? "") ||
       (number !== undefined && !/^[1-9][0-9]{0,8}$/.test(number)) ||
       (thread !== undefined && !/^[0-9a-f]{12}$/.test(thread)) ||
-      (token !== undefined && !/^[a-z0-9]{16}$/.test(token))
+      (token !== undefined && !/^[a-z0-9]{16}$/.test(token)) ||
+      (login !== undefined && !/^[a-z0-9][a-z0-9._-]{0,62}$/.test(login))
     )
       throw new HttpError("not_found", "no such route");
     if (!sameOrigin(context))
@@ -646,4 +648,78 @@ export const revokeToken = formRoute({
   body: () => ({}),
   back: () => "/settings",
   done: () => "/settings?done=revoked",
+});
+
+function settingsPath(params: RouteParams): string {
+  return `${repoPath(params)}/settings`;
+}
+
+// POST /<owner>/<name>/settings: description, visibility, default branch.
+export const updateRepo = formRoute({
+  handler: handlers.updateRepo,
+  // Fields left out of the form are left as they are.
+  body: (form) => {
+    const out: Record<string, unknown> = {};
+    const description = form.get("description");
+    if (description !== null) out["description"] = field(form, "description");
+    const visibility = form.get("visibility");
+    if (visibility !== null) out["visibility"] = visibility;
+    const defaultBranch = form.get("defaultBranch");
+    if (defaultBranch !== null) out["defaultBranch"] = defaultBranch.trim();
+    return out;
+  },
+  back: settingsPath,
+  done: (params) => `${settingsPath(params)}?done=saved`,
+});
+
+// POST /<owner>/<name>/collaborators: add one or change their role.
+export const setCollaborator = formRoute({
+  handler: (context) =>
+    context.request.json().then((body) => {
+      const { login, role } = body as { login: string; role: unknown };
+      return handlers.setCollaborator({
+        ...context,
+        params: { ...context.params, login },
+        request: new Request(context.url.toString(), {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ role }),
+        }),
+      });
+    }),
+  body: (form) => ({
+    login: (form.get("login") ?? "").trim().replace(/^@/, "").toLowerCase(),
+    role: form.get("role") ?? "",
+  }),
+  back: settingsPath,
+  done: (params) => `${settingsPath(params)}?done=collaborators`,
+});
+
+// POST /<owner>/<name>/collaborators/<login>/remove.
+export const removeCollaborator = formRoute({
+  handler: handlers.removeCollaborator,
+  body: () => ({}),
+  back: settingsPath,
+  done: (params) => `${settingsPath(params)}?done=collaborators`,
+});
+
+// POST /<owner>/<name>/branch-rules: replace the rules with the JSON in
+// the form's `rules` field. JSON that does not parse goes as nothing, for
+// the API to refuse.
+export const setBranchRules = formRoute({
+  handler: handlers.setBranchRules,
+  body: (form) => {
+    try {
+      const parsed: unknown = JSON.parse(form.get("rules") ?? "");
+      return typeof parsed === "object" &&
+        parsed !== null &&
+        !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : {};
+    } catch {
+      return {};
+    }
+  },
+  back: settingsPath,
+  done: (params) => `${settingsPath(params)}?done=rules`,
 });

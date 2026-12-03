@@ -19,7 +19,9 @@ import {
   Me,
   Pull,
   Pulls,
+  BranchRules,
   Branches,
+  Collaborators,
   Labels,
   Reviews,
   Tokens,
@@ -401,6 +403,44 @@ export class GetIssue extends Query.Service<GetIssue>()("ore/GetIssue", {
 }
 
 const MAX_COMMENT_PAGES = 10;
+
+// A repository's collaborators (admins only).
+export class RepoCollaborators extends Query.Service<RepoCollaborators>()(
+  "ore/RepoCollaborators",
+  {
+    args: RepoArgs,
+    success: Collaborators,
+    error: ApiError,
+    staleTime: "0 millis",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name }) =>
+        ore.get(`${repoPath(owner, name)}/collaborators`, Collaborators);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A repository's branch and tag rules.
+export class RepoBranchRules extends Query.Service<RepoBranchRules>()(
+  "ore/RepoBranchRules",
+  {
+    args: RepoArgs,
+    success: BranchRules,
+    error: ApiError,
+    staleTime: "0 millis",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name }) =>
+        ore.get(`${repoPath(owner, name)}/branch-rules`, BranchRules);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
 
 // A repository's labels.
 export class RepoLabels extends Query.Service<RepoLabels>()("ore/RepoLabels", {

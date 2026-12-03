@@ -8,13 +8,15 @@ import { Markdown, MarkdownParser, type Html } from "effect/ui/html";
 import type { ApiError } from "./domain";
 import { AppRoute } from "./routes";
 
-export type Tab = "code" | "pulls" | "issues";
+export type Tab = "code" | "pulls" | "issues" | "settings";
 
 export function repoHeader<Msg>(
   h: Html.H<Msg>,
   owner: string,
   name: string,
   active: Tab,
+  // Whether to show the Settings tab: the viewer administers it.
+  admin = false,
 ): View.Content<Msg> {
   const tab = (id: Tab, label: string, href: string) =>
     h.a
@@ -47,6 +49,16 @@ export function repoHeader<Msg>(
           "Issues",
           AppRoute.Issues.href({ params: { owner, name }, search: {} }),
         ),
+        admin
+          ? tab(
+              "settings",
+              "Settings",
+              AppRoute.RepoSettings.href({
+                params: { owner, name },
+                search: {},
+              }),
+            )
+          : null,
       ),
   );
 }

@@ -887,4 +887,149 @@ describe("web UI forms", () => {
       ).headers.get("location"),
     ).toBe(`/${repo}/issues/1?error=forbidden`);
   });
+
+  it("changes a repository's settings, collaborators and rules", async () => {
+    const { owner, repo } = await fixture();
+    const browser = await signIn(owner);
+    const settings = `/${repo}/settings`;
+    const page = await (
+      await call("GET", settings, { headers: { cookie: browser.cookie } })
+    ).text();
+    expect(page).toContain(`action="/${repo}/settings"`);
+    expect(page).toContain(`action="/${repo}/branch-rules"`);
+
+    expect(
+      (
+        await post(browser, settings, {
+          csrf: browser.csrf,
+          description: "Now described",
+          visibility: "public",
+          defaultBranch: "trunk",
+        })
+      ).headers.get("location"),
+    ).toBe(`${settings}?done=saved`);
+    expect(
+      await (
+        await call("GET", `/api/repos/${repo}`, { token: owner.token })
+      ).json(),
+    ).toMatchObject({
+      description: "Now described",
+      visibility: "public",
+      defaultBranch: "trunk",
+    });
+
+    const friend = await createUser();
+    expect(
+      (
+        await post(browser, `/${repo}/collaborators`, {
+          csrf: browser.csrf,
+          login: `@${friend.login.toUpperCase()}`,
+          role: "write",
+        })
+      ).headers.get("location"),
+    ).toBe(`${settings}?done=collaborators`);
+    expect(
+      await (
+        await call("GET", `/api/repos/${repo}/collaborators`, {
+          token: owner.token,
+        })
+      ).json(),
+    ).toEqual({ collaborators: [{ login: friend.login, role: "write" }] });
+    expect(
+      (
+        await post(browser, `/${repo}/collaborators`, {
+          csrf: browser.csrf,
+          login: "no-such-user-here",
+          role: "read",
+        })
+      ).headers.get("location"),
+    ).toBe(`${settings}?error=missing`);
+    await post(browser, `/${repo}/collaborators/${friend.login}/remove`, {
+      csrf: browser.csrf,
+    });
+    expect(
+      await (
+        await call("GET", `/api/repos/${repo}/collaborators`, {
+          token: owner.token,
+        })
+      ).json(),
+    ).toEqual({ collaborators: [] });
+
+    const rules = {
+      rules: [{ pattern: "trunk", requiredRole: "admin" }],
+    };
+    expect(
+      (
+        await post(browser, `/${repo}/branch-rules`, {
+          csrf: browser.csrf,
+          rules: JSON.stringify(rules),
+        })
+      ).headers.get("location"),
+    ).toBe(`${settings}?done=rules`);
+    expect(
+      await (
+        await call("GET", `/api/repos/${repo}/branch-rules`, {
+          token: owner.token,
+        })
+      ).json(),
+    ).toEqual(rules);
+    expect(
+      (
+        await post(browser, `/${repo}/branch-rules`, {
+          csrf: browser.csrf,
+          rules: "{ not json",
+        })
+      ).headers.get("location"),
+    ).toBe(`${settings}?error=invalid`);
+    // The page shows the rules saved, for editing.
+    const after = await (
+      await call("GET", settings, { headers: { cookie: browser.cookie } })
+    ).text();
+    expect(after).toContain("requiredRole");
+  });
+
+  it("leaves a repository's settings to its admins", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner, undefined, { visibility: "public" });
+    const repo = `${owner.login}/${name}`;
+    const writerUser = await createUser();
+    await call("PUT", `/api/repos/${repo}/collaborators/${writerUser.login}`, {
+      token: owner.token,
+      body: { role: "write" },
+    });
+    const writer = await signIn(writerUser);
+    const page = await (
+      await call("GET", `/${repo}/settings`, {
+        headers: { cookie: writer.cookie },
+      })
+    ).text();
+    expect(page).not.toContain('class="write"');
+    expect(page).toContain("Only an admin");
+    // No Settings tab for a writer; one for the owner.
+    const code = await (
+      await call("GET", `/${repo}`, { headers: { cookie: writer.cookie } })
+    ).text();
+    expect(code).not.toContain(`href="/${repo}/settings"`);
+    const owned = await (
+      await call("GET", `/${repo}`, {
+        headers: { cookie: (await signIn(owner)).cookie },
+      })
+    ).text();
+    expect(owned).toContain(`href="/${repo}/settings"`);
+    expect(
+      (
+        await post(writer, `/${repo}/settings`, {
+          csrf: writer.csrf,
+          description: "mine now",
+        })
+      ).headers.get("location"),
+    ).toBe(`/${repo}/settings?error=forbidden`);
+    expect(
+      (
+        await post(writer, `/${repo}/collaborators/Not!A!Login/remove`, {
+          csrf: writer.csrf,
+        })
+      ).status,
+    ).toBe(404);
+  });
 });

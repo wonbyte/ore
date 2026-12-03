@@ -84,7 +84,14 @@ export const TreePage = Html.component({
               search: { ref, path: entry.path },
             });
       return h.section(
-        repoHeader(h, owner, name, "code"),
+        repoHeader(
+          h,
+          owner,
+          name,
+          "code",
+          AsyncResult.isSuccess(h.queries.repo) &&
+            h.queries.repo.value.yourRole === "admin",
+        ),
         AsyncResult.match(h.queries.repo, {
           onInitial: () => null,
           onFailure: () => null,
