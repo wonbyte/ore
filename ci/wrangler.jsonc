@@ -23,10 +23,11 @@
       "name": "ore-ci",
       "binding": "CI_WORKFLOW",
       "class_name": "OreCI",
-      // A run uses one container at a time (its steps run in order), so
-      // this matches the containers' max_instances: runs beyond it queue
-      // in Workflows instead of failing to get a container.
-      "concurrency": { "limit": 4 },
+      // A run holds at most MAX_CI_PARALLEL (2) containers at once (its
+      // steps run by src/ci/plan.ts), so 2 runs x 2 steps stays within the
+      // containers' max_instances (4): runs beyond it queue in Workflows
+      // instead of failing to get a container.
+      "concurrency": { "limit": 2 },
     },
   ],
   "containers": [
@@ -34,7 +35,7 @@
       "class_name": "CiSandbox",
       "image": "./Dockerfile",
       // At most this many steps run at once across every repository; keep
-      // it equal to the Workflow's concurrency limit.
+      // it at least the Workflow's concurrency limit times MAX_CI_PARALLEL.
       "max_instances": 4,
       // 2 vCPU, 8 GiB, 16 GB disk. On standard-1 (1/2 vCPU) ore's own test
       // suite took five minutes and one test timed out; containers bill
@@ -77,7 +78,7 @@
           "name": "ore-ci-production",
           "binding": "CI_WORKFLOW",
           "class_name": "OreCI",
-          "concurrency": { "limit": 4 },
+          "concurrency": { "limit": 2 },
         },
       ],
       "containers": [

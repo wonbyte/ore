@@ -26,6 +26,8 @@ import {
   upstreamToken,
   type UpstreamRef,
 } from "../git/upstream";
+import { CiClient } from "../ci/client";
+import { MAX_STATUS_IDS, type CiRunSummary } from "../ci/contract";
 import { json, noContent, readJson } from "../http";
 import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
 
@@ -144,11 +146,76 @@ export async function resolveRefName(
 
 // ---- reads ----------------------------------------------------------------
 
+// The CI run for each ref's tip, from the repository's run history and
+// one status call to ore-ci: the newest run of that commit for that ref,
+// else the newest run of that commit (runs are shared between refs with
+// the same steps), never a mirror run. Best effort: when ore-ci cannot
+// answer, statuses read "unknown".
+async function tipRuns(
+  context: ApiContext,
+  repo: RepoRecord,
+  refs: readonly UpstreamRef[],
+): Promise<Map<string, { id: string | null; status: string; error?: string }>> {
+  const runs = (await context.catalog.listCiRuns(repo)).filter(
+    (run) => run.trigger !== "mirror",
+  );
+  const chosen = new Map<string, (typeof runs)[number]>();
+  for (const ref of refs) {
+    const tip = ref.peeled ?? ref.oid;
+    const run =
+      runs.find((entry) => entry.sha === tip && entry.ref === ref.name) ??
+      runs.find((entry) => entry.sha === tip);
+    if (run !== undefined) chosen.set(ref.name, run);
+  }
+  const ids = [
+    ...new Set(
+      [...chosen.values()]
+        .map((run) => run.id)
+        .filter((id): id is string => id !== null),
+    ),
+  ].slice(0, MAX_STATUS_IDS);
+  let statuses = new Map<string, CiRunSummary>();
+  try {
+    statuses = await new CiClient(context.env.CI).statuses(ids);
+  } catch (error) {
+    context.logger.warn("ci.status_unavailable", {
+      owner: repo.owner,
+      repo: repo.name,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+  const out = new Map<
+    string,
+    { id: string | null; status: string; error?: string }
+  >();
+  for (const [name, run] of chosen) {
+    if (run.id === null) {
+      out.set(name, {
+        id: null,
+        status: "not_started",
+        ...(run.error !== undefined ? { error: run.error } : {}),
+      });
+    } else {
+      out.set(name, {
+        id: run.id,
+        status: statuses.get(run.id)?.status ?? "unknown",
+      });
+    }
+  }
+  return out;
+}
+
 async function list(context: ApiContext, kind: Kind): Promise<Response> {
   const { repo } = await loadRepo(context, "read");
   const token = await upstreamToken(repo, "read", context);
   const refs = await listRefs(repo, token, [PREFIX[kind]], context);
-  const items = refs.map((ref) => view(kind, repo, ref));
+  const ci = await tipRuns(context, repo, refs);
+  const items = refs.map((ref) => {
+    const run = ci.get(ref.name);
+    return run === undefined
+      ? view(kind, repo, ref)
+      : { ...view(kind, repo, ref), ci: run };
+  });
   return kind === "branch"
     ? json({ defaultBranch: repo.defaultBranch, branches: items })
     : json({ tags: items });
@@ -159,8 +226,16 @@ async function get(context: ApiContext, kind: Kind): Promise<Response> {
   const fullName = `${PREFIX[kind]}${refParam(context, kind)}`;
   const ref = (await exactRefs(context, repo, [fullName])).get(fullName);
   if (ref === undefined) throw new HttpError("not_found", `${kind} not found`);
-  const commit = await commitOrNull(context, repo, ref.peeled ?? ref.oid);
-  return json({ ...view(kind, repo, ref), commit });
+  const [commit, ci] = await Promise.all([
+    commitOrNull(context, repo, ref.peeled ?? ref.oid),
+    tipRuns(context, repo, [ref]),
+  ]);
+  const run = ci.get(ref.name);
+  return json({
+    ...view(kind, repo, ref),
+    commit,
+    ...(run !== undefined ? { ci: run } : {}),
+  });
 }
 
 export const listBranches: ApiHandler = (context) => list(context, "branch");

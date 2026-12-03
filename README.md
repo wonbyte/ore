@@ -240,7 +240,11 @@ A step's own `on` narrows where it runs (the deploy above runs on `main`
 only; elsewhere the run skips it). `secrets` names repository secrets the
 step receives as environment variables. `"fresh": true` starts a step from
 a clean checkout instead of the previous step's workspace, for steps that
-need nothing an earlier step built.
+need nothing an earlier step built. `needs` lists earlier steps a step
+waits for, and it starts from the first one's workspace; steps whose needs
+are done run at the same time (at most two per run). Without `needs`, a
+step waits for the step before it. ore's own pipeline runs `check` and
+`e2e` side by side after `install`, then `deploy` after both.
 
 1. The push queue's consumer records a push, then reads `.ore/ci.json` at
    each commit a branch or tag now points at. The file at that commit
@@ -255,8 +259,9 @@ need nothing an earlier step built.
    Tagging a commit that ran on a branch starts the tag's own run, and so
    does `main` when its steps differ: a commit tested on a topic branch
    still runs its main-only deploy step once `main` points at it.
-   At most four runs execute at once (the Workflow's concurrency limit,
-   equal to the container cap); more wait in the Workflows queue.
+   At most two runs execute at once (the Workflow's concurrency limit),
+   each with at most two steps running together, so they fit the four
+   containers; more runs wait in the Workflows queue.
 3. `ore-ci` runs the steps in order with `@cloudflare/ci`. Each step is a
    Workflow step whose command runs in a Sandbox container, starting from
    the workspace the previous step left. A step with `cache` inputs reuses
@@ -393,7 +398,7 @@ route means an admin-scoped token is required.
 | `GET`/`PUT /api/repos/:owner/:name/branch-rules`            | read / admin | `{ rules: [{ pattern, requiredRole?, allowDelete?, allowForcePush? }], tagRules?: [{ pattern, requiredRole?, allowUpdate?, allowDelete? }] }`  |
 | `GET /api/repos/:owner/:name/collaborators`                 | admin        | the collaborators and their roles                                                                                                              |
 | `PUT`/`DELETE /api/repos/:owner/:name/collaborators/:login` | admin        | `{ role: "read" \| "write" \| "admin" }`                                                                                                       |
-| `GET /api/repos/:owner/:name/branches`                      | read         | `{ defaultBranch, branches: [{ name, oid, default }] }`, sorted by name                                                                        |
+| `GET /api/repos/:owner/:name/branches`                      | read         | `{ defaultBranch, branches: [{ name, oid, default, ci? }] }`, sorted by name; `ci` is the tip's run (`id`, `status`)                           |
 | `GET /api/repos/:owner/:name/branches/<branch>`             | read         | one branch with its commit                                                                                                                     |
 | `PUT /api/repos/:owner/:name/branches/<branch>`             | write        | `{ target }`: create the branch at a commit id or at the commit a branch or tag names; 409 if it exists                                        |
 | `DELETE /api/repos/:owner/:name/branches/<branch>`          | write        | delete the branch (never the default branch)                                                                                                   |
@@ -440,24 +445,24 @@ with their own type, and everything else (SVG included) as
 
 ## Limits
 
-| Limit                                              | Value                                           | Source                                                          |
-| -------------------------------------------------- | ----------------------------------------------- | --------------------------------------------------------------- |
-| Storage per repository                             | 1 GB                                            | Artifacts (repositories created on or after 2026-09-29)         |
-| Storage per account                                | 1 TB, raisable                                  | Artifacts                                                       |
-| Push size                                          | 64 MiB per push, 50,000 objects                 | Artifacts                                                       |
-| File size                                          | 32 MiB                                          | Artifacts                                                       |
-| Requests                                           | 2,000 per 10 s per repository                   | Artifacts                                                       |
-| Push command section                               | 1 MiB, 10,000 ref updates, 100 push options     | ore                                                             |
-| Repositories per owner                             | 900                                             | ore, to keep the owner's list under stratadb's 64 KiB value cap |
-| Organisation members, collaborators per repository | 750 each                                        | ore, same reason                                                |
-| Tokens per user                                    | 100                                             | ore                                                             |
-| Push history                                       | 50 entries and 60,000 bytes                     | ore                                                             |
-| CI run history                                     | 50 runs and 60,000 bytes                        | ore                                                             |
-| CI pipeline                                        | 64 KiB, 20 steps, 8,192-character commands      | ore                                                             |
-| CI step timeout                                    | 1 to 60 minutes (default 15)                    | ore                                                             |
-| CI runs executing at once                          | 4 (more queue), one `standard-1` container each | ore-ci: Workflow `concurrency.limit` and `max_instances`        |
-| CI step log kept                                   | last ~28 KB of stdout and of stderr             | `@cloudflare/ci`                                                |
-| CI secrets                                         | 50 per repository, 16 KiB each, 20 per step     | ore                                                             |
+| Limit                                              | Value                                                                      | Source                                                                   |
+| -------------------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| Storage per repository                             | 1 GB                                                                       | Artifacts (repositories created on or after 2026-09-29)                  |
+| Storage per account                                | 1 TB, raisable                                                             | Artifacts                                                                |
+| Push size                                          | 64 MiB per push, 50,000 objects                                            | Artifacts                                                                |
+| File size                                          | 32 MiB                                                                     | Artifacts                                                                |
+| Requests                                           | 2,000 per 10 s per repository                                              | Artifacts                                                                |
+| Push command section                               | 1 MiB, 10,000 ref updates, 100 push options                                | ore                                                                      |
+| Repositories per owner                             | 900                                                                        | ore, to keep the owner's list under stratadb's 64 KiB value cap          |
+| Organisation members, collaborators per repository | 750 each                                                                   | ore, same reason                                                         |
+| Tokens per user                                    | 100                                                                        | ore                                                                      |
+| Push history                                       | 50 entries and 60,000 bytes                                                | ore                                                                      |
+| CI run history                                     | 50 runs and 60,000 bytes                                                   | ore                                                                      |
+| CI pipeline                                        | 64 KiB, 20 steps, 8,192-character commands                                 | ore                                                                      |
+| CI step timeout                                    | 1 to 60 minutes (default 15)                                               | ore                                                                      |
+| CI runs executing at once                          | 2 (more queue), each with up to 2 steps at once on `standard-3` containers | ore-ci: Workflow `concurrency.limit`, `MAX_CI_PARALLEL`, `max_instances` |
+| CI step log kept                                   | last ~28 KB of stdout and of stderr                                        | `@cloudflare/ci`                                                         |
+| CI secrets                                         | 50 per repository, 16 KiB each, 20 per step                                | ore                                                                      |
 
 Not supported: SSH, Git LFS, signed pushes (`push-cert`), partial clone
 (`filter`), the dumb HTTP protocol, and push over protocol v2 (git itself
@@ -620,7 +625,9 @@ read for the ore-ci deploy.
 | 2c   | Per-ref rejection for pushes refused before forwarding                                                            | done    |
 | 2d   | Refs API: branches and tags listed, created and deleted through the control plane                                 | done    |
 | 3    | ore-native CI: `.ore/ci.json` pipelines run by `@cloudflare/ci` (Workflows, Sandbox), started from the push queue | done    |
-| 3b   | CI secrets and deploy credentials, parallel steps, run status in the refs API, ore's own CI on ore                | planned |
+| 3b   | CI secrets for admin-only refs, step filters, a Node.js 26 runner image, ore's own pipeline deploying ore         | done    |
+| 3c   | Mirror pushes to another remote (GitHub) through ore-ci; GitHub deploys only ore-ci                               | done    |
+| 3d   | Parallel CI steps (`needs`), CI status on branches and tags in the refs API                                       | done    |
 | 4    | Pull requests, issues, code review, web UI                                                                        | planned |
 | 5    | OAuth login, SSH keys (needs an inbound TCP path such as Spectrum), Git LFS                                       | planned |
 

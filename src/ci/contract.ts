@@ -34,6 +34,10 @@ export interface CiStepSpec {
   // nothing a previous step built; it skips a restore of the whole
   // workspace, which the Sandbox layer has been seen to hang on.
   readonly fresh?: boolean;
+  // Earlier steps (by name) this one waits for; it starts from the first
+  // one's workspace. Without it, a step waits for the step before it.
+  // See plan.ts.
+  readonly needs?: readonly string[];
 }
 
 export interface CiStartRequest {

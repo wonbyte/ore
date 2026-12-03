@@ -158,6 +158,61 @@ describe("the pipeline file's step filters and secrets", () => {
     expect(!badFresh.ok && badFresh.error).toContain(
       '"fresh" must be true or false',
     );
+    const needs = parseCiConfig(
+      JSON.stringify({
+        steps: [
+          { name: "a", run: "x" },
+          { name: "b", run: "x", needs: ["a"] },
+          { name: "c", run: "x", needs: ["a"] },
+          { name: "d", run: "x", needs: ["b", "c"] },
+        ],
+      }),
+    );
+    expect(needs.ok).toBe(true);
+    for (const [steps, reason] of [
+      [
+        [
+          { name: "a", run: "x", needs: ["b"] },
+          { name: "b", run: "x" },
+        ],
+        '"needs" names "b", which is not an earlier step',
+      ],
+      [
+        [{ name: "a", run: "x", needs: [] }],
+        '"needs" must be a list of 1 to 5',
+      ],
+      [
+        [{ name: "a", run: "x", needs: ["a"] }],
+        '"needs" must be a list of 1 to 5',
+      ],
+      [
+        [
+          { name: "r", run: "x" },
+          { name: "a", run: "x", needs: ["r"] },
+          { name: "b", run: "x", needs: ["r"] },
+          { name: "c", run: "x", needs: ["r"] },
+        ],
+        "at most 2 steps may run at once",
+      ],
+    ] as const) {
+      const result = parseCiConfig(JSON.stringify({ steps }));
+      expect(!result.ok && result.error).toContain(reason);
+    }
+    // A step that needs a step its ref skips stops waiting for it.
+    const pruned = parseCiConfig(
+      JSON.stringify({
+        steps: [
+          { name: "a", run: "x" },
+          { name: "main-only", run: "x", on: { branches: ["main"] } },
+          { name: "b", run: "x", needs: ["a", "main-only"] },
+        ],
+      }),
+    );
+    if (!pruned.ok) throw new Error(pruned.error);
+    expect(stepsFor(pruned.config, "refs/heads/topic")).toEqual([
+      { name: "a", run: "x", timeoutMinutes: 15 },
+      { name: "b", run: "x", timeoutMinutes: 15, needs: ["a"] },
+    ]);
     const emptyOn = parseCiConfig(
       JSON.stringify({ steps: [{ name: "s", run: "x", on: {} }] }),
     );
