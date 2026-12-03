@@ -176,16 +176,20 @@ the rule allows it.
   ends) and expired ones are pruned at each sign-in.
 - The web UI can also sign in with GitHub, when the server has a GitHub
   OAuth app (`OAUTH_CLIENT_ID` and `OAUTH_CLIENT_SECRET`). GitHub never
-  creates an ore account: a signed-in user links a GitHub account on
-  `/settings`, and from then on that account signs in as them. The flow
+  creates an ore account: a user signed in with an admin-scoped token
+  links a GitHub account on `/settings` (a link is a way in, as a token
+  is), and from then on that account signs in as them. The flow
   is the authorization code flow with PKCE and a state value; both, with
   where to return, travel in a signed 10-minute cookie (`__Host-ore_oauth`)
   bound to the browser that started it. ore asks for no scope, reads the
   account's numeric id (which never changes, unlike its login) and
   discards GitHub's token. A GitHub session reads with read scope, like
-  any session; unlinking the account (on `/settings` or with
-  `DELETE /api/user/github`) or revoking all of the user's tokens ends
-  it. One GitHub account links to one user. Owner names the UI
+  any session. Unlinking the account (on `/settings` or with
+  `DELETE /api/user/github`) ends its sessions, and linking it again
+  does not bring them back. Revoking all of the user's tokens (an
+  operator's `revokeExisting` included) also revokes every link made
+  before, so an account an intruder linked does not outlive the
+  recovery; the user links again. One GitHub account links to one user. Owner names the UI
   uses for its own paths (`login`, `logout`, `api`, `admin`, `assets`,
   `health`, `new`, `settings`, `ui`, `favicon.ico`, `robots.txt`,
   `.well-known`) cannot be taken by new users or organisations.
@@ -581,7 +585,11 @@ admin-scoped personal access token:
 3. Set the deploy step's eight secrets, the same values as the GitHub
    `production` environment and repository secrets: `CLOUDFLARE_API_TOKEN`,
    `CLOUDFLARE_ACCOUNT_ID`, `STRATADB_TOKEN`, `ADMIN_TOKEN`, `PAT_PEPPER`,
-   `CI_SECRETS_KEY`, `OAUTH_CLIENT_ID` and `OAUTH_CLIENT_SECRET`. For each, put the value in the environment
+   `CI_SECRETS_KEY`, `OAUTH_CLIENT_ID` and `OAUTH_CLIENT_SECRET`. The OAuth
+   pair is optional for `scripts/deploy.sh`, but ore's own deploy step
+   names it, so ore on ore needs it; to turn GitHub sign-in off there,
+   remove both names from `.ore/ci.json` and `scripts/ore-on-ore.mjs`
+   together. For each, put the value in the environment
    variable `VALUE` without echoing it (`read -s VALUE` in bash,
    `read -s -x VALUE` in fish), then send it as JSON so it never appears in
    a command line:

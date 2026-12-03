@@ -3,8 +3,8 @@
 // answers with a session cookie and never stores or echoes the token. A
 // token's session is tied to that token: revoking or expiring the token
 // ends the session, and the token's scope caps what the session may see.
-// A GitHub session reads with the user's full access and ends when the
-// account is unlinked or the user revokes all tokens.
+// A GitHub session reads with read scope and ends when the account is
+// unlinked or the user revokes all tokens.
 //
 // A session only reads. The cookie authenticates GET and HEAD requests to
 // the web UI and the JSON API, never git and never a write, so a page on

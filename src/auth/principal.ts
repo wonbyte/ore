@@ -11,7 +11,7 @@
 // authenticated).
 
 import type { Catalog } from "../catalog/catalog";
-import type { SessionRecord, UserRecord } from "../catalog/model";
+import type { GithubLink, SessionRecord, UserRecord } from "../catalog/model";
 import { unauthorized } from "../errors";
 import type { Role } from "../git/policy";
 import { minRole } from "../git/policy";
@@ -75,15 +75,15 @@ async function sessionPrincipal(
   const session = await findSession(catalog, pepper, value, now);
   if (session === null) return null;
   if (session.githubId !== undefined) {
-    // Unlinking the account, or revoking all of the user's tokens, ends
-    // the session.
-    if ((await catalog.userForGithub(session.githubId)) !== session.login)
-      return null;
+    const linked = await catalog.userForGithub(session.githubId);
+    if (linked === null || linked.login !== session.login) return null;
     const user = await catalog.getUser(session.login);
-    if (user === null) return null;
-    const pat = githubSessionPat(session);
-    if (isRevokedBy(pat, user.tokensValidFrom)) return null;
-    return { user, pat };
+    if (user === null || !isGithubLinkUsable(linked.link, user)) return null;
+    // A session from before the current link (unlinked, then linked
+    // again) stays ended.
+    if (Date.parse(session.createdAt) < Date.parse(linked.link.linkedAt))
+      return null;
+    return { user, pat: githubSessionPat(session) };
   }
   if (session.patId === undefined) return null;
   const pat = await catalog.getPat(session.patId);
@@ -92,6 +92,35 @@ async function sessionPrincipal(
   const user = await catalog.getUser(pat.login);
   if (user === null || isRevokedBy(pat, user.tokensValidFrom)) return null;
   return { user, pat };
+}
+
+// Whether a linked GitHub account may still sign in: revoking all of the
+// user's tokens also revokes every link made before, so an account an
+// intruder linked does not outlive the recovery.
+export function isGithubLinkUsable(
+  link: GithubLink,
+  user: UserRecord,
+): boolean {
+  return (
+    user.tokensValidFrom === undefined ||
+    Date.parse(link.linkedAt) >= Date.parse(user.tokensValidFrom)
+  );
+}
+
+// The principal a browser session stands for, whatever the request: the
+// same checks as for a read, for the forms that act on the session's own
+// account (linking a GitHub account). Null when signed out or stale.
+export async function sessionOwner(
+  request: Request,
+  catalog: Catalog,
+  pepper: string,
+  now = new Date(),
+): Promise<Principal | null> {
+  const url = new URL(request.url);
+  const probe = new Request(new URL("/api/user", url), {
+    headers: { cookie: request.headers.get("cookie") ?? "" },
+  });
+  return sessionPrincipal(probe, catalog, pepper, now);
 }
 
 // The token a GitHub session acts through: read scope, living as long as

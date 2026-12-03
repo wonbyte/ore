@@ -14,7 +14,7 @@ const ERRORS: Record<string, string> = {
   invalid: "That token was not accepted.",
   "github-off": "Signing in with GitHub is not set up on this server.",
   "github-unlinked":
-    "That GitHub account is not linked to an ore account. Sign in with a token and link it from your settings.",
+    "That GitHub account is not linked to an ore account (or its link was revoked). Sign in with a token and link it from your settings.",
   "github-denied": "GitHub did not grant access.",
   "github-failed": "Signing in with GitHub failed. Try again.",
   "github-expired":
