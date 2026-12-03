@@ -163,7 +163,12 @@ export const App = Html.component({
             Commits: (r) =>
               CommitsPage(h, {
                 key: AppRoute.print(r),
-                props: { ...r.params, ref: r.search.ref },
+                // An empty ref is no ref: the default branch.
+                props: {
+                  ...r.params,
+                  ref: r.search.ref || undefined,
+                  from: r.search.from || undefined,
+                },
               }),
             Branches: (r) =>
               BranchesPage(h, {

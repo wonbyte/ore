@@ -70,7 +70,11 @@ export const AppRoute = Route.union({
   }),
   Commits: Route.make("/:owner/:name/commits", {
     params: repo,
-    search: { ref: Schema.optional(Schema.String) },
+    // `from` names the ref an older page started from.
+    search: {
+      ref: Schema.optional(Schema.String),
+      from: Schema.optional(Schema.String),
+    },
   }),
   Branches: Route.make("/:owner/:name/branches", { params: repo }),
   Pulls: Route.make("/:owner/:name/pulls", {
