@@ -20,6 +20,7 @@ import { HttpError, isHttpError } from "../errors";
 import { editedDigest } from "../ui/digest";
 import { pageHeaders } from "../ui/render";
 import { CI_RUN_ID, CI_SECRET_NAME } from "../ci/contract";
+import { isValidBranchName } from "../git/refs";
 import * as ci from "./ci";
 import * as handlers from "./handlers";
 import type { ApiContext, ApiHandler } from "./handlers";
@@ -312,9 +313,12 @@ function withBranch(handler: ApiHandler, method: string): ApiHandler {
     });
 }
 
-// A branch rule or the default branch refuses (the push policy's 403).
-function refRefusal(status: number): FormError | undefined {
-  return status === 403 ? "ref-refused" : undefined;
+// A branch rule or the default branch refuses (the push policy's 403,
+// src/git/policy.ts); any other 403 is the general "forbidden".
+function refRefusal(status: number, message: string): FormError | undefined {
+  return status === 403 && /^(protected |the default branch )/.test(message)
+    ? "ref-refused"
+    : undefined;
 }
 
 // POST /<owner>/<name>/branches: create a branch at a branch, tag or
@@ -330,13 +334,23 @@ export const createBranch = formRoute({
   refusal: (status, message) =>
     status === 409 && / already exists$/.test(message)
       ? "branch-exists"
-      : refRefusal(status),
+      : refRefusal(status, message),
 });
 
 // POST /<owner>/<name>/branches/delete: delete the branch the form names
 // (writers; never the default branch).
 export const deleteBranch = formRoute({
-  handler: withBranch(refs.deleteBranch, "DELETE"),
+  // A name no branch could have is refused here: the API answers it
+  // with the same 404 as a branch already gone.
+  handler: (context) =>
+    context.request
+      .clone()
+      .json()
+      .then((body) => {
+        if (!isValidBranchName((body as { name: string }).name))
+          throw new HttpError("unprocessable", "invalid branch name");
+        return withBranch(refs.deleteBranch, "DELETE")(context);
+      }),
   body: (form) => ({ name: form.get("name") ?? "" }),
   back: branchesPath,
   done: (params) => `${branchesPath(params)}?done=deleted`,
@@ -344,7 +358,7 @@ export const deleteBranch = formRoute({
   refusal: (status, message) =>
     status === 404 && message === "branch not found"
       ? "done"
-      : refRefusal(status),
+      : refRefusal(status, message),
 });
 
 // POST /<owner>/<name>/issues/<n>/edit: change an issue's title and

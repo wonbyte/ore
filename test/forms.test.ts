@@ -868,6 +868,13 @@ describe("web UI forms", () => {
     expect(await location(`/${repo}/branches/delete`, { name: "main" })).toBe(
       `${page}?error=ref-refused`,
     );
+    // A name no branch could have is refused, not reported deleted.
+    expect(
+      await location(`/${repo}/branches/delete`, { name: "bad..name" }),
+    ).toBe(`${page}?error=invalid`);
+    expect(await location(`/${repo}/branches/delete`, { name: "" })).toBe(
+      `${page}?error=invalid`,
+    );
     // A reader sees no forms.
     const reader = await createUser();
     await call("PUT", `/api/repos/${repo}/collaborators/${reader.login}`, {
@@ -880,6 +887,16 @@ describe("web UI forms", () => {
       })
     ).text();
     expect(readerHtml).not.toContain('class="write"');
+    // Lacking write access is not blamed on a branch rule.
+    const readerBrowser = await signIn(reader);
+    expect(
+      (
+        await post(readerBrowser, `/${repo}/branches/delete`, {
+          csrf: readerBrowser.csrf,
+          name: "feature",
+        })
+      ).headers.get("location"),
+    ).toBe(`${page}?error=forbidden`);
   });
 
   it("counts a head already merged outside ore as merged", async () => {
