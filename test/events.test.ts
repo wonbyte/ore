@@ -208,14 +208,16 @@ describe("the events route", () => {
     ).toBe(200);
 
     // A filtered held read waits past events the filter drops, for its
-    // whole second. Timed from the read's start: on a slow machine the
-    // branch write below alone can take most of that second.
+    // whole wait. Three seconds, timed from the read's start: the dropped
+    // event (the branch write below) lands well inside them even on a slow
+    // machine, and a read that returned as that event arrived would end
+    // seconds early.
     const startedHeld = Date.now();
     const held = events(
       owner,
       owner.login,
       name,
-      "?after=2&types=check&wait=1",
+      "?after=2&types=check&wait=3",
     );
     await new Promise((resolve) => setTimeout(resolve, 50));
     const other = await call(
@@ -225,7 +227,7 @@ describe("the events route", () => {
     );
     expect(other.status).toBe(201);
     expect((await held).body).toMatchObject({ events: [], next: 3 });
-    expect(Date.now() - startedHeld).toBeGreaterThanOrEqual(950);
+    expect(Date.now() - startedHeld).toBeGreaterThanOrEqual(2950);
     expect((await events(owner, owner.login, name, "?wait=5")).status).toBe(
       422,
     );
