@@ -180,11 +180,12 @@ the rule allows it.
 
 ### Storage
 
-| What                                                                                 | Where                                                            | Why                                                                             |
-| ------------------------------------------------------------------------------------ | ---------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| Commits, trees, blobs, refs                                                          | Artifacts, one repository per ore repository (`<owner>--<name>`) | A durable, replicated git server with a smart HTTP remote and a Workers binding |
-| Users, tokens, owners, orgs, repositories, collaborators, branch rules, push history | stratadb, JSON values under `{ore:...}` hash-tagged keys         | Versioned keys with compare-and-set make every update a safe read-modify-write  |
-| Cached Artifacts tokens, undelivered push events                                     | one SQLite Durable Object per repository                         | Durable, and single-threaded per repository                                     |
+| What                                                                                 | Where                                                             | Why                                                                             |
+| ------------------------------------------------------------------------------------ | ----------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Commits, trees, blobs, refs                                                          | Artifacts, one repository per ore repository (`<owner>--<name>`)  | A durable, replicated git server with a smart HTTP remote and a Workers binding |
+| Users, tokens, owners, orgs, repositories, collaborators, branch rules, push history | stratadb, JSON values under `{ore:...}` hash-tagged keys          | Versioned keys with compare-and-set make every update a safe read-modify-write  |
+| Cached Artifacts tokens, undelivered push events                                     | one SQLite Durable Object per repository                          | Durable, and single-threaded per repository                                     |
+| Git LFS objects                                                                      | R2 (`ore-lfs-production`), keyed by repository generation and oid | Large files Artifacts' 32 MiB file limit cannot hold                            |
 
 Every repository gets a random generation id at creation, and its rules,
 collaborators and push history are keyed under it. A repository deleted
@@ -192,6 +193,25 @@ and created again under the same name therefore starts empty, even if a
 crash left old records behind or a late event arrives for the old one.
 
 Key layout and record shapes are documented in `src/catalog/model.ts`.
+
+### Git LFS
+
+Git LFS works with no configuration: git-lfs derives
+`<clone URL>/info/lfs` from the remote, and ore serves the
+[batch API](https://github.com/git-lfs/git-lfs/blob/main/docs/api/batch.md)
+there with the basic transfer. The batch request is authenticated as git
+is (the same token, the same roles): downloading needs read, uploading
+needs write. Each action carries a transfer token valid for 30 minutes,
+bound to the repository's generation, the object and the operation, so
+a token cannot read or write anything else; a transfer may instead carry
+the repository's own credentials (git-lfs sends `http.extraHeader`
+there). Uploads stream through the Worker into R2, which checks the body
+against its SHA-256 oid and the token's size, so a stored object is
+always what its name says. Objects are keyed by the repository's
+generation; deleting a repository removes them after the response, and
+any left behind are unreachable. File locking is not served: git-lfs
+reports that and pushes anyway (`git config lfs.<url>.locksverify false`
+silences it).
 
 ### Importing
 
@@ -584,6 +604,7 @@ route means an admin-scoped token is required.
 | `POST /admin/users`                                                     | ADMIN            | create a user: `{ login, name?, email?, siteAdmin?, kind?: "human" \| "agent", owner? }` (an agent needs a human `owner`); returns the user's first token                                                                                                                 |
 | `POST /admin/users/:login/tokens`                                       | ADMIN            | issue a new token for an existing user: `{ label?, scope?, expiresInDays?, revokeExisting? }`; admin scope and no expiry by default                                                                                                                                       |
 | `POST /login`                                                           | none             | form `token`, `next`: start a browser session (same-origin only); 303 to `next`                                                                                                                                                                                           |
+| `POST /<owner>/<name>.git/info/lfs/objects/batch`                       | token (as git)   | Git LFS batch API; actions carry 30-minute transfer tokens                                                                                                                                                                                                                |
 | `POST /logout`                                                          | session          | end the browser session; 303 to `/`                                                                                                                                                                                                                                       |
 | `GET /api/user`                                                         | PAT              | the caller and the token in use                                                                                                                                                                                                                                           |
 | `GET /api/user/tokens`                                                  | PAT              | list the caller's tokens (no secrets)                                                                                                                                                                                                                                     |
@@ -704,6 +725,7 @@ with their own type, and everything else (SVG included) as
 | Issues                                             | titles 256 characters, bodies 32 KiB, 1,000 comments of 8 KiB              | ore                                                                      |
 | Labels and assignees                               | 100 labels per repository, 20 per issue; 10 assignees per issue            | ore                                                                      |
 | Issues closed by one merge                         | 20                                                                         | ore                                                                      |
+| Git LFS object                                     | 100 MB (uploads stream through the Worker); 100 objects per batch          | Workers request body limit on ore's plan; ore                            |
 
 Not supported: SSH, Git LFS, signed pushes (`push-cert`), partial clone
 (`filter`), the dumb HTTP protocol, and push over protocol v2 (git itself
@@ -742,7 +764,8 @@ It covers clone, push, protocol v2 pull, refused anonymous and bad-token
 clones, a branch rule rejection with its reason, a 3 MiB push with git's
 default 1 MiB `http.postBuffer` (probe plus chunked body), 150 tags in one
 push reaching the history, a rejection of 900 refs, and delete then
-re-create leaving nothing of the old repository, and a sign-in through
+re-create leaving nothing of the old repository, a Git LFS push and clone
+with the real git-lfs client (skipped where it is not installed), and a sign-in through
 the web UI's form followed by a server-rendered repository page. CI runs
 it after the gate.
 
@@ -809,6 +832,13 @@ npx wrangler r2 bucket create ore-ci-production
 npx wrangler r2 bucket lifecycle add ore-ci-production expire-runs runs/ --expire-days 14
 ```
 
+and ore's Git LFS bucket (no lifecycle rule: objects live as long as
+their repository):
+
+```sh
+npx wrangler r2 bucket create ore-lfs-production
+```
+
 Artifacts and Containers require the Workers Paid plan. The Artifacts
 namespace is created implicitly by the first repository. The
 `CLOUDFLARE_API_TOKEN` also needs Containers and Workflows edit and R2
@@ -835,6 +865,7 @@ read for the ore-ci deploy.
 | `ci/src/pipeline.ts`                              | ore-ci's Workflow: the steps, in order, in Sandbox containers  |
 | `ci/src/api.ts`, `records.ts`                     | ore-ci's internal routes and step records in R2                |
 | `src/git/proxy.ts`                                | The smart HTTP proxy: auth, forwarding, push inspection, probe |
+| `src/git/lfs.ts`                                  | Git LFS: batch API, transfer tokens, objects in R2             |
 | `src/git/receive.ts`                              | Push command list and status report parsing, with size caps    |
 | `src/git/policy.ts`                               | Roles and branch rules                                         |
 | `src/git/refs.ts`                                 | Ref name validation and branch patterns                        |
@@ -895,7 +926,8 @@ read for the ore-ci deploy.
 | 4d-1 | Browsing API: directory listings and file text at a branch, tag or commit                                         | done    |
 | 4d-2 | Browser sessions: sign in with a token into a read-only session cookie                                            | done    |
 | 4d-3 | Web UI rendered by the Worker with Effect UI: repositories, files, pull requests, issues; hydrated in the browser | done    |
-| 5    | OAuth login, SSH keys (needs an inbound TCP path such as Spectrum), Git LFS                                       | planned |
+| 5a   | Git LFS: batch API and basic transfers, objects in R2                                                             | done    |
+| 5    | OAuth login, SSH keys (needs an inbound TCP path such as Spectrum)                                                | planned |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

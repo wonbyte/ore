@@ -291,6 +291,28 @@ deleted="$(curl -s --max-time 5 -o /dev/null -w '%{http_code}' -X DELETE "${base
 [ "${deleted}" = "204" ] || fail "deleting the API-made branch answered ${deleted}"
 [ -z "$(git "${git_auth[@]}" ls-remote "${clone_url}" refs/heads/api/made)" ] || fail "API-deleted branch still exists"
 
+# -- Git LFS with the real client --------------------------------------------
+if git lfs version > /dev/null 2>&1; then
+  say "pushing and cloning a Git LFS object"
+  git checkout --quiet -b lfs
+  git lfs install --local > /dev/null
+  git lfs track asset.bin > /dev/null
+  head -c 2097152 /dev/urandom > asset.bin
+  lfs_sum="$(sha256sum asset.bin | cut -d' ' -f1)"
+  git add .gitattributes asset.bin
+  git commit --quiet -m "an LFS object"
+  git "${git_auth[@]}" push --quiet origin lfs 2>&1 | grep -v 'locking API\|locksverify\|^$' || true
+  # The clone fetches pointers; the object comes with `git lfs pull`, so
+  # this needs no global git-lfs install on the machine.
+  git "${git_auth[@]}" clone --quiet -b lfs "${clone_url}" "${work}/lfs"
+  git -C "${work}/lfs" lfs install --local > /dev/null
+  git -C "${work}/lfs" "${git_auth[@]}" lfs pull
+  [ "$(sha256sum "${work}/lfs/asset.bin" | cut -d' ' -f1)" = "${lfs_sum}" ] || fail "the cloned LFS object differs from the pushed one"
+  git checkout --quiet main
+else
+  say "skipping Git LFS: git-lfs is not installed"
+fi
+
 # -- the web UI, signed in through the form ----------------------------------
 say "signing in to the web UI and rendering the repository"
 jar="${work}/cookies"

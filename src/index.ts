@@ -1,6 +1,6 @@
 // Worker entry point. Two triggers:
-//   fetch   git smart HTTP (matched first), the web UI's pages and the
-//           JSON API
+//   fetch   git smart HTTP and Git LFS (matched first), the web UI's
+//           pages and the JSON API
 //   queue   push events recorded into the catalog
 // plus the RepoObject Durable Object class, exported for the runtime.
 
@@ -10,6 +10,7 @@ import { StrataClient } from "./catalog/stratadb";
 import { consumePushEvents } from "./events/consumer";
 import { HttpError } from "./errors";
 import { startRunsForPushes } from "./ci/trigger";
+import { handleLfs, matchLfsRoute } from "./git/lfs";
 import { handleGit, matchGitRoute } from "./git/proxy";
 import { errorResponse, requestIdFrom, withHeader } from "./http";
 import { requestLogger, type RequestLogger } from "./log";
@@ -82,7 +83,11 @@ export default {
     let route = "none";
     try {
       const git = matchGitRoute(url.pathname);
-      if (git !== null) {
+      const lfs = git === null ? matchLfsRoute(url.pathname) : null;
+      if (lfs !== null) {
+        route = `lfs:${lfs.endpoint}`;
+        response = await handleLfs(request, lfs, { env, ctx, catalog, logger });
+      } else if (git !== null) {
         route = `git:${git.endpoint}`;
         response = await handleGit(request, git, { env, ctx, catalog, logger });
       } else if (isPagePath(request.method, url.pathname)) {

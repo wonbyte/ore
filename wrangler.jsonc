@@ -23,6 +23,9 @@
   "artifacts": [
     { "binding": "ARTIFACTS", "namespace": "ore-dev", "remote": false },
   ],
+  // Git LFS objects, keyed by repository generation and oid (src/git/lfs.ts).
+  // Locally (dev and tests) the bucket is simulated on this machine.
+  "r2_buckets": [{ "binding": "LFS", "bucket_name": "ore-lfs-dev" }],
   // stratadb is the catalog: users, tokens, repositories, permissions.
   // A service binding reaches it Worker-to-Worker, never over the public
   // Internet. Locally, run both Workers in one dev session:
@@ -96,6 +99,7 @@
       "routes": [{ "pattern": "git.wonbyte.dev", "custom_domain": true }],
       "workers_dev": false,
       "artifacts": [{ "binding": "ARTIFACTS", "namespace": "ore" }],
+      "r2_buckets": [{ "binding": "LFS", "bucket_name": "ore-lfs-production" }],
       "services": [
         { "binding": "STRATADB", "service": "stratadb-production" },
         { "binding": "CI", "service": "ore-ci-production" },

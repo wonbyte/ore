@@ -5,6 +5,7 @@
 //
 // Responses are JSON. Errors are HttpError, mapped by the entry point.
 
+import { purgeLfs } from "../git/lfs";
 import {
   artifactsErrorCode,
   errorMessage,
@@ -1048,6 +1049,17 @@ export const deleteRepo: ApiHandler = async (context) => {
     }
   }
   await context.catalog.removeRepo(repo);
+  // LFS objects go after the response; any left over are unreachable,
+  // since their keys carry this generation.
+  context.ctx.waitUntil(
+    purgeLfs(context.env.LFS, repo).then(
+      (removed) => context.logger.info("lfs.purged", { removed }),
+      (error: unknown) =>
+        context.logger.warn("lfs.purge_failed", {
+          message: errorMessage(error),
+        }),
+    ),
+  );
   context.logger.info("repo.deleted", {
     owner: repo.owner,
     repo: repo.name,
