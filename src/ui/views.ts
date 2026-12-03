@@ -9,7 +9,7 @@ import { MAX_SUGGESTIONS_PER_COMMIT } from "../catalog/limits";
 import type { ApiError, Commit } from "./domain";
 import { AppRoute } from "./routes";
 
-export type Tab = "code" | "pulls" | "issues" | "ci" | "settings";
+export type Tab = "code" | "pulls" | "issues" | "ci" | "activity" | "settings";
 
 // Hydration adopts the server's textarea, finds its controlled value
 // already equal and skips writing it, then drops the text child, which
@@ -78,6 +78,11 @@ export function repoHeader<Msg>(
           "ci",
           "CI",
           AppRoute.CiRuns.href({ params: { owner, name }, search: {} }),
+        ),
+        tab(
+          "activity",
+          "Activity",
+          AppRoute.Activity.href({ params: { owner, name }, search: {} }),
         ),
         admin
           ? tab(

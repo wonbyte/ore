@@ -435,10 +435,11 @@ network round trip. The HTML carries the settled query results;
 navigation in the page. Pages: home (your repositories), sign-in, an
 owner's repositories, a repository's tree and README (Markdown, without
 raw HTML), its history (first-parent, from any ref) and its branches and
-tags, its CI runs (each with its steps and their logs as downloads), a
-file, pull requests (with their merge blockers, commits and changed
-files as unified diffs; commits show author names, not email addresses)
-and issues (with comments), and settings. Signed in, issues and pull
+tags, its CI runs (each with its steps and their logs as downloads), its
+activity (the event feed, newest first, narrowed by type), a file, pull
+requests (with their merge blockers, commits and changed files as
+unified diffs; commits show author names, not email addresses) and
+issues (with comments), and settings. Signed in, issues and pull
 requests can be edited (title and description: the author or a writer; a
 comment: its author), the issue pages have forms to open an issue,
 comment, and close (as completed or not planned) or reopen one; writers
@@ -468,21 +469,20 @@ to create an organization, whose page (`/settings/orgs/<org>`, linked
 from its owner page for its members) lists its members, with forms for
 its admins to add, re-role and remove them; and settings list your
 tokens with forms to create and revoke them (admin-scoped sessions only,
-as in the API). A new token's secret is shown once at
-`/settings/new-token`: the form's answer carries it there in a
-five-minute cookie sealed to the session and sent only to that path,
-which the first view clears, so it never goes in a URL and reloading
-cannot mint another. Every form, sign-in and sign-out included, is a
-plain form post that answers with a redirect, so it works before the
-script loads; a form the API refuses comes back to its page with a fixed
-error code (`expired`, `invalid`, `forbidden`, `missing`, `conflict`,
-`too-large`, `cannot-merge` when a merge is blocked or the branch moved,
-`no-pipeline` when a ref has nothing to run, `run-active` for a re-run
-of an unfinished run, `ci-secrets` when the pipeline's secrets are
-missing or withheld from that ref, `ci-unavailable`, and `branch-kept`
-when a merged branch could not be deleted). Pages are `no-store` and
-send a Content-Security-Policy that allows scripts and styles from ore
-only.
+as in the API). A new token's secret is shown once at `/settings/new-
+token`: the form's answer carries it there in a five-minute cookie
+sealed to the session and sent only to that path, which the first view
+clears, so it never goes in a URL and reloading cannot mint another.
+Every form, sign-in and sign-out included, is a plain form post that
+answers with a redirect, so it works before the script loads; a form the
+API refuses comes back to its page with a fixed error code (`expired`,
+`invalid`, `forbidden`, `missing`, `conflict`, `too-large`, `cannot-
+merge` when a merge is blocked or the branch moved, `no-pipeline` when a
+ref has nothing to run, `run-active` for a re-run of an unfinished run,
+`ci-secrets` when the pipeline's secrets are missing or withheld from
+that ref, `ci-unavailable`, and `branch-kept` when a merged branch could
+not be deleted). Pages are `no-store` and send a Content-Security-Policy
+that allows scripts and styles from ore only.
 
 The browser bundle is built by `npm run build:ui` (Vite, `ui/`) into
 `public/ui/`, which Workers static assets serve; `check`, `test`, `dev`,
@@ -721,7 +721,7 @@ route means an admin-scoped token is required.
 | `POST /:owner/:name/ci/:run/rerun`                                      | session + CSRF   | form `csrf`: re-run a finished run (writers); `?error=run-active` while it runs                                                                                                                                                                                                                                             |
 | `POST /:owner/:name/pulls/:number/reviews`                              | session + CSRF   | form `csrf`, `verdict` (`comment`, `approve`, `request_changes`), `commit?`, `body`: review; a moved head comes back as `conflict`                                                                                                                                                                                          |
 | `POST /:owner/:name/pulls/:number/threads`                              | session + CSRF   | form `csrf`, `path`, `line`, `side` (`new`, `old`), `commit`, `body`: a review thread on a line of the diff; a moved head comes back as `conflict`                                                                                                                                                                          |
-| `POST /:owner/:name/pulls/:number/suggestions`                          | session + CSRF   | form `csrf`, `threads` (repeated), `message?`: commit the checked suggestions to the head branch (writers); `?error=none-checked` / `suggestion-outdated`                                                                                                                                                                   |
+| `POST /:owner/:name/pulls/:number/suggestions`                          | session + CSRF   | form `csrf`, `threads` (repeated), `message?`: commit the checked suggestions to the head branch (writers); a refusal comes back as its own `?error=` code                                                                                                                                                                  |
 | `POST /:owner/:name/pulls/:number/reviews/:review/dismiss`              | session + CSRF   | form `csrf`, `reason`: dismiss an approval or a request for changes (admins); 303 to the review                                                                                                                                                                                                                             |
 | `POST /:owner/:name/pulls/:number/merge`                                | session + CSRF   | form `csrf`, `method`, `sha`, `deleteHeadBranch?` (`on`): merge; a blocked merge or a moved head comes back as `cannot-merge`                                                                                                                                                                                               |
 | `POST /:owner/:name/pulls/:number/state`                                | session + CSRF   | form `csrf`, `state`: close or reopen; 303 to the pull request                                                                                                                                                                                                                                                              |
@@ -1085,6 +1085,7 @@ read for the ore-ci deploy.
 | 6r   | Dismiss a review from the web UI, and show who dismissed it and why                                               | done     |
 | 6s   | A labels page: change a label's colour and description, or delete it                                              | done     |
 | 6t   | Apply review suggestions from the web UI as one commit                                                            | done     |
+| 6u   | Repository activity page from the event feed                                                                      | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

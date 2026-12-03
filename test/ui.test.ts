@@ -191,6 +191,59 @@ describe("web UI", () => {
     expect(older.html).toContain(`href="/${owner.login}/${name}/issues"`);
   });
 
+  it("lists a repository's activity newest first, by type and page", async () => {
+    const { owner, name, cookie } = await fixture();
+    const issues = `/api/repos/${owner.login}/${name}/issues`;
+    for (let index = 1; index <= 55; index++)
+      expect(
+        (
+          await call("POST", issues, {
+            token: owner.token,
+            body: { title: `Issue ${index}` },
+          })
+        ).status,
+      ).toBe(201);
+    expect(
+      (
+        await call("POST", `${issues}/55/comments`, {
+          token: owner.token,
+          body: { body: "Noted." },
+        })
+      ).status,
+    ).toBe(201);
+    const base = `/${owner.login}/${name}/activity`;
+    // 57 events: the push, 55 issues opened and a comment.
+    const newest = await page(base, cookie);
+    expect(newest.status).toBe(200);
+    expect(newest.html).toContain(`href="${base}" class="tab active"`);
+    expect(newest.html).toMatch(
+      /commented on issue <a href="[^"]*\/issues\/55">#55<\/a>/,
+    );
+    expect(newest.html.indexOf("commented on")).toBeLessThan(
+      newest.html.indexOf('issues/55">#55</a>'),
+    );
+    expect(newest.html).not.toContain("pushed to");
+    expect(newest.html).not.toContain('issues/6">#6<');
+    expect(newest.html).toContain(`href="${base}?before=8"`);
+    const older = await page(`${base}?before=8`, cookie);
+    expect(older.html).toContain("created branch ");
+    expect(older.html).toContain('issues/6">#6<');
+    expect(older.html).not.toContain('issues/7">#7<');
+    expect(older.html).toContain(`href="${base}"`);
+    expect(older.html).not.toContain(">Older<");
+    // Narrowed to pushes, the newest page's numbers hold none.
+    const pushes = await page(`${base}?type=push`, cookie);
+    expect(pushes.html).toContain("No activity yet.");
+    expect(pushes.html).toContain(`href="${base}?before=8&amp;type=push"`);
+    const pushesOlder = await page(`${base}?before=8&type=push`, cookie);
+    expect(pushesOlder.html).toContain("created branch ");
+    expect(pushesOlder.html).not.toContain("opened issue");
+    // A signed-out viewer sees none of a private repository's activity.
+    const signedOut = await page(base);
+    expect(signedOut.html).not.toContain("opened issue");
+    expect(signedOut.html).toContain("Sign in to see");
+  });
+
   it("hides a private repository from a signed-out viewer", async () => {
     const { owner, name } = await fixture();
     const { html } = await page(`/${owner.login}/${name}`);
