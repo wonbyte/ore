@@ -247,7 +247,11 @@ export const applySuggestions: ApiHandler = async (context) => {
     by,
     at,
   });
-  for (const thread of resolved)
+  // Only threads this call resolved are announced.
+  const wasOpen = new Set(
+    threads.filter((thread) => !thread.resolved).map((thread) => thread.id),
+  );
+  for (const thread of resolved.filter((entry) => wasOpen.has(entry.id)))
     await emit(context, repo, pull, "thread_resolved", by, {
       threadId: thread.id,
     });
@@ -271,13 +275,17 @@ async function resolveApplied(
           repo,
           number,
           thread.id,
-          (current) => ({
-            ...current,
-            applied,
-            resolved: true,
-            resolvedBy: applied.by,
-            resolvedAt: applied.at,
-          }),
+          // A thread someone already resolved keeps its resolver.
+          (current) =>
+            current.resolved
+              ? { ...current, applied }
+              : {
+                  ...current,
+                  applied,
+                  resolved: true,
+                  resolvedBy: applied.by,
+                  resolvedAt: applied.at,
+                },
         ),
       );
     } catch (error) {

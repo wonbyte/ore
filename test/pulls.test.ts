@@ -1236,6 +1236,15 @@ describe("checks", () => {
       conclusion: "success",
       annotations: [],
     });
+    // Details alone keep the status and conclusion.
+    const detailed = await api("PUT", repo, path, repo.writer, {
+      summary: "all clear",
+    });
+    expect(detailed.body).toMatchObject({
+      status: "completed",
+      conclusion: "success",
+      summary: "all clear",
+    });
     const listed = await api(
       "GET",
       repo,
@@ -1400,5 +1409,42 @@ describe("suggestions", () => {
     expect(
       await fileAt(repo, stillGood.body["commit"] as string, "a.txt"),
     ).toBe("a2\n");
+  });
+});
+
+describe("checks after their poster loses access", () => {
+  it("stop meeting a required check", async () => {
+    const repo = await fixture();
+    const head = await commitOn(repo, "topic", { "b.txt": "b\n" }, "add b");
+    await api("POST", repo, "/pulls", repo.owner, {
+      title: "Add b",
+      head: "topic",
+    });
+    const id = `${repo.writer.login}/scan`;
+    await api("PUT", repo, "/branch-rules", repo.owner, {
+      rules: [{ pattern: "main", requiredChecks: [id] }],
+    });
+    await api("PUT", repo, `/commits/${head}/checks/scan`, repo.writer, {
+      conclusion: "success",
+    });
+    expect(
+      (await api("GET", repo, "/pulls/1", repo.owner)).body["blockers"],
+    ).toEqual([]);
+    await call(
+      "PUT",
+      `/api/repos/${repo.owner.login}/${repo.name}/collaborators/${repo.writer.login}`,
+      { token: repo.owner.token, body: { role: "read" } },
+    );
+    expect(
+      (await api("GET", repo, "/pulls/1", repo.owner)).body["blockers"],
+    ).toEqual([{ kind: "check_missing", check: id }]);
+    const ci = await api(
+      "GET",
+      repo,
+      `/commits/${head}/checks/ore/ci`,
+      repo.owner,
+    );
+    expect(ci.status).toBe(404);
+    expect(ci.body["reason"]).toMatch(/no CI run/);
   });
 });

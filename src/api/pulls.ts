@@ -392,10 +392,30 @@ async function decide(
     context.catalog.getThreadIndex(repo, pull.number),
     commitChecks(context, repo, head, ci ?? null),
   ]);
-  const states = new Map<string, CheckState>(
-    checks.map((check) => [check.id, check.state]),
-  );
+
   const requirements = mergeRequirements(rules, `refs/heads/${pull.base}`);
+  // A required check counts only while its poster can still write.
+  const posters = [
+    ...new Set(
+      checks
+        .filter(
+          (check) =>
+            check.summary !== undefined &&
+            requirements.checks.includes(check.id),
+        )
+        .map((check) => check.id.split("/")[0] as string),
+    ),
+  ];
+  const lostPosters = await withoutWrite(context, repo, posters);
+  const states = new Map<string, CheckState>(
+    checks
+      .filter(
+        (check) =>
+          check.summary === undefined ||
+          !lostPosters.has(check.id.split("/")[0] as string),
+      )
+      .map((check) => [check.id, check.state]),
+  );
   const counted = await withoutLostAccess(context, repo, reviews);
   const state = reviewState(counted, head, requirements.dismissStale);
   return {
@@ -430,10 +450,25 @@ async function withoutLostAccess(
     ),
   ];
   if (approvers.length === 0) return reviews;
+  const lost = await withoutWrite(context, repo, approvers);
+  if (lost.size === 0) return reviews;
+  return reviews.map((review) =>
+    review.verdict === "approve" && lost.has(review.author)
+      ? { ...review, dismissed: true as const }
+      : review,
+  );
+}
+
+// The logins among `logins` that cannot write to the repository now.
+async function withoutWrite(
+  context: ApiContext,
+  repo: RepoRecord,
+  logins: readonly string[],
+): Promise<Set<string>> {
   const lost = new Set<string>();
-  for (let at = 0; at < approvers.length; at += 8) {
+  for (let at = 0; at < logins.length; at += 8) {
     await Promise.all(
-      approvers.slice(at, at + 8).map(async (login) => {
+      logins.slice(at, at + 8).map(async (login) => {
         const user = await context.catalog.getUser(login);
         const role =
           user === null
@@ -443,12 +478,7 @@ async function withoutLostAccess(
       }),
     );
   }
-  if (lost.size === 0) return reviews;
-  return reviews.map((review) =>
-    review.verdict === "approve" && lost.has(review.author)
-      ? { ...review, dismissed: true as const }
-      : review,
-  );
+  return lost;
 }
 
 async function reviewSummary(
