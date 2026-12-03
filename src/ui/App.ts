@@ -13,6 +13,7 @@ import { IssuePage, IssuesPage } from "./pages/Issues";
 import { LoginPage } from "./pages/Login";
 import { OwnerPage } from "./pages/Owner";
 import { PullPage, PullsPage } from "./pages/Pulls";
+import { BranchesPage, CommitsPage } from "./pages/History";
 import { PullCommitsPage, PullFilesPage } from "./pages/PullChanges";
 import { SettingsPage } from "./pages/Settings";
 import { RepoSettingsPage } from "./pages/RepoSettings";
@@ -158,6 +159,16 @@ export const App = Html.component({
               IssuePage(h, {
                 key: AppRoute.printPath(r),
                 props: { ...r.params, error: r.search.error },
+              }),
+            Commits: (r) =>
+              CommitsPage(h, {
+                key: AppRoute.print(r),
+                props: { ...r.params, ref: r.search.ref },
+              }),
+            Branches: (r) =>
+              BranchesPage(h, {
+                key: AppRoute.printPath(r),
+                props: r.params,
               }),
             PullCommits: (r) =>
               PullCommitsPage(h, {

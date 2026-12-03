@@ -534,6 +534,78 @@ describe("web UI forms", () => {
     ).toBe(404);
   });
 
+  it("shows a repository's history, branches and tags", async () => {
+    const { owner, repo, baseSha, headSha } = await pullFixture();
+    const browser = await signIn(owner);
+    const get = async (path: string) => {
+      const response = await call("GET", path, {
+        headers: { cookie: browser.cookie },
+      });
+      expect(response.status).toBe(200);
+      return response.text();
+    };
+    // The default branch: only its own commit.
+    const main = await get(`/${repo}/commits`);
+    expect(main).toContain(baseSha.slice(0, 7));
+    expect(main).not.toContain(headSha.slice(0, 7));
+    expect(main).not.toContain(">Older<");
+    // Another ref, newest first, with a way back to the default branch.
+    const feature = await get(`/${repo}/commits?ref=feature`);
+    expect(feature.indexOf(headSha.slice(0, 7))).toBeGreaterThan(-1);
+    expect(feature.indexOf(headSha.slice(0, 7))).toBeLessThan(
+      feature.indexOf(baseSha.slice(0, 7)),
+    );
+    expect(feature).toContain(`href="/${repo}/commits">Default branch</a>`);
+    expect(feature).not.toContain("@example");
+    const branches = await get(`/${repo}/branches`);
+    expect(branches).toContain(`href="/${repo}/tree?ref=feature"`);
+    expect(branches).toContain(`href="/${repo}/commits?ref=main"`);
+    expect(branches).toContain(">default</span>");
+    expect(branches).toContain("No tags.");
+    // The code view links to both.
+    const code = await get(`/${repo}`);
+    expect(code).toContain(`href="/${repo}/commits?ref=main"`);
+    expect(code).toContain(`href="/${repo}/branches"`);
+    // A long branch pages on from the last listed commit's parent.
+    let parent = headSha;
+    const objects = [];
+    const chain: string[] = [];
+    for (let i = 0; i < 31; i++) {
+      const next = await simpleCommit("n.txt", `${i}\n`, `step ${i}`, parent);
+      objects.push(...next.objects);
+      chain.push(next.commitOid);
+      parent = next.commitOid;
+    }
+    const pushed = await call(
+      "POST",
+      `/${owner.login}/${repo.split("/")[1]}.git/git-receive-pack`,
+      {
+        headers: {
+          authorization: basic(owner.token),
+          "content-type": "application/x-git-receive-pack-request",
+        },
+        rawBody: await pushBody(
+          [{ ref: "refs/heads/long", oldOid: ZERO, newOid: parent }],
+          objects,
+          "report-status",
+        ),
+      },
+    );
+    await pushed.arrayBuffer();
+    expect(pushed.status).toBe(200);
+    const long = await get(`/${repo}/commits?ref=long`);
+    // Thirty shown: the newest down to step 1; step 0 is the next page.
+    expect(long).toContain("step 30");
+    expect(long).toContain("step 1<");
+    expect(long).not.toContain("step 0<");
+    expect(long).toContain(`href="/${repo}/commits?ref=${chain[0]}">Older</a>`);
+    const next = await get(`/${repo}/commits?ref=${chain[0]}`);
+    expect(next).toContain("step 0<");
+    expect(next).toContain("second");
+    // A ref with no history lists nothing.
+    expect(await get(`/${repo}/commits?ref=nope`)).toContain("No commits.");
+  });
+
   it("counts a head already merged outside ore as merged", async () => {
     const { owner, writer, name, repo, baseSha, headSha } = await pullFixture();
     // main moves to the head commit without ore's merge.

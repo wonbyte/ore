@@ -1,0 +1,229 @@
+// A repository's history and its branches and tags. History is
+// first-parent from a ref, newest first; Older pages on from the last
+// listed commit's first parent, so it needs no cursor from the API.
+
+import { Schema } from "effect";
+import { AsyncResult } from "effect/reactivity";
+import { Component, Head } from "effect/ui";
+import { Html } from "effect/ui/html";
+import { GetHistory, GetRepo, ListBranches, ListTags } from "../api";
+import { AppRoute } from "../routes";
+import { administers, commitList, failed, loading, repoHeader } from "../views";
+
+const PAGE = 30;
+
+export const CommitsPage = Html.component({
+  name: "CommitsPage",
+  props: Schema.Struct({
+    owner: Schema.String,
+    name: Schema.String,
+    ref: Schema.optional(Schema.String),
+  }),
+  model: Schema.Null,
+  message: Schema.Never,
+  queries: {
+    repo: {
+      query: GetRepo,
+      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+    },
+    // One more than a page, to tell whether there is an older one.
+    history: {
+      query: GetHistory,
+      args: ({ props }) => ({
+        owner: props.owner,
+        name: props.name,
+        ref: props.ref,
+        limit: PAGE + 1,
+      }),
+    },
+  },
+})
+  .make({
+    init: () => null,
+    update: () => null,
+    head: ({ props }) => [
+      Head.title(
+        `Commits${props.ref === undefined ? "" : ` · ${props.ref}`} · ${props.owner}/${props.name}`,
+      ),
+    ],
+    view: (h) => {
+      const { owner, name, ref } = h.props;
+      const here = AppRoute.Commits.href({
+        params: { owner, name },
+        search: { ref },
+      });
+      return h.section(
+        repoHeader(h, owner, name, "code", administers(h.queries.repo)),
+        AsyncResult.match(h.queries.history, {
+          onInitial: () => loading(h, "history"),
+          onFailure: (result) => failed(h, result, "history", here),
+          onSuccess: ({ value }) => {
+            const shown = value.commits.slice(0, PAGE);
+            const older =
+              value.commits.length > PAGE
+                ? shown[shown.length - 1]?.parents[0]
+                : undefined;
+            return [
+              h.p
+                .class("crumbs")
+                .children(
+                  "History of ",
+                  h.span.class("badge").children(value.ref),
+                  " · ",
+                  h.a
+                    .attr(
+                      "href",
+                      AppRoute.Branches.href({ params: { owner, name } }),
+                    )
+                    .children("Branches and tags"),
+                ),
+              shown.length === 0
+                ? h.p.class("muted").children("No commits.")
+                : commitList(h, owner, name, shown),
+              h.nav
+                .class("pager")
+                .attr("aria-label", "Pages")
+                .children(
+                  ref === undefined
+                    ? null
+                    : h.a
+                        .attr(
+                          "href",
+                          AppRoute.Commits.href({
+                            params: { owner, name },
+                            search: {},
+                          }),
+                        )
+                        .children("Default branch"),
+                  older === undefined
+                    ? null
+                    : h.a
+                        .attr(
+                          "href",
+                          AppRoute.Commits.href({
+                            params: { owner, name },
+                            search: { ref: older },
+                          }),
+                        )
+                        .children("Older"),
+                ),
+            ];
+          },
+        }),
+      );
+    },
+  })
+  .pipe(Component.provide([GetRepo.layer, GetHistory.layer]));
+
+export const BranchesPage = Html.component({
+  name: "BranchesPage",
+  props: Schema.Struct({ owner: Schema.String, name: Schema.String }),
+  model: Schema.Null,
+  message: Schema.Never,
+  queries: {
+    repo: {
+      query: GetRepo,
+      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+    },
+    branches: {
+      query: ListBranches,
+      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+    },
+    tags: {
+      query: ListTags,
+      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+    },
+  },
+})
+  .make({
+    init: () => null,
+    update: () => null,
+    head: ({ props }) => [
+      Head.title(`Branches · ${props.owner}/${props.name}`),
+    ],
+    view: (h) => {
+      const { owner, name } = h.props;
+      const here = AppRoute.Branches.href({ params: { owner, name } });
+      const tree = (ref: string) =>
+        AppRoute.Tree.href({ params: { owner, name }, search: { ref } });
+      const history = (ref: string) =>
+        AppRoute.Commits.href({ params: { owner, name }, search: { ref } });
+      return h.section(
+        repoHeader(h, owner, name, "code", administers(h.queries.repo)),
+        h.h2("Branches"),
+        AsyncResult.match(h.queries.branches, {
+          onInitial: () => loading(h, "branches"),
+          onFailure: (result) => failed(h, result, "branches", here),
+          onSuccess: ({ value }) =>
+            value.branches.length === 0
+              ? h.p.class("muted").children("No branches yet.")
+              : h.ul
+                  .class("list")
+                  .children(
+                    ...value.branches.map((branch) =>
+                      h.li
+                        .key(branch.name)
+                        .children(
+                          h.a
+                            .attr("href", tree(branch.name))
+                            .children(branch.name),
+                          branch.default
+                            ? [" ", h.span.class("badge").children("default")]
+                            : null,
+                          branch.ci === undefined
+                            ? null
+                            : [
+                                " ",
+                                h.span
+                                  .class("badge", `ci-${branch.ci.status}`)
+                                  .attr("title", "The tip's latest CI run")
+                                  .children(`CI ${branch.ci.status}`),
+                              ],
+                          h.p
+                            .class("muted")
+                            .children(
+                              h.code(branch.oid.slice(0, 7)),
+                              " · ",
+                              h.a
+                                .attr("href", history(branch.name))
+                                .children("History"),
+                            ),
+                        ),
+                    ),
+                  ),
+        }),
+        h.h2("Tags"),
+        AsyncResult.match(h.queries.tags, {
+          onInitial: () => loading(h, "tags"),
+          onFailure: (result) => failed(h, result, "tags", here),
+          onSuccess: ({ value }) =>
+            value.tags.length === 0
+              ? h.p.class("muted").children("No tags.")
+              : h.ul
+                  .class("list")
+                  .children(
+                    ...value.tags.map((tag) =>
+                      h.li
+                        .key(tag.name)
+                        .children(
+                          h.a.attr("href", tree(tag.name)).children(tag.name),
+                          tag.annotated
+                            ? [" ", h.span.class("badge").children("annotated")]
+                            : null,
+                          h.p
+                            .class("muted")
+                            .children(
+                              h.code(tag.target.slice(0, 7)),
+                              " · ",
+                              h.a
+                                .attr("href", history(tag.name))
+                                .children("History"),
+                            ),
+                        ),
+                    ),
+                  ),
+        }),
+      );
+    },
+  })
+  .pipe(Component.provide([GetRepo.layer, ListBranches.layer, ListTags.layer]));

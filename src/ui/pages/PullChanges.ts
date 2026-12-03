@@ -10,7 +10,14 @@ import { Html } from "effect/ui/html";
 import { GetPullCommits, GetPullFiles, GetRepo } from "../api";
 import type { PullFile } from "../domain";
 import { AppRoute } from "../routes";
-import { administers, failed, loading, pullTabs, repoHeader } from "../views";
+import {
+  administers,
+  commitList,
+  failed,
+  loading,
+  pullTabs,
+  repoHeader,
+} from "../views";
 
 const Props = Schema.Struct({
   owner: Schema.String,
@@ -24,11 +31,6 @@ const OMITTED: Record<string, string> = {
   submodule: "A submodule.",
   unavailable: "This file could not be read.",
 };
-
-// A commit's time, from Unix seconds.
-function isoTime(seconds: number): string {
-  return new Date(seconds * 1000).toISOString();
-}
 
 function lineClass(line: string): string | undefined {
   if (line.startsWith("@@")) return "hunk";
@@ -198,35 +200,7 @@ export const PullCommitsPage = Html.component({
           onSuccess: ({ value }) => [
             value.commits.length === 0
               ? h.p.class("muted").children("No commits.")
-              : h.ol.class("list").children(
-                  ...value.commits.map((commit) =>
-                    h.li.key(commit.hash).children(
-                      h.a
-                        .attr(
-                          "href",
-                          AppRoute.Tree.href({
-                            params: { owner, name },
-                            search: { ref: commit.hash },
-                          }),
-                        )
-                        .children(
-                          commit.message.split("\n")[0]?.trim() ||
-                            "(no message)",
-                        ),
-                      h.p
-                        .class("muted")
-                        .children(
-                          h.code(commit.hash.slice(0, 7)),
-                          ` · ${commit.author.name} · `,
-                          h.time
-                            .attr("datetime", isoTime(commit.authoredAt))
-                            .children(
-                              `${isoTime(commit.authoredAt).slice(0, 10)} UTC`,
-                            ),
-                        ),
-                    ),
-                  ),
-                ),
+              : commitList(h, owner, name, value.commits),
             value.truncated
               ? h.p
                   .class("muted")
