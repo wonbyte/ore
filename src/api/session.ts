@@ -5,8 +5,10 @@
 
 import { parsePat } from "../auth/pat";
 import { authenticate } from "../auth/principal";
+import { sessionAndOwner } from "../auth/principal";
 import {
   clearedCookie,
+  csrfToken,
   cookieName,
   createSession,
   findSession,
@@ -14,6 +16,7 @@ import {
   sessionCookie,
 } from "../auth/session";
 import { HttpError, isHttpError } from "../errors";
+import { json } from "../http";
 import type { ApiContext, ApiHandler } from "./handlers";
 
 const MAX_FORM_BYTES = 4096;
@@ -57,14 +60,17 @@ export function redirect(location: string, cookie?: string): Response {
   return new Response(null, { status: 303, headers });
 }
 
-export async function readForm(request: Request): Promise<URLSearchParams> {
+export async function readForm(
+  request: Request,
+  maxBytes = MAX_FORM_BYTES,
+): Promise<URLSearchParams> {
   const type = request.headers.get("content-type") ?? "";
   if (!type.startsWith("application/x-www-form-urlencoded"))
     throw new HttpError("unprocessable", "send the form urlencoded");
-  if (Number(request.headers.get("content-length") ?? "0") > MAX_FORM_BYTES)
+  if (Number(request.headers.get("content-length") ?? "0") > maxBytes)
     throw new HttpError("payload_too_large", "form too large");
   const bytes = await request.arrayBuffer();
-  if (bytes.byteLength > MAX_FORM_BYTES)
+  if (bytes.byteLength > maxBytes)
     throw new HttpError("payload_too_large", "form too large");
   return new URLSearchParams(new TextDecoder().decode(bytes));
 }
@@ -122,4 +128,25 @@ export const logout: ApiHandler = async (context) => {
   const session = await currentSession(context);
   if (session !== null) await context.catalog.deleteSession(session);
   return redirect("/", clearedCookie(context.url));
+};
+
+// GET /api/session: the signed-in browser's CSRF token, which every form
+// that writes carries. Readable only by ore's own pages: the API sends no
+// CORS headers, so another origin cannot read the answer.
+export const sessionInfo: ApiHandler = async (context) => {
+  const found = await sessionAndOwner(
+    context.request,
+    context.catalog,
+    context.env.PAT_PEPPER,
+  );
+  if (found === null) throw new HttpError("unauthorized", "no live session");
+  return json(
+    {
+      login: found.principal.user.login,
+      scope: found.principal.pat.scope,
+      csrf: await csrfToken(context.env.PAT_PEPPER, found.sessionId),
+    },
+    200,
+    { "cache-control": "no-store" },
+  );
 };

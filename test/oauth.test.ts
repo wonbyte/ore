@@ -154,7 +154,7 @@ describe("signing in with GitHub", () => {
     expect(me.status).toBe(200);
     expect(await me.json()).toMatchObject({
       user: { login: user.login },
-      token: { scope: "read", label: "GitHub sign-in" },
+      token: { scope: "write", label: "GitHub sign-in" },
     });
     // The settings page shows the link to its user.
     const page = await call("GET", "/settings", {

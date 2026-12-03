@@ -1,21 +1,35 @@
-// Issues: a repository's list, and one issue with its comments.
+// Issues: a repository's list, and one issue with its comments. Signed
+// in, the list has a form to open an issue and an issue has forms to
+// comment and to close or reopen it (src/api/forms.ts).
 
 import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { GetIssue, IssueComments, ListIssues } from "../api";
+import { CurrentSession, GetIssue, IssueComments, ListIssues } from "../api";
 import type { Issue } from "../domain";
 import { AppRoute } from "../routes";
 import {
   date,
   failed,
+  formError,
   loading,
   markdown,
   pager,
   repoHeader,
   stateBadge,
+  writeForm,
 } from "../views";
+
+// The longest title the API takes (MAX_ISSUE_TITLE in src/catalog/model.ts).
+const MAX_TITLE = 256;
+
+function bodyField<Msg>(h: Html.H<Msg>, id: string, label: string) {
+  return [
+    h.label.attr("for", id).children(label),
+    h.textarea.attrs({ id, name: "body", rows: "6" }),
+  ];
+}
 
 const STATES = ["open", "closed", "all"] as const;
 
@@ -40,10 +54,12 @@ export const IssuesPage = Html.component({
     name: Schema.String,
     state: Schema.Literals(STATES),
     before: Schema.optional(Schema.Number),
+    error: Schema.optional(Schema.String),
   }),
   model: Schema.Null,
   message: Schema.Never,
   queries: {
+    session: { query: CurrentSession, args: () => ({}) },
     issues: {
       query: ListIssues,
       args: ({ props }) => ({
@@ -67,8 +83,34 @@ export const IssuesPage = Html.component({
           params: { owner, name },
           search: { state: state === "open" ? undefined : state, before: at },
         });
+      const newIssue = AsyncResult.match(h.queries.session, {
+        onInitial: () => null,
+        onFailure: () => null,
+        onSuccess: ({ value: session }) =>
+          session === null
+            ? null
+            : h.details.class("new").children(
+                h.summary("New issue"),
+                writeForm(
+                  h,
+                  `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/issues`,
+                  session.csrf,
+                  h.label.attr("for", "title").children("Title"),
+                  h.input.attrs({
+                    id: "title",
+                    name: "title",
+                    required: "",
+                    maxlength: String(MAX_TITLE),
+                  }),
+                  ...bodyField(h, "body", "Description (Markdown)"),
+                  h.button.attr("type", "submit").children("Open issue"),
+                ),
+              ),
+      });
       return h.section(
         repoHeader(h, owner, name, "issues"),
+        formError(h, h.props.error),
+        newIssue,
         h.nav
           .class("filters")
           .attr("aria-label", "State")
@@ -125,7 +167,7 @@ export const IssuesPage = Html.component({
       );
     },
   })
-  .pipe(Component.provide(ListIssues.layer));
+  .pipe(Component.provide([CurrentSession.layer, ListIssues.layer]));
 
 export const IssuePage = Html.component({
   name: "IssuePage",
@@ -133,10 +175,12 @@ export const IssuePage = Html.component({
     owner: Schema.String,
     name: Schema.String,
     number: Schema.Number,
+    error: Schema.optional(Schema.String),
   }),
   model: Schema.Null,
   message: Schema.Never,
   queries: {
+    session: { query: CurrentSession, args: () => ({}) },
     issue: {
       query: GetIssue,
       args: ({ props }) => ({
@@ -162,9 +206,65 @@ export const IssuePage = Html.component({
       Head.title(`#${props.number} · ${props.owner}/${props.name}`),
     ],
     view: (h) => {
-      const { owner, name } = h.props;
+      const { owner, name, number } = h.props;
+      const base = `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/issues/${number}`;
+      const session = AsyncResult.isSuccess(h.queries.session)
+        ? h.queries.session.value
+        : null;
+      const issueState = AsyncResult.isSuccess(h.queries.issue)
+        ? h.queries.issue.value.state
+        : null;
+      const forms =
+        session === null || issueState === null
+          ? null
+          : h.div.class("issue-forms").children(
+              writeForm(
+                h,
+                `${base}/comments`,
+                session.csrf,
+                ...bodyField(h, "comment", "Comment (Markdown)"),
+                h.button.attr("type", "submit").children("Comment"),
+              ),
+              issueState === "open"
+                ? writeForm(
+                    h,
+                    `${base}/state`,
+                    session.csrf,
+                    h.input.attrs({
+                      type: "hidden",
+                      name: "state",
+                      value: "closed",
+                    }),
+                    h.button
+                      .attrs({
+                        type: "submit",
+                        name: "reason",
+                        value: "completed",
+                      })
+                      .children("Close as completed"),
+                    h.button
+                      .attrs({
+                        type: "submit",
+                        name: "reason",
+                        value: "not_planned",
+                      })
+                      .children("Close as not planned"),
+                  )
+                : writeForm(
+                    h,
+                    `${base}/state`,
+                    session.csrf,
+                    h.input.attrs({
+                      type: "hidden",
+                      name: "state",
+                      value: "open",
+                    }),
+                    h.button.attr("type", "submit").children("Reopen"),
+                  ),
+            );
       return h.section(
         repoHeader(h, owner, name, "issues"),
+        formError(h, h.props.error),
         AsyncResult.match(h.queries.issue, {
           onInitial: () => loading(h, "issue"),
           onFailure: (result) =>
@@ -222,22 +322,21 @@ export const IssuePage = Html.component({
               }),
             ),
           onSuccess: ({ value }) => [
-            h.ol
-              .class("comments")
-              .children(
-                value.comments.map((comment) =>
-                  h.li
-                    .key(comment.id)
-                    .children(
-                      h.p
-                        .class("muted")
-                        .children(
-                          `${comment.author} · ${date(comment.createdAt)}`,
-                        ),
-                      markdown(h, comment.body),
-                    ),
-                ),
+            h.ol.class("comments").children(
+              value.comments.map((comment) =>
+                h.li
+                  .key(comment.id)
+                  .attr("id", `comment-${comment.id}`)
+                  .children(
+                    h.p
+                      .class("muted")
+                      .children(
+                        `${comment.author} · ${date(comment.createdAt)}`,
+                      ),
+                    markdown(h, comment.body),
+                  ),
               ),
+            ),
             value.next === null
               ? null
               : h.p
@@ -247,7 +346,14 @@ export const IssuePage = Html.component({
                   ),
           ],
         }),
+        forms,
       );
     },
   })
-  .pipe(Component.provide([GetIssue.layer, IssueComments.layer]));
+  .pipe(
+    Component.provide([
+      CurrentSession.layer,
+      GetIssue.layer,
+      IssueComments.layer,
+    ]),
+  );

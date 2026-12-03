@@ -35,6 +35,9 @@ const issueState = {
   ...before,
 };
 
+// A refused form comes back with an error code (src/api/forms.ts).
+const formResult = { error: Schema.optional(Schema.String) };
+
 export const AppRoute = Route.union({
   Home: Route.make("/"),
   Login: Route.make("/login", {
@@ -69,9 +72,12 @@ export const AppRoute = Route.union({
   Pull: Route.make("/:owner/:name/pulls/:number", { params: numbered }),
   Issues: Route.make("/:owner/:name/issues", {
     params: repo,
-    search: issueState,
+    search: { ...issueState, ...formResult },
   }),
-  Issue: Route.make("/:owner/:name/issues/:number", { params: numbered }),
+  Issue: Route.make("/:owner/:name/issues/:number", {
+    params: numbered,
+    search: formResult,
+  }),
   NotFound: Route.make("/*"),
 });
 export type AppRoute = typeof AppRoute.Type;

@@ -168,9 +168,15 @@ the rule allows it.
   7 days). The token itself is never stored in the cookie; the catalog
   keeps an HMAC of the session secret and the token the session started
   with, so revoking or expiring that token ends the session and its scope
-  caps the session. The cookie authenticates only `GET` and `HEAD`
-  requests to `/api/...`, never git and never a write, so another site
-  cannot make a signed-in browser change anything. A stale cookie reads
+  caps the session. The cookie alone authenticates only `GET` and `HEAD`
+  requests to `/api/...`, never git and never a write. A write from the
+  browser is a form post from ore's own origin carrying the session's
+  CSRF token (an HMAC of the session id under `PAT_PEPPER`, served by
+  `GET /api/session` and in ore's pages, never readable by another
+  origin), checked against a live session whose token is unexpired and
+  unrevoked; it then runs the API's own handler as that session's user,
+  under the token's scope. So another site cannot make a signed-in
+  browser change anything. A stale cookie reads
   as signed out. `POST /logout` ends the session; signing in over a live
   session ends that one; a user keeps at most 20 sessions (the oldest
   ends) and expired ones are pruned at each sign-in.
@@ -183,8 +189,9 @@ the rule allows it.
   where to return, travel in a signed 10-minute cookie (`__Host-ore_oauth`)
   bound to the browser that started it. ore asks for no scope, reads the
   account's numeric id (which never changes, unlike its login) and
-  discards GitHub's token. A GitHub session reads with read scope, like
-  any session. Unlinking the account (on `/settings` or with
+  discards GitHub's token. A GitHub session acts with write scope (a
+  link is made only from an admin-scoped session); like any session it
+  writes only through CSRF-checked forms. Unlinking the account (on `/settings` or with
   `DELETE /api/user/github`) ends its sessions, and linking it again
   does not bring them back. Revoking all of the user's tokens (an
   operator's `revokeExisting` included) also revokes every link made
@@ -426,8 +433,12 @@ makes no network round trip. The HTML carries the settled query results;
 navigation in the page. Pages: home (your repositories), sign-in, an
 owner's repositories, a repository's tree and README (Markdown, without
 raw HTML), a file, pull requests (with their merge blockers) and issues
-(with comments). Sign-in and sign-out are plain form posts, so they work
-before the script loads. Pages are `no-store` and send a
+(with comments), and settings. Signed in, the issue pages have forms to
+open an issue, comment, and close (as completed or not planned) or
+reopen one. Every form, sign-in and sign-out included, is a plain form
+post that answers with a redirect, so it works before the script loads;
+a form the API refuses comes back to its page with a fixed error code
+(`expired`, `invalid`, `forbidden`, `missing`, `conflict`, `too-large`). Pages are `no-store` and send a
 Content-Security-Policy that allows scripts and styles from ore only.
 
 The browser bundle is built by `npm run build:ui` (Vite, `ui/`) into
@@ -631,6 +642,10 @@ route means an admin-scoped token is required.
 | `GET /login/oauth/github`                                               | none             | `?next=`: sign in with a linked GitHub account; 302 to GitHub, which returns to `GET /login/oauth/callback`                                                                                                                                                               |
 | `POST /login/oauth/github/link`                                         | session          | link a GitHub account to the signed-in user (same-origin only); 303 to GitHub, back to `/settings`                                                                                                                                                                        |
 | `POST /login/oauth/github/unlink`                                       | session          | unlink it (same-origin only); 303 to `/settings`                                                                                                                                                                                                                          |
+| `GET /api/session`                                                      | session          | `{ login, scope, csrf }`: the signed-in browser's CSRF token for forms                                                                                                                                                                                                    |
+| `POST /:owner/:name/issues`                                             | session + CSRF   | form `csrf`, `title`, `body`: open an issue; 303 to it                                                                                                                                                                                                                    |
+| `POST /:owner/:name/issues/:number/comments`                            | session + CSRF   | form `csrf`, `body`: comment; 303 to the comment                                                                                                                                                                                                                          |
+| `POST /:owner/:name/issues/:number/state`                               | session + CSRF   | form `csrf`, `state`, `reason?`: close or reopen; 303 to the issue                                                                                                                                                                                                        |
 | `GET /api/auth/providers`                                               | none             | `{ github }`: whether signing in with GitHub is on                                                                                                                                                                                                                        |
 | `GET /api/user/github`                                                  | PAT              | `{ available, account: { id, login, linkedAt } \| null }`: the caller's linked GitHub account                                                                                                                                                                             |
 | `DELETE /api/user/github`                                               | PAT (admin)      | unlink it; ends sessions it started                                                                                                                                                                                                                                       |
@@ -910,6 +925,7 @@ read for the ore-ci deploy.
 | `src/auth/credentials.ts`                         | Basic and Bearer parsing                                       |
 | `src/auth/principal.ts`                           | Who is calling, and the scope cap                              |
 | `src/auth/session.ts`, `src/api/session.ts`       | Browser sessions; signing in and out                           |
+| `src/api/forms.ts`                                | Web UI forms: CSRF-checked writes through the API's handlers   |
 | `src/auth/github.ts`, `src/api/oauth.ts`          | Signing in with a linked GitHub account (OAuth with PKCE)      |
 | `src/ui/App.ts`, `routes.ts`, `pages/*.ts`        | The web UI: root component, routes and pages (Effect UI)       |
 | `src/ui/api.ts`, `domain.ts`, `views.ts`          | The UI's API queries and their schemas; shared views           |
@@ -966,6 +982,7 @@ read for the ore-ci deploy.
 | 5a   | Git LFS: batch API and basic transfers, objects in R2                                                             | done     |
 | 5b   | Sign in with GitHub: OAuth with PKCE for linked accounts; a settings page to link and unlink                      | done     |
 | 5    | SSH keys                                                                                                          | deferred |
+| 6a   | Writes from the web UI: CSRF-checked forms; open, comment on, close and reopen issues                             | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

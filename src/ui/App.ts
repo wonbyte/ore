@@ -141,10 +141,14 @@ export const App = Html.component({
                   ...r.params,
                   state: r.search.state ?? "open",
                   before: r.search.before,
+                  error: r.search.error,
                 },
               }),
             Issue: (r) =>
-              IssuePage(h, { key: AppRoute.printPath(r), props: r.params }),
+              IssuePage(h, {
+                key: AppRoute.printPath(r),
+                props: { ...r.params, error: r.search.error },
+              }),
             NotFound: () =>
               h.section(
                 h.h1("Page not found"),

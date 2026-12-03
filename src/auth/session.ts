@@ -6,10 +6,10 @@
 // A GitHub session reads with read scope and ends when the account is
 // unlinked or the user revokes all tokens.
 //
-// A session only reads. The cookie authenticates GET and HEAD requests to
-// the web UI and the JSON API, never git and never a write, so a page on
-// another site cannot make a signed-in browser change anything. Writes
-// from the browser will come with CSRF tokens.
+// The cookie alone only reads: it authenticates GET and HEAD requests to
+// the web UI and the JSON API, never git and never a write. A write from
+// the browser is a form post from ore's own page carrying the session's
+// CSRF token (csrfToken), which another site cannot read (src/api/forms.ts).
 //
 // The cookie holds "<id>.<secret>". The catalog keeps the id with an HMAC
 // of the secret under PAT_PEPPER (domain-separated from token hashes), so
@@ -107,6 +107,13 @@ export async function findSession(
     return null;
   }
   return record;
+}
+
+// The session's CSRF token: an HMAC of its id under PAT_PEPPER, domain-
+// separated from token and session hashes. It changes with the session,
+// and a page on another origin cannot read it from ore's pages or API.
+export function csrfToken(pepper: string, id: string): Promise<string> {
+  return hashPatSecret(pepper, `csrf:${id}`);
 }
 
 export function sessionId(value: string): string | null {
