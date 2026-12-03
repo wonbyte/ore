@@ -53,6 +53,7 @@ export type FormError =
   | "secret-in-use"
   | "branch-exists"
   | "tag-exists"
+  | "not-confirmed"
   | "ref-refused";
 
 function errorCode(status: number): FormError | null {
@@ -955,6 +956,23 @@ export const updateRepo = formRoute({
   },
   back: settingsPath,
   done: (params) => `${settingsPath(params)}?done=saved`,
+});
+
+// POST /<owner>/<name>/delete: delete the repository (admins, with an
+// admin-scoped session), once its full name is typed to confirm.
+export const deleteRepo = formRoute({
+  handler: (context) =>
+    context.request.json().then((body) => {
+      const typed = (body as { confirm: string }).confirm;
+      if (typed !== `${context.params["owner"]}/${context.params["name"]}`)
+        throw new HttpError("unprocessable", "not confirmed");
+      return handlers.deleteRepo(context);
+    }),
+  body: (form) => ({ confirm: (form.get("confirm") ?? "").trim() }),
+  back: settingsPath,
+  done: () => "/?done=repo-deleted",
+  refusal: (status, message) =>
+    status === 422 && message === "not confirmed" ? "not-confirmed" : undefined,
 });
 
 // POST /<owner>/<name>/collaborators: add one or change their role.

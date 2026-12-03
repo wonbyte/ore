@@ -456,24 +456,24 @@ create and delete branches and tags from the branches page. A
 repository's admins get a settings page (`/<owner>/<name>/settings`)
 with forms for its description, visibility and default branch, its
 collaborators, its branch and tag rules (edited as the API's JSON), its
-CI secrets (names only once set; a value is never shown again) and its
-push mirror. The home page has a form to create a repository, and
-settings list your tokens with forms to create and revoke them
-(admin-scoped sessions only, as in the API). A new token's secret is
-shown once at `/settings/new-token`: the form's answer carries it there
-in a five-minute cookie sealed to the session and sent only to that
-path, which the first view clears, so it never goes in a URL and
-reloading cannot mint another. Every form, sign-in and sign-out
-included, is a plain form post that answers with a redirect, so it works
-before the script loads; a form the API refuses comes back to its page
-with a fixed error code (`expired`, `invalid`, `forbidden`, `missing`,
-`conflict`, `too-large`, `cannot-merge` when a merge is blocked or the
-branch moved, `no-pipeline` when a ref has nothing to run, `run-active`
-for a re-run of an unfinished run, `ci-secrets` when the pipeline's
-secrets are missing or withheld from that ref, `ci-unavailable`, and
-`branch-kept` when a merged branch could not be deleted). Pages are
-`no-store` and send a Content-Security-Policy that allows scripts and
-styles from ore only.
+CI secrets (names only once set; a value is never shown again), its push
+mirror, and deleting it (once its full name is typed). The home page has
+a form to create a repository, and settings list your tokens with forms
+to create and revoke them (admin-scoped sessions only, as in the API). A
+new token's secret is shown once at `/settings/new-token`: the form's
+answer carries it there in a five-minute cookie sealed to the session
+and sent only to that path, which the first view clears, so it never
+goes in a URL and reloading cannot mint another. Every form, sign-in and
+sign-out included, is a plain form post that answers with a redirect, so
+it works before the script loads; a form the API refuses comes back to
+its page with a fixed error code (`expired`, `invalid`, `forbidden`,
+`missing`, `conflict`, `too-large`, `cannot-merge` when a merge is
+blocked or the branch moved, `no-pipeline` when a ref has nothing to
+run, `run-active` for a re-run of an unfinished run, `ci-secrets` when
+the pipeline's secrets are missing or withheld from that ref,
+`ci-unavailable`, and `branch-kept` when a merged branch could not be
+deleted). Pages are `no-store` and send a Content-Security-Policy that
+allows scripts and styles from ore only.
 
 The browser bundle is built by `npm run build:ui` (Vite, `ui/`) into
 `public/ui/`, which Workers static assets serve; `check`, `test`, `dev`,
@@ -697,6 +697,7 @@ route means an admin-scoped token is required.
 | `POST /:owner/:name/branches/delete`                                    | session + CSRF   | form `csrf`, `name`: delete a branch (writers; not the default branch); `?error=ref-refused` when a rule refuses                                                                                                                                                                                                            |
 | `POST /:owner/:name/tags`                                               | session + CSRF   | form `csrf`, `name`, `target`: create a lightweight tag (writers); `?done=tag-created`, or `?error=tag-exists`                                                                                                                                                                                                              |
 | `POST /:owner/:name/tags/delete`                                        | session + CSRF   | form `csrf`, `name`: delete a tag (writers); `?done=tag-deleted` (also when already gone), `?error=ref-refused` for a tag rule, `?error=invalid` for a name no tag could have                                                                                                                                               |
+| `POST /:owner/:name/delete`                                             | session + CSRF   | form `csrf`, `confirm` (the full name `owner/name`): delete the repository (admins); 303 to `/?done=repo-deleted`, or `?error=not-confirmed`                                                                                                                                                                                |
 | `POST /:owner/:name/pulls`                                              | session + CSRF   | form `csrf`, `head`, `base?`, `title`, `body`: open a pull request; 303 to it                                                                                                                                                                                                                                               |
 | `POST /:owner/:name/issues/:number/edit`                                | session + CSRF   | form `csrf`, `title`, `body`, `shown?`: change an issue (its author or a writer); 303 to it; 409 `conflict` if the text changed since `shown`                                                                                                                                                                               |
 | `POST /:owner/:name/issues/:number/comments/:id/edit`                   | session + CSRF   | form `csrf`, `body`, `shown?`: change a comment (its author); 303 to it; as above                                                                                                                                                                                                                                           |
@@ -1060,6 +1061,7 @@ read for the ore-ci deploy.
 | 6l   | Create and delete branches from the web UI                                                                        | done     |
 | 6m   | Review threads on lines of a pull request's Files changed tab in the web UI                                       | done     |
 | 6n   | Create and delete tags from the web UI                                                                            | done     |
+| 6o   | Delete a repository from its settings page                                                                        | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

@@ -447,6 +447,30 @@ export const RepoSettingsPage = Html.component({
                     }),
                     h.button.attr("type", "submit").children("Save mirror"),
                   ),
+                  h.h2("Delete this repository"),
+                  h.p
+                    .class("muted")
+                    .children(
+                      "This deletes its git data, issues, pull requests, CI history, secrets and large files for good. It cannot be undone.",
+                    ),
+                  writeForm(
+                    h,
+                    `${base}/delete`,
+                    session.csrf,
+                    h.label
+                      .attr("for", "delete-confirm")
+                      .children(`Type ${owner}/${name} to confirm`),
+                    h.input.attrs({
+                      id: "delete-confirm",
+                      name: "confirm",
+                      required: "",
+                      autocomplete: "off",
+                      spellcheck: "false",
+                    }),
+                    h.button
+                      .attrs({ type: "submit", class: "danger" })
+                      .children("Delete repository"),
+                  ),
                 ),
         }),
       );

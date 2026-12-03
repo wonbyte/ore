@@ -180,6 +180,8 @@ const FORM_ERRORS: Record<string, string> = {
   "run-active": "That run has not finished yet: re-run it once it has.",
   "branch-exists": "A branch with that name already exists.",
   "tag-exists": "A tag with that name already exists.",
+  "not-confirmed":
+    "Type the repository's full name, owner/name, to confirm deleting it.",
   "ref-refused":
     "A branch or tag rule keeps you from that, or it is the default branch.",
   "secret-in-use":
