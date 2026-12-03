@@ -27,7 +27,6 @@ function importRepo<Msg>(h: Html.H<Msg>, csrf: string, login: string) {
         name: "url",
         type: "url",
         required: "",
-        pattern: "https://.*",
         placeholder: "https://github.com/owner/name.git",
         autocomplete: "off",
       }),

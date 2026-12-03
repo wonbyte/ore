@@ -60,6 +60,7 @@ export type FormError =
   | "last-admin"
   | "member-exists"
   | "import-refused"
+  | "import-branch"
   | "too-many-members"
   | "ref-refused";
 
@@ -740,7 +741,28 @@ export const createRepo = formRoute({
 // sessions). An import may still be running when the page opens; the
 // repository's page says so until it is done.
 export const importRepo = formRoute({
-  handler: handlers.importRepo,
+  // An import that failed once started leaves its record, which holds
+  // the name: its page says why and offers to delete it, so go there.
+  handler: async (context) => {
+    const body = (await context.request.clone().json()) as {
+      owner?: string;
+      name: string;
+    };
+    try {
+      return await handlers.importRepo(context);
+    } catch (error) {
+      if (
+        isHttpError(error) &&
+        error.status === 502 &&
+        error.message.startsWith("import failed")
+      )
+        return json({
+          owner: body.owner ?? context.principal?.user.login ?? "",
+          name: body.name,
+        });
+      throw error;
+    }
+  },
   body: (form) => {
     const owner = (form.get("owner") ?? "").trim().toLowerCase();
     const branch = (form.get("branch") ?? "").trim();
@@ -764,12 +786,13 @@ export const importRepo = formRoute({
       : "/";
   },
   // The source's own problems (private, unreachable, not git, too large,
-  // not https) say so; a failed import is the same.
+  // not https) say so, and a bad branch its own.
   refusal: (status, message) =>
-    (status === 422 && /^(the source|source\.)/.test(message)) ||
-    (status === 502 && message.startsWith("import failed"))
-      ? "import-refused"
-      : undefined,
+    status === 422 && message.startsWith("source.branch")
+      ? "import-branch"
+      : status === 422 && /^(the source|source\.)/.test(message)
+        ? "import-refused"
+        : undefined,
 });
 
 function escapeHtml(text: string): string {

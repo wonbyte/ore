@@ -41,7 +41,8 @@ function importState<Msg>(h: Html.H<Msg>, repo: Repo) {
           source === undefined ? "" : ` since ${date(source.startedAt)}`,
           ". Its code shows here once the import is done.",
         ),
-        h.p(h.a.attr("href", here).children("Refresh")),
+        // A full load: the repository read in the page may be cached.
+        h.p(h.a.attrs({ href: here, rel: "external" }).children("Refresh")),
       )
     : h.div(
         h.p
