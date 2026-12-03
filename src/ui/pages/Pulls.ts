@@ -53,9 +53,23 @@ export const PullsPage = Html.component({
       query: GetRepo,
       args: ({ props }) => ({ owner: props.owner, name: props.name }),
     },
+    // Only for a viewer the form is for: listing branches costs an
+    // upstream call and a CI lookup per branch.
     branches: {
       query: ListBranches,
-      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+      args: ({ props, queries }) => {
+        const session = AsyncResult.isSuccess(queries.session)
+          ? queries.session.value
+          : null;
+        const role = AsyncResult.isSuccess(queries.repo)
+          ? queries.repo.value.yourRole
+          : undefined;
+        return session !== null &&
+          session.scope !== "read" &&
+          (role === "write" || role === "admin")
+          ? { owner: props.owner, name: props.name }
+          : undefined;
+      },
     },
     pulls: {
       query: ListPulls,
@@ -103,8 +117,14 @@ export const PullsPage = Html.component({
             })
             .children(branch.name),
         );
+      // Another branch as the head, and the default branch as the base,
+      // or, when there is none, a branch other than the head.
       const firstOther =
         branches?.branches.find((branch) => !branch.default)?.name ?? "";
+      const base =
+        branches?.branches.find((branch) => branch.default)?.name ??
+        branches?.branches.find((branch) => branch.name !== firstOther)?.name ??
+        "";
       const newPull =
         session === null ||
         session.scope === "read" ||
@@ -125,7 +145,7 @@ export const PullsPage = Html.component({
                 h.label.attr("for", "pull-base").children("into"),
                 h.select
                   .attrs({ id: "pull-base", name: "base" })
-                  .children(...branchOptions(branches.defaultBranch)),
+                  .children(...branchOptions(base)),
                 h.label.attr("for", "pull-title").children("Title"),
                 h.input.attrs({
                   id: "pull-title",

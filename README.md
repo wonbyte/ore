@@ -422,37 +422,39 @@ is merged into the default branch, by ore or outside it, recording
 
 ### Web UI
 
-The Worker serves the web UI itself, built with
-[Effect UI](https://ui.effect.website). A `GET` for any path that is not
-git, `/api/...`, `/admin/...` or `/health` is a page: the route is
-resolved (an unknown path answers 404, a bad search value a redirect to
-the clean URL), the `App` component renders on the server, and its
-queries read the JSON API in the same Worker with the request's session
-cookie, so a page shows exactly what the viewer's browser could read and
-makes no network round trip. The HTML carries the settled query results;
+The Worker serves the web UI itself, built with [Effect
+UI](https://ui.effect.website). A `GET` for any path that is not git,
+`/api/...`, `/admin/...` or `/health` is a page: the route is resolved
+(an unknown path answers 404, a bad search value a redirect to the clean
+URL), the `App` component renders on the server, and its queries read
+the JSON API in the same Worker with the request's session cookie, so a
+page shows exactly what the viewer's browser could read and makes no
+network round trip. The HTML carries the settled query results;
 `/ui/client.js` hydrates them without fetching again and handles later
 navigation in the page. Pages: home (your repositories), sign-in, an
 owner's repositories, a repository's tree and README (Markdown, without
 raw HTML), a file, pull requests (with their merge blockers) and issues
 (with comments), and settings. Signed in, the issue pages have forms to
 open an issue, comment, and close (as completed or not planned) or
-reopen one; the pull request list has a form to open one from two of
-the repository's branches (writers); the pull request page has forms to comment on it, approve
-it or request changes (writers other than its author), merge it at the
-head commit the page showed (writers), close or reopen it (its author or
-a writer), and reply to or resolve its threads. The home page has a form
-to create a repository, and settings list your tokens with forms to
-create and revoke them (admin-scoped sessions only, as in the API). A new
-token's secret is shown once at `/settings/new-token`: the form's answer
-carries it there in a five-minute cookie sealed to the session and sent
-only to that path, which the first view clears, so it never goes in a
-URL and reloading cannot mint another. Every form, sign-in and sign-out included, is a plain form
-post that answers with a redirect, so it works before the script loads;
-a form the API refuses comes back to its page with a fixed error code
-(`expired`, `invalid`, `forbidden`, `missing`, `conflict`, `too-large`,
-`cannot-merge` when a merge is blocked or the branch moved, and
-`branch-kept` when a merged branch could not be deleted). Pages are `no-store` and send a
-Content-Security-Policy that allows scripts and styles from ore only.
+reopen one; the pull request list has a form to open one from two of the
+repository's branches (writers); the pull request page has forms to
+comment on it, approve it or request changes (writers other than its
+author), merge it at the head commit the page showed (writers), close or
+reopen it (its author or a writer), and reply to or resolve its threads.
+The home page has a form to create a repository, and settings list your
+tokens with forms to create and revoke them (admin-scoped sessions only,
+as in the API). A new token's secret is shown once at
+`/settings/new-token`: the form's answer carries it there in a
+five-minute cookie sealed to the session and sent only to that path,
+which the first view clears, so it never goes in a URL and reloading
+cannot mint another. Every form, sign-in and sign-out included, is a
+plain form post that answers with a redirect, so it works before the
+script loads; a form the API refuses comes back to its page with a fixed
+error code (`expired`, `invalid`, `forbidden`, `missing`, `conflict`,
+`too-large`, `cannot-merge` when a merge is blocked or the branch moved,
+and `branch-kept` when a merged branch could not be deleted). Pages are
+`no-store` and send a Content-Security-Policy that allows scripts and
+styles from ore only.
 
 The browser bundle is built by `npm run build:ui` (Vite, `ui/`) into
 `public/ui/`, which Workers static assets serve; `check`, `test`, `dev`,
