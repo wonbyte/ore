@@ -1,28 +1,51 @@
 // A pull request's commits and the files it changes, with their patches:
 // the "three-dot" diff the API computes (what the head changed since it
 // forked from the base). Commits show their author's name, never their
-// email address.
+// email address. Signed in with a token that writes, a reader starts a
+// review thread on a line of the diff (a form post, src/api/forms.ts);
+// threads on the head's lines show beneath them.
 
 import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { GetPullCommits, GetPullFiles, GetRepo } from "../api";
-import type { PullFile } from "../domain";
+import {
+  CurrentSession,
+  GetPullCommits,
+  GetPullFiles,
+  GetRepo,
+  PullThreads,
+} from "../api";
+import type { PullFile, Thread } from "../domain";
 import { AppRoute } from "../routes";
 import {
   administers,
   commitList,
+  date,
   failed,
+  formError,
   loading,
+  markdown,
   pullTabs,
   repoHeader,
+  writeForm,
 } from "../views";
 
 const Props = Schema.Struct({
   owner: Schema.String,
   name: Schema.String,
   number: Schema.Number,
+});
+
+const FilesProps = Schema.Struct({
+  owner: Schema.String,
+  name: Schema.String,
+  number: Schema.Number,
+  // The line a new thread goes on.
+  path: Schema.optional(Schema.String),
+  line: Schema.optional(Schema.Number),
+  side: Schema.optional(Schema.Literals(["new", "old"])),
+  error: Schema.optional(Schema.String),
 });
 
 const OMITTED: Record<string, string> = {
@@ -32,15 +55,214 @@ const OMITTED: Record<string, string> = {
   unavailable: "This file could not be read.",
 };
 
-function lineClass(line: string): string | undefined {
-  if (line.startsWith("@@")) return "hunk";
-  if (line.startsWith("+")) return "add";
-  if (line.startsWith("-")) return "del";
-  if (line.startsWith("\\")) return "note";
-  return undefined;
+// One line of a patch, numbered as the API places a thread: an added or
+// unchanged line by its number in the head's file ("new"), a removed
+// line by its number in the base's ("old").
+interface DiffLine {
+  readonly text: string;
+  readonly kind: "hunk" | "add" | "del" | "note" | "context";
+  readonly side?: "new" | "old";
+  readonly line?: number;
 }
 
-function fileView<Msg>(h: Html.H<Msg>, file: PullFile, index: number) {
+const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
+
+export function numberLines(patch: string): ReadonlyArray<DiffLine> {
+  let older = 0;
+  let newer = 0;
+  return patch
+    .replace(/\n$/, "")
+    .split("\n")
+    .map((text): DiffLine => {
+      const hunk = HUNK.exec(text);
+      if (hunk !== null) {
+        older = Number(hunk[1]);
+        newer = Number(hunk[2]);
+        return { text, kind: "hunk" };
+      }
+      if (text.startsWith("\\")) return { text, kind: "note" };
+      if (text.startsWith("+"))
+        return { text, kind: "add", side: "new", line: newer++ };
+      if (text.startsWith("-"))
+        return { text, kind: "del", side: "old", line: older++ };
+      older++;
+      return { text, kind: "context", side: "new", line: newer++ };
+    });
+}
+
+interface Place {
+  readonly path: string;
+  readonly side: "new" | "old";
+  readonly line: number;
+}
+
+function placeKey(place: Place): string {
+  return `${place.side}:${place.line}:${place.path}`;
+}
+
+// What the file list needs beyond the files: the threads on the head's
+// lines, where a new one is being written, and how to write it.
+interface Annotations {
+  readonly owner: string;
+  readonly name: string;
+  readonly number: number;
+  readonly threads: ReadonlyMap<string, ReadonlyArray<Thread>>;
+  readonly target: Place | undefined;
+  readonly csrf: string | null;
+}
+
+function inlineThread<Msg>(
+  h: Html.H<Msg>,
+  conversation: string,
+  thread: Thread,
+) {
+  return h.li
+    .key(thread.id)
+    .attr("id", `thread-${thread.id}`)
+    .children(
+      h.p
+        .class("muted")
+        .children(
+          thread.resolved
+            ? h.span.class("badge state-closed").children("resolved")
+            : h.span.class("badge state-open").children("open"),
+          ` ${thread.author} · ${date(thread.at)}`,
+          thread.severity === undefined ? "" : ` · ${thread.severity}`,
+        ),
+      markdown(h, thread.body),
+      thread.suggestion === undefined
+        ? null
+        : h.pre.class("suggestion").children(h.code(thread.suggestion)),
+      thread.replies.map((reply) =>
+        h.div
+          .key(reply.id)
+          .class("reply")
+          .children(
+            h.p.class("muted").children(`${reply.author} · ${date(reply.at)}`),
+            markdown(h, reply.body),
+          ),
+      ),
+      h.p(
+        h.a
+          .attr("href", `${conversation}#thread-${thread.id}`)
+          .children("Reply or resolve in the conversation"),
+      ),
+    );
+}
+
+function lineView<Msg>(
+  h: Html.H<Msg>,
+  file: PullFile,
+  notes: Annotations,
+  line: DiffLine,
+  index: number,
+) {
+  const { owner, name, number } = notes;
+  const place =
+    line.side === undefined || line.line === undefined
+      ? undefined
+      : { path: file.path, side: line.side, line: line.line };
+  const key = place === undefined ? undefined : placeKey(place);
+  const threads = key === undefined ? [] : (notes.threads.get(key) ?? []);
+  const writing =
+    key !== undefined &&
+    notes.target !== undefined &&
+    placeKey(notes.target) === key;
+  const conversation = AppRoute.Pull.href({
+    params: { owner, name, number },
+    search: {},
+  });
+  const anchor =
+    place === undefined
+      ? undefined
+      : `line-${place.side}-${place.line}-${encodeURIComponent(file.path)}`;
+  return [
+    h.div
+      .key(String(index))
+      .class("line", line.kind)
+      .attrs(anchor === undefined ? {} : { id: anchor })
+      .children(
+        place === undefined
+          ? h.span.class("ln").children("")
+          : h.a
+              .class("ln")
+              .attrs({
+                href: `${AppRoute.PullFiles.href({
+                  params: { owner, name, number },
+                  search: place,
+                })}#${anchor ?? ""}`,
+                title: `Comment on ${place.side === "old" ? "removed " : ""}line ${place.line}`,
+              })
+              .children(String(place.line)),
+        h.span.class("code").children(line.text),
+      ),
+    threads.length === 0
+      ? null
+      : h.ol
+          .key(`threads-${index}`)
+          .class("inline-threads comments")
+          .children(threads.map((t) => inlineThread(h, conversation, t))),
+    !writing || notes.csrf === null || place === undefined
+      ? null
+      : h.div
+          .key(`new-${index}`)
+          .class("inline-form")
+          .children(
+            writeForm(
+              h,
+              `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/pulls/${number}/threads`,
+              notes.csrf,
+              h.input.attrs({
+                type: "hidden",
+                name: "path",
+                value: place.path,
+              }),
+              h.input.attrs({
+                type: "hidden",
+                name: "side",
+                value: place.side,
+              }),
+              h.input.attrs({
+                type: "hidden",
+                name: "line",
+                value: String(place.line),
+              }),
+              h.label
+                .attr("for", "new-thread")
+                .children(
+                  `Comment on ${place.side === "old" ? "removed " : ""}line ${place.line} (Markdown)`,
+                ),
+              h.textarea.attrs({
+                id: "new-thread",
+                name: "body",
+                rows: "4",
+                required: "",
+                autofocus: "",
+              }),
+              h.p(
+                h.button.attr("type", "submit").children("Comment"),
+                " ",
+                h.a
+                  .attr(
+                    "href",
+                    `${AppRoute.PullFiles.href({
+                      params: { owner, name, number },
+                      search: {},
+                    })}#${anchor ?? ""}`,
+                  )
+                  .children("Cancel"),
+              ),
+            ),
+          ),
+  ];
+}
+
+function fileView<Msg>(
+  h: Html.H<Msg>,
+  file: PullFile,
+  index: number,
+  notes: Annotations,
+) {
   const counts =
     file.additions === undefined
       ? ""
@@ -66,32 +288,37 @@ function fileView<Msg>(h: Html.H<Msg>, file: PullFile, index: number) {
                   ? "No lines changed."
                   : "This diff was not loaded."),
             )
-        : h.pre.class("diff").children(
-            ...file.patch
-              .replace(/\n$/, "")
-              .split("\n")
-              .map((line, i) =>
-                h.span
-                  .key(String(i))
-                  .class(lineClass(line))
-                  .children(`${line}\n`),
+        : h.div
+            .class("diff")
+            .children(
+              ...numberLines(file.patch).flatMap((line, i) =>
+                lineView(h, file, notes, line, i),
               ),
-          ),
+            ),
     );
 }
 
 export const PullFilesPage = Html.component({
   name: "PullFilesPage",
-  props: Props,
+  props: FilesProps,
   model: Schema.Null,
   message: Schema.Never,
   queries: {
+    session: { query: CurrentSession, args: () => ({}) },
     repo: {
       query: GetRepo,
       args: ({ props }) => ({ owner: props.owner, name: props.name }),
     },
     files: {
       query: GetPullFiles,
+      args: ({ props }) => ({
+        owner: props.owner,
+        name: props.name,
+        number: props.number,
+      }),
+    },
+    threads: {
+      query: PullThreads,
       args: ({ props }) => ({
         owner: props.owner,
         name: props.name,
@@ -108,9 +335,25 @@ export const PullFilesPage = Html.component({
     ],
     view: (h) => {
       const { owner, name, number } = h.props;
+      const session = AsyncResult.isSuccess(h.queries.session)
+        ? h.queries.session.value
+        : null;
+      // As the API: anyone signed in who reads the repository may start
+      // a thread, with a token that writes.
+      const csrf =
+        session === null || session.scope === "read" ? null : session.csrf;
+      const target =
+        h.props.path !== undefined && h.props.line !== undefined
+          ? {
+              path: h.props.path,
+              side: h.props.side ?? "new",
+              line: h.props.line,
+            }
+          : undefined;
       return h.section(
         repoHeader(h, owner, name, "pulls", administers(h.queries.repo)),
         pullTabs(h, owner, name, number, "files"),
+        formError(h, h.props.error),
         AsyncResult.match(h.queries.files, {
           onInitial: () => loading(h, "changes"),
           onFailure: (result) =>
@@ -118,9 +361,43 @@ export const PullFilesPage = Html.component({
               h,
               result,
               "pull request",
-              AppRoute.PullFiles.href({ params: { owner, name, number } }),
+              AppRoute.PullFiles.href({
+                params: { owner, name, number },
+                search: {},
+              }),
             ),
           onSuccess: ({ value }) => {
+            // Threads written against the head shown here, by line;
+            // the rest are on lines that may since have moved.
+            const all = AsyncResult.isSuccess(h.queries.threads)
+              ? h.queries.threads.value.threads
+              : [];
+            const threads = new Map<string, Array<Thread>>();
+            let elsewhere = 0;
+            for (const thread of all) {
+              if (thread.path === undefined) continue;
+              if (
+                thread.commit !== value.headSha ||
+                thread.line === undefined
+              ) {
+                elsewhere++;
+                continue;
+              }
+              const key = placeKey({
+                path: thread.path,
+                side: thread.side === "old" ? "old" : "new",
+                line: thread.line,
+              });
+              threads.set(key, [...(threads.get(key) ?? []), thread]);
+            }
+            const notes: Annotations = {
+              owner,
+              name,
+              number,
+              threads,
+              target,
+              csrf,
+            };
             const uncounted = value.files.some(
               (file) => file.additions === undefined,
             );
@@ -142,12 +419,34 @@ export const PullFilesPage = Html.component({
                     ? "; more files changed than are listed."
                     : "",
                 ),
+              csrf === null || value.files.length === 0
+                ? null
+                : h.p
+                    .class("muted")
+                    .children("Select a line number to comment on it."),
+              elsewhere === 0
+                ? null
+                : h.p.class("muted").children(
+                    `${elsewhere} thread(s) on files are not shown here: they are on an earlier commit or on a whole file. `,
+                    h.a
+                      .attr(
+                        "href",
+                        AppRoute.Pull.href({
+                          params: { owner, name, number },
+                          search: {},
+                        }),
+                      )
+                      .children("See the conversation"),
+                    ".",
+                  ),
               value.files.length === 0
                 ? null
                 : h.ol
                     .class("files diffs")
                     .children(
-                      ...value.files.map((file, i) => fileView(h, file, i)),
+                      ...value.files.map((file, i) =>
+                        fileView(h, file, i, notes),
+                      ),
                     ),
             ];
           },
@@ -155,7 +454,14 @@ export const PullFilesPage = Html.component({
       );
     },
   })
-  .pipe(Component.provide([GetRepo.layer, GetPullFiles.layer]));
+  .pipe(
+    Component.provide([
+      CurrentSession.layer,
+      GetRepo.layer,
+      GetPullFiles.layer,
+      PullThreads.layer,
+    ]),
+  );
 
 export const PullCommitsPage = Html.component({
   name: "PullCommitsPage",

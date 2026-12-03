@@ -433,6 +433,24 @@ export const rerunRun = formRoute({
   refusal: (status) => (status === 409 ? "run-active" : ciRefusal(status)),
 });
 
+// POST /<owner>/<name>/pulls/<n>/threads: start a thread on a line of
+// the diff (anyone who may take part in a review).
+export const createThread = formRoute({
+  handler: reviews.createThread,
+  body: (form) => {
+    const line = Number(form.get("line") ?? "");
+    return {
+      path: form.get("path") ?? "",
+      ...(Number.isInteger(line) && line > 0 ? { line } : {}),
+      side: form.get("side") ?? "new",
+      body: field(form, "body"),
+    };
+  },
+  back: (params) => `${repoPath(params)}/pulls/${params["number"] ?? ""}/files`,
+  done: (params, answer) =>
+    `${repoPath(params)}/pulls/${params["number"] ?? ""}/files#thread-${String((answer as { id?: unknown } | null)?.id ?? "")}`,
+});
+
 // POST /<owner>/<name>/pulls: open a pull request.
 export const createPull = formRoute({
   handler: pulls.createPull,
