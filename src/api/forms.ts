@@ -15,7 +15,7 @@
 
 import { sessionAndOwner } from "../auth/principal";
 import { RESERVED_OWNER_NAMES } from "../catalog/model";
-import { csrfToken } from "../auth/session";
+import { csrfToken, readCookie } from "../auth/session";
 import { HttpError, isHttpError } from "../errors";
 import { pageHeaders } from "../ui/render";
 import * as handlers from "./handlers";
@@ -78,9 +78,13 @@ interface FormSpec {
   readonly back: (params: RouteParams) => string;
   // Where to go once the API accepted it, from its JSON answer.
   readonly done: (params: RouteParams, answer: unknown) => string;
-  // A page to answer with instead of a redirect, for an answer that must
-  // not go in a URL (a new token's secret).
-  readonly respond?: (answer: unknown) => Response;
+  // An answer of the form's own instead of the redirect to `done`, for an
+  // answer that must not go in a URL (a new token's secret).
+  readonly respond?: (
+    answer: unknown,
+    context: ApiContext,
+    sessionId: string,
+  ) => Promise<Response>;
   // A code of the form's own for a refusal, before the general ones (a
   // merge's 409 means it cannot merge, not that it raced); "done" when
   // the refusal means what was asked happened anyway.
@@ -164,7 +168,8 @@ function formRoute(spec: FormSpec): ApiHandler {
     }
     const answer: unknown =
       response.status === 204 ? null : await response.json();
-    if (spec.respond !== undefined) return spec.respond(answer);
+    if (spec.respond !== undefined)
+      return spec.respond(answer, context, found.sessionId);
     return redirect(spec.done(context.params, answer));
   };
 }
@@ -332,20 +337,100 @@ function escapeHtml(text: string): string {
   );
 }
 
-// The one page that shows a new token's secret: not cached, not in any
-// URL, and never shown again.
-function newTokenPage(answer: unknown): Response {
-  const minted = answer as {
-    token?: unknown;
-    scope?: unknown;
-    expiresAt?: unknown;
-  } | null;
-  const token = typeof minted?.token === "string" ? minted.token : "";
-  const scope = typeof minted?.scope === "string" ? minted.scope : "";
-  const expires =
-    typeof minted?.expiresAt === "string"
-      ? `expires ${minted.expiresAt.slice(0, 10)}`
-      : "does not expire";
+// A new token's secret goes from the form's POST to the page that shows
+// it in a cookie, so reloading that page cannot post the form again and
+// mint a second token. The cookie is sealed to the session (AES-GCM, a
+// key derived from PAT_PEPPER, the session id as additional data), lives
+// five minutes, is sent only to /settings/new-token and is cleared by
+// the first view.
+export const NEW_TOKEN_PATH = "/settings/new-token";
+const NEW_TOKEN_COOKIE = "ore_new_token";
+const NEW_TOKEN_SECONDS = 300;
+const encoder = new TextEncoder();
+
+async function flashKey(pepper: string): Promise<CryptoKey> {
+  const material = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(pepper),
+    "HKDF",
+    false,
+    ["deriveKey"],
+  );
+  return crypto.subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: encoder.encode("ore new token v1"),
+      info: encoder.encode("flash"),
+    },
+    material,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+}
+
+function toBase64Url(bytes: Uint8Array): string {
+  let text = "";
+  for (const byte of bytes) text += String.fromCharCode(byte);
+  return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function fromBase64Url(text: string): Uint8Array {
+  const plain = atob(text.replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(plain, (c) => c.charCodeAt(0));
+}
+
+function flashCookie(url: URL, value: string, maxAge: number): string {
+  const secure = url.protocol === "https:" ? "; Secure" : "";
+  return `${NEW_TOKEN_COOKIE}=${value}; Path=${NEW_TOKEN_PATH}; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
+}
+
+interface Minted {
+  readonly token: string;
+  readonly scope: string;
+  readonly expiresAt: string | null;
+}
+
+async function sealMinted(
+  pepper: string,
+  sessionId: string,
+  minted: Minted,
+): Promise<string> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv, additionalData: encoder.encode(sessionId) },
+    await flashKey(pepper),
+    encoder.encode(JSON.stringify(minted)),
+  );
+  return `${toBase64Url(iv)}.${toBase64Url(new Uint8Array(data))}`;
+}
+
+async function openMinted(
+  pepper: string,
+  sessionId: string,
+  value: string,
+): Promise<Minted | null> {
+  const [iv, data] = value.split(".");
+  if (iv === undefined || data === undefined) return null;
+  try {
+    const plain = await crypto.subtle.decrypt(
+      {
+        name: "AES-GCM",
+        iv: fromBase64Url(iv),
+        additionalData: encoder.encode(sessionId),
+      },
+      await flashKey(pepper),
+      fromBase64Url(data),
+    );
+    const parsed = JSON.parse(new TextDecoder().decode(plain)) as Minted;
+    return typeof parsed.token === "string" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function tokenPage(body: string, cookie: string): Response {
   const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -358,22 +443,54 @@ function newTokenPage(answer: unknown): Response {
 <body>
 <main><section class="narrow">
 <h1>New token</h1>
-<p>Copy it now: ore shows it only this once.</p>
-<p><input class="token" readonly aria-label="Token" value="${escapeHtml(token)}"></p>
-<p class="muted">Scope ${escapeHtml(scope)}; ${escapeHtml(expires)}.</p>
+${body}
 <p><a href="/settings">Back to settings</a></p>
 </section></main>
 </body>
 </html>
 `;
-  return new Response(html, {
-    status: 201,
-    headers: pageHeaders({ "referrer-policy": "no-referrer" }),
-  });
+  const headers = pageHeaders({ "referrer-policy": "no-referrer" });
+  headers.set("set-cookie", cookie);
+  return new Response(html, { status: 200, headers });
 }
 
+// GET /settings/new-token: the new token, once.
+export const showNewToken: ApiHandler = async (context) => {
+  const cleared = flashCookie(context.url, "", 0);
+  const found = await sessionAndOwner(
+    context.request,
+    context.catalog,
+    context.env.PAT_PEPPER,
+  );
+  if (found === null) {
+    const response = redirect(`/login?next=${encodeURIComponent("/settings")}`);
+    response.headers.set("set-cookie", cleared);
+    return response;
+  }
+  const value = readCookie(context.request, NEW_TOKEN_COOKIE);
+  const minted =
+    value === null
+      ? null
+      : await openMinted(context.env.PAT_PEPPER, found.sessionId, value);
+  if (minted === null)
+    return tokenPage(
+      `<p>This token was already shown, and ore does not show it again. If you did not copy it, revoke it in settings and create another.</p>`,
+      cleared,
+    );
+  const expires =
+    minted.expiresAt === null
+      ? "does not expire"
+      : `expires ${minted.expiresAt.slice(0, 10)}`;
+  return tokenPage(
+    `<p>Copy it now: ore shows it only this once.</p>
+<p><input class="token" readonly aria-label="Token" value="${escapeHtml(minted.token)}"></p>
+<p class="muted">Scope ${escapeHtml(minted.scope)}; ${escapeHtml(expires)}.</p>`,
+    cleared,
+  );
+};
+
 // POST /settings/tokens: create a token (an admin-scoped session only, as
-// in the API); answers with the page that shows it once.
+// in the API), then show it once at /settings/new-token.
 export const createToken = formRoute({
   handler: handlers.createToken,
   body: (form) => {
@@ -388,8 +505,24 @@ export const createToken = formRoute({
     };
   },
   back: () => "/settings",
-  done: () => "/settings",
-  respond: newTokenPage,
+  done: () => NEW_TOKEN_PATH,
+  respond: async (answer, context, sessionId) => {
+    const minted = answer as {
+      token?: unknown;
+      scope?: unknown;
+      expiresAt?: unknown;
+    } | null;
+    const sealed = await sealMinted(context.env.PAT_PEPPER, sessionId, {
+      token: typeof minted?.token === "string" ? minted.token : "",
+      scope: typeof minted?.scope === "string" ? minted.scope : "",
+      expiresAt:
+        typeof minted?.expiresAt === "string" ? minted.expiresAt : null,
+    });
+    return redirect(
+      NEW_TOKEN_PATH,
+      flashCookie(context.url, sealed, NEW_TOKEN_SECONDS),
+    );
+  },
 });
 
 // POST /settings/tokens/<id>/revoke: revoke one of your tokens.

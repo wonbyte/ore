@@ -27,6 +27,7 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("GET", "/login/oauth/callback", oauth.githubCallback)
     .add("GET", "/api/auth/providers", oauth.authProviders)
     .add("GET", "/api/session", session.sessionInfo)
+    .add("GET", forms.NEW_TOKEN_PATH, forms.showNewToken)
     .add("POST", "/admin/users", h.createUser)
     .add("POST", "/admin/users/:login/tokens", h.issueUserToken)
     .add("GET", "/api/user", h.whoami)

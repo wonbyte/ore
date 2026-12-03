@@ -28,40 +28,46 @@ export const HomePage = Html.component({
       const session = AsyncResult.isSuccess(h.queries.session)
         ? h.queries.session.value
         : null;
-      // A read-scoped session cannot create: no form it would lose.
+      // Only an admin-scoped session creates repositories, as in the API.
       const newRepo =
-        session === null || session.scope === "read"
+        session === null
           ? null
-          : h.details.class("new").children(
-              h.summary("New repository"),
-              writeForm(
-                h,
-                "/new",
-                session.csrf,
-                h.label.attr("for", "repo-name").children("Name"),
-                h.input.attrs({
-                  id: "repo-name",
-                  name: "name",
-                  required: "",
-                  maxlength: "63",
-                  pattern: "[A-Za-z0-9][A-Za-z0-9._\\-]*",
-                }),
-                h.label
-                  .attr("for", "repo-description")
-                  .children("Description (optional)"),
-                h.input.attrs({
-                  id: "repo-description",
-                  name: "description",
-                }),
-                h.select
-                  .attrs({ name: "visibility", "aria-label": "Visibility" })
-                  .children(
-                    h.option.attr("value", "private").children("Private"),
-                    h.option.attr("value", "public").children("Public"),
-                  ),
-                h.button.attr("type", "submit").children("Create repository"),
-              ),
-            );
+          : session.scope !== "admin"
+            ? h.p
+                .class("muted")
+                .children(
+                  "Creating repositories needs a session started with an admin-scoped token.",
+                )
+            : h.details.class("new").children(
+                h.summary("New repository"),
+                writeForm(
+                  h,
+                  "/new",
+                  session.csrf,
+                  h.label.attr("for", "repo-name").children("Name"),
+                  h.input.attrs({
+                    id: "repo-name",
+                    name: "name",
+                    required: "",
+                    maxlength: "63",
+                    pattern: "[A-Za-z0-9][A-Za-z0-9._\\-]*",
+                  }),
+                  h.label
+                    .attr("for", "repo-description")
+                    .children("Description (optional)"),
+                  h.input.attrs({
+                    id: "repo-description",
+                    name: "description",
+                  }),
+                  h.select
+                    .attrs({ name: "visibility", "aria-label": "Visibility" })
+                    .children(
+                      h.option.attr("value", "private").children("Private"),
+                      h.option.attr("value", "public").children("Public"),
+                    ),
+                  h.button.attr("type", "submit").children("Create repository"),
+                ),
+              );
       return AsyncResult.match(h.queries.me, {
         onInitial: () => loading(h, "your account"),
         onFailure: (result) =>

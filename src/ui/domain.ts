@@ -29,6 +29,8 @@ export const Token = Schema.Struct({
   scope: Schema.String,
   createdAt: Schema.String,
   expiresAt: Schema.NullOr(Schema.String),
+  // The token this session runs on.
+  current: Schema.optional(Schema.Boolean),
 });
 export const Tokens = Schema.Struct({ tokens: Schema.Array(Token) });
 

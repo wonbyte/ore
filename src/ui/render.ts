@@ -54,6 +54,8 @@ export function isPagePath(method: string, pathname: string): boolean {
     pathname.startsWith("/ui/") ||
     // Signing in with GitHub: redirects, not pages.
     pathname.startsWith("/login/oauth/") ||
+    // A new token's one showing (src/api/forms.ts), outside the app.
+    pathname === "/settings/new-token" ||
     // Asked for by browsers and crawlers on their own; they are not
     // owners' pages.
     pathname === "/favicon.ico" ||
