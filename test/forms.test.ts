@@ -774,6 +774,16 @@ describe("web UI forms", () => {
         })
       ).headers.get("location"),
     ).toBe(`/${repo}/issues?error=invalid`);
+    // Names are compared without case.
+    expect(
+      (
+        await post(browser, `/${repo}/labels`, {
+          csrf: browser.csrf,
+          name: "BUG",
+          color: "#000000",
+        })
+      ).headers.get("location"),
+    ).toBe(`/${repo}/issues?error=label-exists`);
 
     // The issue page lists the labels to tick.
     const page = await (
@@ -787,7 +797,11 @@ describe("web UI forms", () => {
     const params = new URLSearchParams({ csrf: browser.csrf });
     params.append("label", "bug");
     params.append("label", "good first issue");
-    params.append("assignees", `${owner.login}, ${helper.login}`);
+    params.append("shownAssignees", "");
+    params.append(
+      "assignees",
+      `${owner.login.toUpperCase()}, @${helper.login}`,
+    );
     const set = await call("POST", `/${repo}/issues/1/labels`, {
       headers: { "content-type": FORM, origin: BASE, cookie: browser.cookie },
       rawBody: params.toString(),
@@ -802,10 +816,30 @@ describe("web UI forms", () => {
     ]);
     expect(issue.assignees.sort()).toEqual([owner.login, helper.login].sort());
 
-    // Unticking every box clears them; an unknown login is refused.
+    // A page loaded before those changes changes nothing it did not show.
     await post(browser, `/${repo}/issues/1/labels`, {
       csrf: browser.csrf,
+      shownAssignees: "",
       assignees: "",
+    });
+    expect(
+      (
+        (await (
+          await call("GET", `/api/repos/${repo}/issues/1`, {
+            token: owner.token,
+          })
+        ).json()) as { assignees: string[] }
+      ).assignees.length,
+    ).toBe(2);
+    // Unticking every box shown clears them; an unknown login is refused.
+    const clear = new URLSearchParams({ csrf: browser.csrf });
+    clear.append("shownLabel", "bug");
+    clear.append("shownLabel", "good first issue");
+    clear.append("shownAssignees", `${owner.login}, ${helper.login}`);
+    clear.append("assignees", "");
+    await call("POST", `/${repo}/issues/1/labels`, {
+      headers: { "content-type": FORM, origin: BASE, cookie: browser.cookie },
+      rawBody: clear.toString(),
     });
     expect(
       await (
@@ -816,6 +850,7 @@ describe("web UI forms", () => {
       (
         await post(browser, `/${repo}/issues/1/labels`, {
           csrf: browser.csrf,
+          shownAssignees: "",
           assignees: "nobody-at-all-here",
         })
       ).headers.get("location"),
