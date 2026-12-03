@@ -20,7 +20,7 @@ import { execFileSync } from "node:child_process";
 //      any push does. If main already had that commit, starts a run for
 //      main through the API instead.
 //   6. Run by hand (RERUN_FAILED=true), restarts that commit's run if it
-//      failed.
+//      failed (not if it was cancelled).
 //
 // Required environment: ORE_URL, ADMIN_TOKEN, ORE_LOGIN, REPO_NAME,
 // SOURCE_URL, PUSH_SHA and the variables named in DEPLOY_SECRETS. Run from
@@ -254,22 +254,35 @@ try {
 
   // 6. Started by hand (RERUN_FAILED=true): a commit has one run, so a run
   //    that failed for a reason outside the commit (a runner that lost its
-  //    log stream) is restarted rather than reported again.
+  //    log stream) is restarted rather than reported again. A cancelled
+  //    run was stopped on purpose and is left alone. Best effort: the sync
+  //    itself has succeeded by now.
   if (env.RERUN_FAILED === "true" && !pushed && run.id) {
     const current = await call("GET", `${repoPath}/ci/runs/${run.id}`, {
       token,
     });
-    if (current.status !== 200) fail("reading the CI run", current);
-    if (["failed", "cancelled"].includes(current.json.status)) {
+    const status = current.status === 200 ? current.json.status : null;
+    if (status === "failed") {
       const restarted = await call(
         "POST",
         `${repoPath}/ci/runs/${run.id}/rerun`,
         { token },
       );
-      if (restarted.status !== 202) fail("restarting the CI run", restarted);
-      console.log(`CI run ${run.id} was ${current.json.status}; restarted`);
+      console.log(
+        restarted.status === 202
+          ? `CI run ${run.id} had failed; restarted`
+          : `CI run ${run.id} had failed; restarting it was refused (${restarted.status})`,
+      );
+    } else if (status === "expired") {
+      console.log(
+        `CI run ${run.id} is past CI's retention and cannot be restarted; push a new commit to run CI again`,
+      );
+    } else if (status === null) {
+      console.log(
+        `could not read CI run ${run.id} (${current.status}); not restarting it`,
+      );
     } else {
-      console.log(`CI run ${run.id} is ${current.json.status}`);
+      console.log(`CI run ${run.id} is ${status}; not restarting it`);
     }
   }
 } finally {
