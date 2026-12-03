@@ -38,8 +38,16 @@ const DONE: Record<string, string> = {
   mirror: "Mirror updated.",
 };
 
-// The largest secret value the API takes (MAX_CI_SECRET_BYTES).
+// The largest secret value the API takes (MAX_CI_SECRET_BYTES), in
+// UTF-8 bytes; maxlength counts characters, so the page says so too.
 const MAX_SECRET_BYTES = 16 * 1024;
+
+// A secret name the API takes (isValidSecretName): capitals, digits and
+// _, not a name the runner sets, not ORE_.
+const SECRET_NAME_PATTERN =
+  "(?!ORE_)(?!(CI|HOME|PATH|PWD|SHELL|USER)$)[A-Z_][A-Z0-9_]{0,63}";
+const SECRET_NAME_TITLE =
+  "Capital letters, digits and _; not CI, HOME, PATH, PWD, SHELL, USER or ORE_...";
 
 const ROLES = ["read", "write", "admin"] as const;
 
@@ -326,7 +334,7 @@ export const RepoSettingsPage = Html.component({
                   h.p
                     .class("muted")
                     .children(
-                      "Values steps name in their secrets list receive. A value is sealed when saved and never shown again; saving a name that exists replaces its value.",
+                      `Values steps name in their secrets list receive, up to ${MAX_SECRET_BYTES / 1024} KiB of UTF-8 each. A value is sealed when saved and never shown again; saving a name that exists replaces its value. ${SECRET_NAME_TITLE}`,
                     ),
                   AsyncResult.match(h.queries.secrets, {
                     onInitial: () => loading(h, "secrets"),
@@ -342,6 +350,16 @@ export const RepoSettingsPage = Html.component({
                                   .key(secret.name)
                                   .children(
                                     h.code(secret.name),
+                                    AsyncResult.isSuccess(h.queries.mirror) &&
+                                      h.queries.mirror.value.tokenSecret ===
+                                        secret.name
+                                      ? [
+                                          " ",
+                                          h.span
+                                            .class("badge")
+                                            .children("mirror token"),
+                                        ]
+                                      : null,
                                     h.span
                                       .class("muted")
                                       .children(
@@ -368,8 +386,8 @@ export const RepoSettingsPage = Html.component({
                       id: "secret-name",
                       name: "name",
                       required: "",
-                      pattern: "[A-Z_][A-Z0-9_]{0,63}",
-                      title: "Capital letters, digits and _",
+                      pattern: SECRET_NAME_PATTERN,
+                      title: SECRET_NAME_TITLE,
                       autocomplete: "off",
                     }),
                     h.label.attr("for", "secret-value").children("Value"),
@@ -436,7 +454,8 @@ export const RepoSettingsPage = Html.component({
                       id: "mirror-secret",
                       name: "tokenSecret",
                       required: "",
-                      pattern: "[A-Z_][A-Z0-9_]{0,63}",
+                      pattern: SECRET_NAME_PATTERN,
+                      title: SECRET_NAME_TITLE,
                       autocomplete: "off",
                     }),
                     h.button.attr("type", "submit").children("Save mirror"),

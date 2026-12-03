@@ -165,6 +165,8 @@ const FORM_ERRORS: Record<string, string> = {
     "Nothing to run there: it has no .ore/ci.json, the file is not valid, or no step runs on that ref.",
   "ci-unavailable": "CI is not answering right now. Try again shortly.",
   "run-active": "That run has not finished yet: re-run it once it has.",
+  "secret-in-use":
+    "The mirror pushes with that secret: change or remove the mirror first.",
   "ci-secrets":
     "The pipeline's secrets are not set, cannot be read, or are not given to runs on that ref.",
 };
