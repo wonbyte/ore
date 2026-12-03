@@ -514,8 +514,8 @@ describe("web UI forms", () => {
     expect(commits).toContain(" UTC</time>");
     const files = await get(`/${repo}/pulls/1/files`);
     expect(files).toContain("README.md");
-    expect(files).toContain('<span class="del">-hello\n</span>');
-    expect(files).toContain('<span class="add">+hello again\n</span>');
+    expect(files).toContain('<span class="code">-hello</span>');
+    expect(files).toContain('<span class="code">+hello again</span>');
     expect(files).toContain("1 file(s) changed, +1 −1");
     // The conversation links to both.
     const conversation = await get(`/${repo}/pulls/1`);
@@ -532,6 +532,85 @@ describe("web UI forms", () => {
         })
       ).status,
     ).toBe(404);
+  });
+
+  it("starts a review thread on a line of the diff", async () => {
+    const { owner, repo, headSha } = await pullFixture();
+    const browser = await signIn(owner);
+    const get = async (path: string) => {
+      const response = await call("GET", path, {
+        headers: { cookie: browser.cookie },
+      });
+      expect(response.status).toBe(200);
+      return response.text();
+    };
+    // Each line links to the form for it.
+    const files = await get(`/${repo}/pulls/1/files`);
+    expect(files).toContain(
+      `href="/${repo}/pulls/1/files?path=README.md&amp;line=1&amp;side=new#line-new-1-README.md"`,
+    );
+    expect(files).toContain(
+      `href="/${repo}/pulls/1/files?path=README.md&amp;line=1&amp;side=old#line-old-1-README.md"`,
+    );
+    const writing = await get(
+      `/${repo}/pulls/1/files?path=README.md&line=1&side=new`,
+    );
+    expect(writing).toContain(`action="/${repo}/pulls/1/threads"`);
+    expect(writing).toContain("Comment on line 1 (Markdown)");
+    const comment = (fields: Record<string, string>) =>
+      post(browser, `/${repo}/pulls/1/threads`, {
+        csrf: browser.csrf,
+        ...fields,
+      });
+    const posted = await comment({
+      path: "README.md",
+      line: "1",
+      side: "new",
+      body: "Say **more**.",
+    });
+    expect(posted.status).toBe(303);
+    const location = posted.headers.get("location") ?? "";
+    expect(location).toMatch(
+      new RegExp(`^/${repo}/pulls/1/files#thread-[0-9a-z]+$`),
+    );
+    const thread = location.split("#")[1] ?? "";
+    // The thread shows beneath its line, and in the conversation.
+    const after = await get(`/${repo}/pulls/1/files`);
+    expect(after).toContain(`id="${thread}"`);
+    expect(after).toContain("<strong>more</strong>");
+    expect(after).toContain(`href="/${repo}/pulls/1#${thread}"`);
+    const conversation = await get(`/${repo}/pulls/1`);
+    expect(conversation).toContain("on README.md:1");
+    const threads = (await (
+      await call("GET", `/api/repos/${repo}/pulls/1/threads`, {
+        headers: { cookie: browser.cookie },
+      })
+    ).json()) as { threads: Array<{ commit: string; side: string }> };
+    expect(threads.threads[0]).toMatchObject({ commit: headSha, side: "new" });
+    // A removed line takes a thread on the old side.
+    const removed = await comment({
+      path: "README.md",
+      line: "1",
+      side: "old",
+      body: "Why drop this?",
+    });
+    expect(removed.status).toBe(303);
+    const both = await get(`/${repo}/pulls/1/files`);
+    expect(both.indexOf("Why drop this?")).toBeGreaterThan(-1);
+    expect(both.indexOf("Why drop this?")).toBeLessThan(
+      both.indexOf("<strong>more</strong>"),
+    );
+    // A line outside the diff is refused back on the files page.
+    const outside = await comment({
+      path: "README.md",
+      line: "99",
+      side: "new",
+      body: "nowhere",
+    });
+    expect(outside.status).toBe(303);
+    expect(outside.headers.get("location")).toBe(
+      `/${repo}/pulls/1/files?error=invalid`,
+    );
   });
 
   it("shows a repository's history, branches and tags", async () => {

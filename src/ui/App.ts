@@ -214,7 +214,7 @@ export const App = Html.component({
             PullFiles: (r) =>
               PullFilesPage(h, {
                 key: AppRoute.printPath(r),
-                props: r.params,
+                props: { ...r.params, ...r.search },
               }),
             RepoSettings: (r) =>
               RepoSettingsPage(h, {

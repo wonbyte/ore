@@ -447,7 +447,10 @@ request list has a form to open one from two of the repository's
 branches (writers); the pull request page has forms to comment on it,
 approve it or request changes (writers other than its author), merge it
 at the head commit the page showed (writers), close or reopen it (its
-author or a writer), and reply to or resolve its threads. Writers start
+author or a writer), and reply to or resolve its threads. Its Files
+changed tab numbers each line; selecting a number opens a form to start
+a review thread on that line (a removed line on the old side), and
+threads written against the head show beneath their lines. Writers start
 a CI run at a branch's tip and re-run a finished one. Writers also
 create and delete branches from the branches page. A repository's admins
 get a settings page (`/<owner>/<name>/settings`) with forms for its
@@ -699,6 +702,7 @@ route means an admin-scoped token is required.
 | `POST /:owner/:name/ci`                                                 | session + CSRF   | form `csrf`, `ref`: run CI at a branch's tip (writers); 303 to the run, or `?error=no-pipeline`                                                                                                                                                                            |
 | `POST /:owner/:name/ci/:run/rerun`                                      | session + CSRF   | form `csrf`: re-run a finished run (writers); `?error=run-active` while it runs                                                                                                                                                                                            |
 | `POST /:owner/:name/pulls/:number/reviews`                              | session + CSRF   | form `csrf`, `verdict` (`comment`, `approve`, `request_changes`), `commit?`, `body`: review; a moved head comes back as `conflict`                                                                                                                                         |
+| `POST /:owner/:name/pulls/:number/threads`                              | session + CSRF   | form `csrf`, `path`, `line`, `side` (`new`, `old`), `body`: a review thread on a line of the diff                                                                                                                                                                          |
 | `POST /:owner/:name/pulls/:number/merge`                                | session + CSRF   | form `csrf`, `method`, `sha`, `deleteHeadBranch?` (`on`): merge; a blocked merge or a moved head comes back as `cannot-merge`                                                                                                                                              |
 | `POST /:owner/:name/pulls/:number/state`                                | session + CSRF   | form `csrf`, `state`: close or reopen; 303 to the pull request                                                                                                                                                                                                             |
 | `POST /:owner/:name/pulls/:number/threads/:id/comments`                 | session + CSRF   | form `csrf`, `body`: reply; 303 to the thread                                                                                                                                                                                                                              |
@@ -1052,6 +1056,7 @@ read for the ore-ci deploy.
 | 6j   | CI secrets and the push mirror in repository settings                                                             | done     |
 | 6k   | Edit issues, pull requests and issue comments from the web UI                                                     | done     |
 | 6l   | Create and delete branches from the web UI                                                                        | done     |
+| 6m   | Review threads on lines of a pull request's Files changed tab in the web UI                                       | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

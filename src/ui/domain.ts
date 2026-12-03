@@ -263,6 +263,7 @@ export const PullFile = Schema.Struct({
 });
 export type PullFile = typeof PullFile.Type;
 export const PullFiles = Schema.Struct({
+  headSha: Schema.String,
   files: Schema.Array(PullFile),
   truncated: Schema.Boolean,
 });
@@ -290,8 +291,11 @@ export const Thread = Schema.Struct({
   author: Schema.String,
   body: Schema.String,
   at: Schema.String,
+  // The head commit it was written against.
+  commit: Schema.optional(Schema.String),
   path: Schema.optional(Schema.String),
   line: Schema.optional(Schema.Number),
+  side: Schema.optional(Schema.String),
   severity: Schema.optional(Schema.String),
   suggestion: Schema.optional(Schema.String),
   resolved: Schema.Boolean,

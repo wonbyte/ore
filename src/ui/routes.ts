@@ -103,8 +103,20 @@ export const AppRoute = Route.union({
   PullCommits: Route.make("/:owner/:name/pulls/:number/commits", {
     params: numbered,
   }),
+  // `path`, `line` and `side` pick the line a new thread goes on.
   PullFiles: Route.make("/:owner/:name/pulls/:number/files", {
     params: numbered,
+    search: {
+      path: Schema.optional(Schema.String),
+      line: Schema.optional(
+        Schema.FiniteFromString.check(
+          Schema.isInt(),
+          Schema.isBetween({ minimum: 1, maximum: 10_000_000 }),
+        ),
+      ),
+      side: Schema.optional(Schema.Literals(["new", "old"])),
+      ...formResult,
+    },
   }),
   Issues: Route.make("/:owner/:name/issues", {
     params: repo,
