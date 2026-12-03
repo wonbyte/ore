@@ -679,11 +679,21 @@ function withLabel(handler: ApiHandler, method: string): ApiHandler {
 // description (writers).
 export const updateLabel = formRoute({
   handler: withLabel(issues.updateLabel, "PATCH"),
-  body: (form) => ({
-    name: form.get("name") ?? "",
-    color: form.get("color") ?? "",
-    description: field(form, "description"),
-  }),
+  // Only what was changed from what the page showed, so a save does not
+  // put back what another writer changed meanwhile.
+  body: (form) => {
+    const color = form.get("color") ?? "";
+    const description = field(form, "description");
+    return {
+      name: form.get("name") ?? "",
+      ...(color.toLowerCase() !== (form.get("shownColor") ?? "").toLowerCase()
+        ? { color }
+        : {}),
+      ...(description !== (form.get("shownDescription") ?? "")
+        ? { description }
+        : {}),
+    };
+  },
   back: labelsPath,
   done: (params) => `${labelsPath(params)}?done=saved`,
 });
@@ -696,7 +706,7 @@ export const deleteLabel = formRoute({
   back: labelsPath,
   done: (params) => `${labelsPath(params)}?done=deleted`,
   refusal: (status, message) =>
-    status === 404 && message === "label not found" ? "done" : undefined,
+    status === 404 && message === issues.LABEL_NOT_FOUND ? "done" : undefined,
 });
 
 function pullPath(params: RouteParams): string {

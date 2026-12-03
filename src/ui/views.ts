@@ -200,6 +200,20 @@ const FORM_ERRORS: Record<string, string> = {
     "The pipeline's secrets are not set, cannot be read, or are not given to runs on that ref.",
 };
 
+// Whether the viewer writes to the repository with a session that writes:
+// what labels, assignees and refs take (the repository's yourRole is
+// already capped by the token's scope).
+export function writes(
+  session: { readonly scope: string } | null,
+  role: string | undefined,
+): boolean {
+  return (
+    session !== null &&
+    session.scope !== "read" &&
+    (role === "write" || role === "admin")
+  );
+}
+
 export function formError<Msg>(
   h: Html.H<Msg>,
   code: string | undefined,

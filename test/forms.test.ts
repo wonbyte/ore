@@ -1396,6 +1396,8 @@ describe("web UI forms", () => {
     expect(
       await location(`/${repo}/labels/edit`, {
         name: "needs review",
+        shownColor: "#d73a4a",
+        shownDescription: "old",
         color: "#00ff00",
         description: "new",
       }),
@@ -1408,9 +1410,29 @@ describe("web UI forms", () => {
     expect(labels).toMatchObject([
       { name: "needs review", color: "00ff00", description: "new" },
     ]);
+    // Another writer's change stands: only what this form changed goes.
+    await call("PATCH", `/api/repos/${repo}/labels/needs%20review`, {
+      token: owner.token,
+      body: { color: "0000ff" },
+    });
+    await location(`/${repo}/labels/edit`, {
+      name: "needs review",
+      shownColor: "#00ff00",
+      shownDescription: "new",
+      color: "#00ff00",
+      description: "newer",
+    });
+    const after = (await (
+      await call("GET", `/api/repos/${repo}/labels`, { token: owner.token })
+    ).json()) as { labels: { color: string; description: string }[] };
+    expect(after.labels[0]).toMatchObject({
+      color: "0000ff",
+      description: "newer",
+    });
     expect(
       await location(`/${repo}/labels/edit`, {
         name: "needs review",
+        shownColor: "#0000ff",
         color: "green",
         description: "",
       }),
