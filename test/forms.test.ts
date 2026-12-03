@@ -1166,6 +1166,15 @@ describe("web UI forms", () => {
     expect(html).toContain("<code>https://example.com/mirror.git</code>");
     expect(html).toContain(`action="/${repo}/secrets/DEPLOY_TOKEN/delete"`);
     expect(html).toContain(`action="/${repo}/mirror/remove"`);
+    expect(html).toContain(">mirror token</span>");
+    // The mirror's token cannot go while the mirror uses it.
+    expect(
+      (
+        await post(browser, `/${repo}/secrets/DEPLOY_TOKEN/delete`, {
+          csrf: browser.csrf,
+        })
+      ).headers.get("location"),
+    ).toBe(`${settings}?error=secret-in-use`);
     // Remove both; removing again is what was asked too.
     for (const path of [
       `/${repo}/mirror/remove`,

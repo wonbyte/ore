@@ -46,7 +46,8 @@ export type FormError =
   | "no-pipeline"
   | "ci-unavailable"
   | "run-active"
-  | "ci-secrets";
+  | "ci-secrets"
+  | "secret-in-use";
 
 function errorCode(status: number): FormError | null {
   switch (status) {
@@ -767,7 +768,9 @@ export const setSecret = formRoute({
     }),
   body: (form) => ({
     name: (form.get("name") ?? "").trim(),
-    value: field(form, "value"),
+    // A pasted token often ends in a line break, which would end up in
+    // an Authorization header.
+    value: field(form, "value").replace(/[\r\n]+$/, ""),
   }),
   back: settingsPath,
   done: (params) => `${settingsPath(params)}?done=secrets`,
@@ -781,7 +784,11 @@ export const deleteSecret = formRoute({
   done: (params) => `${settingsPath(params)}?done=secrets`,
   // Already gone is what was asked (not a repository hidden from them).
   refusal: (status, message) =>
-    status === 404 && message === "secret not found" ? "done" : undefined,
+    status === 404 && message === "secret not found"
+      ? "done"
+      : status === 409
+        ? "secret-in-use"
+        : undefined,
 });
 
 // POST /<owner>/<name>/mirror: copy every push to a remote.

@@ -236,6 +236,12 @@ export const putSecret: ApiHandler = async (context) => {
 export const deleteSecret: ApiHandler = async (context) => {
   const { repo } = await loadRepo(context, "admin");
   const name = secretParam(context);
+  // The mirror would push with no token: change or remove it first.
+  if ((await context.catalog.getMirror(repo))?.tokenSecret === name)
+    throw new HttpError(
+      "conflict",
+      `the mirror pushes with ${name}; change or remove the mirror first`,
+    );
   if (!(await context.catalog.deleteCiSecret(repo, name)))
     throw new HttpError("not_found", "secret not found");
   context.logger.info("ci.secret_deleted", {
