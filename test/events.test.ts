@@ -134,6 +134,22 @@ describe("the event feed in the repository object", () => {
     expect((await stub.readFeed(2, 10, 50)).events).toEqual([]);
   });
 
+  it("finds a generation's earliest kept event", async () => {
+    const stub = env.REPO_OBJECT.getByName(`first${Date.now().toString(36)}`);
+    expect(await stub.feedEarliest("g1")).toBeNull();
+    await stub.enqueuePushEvents([pushEvent(1), pushEvent(2)]);
+    await stub.enqueuePushEvents([pushEvent(3, "g2"), pushEvent(4, "g2")]);
+    expect(await stub.feedEarliest("g1")).toBe(1);
+    expect(await stub.feedEarliest("g2")).toBe(3);
+    // Remembered once found.
+    expect(await stub.feedEarliest("g2")).toBe(3);
+    expect(await stub.feedEarliest("g3")).toBeNull();
+    await stub.clearFeed();
+    expect(await stub.feedEarliest("g2")).toBeNull();
+    await stub.enqueuePushEvents([pushEvent(5, "g2")]);
+    expect(await stub.feedEarliest("g2")).toBe(5);
+  });
+
   it("is cleared on request and keeps numbering after it", async () => {
     const stub = env.REPO_OBJECT.getByName(`clear${Date.now().toString(36)}`);
     await stub.enqueuePushEvents([pushEvent(1)]);
@@ -250,11 +266,21 @@ describe("the events route", () => {
     expect(deleted.status).toBe(204);
     await createRepo(owner, name);
     const fresh = await events(owner, owner.login, name, "?after=1");
-    expect(fresh.body).toMatchObject({ events: [], next: 1, gap: false });
+    expect(fresh.body).toMatchObject({
+      events: [],
+      next: 1,
+      gap: false,
+      earliest: null,
+    });
     // Another incarnation's events are hidden even if they were left.
     await env.REPO_OBJECT.getByName(
       artifactsRepoName(owner.login, name),
     ).enqueuePushEvents([pushEvent(9, "old-generation")]);
-    expect((await events(owner, owner.login, name)).body["events"]).toEqual([]);
+    const hidden = await events(owner, owner.login, name);
+    expect(hidden.body["events"]).toEqual([]);
+    expect(hidden.body["earliest"]).toBeNull();
+    // The new incarnation's first event is where paging back stops.
+    await pushMain(owner, name);
+    expect((await events(owner, owner.login, name)).body["earliest"]).toBe(3);
   });
 });
