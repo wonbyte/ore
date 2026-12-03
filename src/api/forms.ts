@@ -25,6 +25,7 @@ import * as handlers from "./handlers";
 import type { ApiContext, ApiHandler } from "./handlers";
 import * as issues from "./issues";
 import * as pulls from "./pulls";
+import * as refs from "./refs";
 import * as reviews from "./reviews";
 import type { RouteParams } from "./router";
 import { readForm, redirect, sameOrigin } from "./session";
@@ -48,7 +49,9 @@ export type FormError =
   | "ci-unavailable"
   | "run-active"
   | "ci-secrets"
-  | "secret-in-use";
+  | "secret-in-use"
+  | "branch-exists"
+  | "ref-refused";
 
 function errorCode(status: number): FormError | null {
   switch (status) {
@@ -283,6 +286,66 @@ function edited(form: URLSearchParams, titled: boolean) {
     ...(shown !== null ? { shown } : {}),
   };
 }
+
+function branchesPath(params: RouteParams): string {
+  return `${repoPath(params)}/branches`;
+}
+
+// The branch a form names, as the API's path parameter (a branch name
+// may hold slashes, so it travels in the form, not the form's path).
+function withBranch(handler: ApiHandler, method: string): ApiHandler {
+  return (context) =>
+    context.request.json().then((body) => {
+      const { name, ...rest } = body as { name: string } & Record<
+        string,
+        unknown
+      >;
+      return handler({
+        ...context,
+        params: { ...context.params, branch: name },
+        request: new Request(context.url.toString(), {
+          method,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(rest),
+        }),
+      });
+    });
+}
+
+// A branch rule or the default branch refuses (the push policy's 403).
+function refRefusal(status: number): FormError | undefined {
+  return status === 403 ? "ref-refused" : undefined;
+}
+
+// POST /<owner>/<name>/branches: create a branch at a branch, tag or
+// commit (writers).
+export const createBranch = formRoute({
+  handler: withBranch(refs.createBranch, "PUT"),
+  body: (form) => ({
+    name: (form.get("name") ?? "").trim(),
+    target: (form.get("target") ?? "").trim(),
+  }),
+  back: branchesPath,
+  done: (params) => `${branchesPath(params)}?done=created`,
+  refusal: (status, message) =>
+    status === 409 && / already exists$/.test(message)
+      ? "branch-exists"
+      : refRefusal(status),
+});
+
+// POST /<owner>/<name>/branches/delete: delete the branch the form names
+// (writers; never the default branch).
+export const deleteBranch = formRoute({
+  handler: withBranch(refs.deleteBranch, "DELETE"),
+  body: (form) => ({ name: form.get("name") ?? "" }),
+  back: branchesPath,
+  done: (params) => `${branchesPath(params)}?done=deleted`,
+  // Already gone is what was asked.
+  refusal: (status, message) =>
+    status === 404 && message === "branch not found"
+      ? "done"
+      : refRefusal(status),
+});
 
 // POST /<owner>/<name>/issues/<n>/edit: change an issue's title and
 // description (its author or a writer).

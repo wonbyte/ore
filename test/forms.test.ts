@@ -826,6 +826,62 @@ describe("web UI forms", () => {
     ).toBe(404);
   });
 
+  it("creates and deletes branches from the branches page", async () => {
+    const { owner, repo, baseSha } = await pullFixture();
+    const browser = await signIn(owner);
+    const page = `/${repo}/branches`;
+    const location = async (path: string, fields: Record<string, string>) =>
+      (
+        await post(browser, path, { csrf: browser.csrf, ...fields })
+      ).headers.get("location");
+    const html = await (
+      await call("GET", page, { headers: { cookie: browser.cookie } })
+    ).text();
+    expect(html).toContain(`action="/${repo}/branches"`);
+    expect(html).toContain('aria-label="Delete feature"');
+    // No delete button for the default branch.
+    expect(html).not.toContain('aria-label="Delete main"');
+    expect(
+      await location(`/${repo}/branches`, { name: "topic/x", target: "main" }),
+    ).toBe(`${page}?done=created`);
+    const listed = (await (
+      await call("GET", `/api/repos/${repo}/branches`, { token: owner.token })
+    ).json()) as { branches: { name: string; oid: string }[] };
+    expect(listed.branches.find((b) => b.name === "topic/x")?.oid).toBe(
+      baseSha,
+    );
+    expect(
+      await location(`/${repo}/branches`, { name: "topic/x", target: "main" }),
+    ).toBe(`${page}?error=branch-exists`);
+    expect(
+      await location(`/${repo}/branches`, {
+        name: "bad..name",
+        target: "main",
+      }),
+    ).toBe(`${page}?error=invalid`);
+    expect(
+      await location(`/${repo}/branches/delete`, { name: "topic/x" }),
+    ).toBe(`${page}?done=deleted`);
+    expect(
+      await location(`/${repo}/branches/delete`, { name: "topic/x" }),
+    ).toBe(`${page}?done=deleted`);
+    expect(await location(`/${repo}/branches/delete`, { name: "main" })).toBe(
+      `${page}?error=ref-refused`,
+    );
+    // A reader sees no forms.
+    const reader = await createUser();
+    await call("PUT", `/api/repos/${repo}/collaborators/${reader.login}`, {
+      token: owner.token,
+      body: { role: "read" },
+    });
+    const readerHtml = await (
+      await call("GET", page, {
+        headers: { cookie: (await signIn(reader)).cookie },
+      })
+    ).text();
+    expect(readerHtml).not.toContain('class="write"');
+  });
+
   it("counts a head already merged outside ore as merged", async () => {
     const { owner, writer, name, repo, baseSha, headSha } = await pullFixture();
     // main moves to the head commit without ore's merge.

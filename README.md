@@ -448,9 +448,10 @@ branches (writers); the pull request page has forms to comment on it,
 approve it or request changes (writers other than its author), merge it
 at the head commit the page showed (writers), close or reopen it (its
 author or a writer), and reply to or resolve its threads. Writers start
-a CI run at a branch's tip and re-run a finished one. A repository's
-admins get a settings page (`/<owner>/<name>/settings`) with forms for
-its description, visibility and default branch, its collaborators, its
+a CI run at a branch's tip and re-run a finished one. Writers also
+create and delete branches from the branches page. A repository's admins
+get a settings page (`/<owner>/<name>/settings`) with forms for its
+description, visibility and default branch, its collaborators, its
 branch and tag rules (edited as the API's JSON), its CI secrets (names
 only once set; a value is never shown again) and its push mirror. The
 home page has a form to create a repository, and settings list your
@@ -689,6 +690,8 @@ route means an admin-scoped token is required.
 | `POST /:owner/:name/secrets/:secret/delete`                             | session + CSRF   | form `csrf`: delete a CI secret (admins); `?error=secret-in-use` while the mirror pushes with it                                                                                                                                                                           |
 | `POST /:owner/:name/mirror`                                             | session + CSRF   | form `csrf`, `url`, `tokenSecret`: set the push mirror (admins)                                                                                                                                                                                                            |
 | `POST /:owner/:name/mirror/remove`                                      | session + CSRF   | form `csrf`: remove the push mirror (admins)                                                                                                                                                                                                                               |
+| `POST /:owner/:name/branches`                                           | session + CSRF   | form `csrf`, `name`, `target`: create a branch at a branch, tag or commit (writers); `?error=branch-exists`                                                                                                                                                                |
+| `POST /:owner/:name/branches/delete`                                    | session + CSRF   | form `csrf`, `name`: delete a branch (writers; not the default branch); `?error=ref-refused` when a rule refuses                                                                                                                                                           |
 | `POST /:owner/:name/pulls`                                              | session + CSRF   | form `csrf`, `head`, `base?`, `title`, `body`: open a pull request; 303 to it                                                                                                                                                                                              |
 | `POST /:owner/:name/issues/:number/edit`                                | session + CSRF   | form `csrf`, `title`, `body`, `shown?`: change an issue (its author or a writer); 303 to it; 409 `conflict` if the text changed since `shown`                                                                                                                              |
 | `POST /:owner/:name/issues/:number/comments/:id/edit`                   | session + CSRF   | form `csrf`, `body`, `shown?`: change a comment (its author); 303 to it; as above                                                                                                                                                                                          |
@@ -1048,6 +1051,7 @@ read for the ore-ci deploy.
 | 6i   | CI in the web UI: runs, a run's steps and logs; start a run and re-run one                                        | done     |
 | 6j   | CI secrets and the push mirror in repository settings                                                             | done     |
 | 6k   | Edit issues, pull requests and issue comments from the web UI                                                     | done     |
+| 6l   | Create and delete branches from the web UI                                                                        | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

@@ -6,9 +6,28 @@ import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { GetHistory, GetRepo, ListBranches, ListTags } from "../api";
+import {
+  CurrentSession,
+  GetHistory,
+  GetRepo,
+  ListBranches,
+  ListTags,
+} from "../api";
 import { AppRoute } from "../routes";
-import { administers, commitList, failed, loading, repoHeader } from "../views";
+import {
+  administers,
+  commitList,
+  failed,
+  formError,
+  loading,
+  repoHeader,
+  writeForm,
+} from "../views";
+
+const DONE: Record<string, string> = {
+  created: "Branch created.",
+  deleted: "Branch deleted.",
+};
 
 const PAGE = 30;
 
@@ -131,10 +150,16 @@ export const CommitsPage = Html.component({
 
 export const BranchesPage = Html.component({
   name: "BranchesPage",
-  props: Schema.Struct({ owner: Schema.String, name: Schema.String }),
+  props: Schema.Struct({
+    owner: Schema.String,
+    name: Schema.String,
+    error: Schema.optional(Schema.String),
+    done: Schema.optional(Schema.String),
+  }),
   model: Schema.Null,
   message: Schema.Never,
   queries: {
+    session: { query: CurrentSession, args: () => ({}) },
     repo: {
       query: GetRepo,
       args: ({ props }) => ({ owner: props.owner, name: props.name }),
@@ -157,7 +182,28 @@ export const BranchesPage = Html.component({
     ],
     view: (h) => {
       const { owner, name } = h.props;
-      const here = AppRoute.Branches.href({ params: { owner, name } });
+      const here = AppRoute.Branches.href({
+        params: { owner, name },
+        search: {},
+      });
+      const base = `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
+      const session = AsyncResult.isSuccess(h.queries.session)
+        ? h.queries.session.value
+        : null;
+      const role = AsyncResult.isSuccess(h.queries.repo)
+        ? h.queries.repo.value.yourRole
+        : undefined;
+      // As the API: writers, with a session that writes.
+      const csrf =
+        session !== null &&
+        session.scope !== "read" &&
+        (role === "write" || role === "admin")
+          ? session.csrf
+          : null;
+      const done =
+        h.props.done !== undefined && Object.hasOwn(DONE, h.props.done)
+          ? DONE[h.props.done]
+          : undefined;
       // A tag links by the object it names: a branch of the same name
       // would win a lookup by name.
       const tree = (ref: string) =>
@@ -166,6 +212,8 @@ export const BranchesPage = Html.component({
         AppRoute.Commits.href({ params: { owner, name }, search: { ref } });
       return h.section(
         repoHeader(h, owner, name, "code", administers(h.queries.repo)),
+        formError(h, h.props.error),
+        done === undefined ? null : h.p.attr("role", "status").children(done),
         h.h2("Branches"),
         AsyncResult.match(h.queries.branches, {
           onInitial: () => loading(h, "branches"),
@@ -204,10 +252,55 @@ export const BranchesPage = Html.component({
                                 .attr("href", history(branch.name))
                                 .children("History"),
                             ),
+                          csrf === null || branch.default
+                            ? null
+                            : writeForm(
+                                h,
+                                `${base}/branches/delete`,
+                                csrf,
+                                h.input.attrs({
+                                  type: "hidden",
+                                  name: "name",
+                                  value: branch.name,
+                                }),
+                                h.button
+                                  .attrs({
+                                    type: "submit",
+                                    "aria-label": `Delete ${branch.name}`,
+                                  })
+                                  .children("Delete"),
+                              ),
                         ),
                     ),
                   ),
         }),
+        csrf === null
+          ? null
+          : writeForm(
+              h,
+              `${base}/branches`,
+              csrf,
+              h.label.attr("for", "branch-name").children("New branch"),
+              h.input.attrs({
+                id: "branch-name",
+                name: "name",
+                required: "",
+                maxlength: "255",
+                autocomplete: "off",
+              }),
+              h.label
+                .attr("for", "branch-target")
+                .children("From (a branch, tag or commit id)"),
+              h.input.attrs({
+                id: "branch-target",
+                name: "target",
+                required: "",
+                value: AsyncResult.isSuccess(h.queries.repo)
+                  ? h.queries.repo.value.defaultBranch
+                  : "",
+              }),
+              h.button.attr("type", "submit").children("Create branch"),
+            ),
         h.h2("Tags"),
         AsyncResult.match(h.queries.tags, {
           onInitial: () => loading(h, "tags"),
@@ -242,4 +335,11 @@ export const BranchesPage = Html.component({
       );
     },
   })
-  .pipe(Component.provide([GetRepo.layer, ListBranches.layer, ListTags.layer]));
+  .pipe(
+    Component.provide([
+      CurrentSession.layer,
+      GetRepo.layer,
+      ListBranches.layer,
+      ListTags.layer,
+    ]),
+  );
