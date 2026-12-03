@@ -10,6 +10,7 @@ import { CurrentUser } from "./api";
 import { BlobPage } from "./pages/Blob";
 import { HomePage } from "./pages/Home";
 import { IssuePage, IssuesPage } from "./pages/Issues";
+import { LabelsPage } from "./pages/Labels";
 import { LoginPage } from "./pages/Login";
 import { OrgMembersPage } from "./pages/Org";
 import { OwnerPage } from "./pages/Owner";
@@ -214,6 +215,11 @@ export const App = Html.component({
               }),
             PullFiles: (r) =>
               PullFilesPage(h, {
+                key: AppRoute.printPath(r),
+                props: { ...r.params, ...r.search },
+              }),
+            Labels: (r) =>
+              LabelsPage(h, {
                 key: AppRoute.printPath(r),
                 props: { ...r.params, ...r.search },
               }),

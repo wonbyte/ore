@@ -442,8 +442,9 @@ and issues (with comments), and settings. Signed in, issues and pull
 requests can be edited (title and description: the author or a writer; a
 comment: its author), the issue pages have forms to open an issue,
 comment, and close (as completed or not planned) or reopen one; writers
-also create labels and set an issue's labels and assignees; the pull
-request list has a form to open one from two of the repository's
+also create labels (and change or delete them on the labels page,
+`/<owner>/<name>/labels`) and set an issue's labels and assignees; the
+pull request list has a form to open one from two of the repository's
 branches (writers); the pull request page has forms to comment on it,
 approve it or request changes (writers other than its author), merge it
 at the head commit the page showed (writers), close or reopen it (its
@@ -692,6 +693,8 @@ route means an admin-scoped token is required.
 | `POST /:owner/:name/issues/:number/state`                               | session + CSRF   | form `csrf`, `state`, `reason?`: close or reopen; 303 to the issue                                                                                                                                                                                                                                                          |
 | `POST /:owner/:name/issues/:number/labels`                              | session + CSRF   | form `csrf`, `label`/`shownLabel` (repeated), `assignees`/`shownAssignees` (logins split on commas or spaces): applies what changed from what the page showed to the issue as it is now                                                                                                                                     |
 | `POST /:owner/:name/labels`                                             | session + CSRF   | form `csrf`, `name`, `color` (`#rrggbb`), `description?`: create a label; 303 to the issues                                                                                                                                                                                                                                 |
+| `POST /:owner/:name/labels/edit`                                        | session + CSRF   | form `csrf`, `name`, `color`, `description`: change a label (writers); 303 to `/labels?done=saved`                                                                                                                                                                                                                          |
+| `POST /:owner/:name/labels/delete`                                      | session + CSRF   | form `csrf`, `name`: delete a label (writers); one already gone counts as deleted                                                                                                                                                                                                                                           |
 | `POST /:owner/:name/settings`                                           | session + CSRF   | form `csrf`, `description?`, `visibility?`, `defaultBranch?`: update the repository (admins); 303 to its settings                                                                                                                                                                                                           |
 | `POST /:owner/:name/collaborators`                                      | session + CSRF   | form `csrf`, `login`, `role`: add a collaborator or change their role (admins)                                                                                                                                                                                                                                              |
 | `POST /:owner/:name/collaborators/:login/remove`                        | session + CSRF   | form `csrf`: remove a collaborator (admins)                                                                                                                                                                                                                                                                                 |
@@ -1078,6 +1081,7 @@ read for the ore-ci deploy.
 | 6p   | Organizations in the web UI: create one, see and manage its members                                               | done     |
 | 6q   | Import a repository from the web UI, and show an import's state                                                   | done     |
 | 6r   | Dismiss a review from the web UI, and show who dismissed it and why                                               | done     |
+| 6s   | A labels page: change a label's colour and description, or delete it                                              | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

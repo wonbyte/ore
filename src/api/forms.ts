@@ -647,6 +647,58 @@ export const createLabel = formRoute({
   refusal: (status) => (status === 409 ? "label-exists" : undefined),
 });
 
+function labelsPath(params: RouteParams): string {
+  return `${repoPath(params)}/labels`;
+}
+
+// The label a form names, as the API's path parameter: a name may hold
+// any character but a comma, so it travels in the form.
+function withLabel(handler: ApiHandler, method: string): ApiHandler {
+  return (context) =>
+    context.request.json().then((body) => {
+      const { name, ...rest } = body as { name: string } & Record<
+        string,
+        unknown
+      >;
+      // No label has no name: not one already gone.
+      if (name === "")
+        throw new HttpError("unprocessable", "a label name is required");
+      return handler({
+        ...context,
+        params: { ...context.params, label: name },
+        request: new Request(context.url.toString(), {
+          method,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(rest),
+        }),
+      });
+    });
+}
+
+// POST /<owner>/<name>/labels/edit: change a label's colour and
+// description (writers).
+export const updateLabel = formRoute({
+  handler: withLabel(issues.updateLabel, "PATCH"),
+  body: (form) => ({
+    name: form.get("name") ?? "",
+    color: form.get("color") ?? "",
+    description: field(form, "description"),
+  }),
+  back: labelsPath,
+  done: (params) => `${labelsPath(params)}?done=saved`,
+});
+
+// POST /<owner>/<name>/labels/delete: delete a label (writers); one
+// already gone is what was asked.
+export const deleteLabel = formRoute({
+  handler: withLabel(issues.deleteLabel, "DELETE"),
+  body: (form) => ({ name: form.get("name") ?? "" }),
+  back: labelsPath,
+  done: (params) => `${labelsPath(params)}?done=deleted`,
+  refusal: (status, message) =>
+    status === 404 && message === "label not found" ? "done" : undefined,
+});
+
 function pullPath(params: RouteParams): string {
   return `${repoPath(params)}/pulls/${params["number"] ?? ""}`;
 }

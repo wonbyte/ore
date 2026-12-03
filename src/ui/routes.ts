@@ -131,6 +131,13 @@ export const AppRoute = Route.union({
     params: repo,
     search: { ...issueState, ...formResult },
   }),
+  Labels: Route.make("/:owner/:name/labels", {
+    params: repo,
+    search: {
+      error: Schema.optional(Schema.String),
+      done: Schema.optional(Schema.String),
+    },
+  }),
   Issue: Route.make("/:owner/:name/issues/:number", {
     params: numbered,
     search: formResult,
