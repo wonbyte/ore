@@ -837,7 +837,9 @@ export const listPullFiles: ApiHandler = async (context) => {
       const slice = diff.files.slice(offset, offset + PARALLEL_BLOB_READS);
       const patched = await Promise.all(
         slice.map(async (file) => {
-          if (!withPatches || budget <= 0) return fileView(file, null);
+          if (!withPatches) return fileView(file, null);
+          // The answer's budget is spent: say so, as for a large patch.
+          if (budget <= 0) return fileView(file, { kind: "too_large" });
           // One side is enough to say why: read it before the other.
           const before = await blobBytes(artifacts, file.oldOid, file.oldMode);
           if (before !== null && !(before instanceof Uint8Array))
