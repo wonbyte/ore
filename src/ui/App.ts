@@ -133,7 +133,10 @@ export const App = Html.component({
                 },
               }),
             Pull: (r) =>
-              PullPage(h, { key: AppRoute.printPath(r), props: r.params }),
+              PullPage(h, {
+                key: AppRoute.printPath(r),
+                props: { ...r.params, error: r.search.error },
+              }),
             Issues: (r) =>
               IssuesPage(h, {
                 key: AppRoute.printPath(r),

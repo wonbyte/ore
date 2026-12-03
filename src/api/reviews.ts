@@ -472,6 +472,11 @@ export const listThreads: ApiHandler = async (context) => {
   const resolved = url.searchParams.get("resolved");
   if (resolved !== null && resolved !== "true" && resolved !== "false")
     throw new HttpError("unprocessable", "resolved must be true or false");
+  // With replies=true each thread carries its replies' records instead of
+  // their ids: what the web UI shows, in one call.
+  const withReplies = url.searchParams.get("replies");
+  if (withReplies !== null && withReplies !== "true" && withReplies !== "false")
+    throw new HttpError("unprocessable", "replies must be true or false");
   const index = (
     await context.catalog.getThreadIndex(repo, pull.number)
   ).filter(
@@ -486,7 +491,23 @@ export const listThreads: ApiHandler = async (context) => {
     );
     for (const thread of read) if (thread !== null) threads.push(thread);
   }
-  return json({ threads });
+  if (withReplies !== "true") return json({ threads });
+  const full = [];
+  for (let at = 0; at < threads.length; at += PARALLEL_RECORD_READS)
+    full.push(
+      ...(await Promise.all(
+        threads.slice(at, at + PARALLEL_RECORD_READS).map(async (thread) => ({
+          ...thread,
+          replies: await context.catalog.getComments(
+            repo,
+            pull.number,
+            thread.id,
+            thread.replies,
+          ),
+        })),
+      )),
+    );
+  return json({ threads: full });
 };
 
 export const createThread: ApiHandler = async (context) => {

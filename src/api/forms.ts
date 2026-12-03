@@ -19,6 +19,8 @@ import { csrfToken } from "../auth/session";
 import { HttpError, isHttpError } from "../errors";
 import type { ApiContext, ApiHandler } from "./handlers";
 import * as issues from "./issues";
+import * as pulls from "./pulls";
+import * as reviews from "./reviews";
 import type { RouteParams } from "./router";
 import { readForm, redirect, sameOrigin } from "./session";
 
@@ -27,7 +29,13 @@ const MAX_FORM_BYTES = 128 * 1024;
 
 // The codes a page knows how to show (src/ui/views.ts formError).
 export type FormError =
-  "expired" | "invalid" | "forbidden" | "missing" | "conflict" | "too-large";
+  | "expired"
+  | "invalid"
+  | "forbidden"
+  | "missing"
+  | "conflict"
+  | "too-large"
+  | "cannot-merge";
 
 function errorCode(status: number): FormError | null {
   switch (status) {
@@ -67,17 +75,22 @@ interface FormSpec {
   readonly back: (params: RouteParams) => string;
   // Where to go once the API accepted it, from its JSON answer.
   readonly done: (params: RouteParams, answer: unknown) => string;
+  // A code of the form's own for a refusal status, before the general
+  // ones (a merge's 409 means it cannot merge, not that it raced).
+  readonly refusal?: (status: number) => FormError | undefined;
 }
 
 function formRoute(spec: FormSpec): ApiHandler {
   return async (context) => {
-    // "/api/..." and the like are never an owner's, and an issue number
-    // is digits: anything else is no such route (and never reaches a
-    // redirect's Location).
+    // "/api/..." and the like are never an owner's, a number is digits
+    // and a thread id is hex: anything else is no such route (and never
+    // reaches a redirect's Location).
     const number = context.params["number"];
+    const thread = context.params["thread"];
     if (
       RESERVED_OWNER_NAMES.has(context.params["owner"] ?? "") ||
-      (number !== undefined && !/^[1-9][0-9]{0,8}$/.test(number))
+      (number !== undefined && !/^[1-9][0-9]{0,8}$/.test(number)) ||
+      (thread !== undefined && !/^[0-9a-f]{12}$/.test(thread))
     )
       throw new HttpError("not_found", "no such route");
     if (!sameOrigin(context))
@@ -111,12 +124,22 @@ function formRoute(spec: FormSpec): ApiHandler {
         body: JSON.stringify(spec.body(form)),
       }),
     };
+    const refused = (status: number) =>
+      spec.refusal?.(status) ?? errorCode(status);
     let response: Response;
     try {
       response = await spec.handler(apiContext);
     } catch (error) {
-      const code = isHttpError(error) ? errorCode(error.status) : null;
+      const code = isHttpError(error) ? refused(error.status) : null;
       if (code === null) throw error;
+      return redirect(withError(back, code));
+    }
+    // Some handlers answer a refusal rather than throw it (a merge's
+    // blockers).
+    if (!response.ok) {
+      const code = refused(response.status);
+      if (code === null) return response;
+      await response.body?.cancel();
       return redirect(withError(back, code));
     }
     const answer: unknown =
@@ -173,4 +196,59 @@ export const setIssueState = formRoute({
   },
   back: (params) => issuePath(params),
   done: (params) => issuePath(params),
+});
+
+function pullPath(params: RouteParams): string {
+  return `${repoPath(params)}/pulls/${params["number"] ?? ""}`;
+}
+
+// POST /<owner>/<name>/pulls/<number>/reviews: review it (comment,
+// approve or request changes, from the button pressed).
+export const reviewPull = formRoute({
+  handler: reviews.createReview,
+  body: (form) => ({
+    verdict: form.get("verdict") ?? "comment",
+    body: field(form, "body"),
+  }),
+  back: pullPath,
+  done: pullPath,
+});
+
+// POST /<owner>/<name>/pulls/<number>/merge: merge it at the head commit
+// the page showed, so a push since then is not merged unseen.
+export const mergePull = formRoute({
+  handler: pulls.mergePull,
+  body: (form) => ({
+    method: form.get("method") ?? "merge",
+    sha: form.get("sha") ?? "",
+    deleteHeadBranch: form.get("deleteHeadBranch") === "on",
+  }),
+  back: pullPath,
+  done: pullPath,
+  refusal: (status) => (status === 409 ? "cannot-merge" : undefined),
+});
+
+// POST /<owner>/<name>/pulls/<number>/state: close or reopen it.
+export const setPullState = formRoute({
+  handler: pulls.updatePull,
+  body: (form) => ({ state: form.get("state") }),
+  back: pullPath,
+  done: pullPath,
+});
+
+// POST /<owner>/<name>/pulls/<number>/threads/<thread>/comments: reply.
+export const replyToThread = formRoute({
+  handler: reviews.addComment,
+  body: (form) => ({ body: field(form, "body") }),
+  back: pullPath,
+  done: (params) => `${pullPath(params)}#thread-${params["thread"] ?? ""}`,
+});
+
+// POST /<owner>/<name>/pulls/<number>/threads/<thread>/resolve: resolve
+// or reopen it.
+export const resolveThread = formRoute({
+  handler: reviews.updateThread,
+  body: (form) => ({ resolved: form.get("resolved") === "true" }),
+  back: pullPath,
+  done: (params) => `${pullPath(params)}#thread-${params["thread"] ?? ""}`,
 });

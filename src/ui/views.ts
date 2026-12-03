@@ -128,6 +128,8 @@ const FORM_ERRORS: Record<string, string> = {
   missing: "That no longer exists.",
   conflict: "Someone changed this meanwhile. Reload the page and try again.",
   "too-large": "That is too long.",
+  "cannot-merge":
+    "This cannot merge now: see what blocks it, or reload the page if the branch moved.",
 };
 
 export function formError<Msg>(

@@ -123,11 +123,48 @@ export const Pull = Schema.Struct({
   head: Schema.String,
   createdAt: Schema.String,
   commits: Schema.optional(Schema.Number),
+  // The head branch's commit now, which a merge form names so a push
+  // since the page loaded is not merged unseen; null when it is gone.
+  headSha: Schema.optional(Schema.NullOr(Schema.String)),
   reviewDecision: Schema.optional(Schema.String),
   // Each blocker is described with src/api/blockers.ts's describeBlocker.
   blockers: Schema.optional(Schema.Array(Schema.Unknown)),
 });
 export type Pull = typeof Pull.Type;
+
+export const Review = Schema.Struct({
+  id: Schema.String,
+  author: Schema.String,
+  verdict: Schema.String,
+  commit: Schema.String,
+  at: Schema.String,
+  body: Schema.String,
+  dismissed: Schema.optional(Schema.Boolean),
+});
+export const Reviews = Schema.Struct({ reviews: Schema.Array(Review) });
+
+export const ThreadReply = Schema.Struct({
+  id: Schema.String,
+  author: Schema.String,
+  body: Schema.String,
+  at: Schema.String,
+});
+
+export const Thread = Schema.Struct({
+  id: Schema.String,
+  author: Schema.String,
+  body: Schema.String,
+  at: Schema.String,
+  path: Schema.optional(Schema.String),
+  line: Schema.optional(Schema.Number),
+  severity: Schema.optional(Schema.String),
+  suggestion: Schema.optional(Schema.String),
+  resolved: Schema.Boolean,
+  resolvedBy: Schema.optional(Schema.String),
+  replies: Schema.Array(ThreadReply),
+});
+export type Thread = typeof Thread.Type;
+export const Threads = Schema.Struct({ threads: Schema.Array(Thread) });
 
 export const Pulls = Schema.Struct({
   pulls: Schema.Array(Pull),

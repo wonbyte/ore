@@ -436,10 +436,14 @@ owner's repositories, a repository's tree and README (Markdown, without
 raw HTML), a file, pull requests (with their merge blockers) and issues
 (with comments), and settings. Signed in, the issue pages have forms to
 open an issue, comment, and close (as completed or not planned) or
-reopen one. Every form, sign-in and sign-out included, is a plain form
+reopen one; the pull request page has forms to comment on it, approve
+it or request changes (writers other than its author), merge it at the
+head commit the page showed (writers), close or reopen it (its author or
+a writer), and reply to or resolve its threads. Every form, sign-in and sign-out included, is a plain form
 post that answers with a redirect, so it works before the script loads;
 a form the API refuses comes back to its page with a fixed error code
-(`expired`, `invalid`, `forbidden`, `missing`, `conflict`, `too-large`). Pages are `no-store` and send a
+(`expired`, `invalid`, `forbidden`, `missing`, `conflict`, `too-large`,
+and `cannot-merge` when a merge is blocked or the branch moved). Pages are `no-store` and send a
 Content-Security-Policy that allows scripts and styles from ore only.
 
 The browser bundle is built by `npm run build:ui` (Vite, `ui/`) into
@@ -647,6 +651,11 @@ route means an admin-scoped token is required.
 | `POST /:owner/:name/issues`                                             | session + CSRF   | form `csrf`, `title`, `body`: open an issue; 303 to it                                                                                                                                                                                                                    |
 | `POST /:owner/:name/issues/:number/comments`                            | session + CSRF   | form `csrf`, `body`: comment; 303 to the comment                                                                                                                                                                                                                          |
 | `POST /:owner/:name/issues/:number/state`                               | session + CSRF   | form `csrf`, `state`, `reason?`: close or reopen; 303 to the issue                                                                                                                                                                                                        |
+| `POST /:owner/:name/pulls/:number/reviews`                              | session + CSRF   | form `csrf`, `verdict` (`comment`, `approve`, `request_changes`), `body`: review; 303 to the pull request                                                                                                                                                                 |
+| `POST /:owner/:name/pulls/:number/merge`                                | session + CSRF   | form `csrf`, `method`, `sha`, `deleteHeadBranch?` (`on`): merge; a blocked merge or a moved head comes back as `cannot-merge`                                                                                                                                             |
+| `POST /:owner/:name/pulls/:number/state`                                | session + CSRF   | form `csrf`, `state`: close or reopen; 303 to the pull request                                                                                                                                                                                                            |
+| `POST /:owner/:name/pulls/:number/threads/:id/comments`                 | session + CSRF   | form `csrf`, `body`: reply; 303 to the thread                                                                                                                                                                                                                             |
+| `POST /:owner/:name/pulls/:number/threads/:id/resolve`                  | session + CSRF   | form `csrf`, `resolved` (`true`, `false`); 303 to the thread                                                                                                                                                                                                              |
 | `GET /api/auth/providers`                                               | none             | `{ github }`: whether signing in with GitHub is on                                                                                                                                                                                                                        |
 | `GET /api/user/github`                                                  | PAT              | `{ available, account: { id, login, linkedAt } \| null }`: the caller's linked GitHub account                                                                                                                                                                             |
 | `DELETE /api/user/github`                                               | PAT (admin)      | unlink it; ends sessions it started                                                                                                                                                                                                                                       |
@@ -694,7 +703,7 @@ route means an admin-scoped token is required.
 | `GET /api/repos/:owner/:name/commits/:sha/checks`                       | read             | `ore/ci` and the posted checks on a commit                                                                                                                                                                                                                                |
 | `PUT /api/repos/:owner/:name/commits/:sha/checks/:name`                 | write            | post or update `<login>/<name>`: `{ status?, conclusion?, title?, summary?, detailsUrl?, annotations?: [{ path, line, endLine?, level?, message, title? }] }`                                                                                                             |
 | `GET /api/repos/:owner/:name/commits/:sha/checks/:login/:name`          | read             | one check with its annotations                                                                                                                                                                                                                                            |
-| `GET`/`POST /api/repos/:owner/:name/pulls/:number/threads`              | read / read      | list threads (`?resolved=true\|false`); open one `{ path?, line?, side?, severity?, category?, suggestion?, body }`                                                                                                                                                       |
+| `GET`/`POST /api/repos/:owner/:name/pulls/:number/threads`              | read / read      | list threads (`?resolved=true\|false`; `?replies=true` puts each reply's record in `replies` instead of its id); open one `{ path?, line?, side?, severity?, category?, suggestion?, body }`                                                                              |
 | `GET`/`PATCH /api/repos/:owner/:name/pulls/:number/threads/:id`         | read / signed in | a thread with its replies; `{ resolved?, body? }` (resolve: the pull request's author, the thread's author or a writer; body: its author)                                                                                                                                 |
 | `POST /api/repos/:owner/:name/pulls/:number/threads/:id/comments`       | read             | reply `{ body }`                                                                                                                                                                                                                                                          |
 | `PATCH /api/repos/:owner/:name/pulls/:number/threads/:id/comments/:cid` | author           | `{ body }`                                                                                                                                                                                                                                                                |
@@ -984,6 +993,7 @@ read for the ore-ci deploy.
 | 5b   | Sign in with GitHub: OAuth with PKCE for linked accounts; a settings page to link and unlink                      | done     |
 | 5    | SSH keys                                                                                                          | deferred |
 | 6a   | Writes from the web UI: CSRF-checked forms; open, comment on, close and reopen issues                             | done     |
+| 6b   | Pull requests from the web UI: review, approve, merge, close and reopen; reply to and resolve threads             | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

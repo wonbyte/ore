@@ -1,21 +1,33 @@
 // Pull requests: a repository's list, and one pull request with what
-// stands between it and a merge.
+// stands between it and a merge, its reviews and threads. Signed in, the
+// page has forms to review, merge, close or reopen it and to reply to or
+// resolve a thread (src/api/forms.ts).
 
 import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { describeBlocker, type Blocker } from "../../api/blocker";
-import { GetPull, ListPulls } from "../api";
+import {
+  CurrentSession,
+  GetPull,
+  GetRepo,
+  ListPulls,
+  PullReviews,
+  PullThreads,
+} from "../api";
+import type { Thread } from "../domain";
 import { AppRoute } from "../routes";
 import {
   date,
   failed,
+  formError,
   loading,
   markdown,
   pager,
   repoHeader,
   stateBadge,
+  writeForm,
 } from "../views";
 
 const STATES = ["open", "merged", "closed", "all"] as const;
@@ -116,18 +128,124 @@ export const PullsPage = Html.component({
   })
   .pipe(Component.provide(ListPulls.layer));
 
+const VERDICTS: Record<string, string> = {
+  approve: "approved",
+  request_changes: "requested changes",
+  comment: "commented",
+};
+
+function threadView<Msg>(
+  h: Html.H<Msg>,
+  base: string,
+  csrf: string | null,
+  mayResolve: boolean,
+  thread: Thread,
+) {
+  const where =
+    thread.path === undefined
+      ? ""
+      : ` on ${thread.path}${thread.line === undefined ? "" : `:${thread.line}`}`;
+  return h.li
+    .key(thread.id)
+    .attr("id", `thread-${thread.id}`)
+    .children(
+      h.p
+        .class("muted")
+        .children(
+          thread.resolved
+            ? h.span.class("badge closed").children("resolved")
+            : h.span.class("badge open").children("open"),
+          ` ${thread.author}${where} · ${date(thread.at)}`,
+          thread.severity === undefined ? "" : ` · ${thread.severity}`,
+        ),
+      markdown(h, thread.body),
+      thread.suggestion === undefined
+        ? null
+        : h.pre.class("suggestion").children(h.code(thread.suggestion)),
+      thread.replies.length === 0
+        ? null
+        : h.ol
+            .class("comments replies")
+            .children(
+              thread.replies.map((reply) =>
+                h.li
+                  .key(reply.id)
+                  .children(
+                    h.p
+                      .class("muted")
+                      .children(`${reply.author} · ${date(reply.at)}`),
+                    markdown(h, reply.body),
+                  ),
+              ),
+            ),
+      csrf === null
+        ? null
+        : writeForm(
+            h,
+            `${base}/threads/${thread.id}/comments`,
+            csrf,
+            ...bodyField(h, `reply-${thread.id}`, "Reply (Markdown)"),
+            h.button.attr("type", "submit").children("Reply"),
+          ),
+      csrf === null || !mayResolve
+        ? null
+        : writeForm(
+            h,
+            `${base}/threads/${thread.id}/resolve`,
+            csrf,
+            h.input.attrs({
+              type: "hidden",
+              name: "resolved",
+              value: thread.resolved ? "false" : "true",
+            }),
+            h.button
+              .attr("type", "submit")
+              .children(thread.resolved ? "Reopen thread" : "Resolve thread"),
+          ),
+    );
+}
+
+function bodyField<Msg>(h: Html.H<Msg>, id: string, label: string) {
+  return [
+    h.label.attr("for", id).children(label),
+    h.textarea.attrs({ id, name: "body", rows: "4" }),
+  ];
+}
+
 export const PullPage = Html.component({
   name: "PullPage",
   props: Schema.Struct({
     owner: Schema.String,
     name: Schema.String,
     number: Schema.Number,
+    error: Schema.optional(Schema.String),
   }),
   model: Schema.Null,
   message: Schema.Never,
   queries: {
+    session: { query: CurrentSession, args: () => ({}) },
+    repo: {
+      query: GetRepo,
+      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+    },
     pull: {
       query: GetPull,
+      args: ({ props }) => ({
+        owner: props.owner,
+        name: props.name,
+        number: props.number,
+      }),
+    },
+    reviews: {
+      query: PullReviews,
+      args: ({ props }) => ({
+        owner: props.owner,
+        name: props.name,
+        number: props.number,
+      }),
+    },
+    threads: {
+      query: PullThreads,
       args: ({ props }) => ({
         owner: props.owner,
         name: props.name,
@@ -143,20 +261,124 @@ export const PullPage = Html.component({
       Head.title(`#${props.number} · ${props.owner}/${props.name}`),
     ],
     view: (h) => {
-      const { owner, name } = h.props;
+      const { owner, name, number } = h.props;
+      const base = `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/pulls/${number}`;
+      const here = AppRoute.Pull.href({ params: { owner, name, number } });
+      const session = AsyncResult.isSuccess(h.queries.session)
+        ? h.queries.session.value
+        : null;
+      const role = AsyncResult.isSuccess(h.queries.repo)
+        ? h.queries.repo.value.yourRole
+        : undefined;
+      const pull = AsyncResult.isSuccess(h.queries.pull)
+        ? h.queries.pull.value
+        : null;
+      // Only what the API would accept: a read-scoped session writes
+      // nothing; approving, requesting changes and merging take a writer,
+      // and nobody approves their own pull request.
+      const csrf =
+        session === null || session.scope === "read" ? null : session.csrf;
+      const writer = role === "write" || role === "admin";
+      const isAuthor = session !== null && pull?.author === session.login;
+      const mayChangeState = csrf !== null && (writer || isAuthor);
+
+      const reviewForm =
+        csrf === null || pull === null || pull.state !== "open"
+          ? null
+          : h.details.class("new").children(
+              h.summary("Review"),
+              writeForm(
+                h,
+                `${base}/reviews`,
+                csrf,
+                ...bodyField(h, "review", "Review (Markdown)"),
+                h.button
+                  .attrs({ type: "submit", name: "verdict", value: "comment" })
+                  .children("Comment"),
+                ...(!writer || isAuthor
+                  ? []
+                  : [
+                      h.button
+                        .attrs({
+                          type: "submit",
+                          name: "verdict",
+                          value: "approve",
+                        })
+                        .children("Approve"),
+                      h.button
+                        .attrs({
+                          type: "submit",
+                          name: "verdict",
+                          value: "request_changes",
+                        })
+                        .children("Request changes"),
+                    ]),
+              ),
+            );
+
+      const mergeForm =
+        csrf === null ||
+        !writer ||
+        pull === null ||
+        pull.state !== "open" ||
+        pull.headSha === undefined ||
+        pull.headSha === null
+          ? null
+          : writeForm(
+              h,
+              `${base}/merge`,
+              csrf,
+              h.input.attrs({
+                type: "hidden",
+                name: "sha",
+                value: pull.headSha,
+              }),
+              h.select
+                .attrs({ name: "method", "aria-label": "Merge method" })
+                .children(
+                  h.option.attr("value", "merge").children("Merge commit"),
+                  h.option.attr("value", "squash").children("Squash"),
+                  h.option
+                    .attr("value", "fast-forward")
+                    .children("Fast-forward"),
+                ),
+              h.label
+                .class("check")
+                .children(
+                  h.input.attrs({ type: "checkbox", name: "deleteHeadBranch" }),
+                  " Delete the branch",
+                ),
+              h.button.attr("type", "submit").children("Merge"),
+            );
+
+      const stateForm =
+        !mayChangeState ||
+        csrf === null ||
+        pull === null ||
+        pull.state === "merged"
+          ? null
+          : writeForm(
+              h,
+              `${base}/state`,
+              csrf,
+              h.input.attrs({
+                type: "hidden",
+                name: "state",
+                value: pull.state === "open" ? "closed" : "open",
+              }),
+              h.button
+                .attr("type", "submit")
+                .children(
+                  pull.state === "open" ? "Close pull request" : "Reopen",
+                ),
+            );
+
       return h.section(
         repoHeader(h, owner, name, "pulls"),
+        formError(h, h.props.error),
         AsyncResult.match(h.queries.pull, {
           onInitial: () => loading(h, "pull request"),
-          onFailure: (result) =>
-            failed(
-              h,
-              result,
-              "pull request",
-              AppRoute.Pull.href({
-                params: { owner, name, number: h.props.number },
-              }),
-            ),
+          onFailure: (result) => failed(h, result, "pull request", here),
           onSuccess: ({ value: pull }) =>
             h.article(
               h.h2(
@@ -195,10 +417,73 @@ export const PullPage = Html.component({
                                 .children(describeBlocker(blocker as Blocker)),
                             ),
                           ),
+                      mergeForm,
                     ),
             ),
         }),
+        AsyncResult.match(h.queries.reviews, {
+          onInitial: () => null,
+          onFailure: (result) => failed(h, result, "reviews", here),
+          onSuccess: ({ value }) =>
+            value.reviews.length === 0
+              ? null
+              : [
+                  h.h3("Reviews"),
+                  h.ol.class("comments").children(
+                    value.reviews.map((review) =>
+                      h.li
+                        .key(review.id)
+                        .attr("id", `review-${review.id}`)
+                        .children(
+                          h.p
+                            .class("muted")
+                            .children(
+                              `${review.author} ${VERDICTS[review.verdict] ?? review.verdict} · ${date(review.at)}`,
+                              review.dismissed === true ? " · dismissed" : "",
+                            ),
+                          markdown(h, review.body),
+                        ),
+                    ),
+                  ),
+                ],
+        }),
+        AsyncResult.match(h.queries.threads, {
+          onInitial: () => null,
+          onFailure: (result) => failed(h, result, "threads", here),
+          onSuccess: ({ value }) =>
+            value.threads.length === 0
+              ? null
+              : [
+                  h.h3("Threads"),
+                  h.ol
+                    .class("comments threads")
+                    .children(
+                      value.threads.map((thread) =>
+                        threadView(
+                          h,
+                          base,
+                          csrf,
+                          writer ||
+                            isAuthor ||
+                            (session !== null &&
+                              thread.author === session.login),
+                          thread,
+                        ),
+                      ),
+                    ),
+                ],
+        }),
+        reviewForm,
+        stateForm,
       );
     },
   })
-  .pipe(Component.provide(GetPull.layer));
+  .pipe(
+    Component.provide([
+      CurrentSession.layer,
+      GetRepo.layer,
+      GetPull.layer,
+      PullReviews.layer,
+      PullThreads.layer,
+    ]),
+  );

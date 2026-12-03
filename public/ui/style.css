@@ -263,3 +263,20 @@ details.new {
   border-top: 1px solid var(--line);
   margin-top: 1rem;
 }
+form.write label.check {
+  flex-basis: auto;
+  align-self: center;
+}
+form.write select {
+  font: inherit;
+  padding: 0.3rem;
+}
+.replies {
+  margin: 0.5rem 0 0 1rem;
+}
+pre.suggestion {
+  overflow-x: auto;
+  padding: 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}

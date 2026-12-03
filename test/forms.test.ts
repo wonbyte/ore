@@ -4,12 +4,15 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  basic,
   BASE,
   call,
   createRepo,
   createUser,
   type TestUser,
 } from "./helpers/api";
+import { simpleCommit } from "./helpers/git-objects";
+import { pushBody, ZERO } from "./helpers/push";
 
 const FORM = "application/x-www-form-urlencoded";
 
@@ -50,6 +53,50 @@ async function fixture() {
   const owner = await createUser();
   const name = await createRepo(owner, undefined, { visibility: "private" });
   return { owner, name, repo: `${owner.login}/${name}` };
+}
+
+// A repository with main and a feature branch one commit ahead, a pull
+// request from it, and a collaborator who may write.
+async function pullFixture() {
+  const { owner, name, repo } = await fixture();
+  const base = await simpleCommit("README.md", "hello\n", "first");
+  const head = await simpleCommit(
+    "README.md",
+    "hello again\n",
+    "second",
+    base.commitOid,
+  );
+  const pushed = await call(
+    "POST",
+    `/${owner.login}/${name}.git/git-receive-pack`,
+    {
+      headers: {
+        authorization: basic(owner.token),
+        "content-type": "application/x-git-receive-pack-request",
+      },
+      rawBody: await pushBody(
+        [
+          { ref: "refs/heads/main", oldOid: ZERO, newOid: base.commitOid },
+          { ref: "refs/heads/feature", oldOid: ZERO, newOid: head.commitOid },
+        ],
+        [...base.objects, ...head.objects],
+        "report-status",
+      ),
+    },
+  );
+  await pushed.arrayBuffer();
+  expect(pushed.status).toBe(200);
+  const opened = await call("POST", `/api/repos/${repo}/pulls`, {
+    token: owner.token,
+    body: { title: "A change", head: "feature", base: "main" },
+  });
+  expect(opened.status).toBe(201);
+  const writer = await createUser();
+  await call("PUT", `/api/repos/${repo}/collaborators/${writer.login}`, {
+    token: owner.token,
+    body: { role: "write" },
+  });
+  return { owner, writer, repo, headSha: head.commitOid };
 }
 
 describe("web UI forms", () => {
@@ -264,5 +311,155 @@ describe("web UI forms", () => {
       })
     ).text();
     expect(page).not.toContain('class="write"');
+  });
+
+  it("reviews, discusses, closes, reopens and merges a pull request", async () => {
+    const { owner, writer, repo, headSha } = await pullFixture();
+    const author = await signIn(owner);
+    const reviewer = await signIn(writer);
+    const pull = `/${repo}/pulls/1`;
+
+    // The author may not approve their own pull request; the writer may.
+    expect(
+      (
+        await post(author, `${pull}/reviews`, {
+          csrf: author.csrf,
+          verdict: "approve",
+        })
+      ).headers.get("location"),
+    ).toBe(`${pull}?error=forbidden`);
+    const approved = await post(reviewer, `${pull}/reviews`, {
+      csrf: reviewer.csrf,
+      verdict: "approve",
+      body: "Looks good",
+    });
+    expect(approved.headers.get("location")).toBe(pull);
+    const reviews = (await (
+      await call("GET", `/api/repos/${repo}/pulls/1/reviews`, {
+        token: owner.token,
+      })
+    ).json()) as { reviews: { author: string; verdict: string }[] };
+    expect(reviews.reviews).toMatchObject([
+      { author: writer.login, verdict: "approve" },
+    ]);
+
+    // A thread, a reply from the browser, and resolving it.
+    const thread = (await (
+      await call("POST", `/api/repos/${repo}/pulls/1/threads`, {
+        token: writer.token,
+        body: { body: "Why this line?" },
+      })
+    ).json()) as { id: string };
+    const replied = await post(
+      author,
+      `${pull}/threads/${thread.id}/comments`,
+      { csrf: author.csrf, body: "Because\r\nof this" },
+    );
+    expect(replied.headers.get("location")).toBe(`${pull}#thread-${thread.id}`);
+    const resolved = await post(
+      author,
+      `${pull}/threads/${thread.id}/resolve`,
+      {
+        csrf: author.csrf,
+        resolved: "true",
+      },
+    );
+    expect(resolved.headers.get("location")).toBe(
+      `${pull}#thread-${thread.id}`,
+    );
+    const threads = (await (
+      await call("GET", `/api/repos/${repo}/pulls/1/threads?replies=true`, {
+        token: owner.token,
+      })
+    ).json()) as {
+      threads: { resolved: boolean; replies: { body: string }[] }[];
+    };
+    expect(threads.threads).toMatchObject([
+      { resolved: true, replies: [{ body: "Because\nof this" }] },
+    ]);
+    expect(
+      (
+        await call("GET", `/api/repos/${repo}/pulls/1/threads?replies=yes`, {
+          token: owner.token,
+        })
+      ).status,
+    ).toBe(422);
+
+    // The page shows the review, the thread with its reply, and the forms.
+    const html = await (
+      await call("GET", pull, { headers: { cookie: reviewer.cookie } })
+    ).text();
+    expect(html).toContain("Looks good");
+    expect(html).toContain(`id="thread-${thread.id}"`);
+    expect(html).toContain("of this");
+    expect(html).toContain(`action="${pull}/merge"`);
+    expect(html).toContain(`value="${headSha}"`);
+    expect(html).toContain("Request changes");
+
+    // Close and reopen.
+    await post(author, `${pull}/state`, { csrf: author.csrf, state: "closed" });
+    expect(
+      await (
+        await call("GET", `/api/repos/${repo}/pulls/1`, { token: owner.token })
+      ).json(),
+    ).toMatchObject({ state: "closed" });
+    await post(author, `${pull}/state`, { csrf: author.csrf, state: "open" });
+
+    // A merge names the head the page showed: another is refused.
+    const stale = await post(reviewer, `${pull}/merge`, {
+      csrf: reviewer.csrf,
+      method: "merge",
+      sha: "0".repeat(40),
+    });
+    expect(stale.headers.get("location")).toBe(`${pull}?error=cannot-merge`);
+    const page = await call("GET", `${pull}?error=cannot-merge`, {
+      headers: { cookie: reviewer.cookie },
+    });
+    expect(await page.text()).toContain("This cannot merge now");
+    const merged = await post(reviewer, `${pull}/merge`, {
+      csrf: reviewer.csrf,
+      method: "squash",
+      sha: headSha,
+      deleteHeadBranch: "on",
+    });
+    expect(merged.headers.get("location")).toBe(pull);
+    expect(
+      await (
+        await call("GET", `/api/repos/${repo}/pulls/1`, { token: owner.token })
+      ).json(),
+    ).toMatchObject({ state: "merged" });
+    expect(
+      (
+        await call("GET", `/api/repos/${repo}/branches/feature`, {
+          token: owner.token,
+        })
+      ).status,
+    ).toBe(404);
+  });
+
+  it("shows a pull request's forms only to who may use them", async () => {
+    const { owner, repo } = await pullFixture();
+    const author = await signIn(owner);
+    const html = await (
+      await call("GET", `/${repo}/pulls/1`, {
+        headers: { cookie: author.cookie },
+      })
+    ).text();
+    // The owner writes, and may merge or close, but not approve their own.
+    expect(html).toContain(`action="/${repo}/pulls/1/merge"`);
+    expect(html).toContain("Close pull request");
+    expect(html).not.toContain("Request changes");
+    // Signed out: no forms.
+    const anonymous = await (await call("GET", `/${repo}/pulls/1`)).text();
+    expect(anonymous).not.toContain('class="write"');
+    // Odd thread ids are no route.
+    expect(
+      (
+        await post(author, `/${repo}/pulls/1/threads/NOT-HEX/comments`, {
+          csrf: author.csrf,
+          body: "hi",
+        })
+      ).status,
+    ).toBe(404);
   });
 });
