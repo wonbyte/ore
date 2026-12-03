@@ -184,6 +184,9 @@ const FORM_ERRORS: Record<string, string> = {
     "Deleting did not finish. The repository stays hidden until it does: confirm again to finish.",
   "org-exists": "That name is taken by a user or an organization.",
   "last-admin": "An organization must keep at least one admin.",
+  "member-exists":
+    "They already belong: change their role in the list instead.",
+  "too-many-members": "This organization has as many members as it may.",
   "not-confirmed":
     "Type the repository's full name, owner/name, to confirm deleting it.",
   "ref-refused":

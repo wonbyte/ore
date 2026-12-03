@@ -589,7 +589,14 @@ export const getOrg: ApiHandler = async (context) => {
     principal === null
       ? null
       : await context.catalog.getMembership(name, principal.user.login);
-  return json({ name: org.name, createdAt: org.createdAt, yourRole });
+  // As requireOrgAdmin, short of the token's scope.
+  const mayManage = principal?.user.siteAdmin === true || yourRole === "admin";
+  return json({
+    name: org.name,
+    createdAt: org.createdAt,
+    yourRole,
+    mayManage,
+  });
 };
 
 async function requireOrgAdmin(
@@ -611,9 +618,11 @@ async function requireOrgAdmin(
 
 export const listMembers: ApiHandler = async (context) => {
   const org = param(context, "org");
-  const principal = await requirePrincipal(context);
+  // A missing organisation is a 404 even signed out: that one exists is
+  // no secret (GET /api/orgs/:org).
   if ((await context.catalog.getOrg(org)) === null)
     throw new HttpError("not_found", "organisation not found");
+  const principal = await requirePrincipal(context);
   const members = await context.catalog.getMembers(org);
   if (
     !principal.user.siteAdmin &&

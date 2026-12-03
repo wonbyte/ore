@@ -53,7 +53,7 @@ export const OrgMembersPage = Html.component({
         session !== null &&
         session.scope === "admin" &&
         AsyncResult.isSuccess(h.queries.org) &&
-        h.queries.org.value.yourRole === "admin"
+        h.queries.org.value.mayManage
           ? session.csrf
           : null;
       const done =
@@ -154,6 +154,11 @@ export const OrgMembersPage = Html.component({
                       h,
                       `${base}/members`,
                       csrf,
+                      h.input.attrs({
+                        type: "hidden",
+                        name: "add",
+                        value: "1",
+                      }),
                       h.label
                         .attr("for", "member-login")
                         .children("Add a member"),

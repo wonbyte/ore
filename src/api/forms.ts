@@ -58,6 +58,8 @@ export type FormError =
   | "delete-failed"
   | "org-exists"
   | "last-admin"
+  | "member-exists"
+  | "too-many-members"
   | "ref-refused";
 
 function errorCode(status: number): FormError | null {
@@ -714,7 +716,8 @@ export const resolveThread = formRoute({
 export const createRepo = formRoute({
   handler: handlers.createRepo,
   body: (form) => {
-    const owner = form.get("owner") ?? "";
+    // Owners' names are lower case.
+    const owner = (form.get("owner") ?? "").trim().toLowerCase();
     return {
       name: form.get("name") ?? "",
       description: field(form, "description"),
@@ -996,9 +999,11 @@ function orgPath(params: RouteParams): string {
 
 // The catalog's rule that an organisation keeps an admin.
 function orgRefusal(status: number, message: string): FormError | undefined {
-  return status === 422 && message.includes("at least one admin")
-    ? "last-admin"
-    : undefined;
+  if (status === 422 && message.includes("at least one admin"))
+    return "last-admin";
+  if (status === 422 && message.includes("at most")) return "too-many-members";
+  if (status === 409 && message === "already a member") return "member-exists";
+  return undefined;
 }
 
 // POST /settings/orgs: create an organisation, its creator its admin
@@ -1016,8 +1021,22 @@ export const createOrg = formRoute({
 // (organisation admins).
 export const setOrgMember = formRoute({
   handler: (context) =>
-    context.request.json().then((body) => {
-      const { login, role } = body as { login: string; role: unknown };
+    context.request.json().then(async (body) => {
+      const { login, role, add } = body as {
+        login: string;
+        role: unknown;
+        add: boolean;
+      };
+      // Adding someone who already belongs would quietly change their
+      // role (an admin's included): that is the role form's to do.
+      if (
+        add &&
+        (await context.catalog.getMembership(
+          context.params["org"] ?? "",
+          login,
+        )) !== null
+      )
+        throw new HttpError("conflict", "already a member");
       return handlers.setMember({
         ...context,
         params: { ...context.params, login },
@@ -1031,6 +1050,7 @@ export const setOrgMember = formRoute({
   body: (form) => ({
     login: (form.get("login") ?? "").trim().toLowerCase(),
     role: form.get("role") ?? "member",
+    add: form.get("add") === "1",
   }),
   back: orgPath,
   done: (params) => `${orgPath(params)}?done=members`,

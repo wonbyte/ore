@@ -1200,6 +1200,12 @@ describe("web UI forms", () => {
         "location",
       ),
     ).toBe(`/settings/orgs/${org}?error=missing`);
+    // Adding someone who already belongs is refused, not a role change.
+    expect(
+      (await add({ login: admin.login, role: "member", add: "1" })).headers.get(
+        "location",
+      ),
+    ).toBe(`/settings/orgs/${org}?error=member-exists`);
     // A member sees the list but no forms.
     const otherBrowser = await signIn(other);
     const asMember = await page(otherBrowser);
@@ -1231,6 +1237,17 @@ describe("web UI forms", () => {
       ).headers.get("location"),
     ).toBe(`/settings/orgs/${org}?error=forbidden`);
     await add({ login: other.login, role: "admin" });
+    // A repository for the organization, its name as typed.
+    expect(
+      (
+        await post(browser, "/new", {
+          csrf: browser.csrf,
+          owner: ` ${org.toUpperCase()} `,
+          name: "shared",
+          visibility: "private",
+        })
+      ).headers.get("location"),
+    ).toBe(`/${org}/shared`);
     // Leaving lands on the home page.
     expect(
       (
@@ -1243,6 +1260,8 @@ describe("web UI forms", () => {
     ).toBe("/");
     // Outsiders see no members.
     expect((await page(browser)).status).toBe(404);
+    // A missing organization is a 404, signed out too.
+    expect((await call("GET", "/settings/orgs/no-such-org")).status).toBe(404);
     // An organization name no route takes is no route.
     expect(
       (
