@@ -25,6 +25,11 @@ const OMITTED: Record<string, string> = {
   unavailable: "This file could not be read.",
 };
 
+// A commit's time, from Unix seconds.
+function isoTime(seconds: number): string {
+  return new Date(seconds * 1000).toISOString();
+}
+
 function lineClass(line: string): string | undefined {
   if (line.startsWith("@@")) return "hunk";
   if (line.startsWith("+")) return "add";
@@ -48,12 +53,16 @@ function fileView<Msg>(h: Html.H<Msg>, file: PullFile, index: number) {
         h.code(file.path),
         h.span.class("muted").children(counts),
       ),
-      file.patch === undefined
+      // An empty patch: only the mode changed, or an empty file came
+      // or went.
+      file.patch === undefined || file.patch === ""
         ? h.p
             .class("muted")
             .children(
               (file.patchOmitted !== undefined && OMITTED[file.patchOmitted]) ||
-                "No changes to show.",
+                (file.patch === ""
+                  ? "No lines changed."
+                  : "This diff was not loaded."),
             )
         : h.pre.class("diff").children(
             ...file.patch
@@ -110,6 +119,9 @@ export const PullFilesPage = Html.component({
               AppRoute.PullFiles.href({ params: { owner, name, number } }),
             ),
           onSuccess: ({ value }) => {
+            const uncounted = value.files.some(
+              (file) => file.additions === undefined,
+            );
             const added = value.files.reduce(
               (sum, file) => sum + (file.additions ?? 0),
               0,
@@ -123,6 +135,7 @@ export const PullFilesPage = Html.component({
                 .class("muted")
                 .children(
                   `${value.files.length} file(s) changed, +${added} −${deleted}`,
+                  uncounted ? " (not counting files without a diff)" : "",
                   value.truncated
                     ? "; more files changed than are listed."
                     : "",
@@ -196,12 +209,20 @@ export const PullCommitsPage = Html.component({
                             search: { ref: commit.hash },
                           }),
                         )
-                        .children(commit.message.split("\n")[0] ?? ""),
+                        .children(
+                          commit.message.split("\n")[0]?.trim() ||
+                            "(no message)",
+                        ),
                       h.p
                         .class("muted")
                         .children(
                           h.code(commit.hash.slice(0, 7)),
-                          ` · ${commit.author.name} · ${new Date(commit.authoredAt * 1000).toISOString().slice(0, 10)}`,
+                          ` · ${commit.author.name} · `,
+                          h.time
+                            .attr("datetime", isoTime(commit.authoredAt))
+                            .children(
+                              `${isoTime(commit.authoredAt).slice(0, 10)} UTC`,
+                            ),
                         ),
                     ),
                   ),

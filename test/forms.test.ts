@@ -510,7 +510,8 @@ describe("web UI forms", () => {
     expect(commits).toContain(`href="/${repo}/tree?ref=${headSha}"`);
     // Names only: no author's email address.
     expect(commits).not.toContain("@example");
-    expect(commits).toContain('aria-current="page"');
+    expect(commits).toContain('aria-current="page">Commits</a>');
+    expect(commits).toContain(" UTC</time>");
     const files = await get(`/${repo}/pulls/1/files`);
     expect(files).toContain("README.md");
     expect(files).toContain('<span class="del">-hello\n</span>');
