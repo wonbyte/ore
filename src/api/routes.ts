@@ -245,6 +245,7 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/:owner/:name/branches/delete", forms.deleteBranch)
     .add("POST", "/:owner/:name/tags", forms.createTag)
     .add("POST", "/:owner/:name/tags/delete", forms.deleteTag)
+    .add("POST", "/:owner/:name/delete", forms.deleteRepo)
     .add("POST", "/:owner/:name/pulls", forms.createPull)
     .add("POST", "/:owner/:name/pulls/:number/reviews", forms.reviewPull)
     .add("POST", "/:owner/:name/pulls/:number/threads", forms.createThread)

@@ -368,3 +368,8 @@ div.diff > .inline-threads .reply {
   color: var(--muted);
   border-style: dashed;
 }
+button.danger {
+  color: #fff;
+  background: #cf222e;
+  border-color: #cf222e;
+}

@@ -1096,6 +1096,49 @@ describe("web UI forms", () => {
     );
   });
 
+  it("deletes a repository once its name is typed", async () => {
+    const { owner, repo } = await fixture();
+    const browser = await signIn(owner);
+    const settings = await (
+      await call("GET", `/${repo}/settings`, {
+        headers: { cookie: browser.cookie },
+      })
+    ).text();
+    expect(settings).toContain(`action="/${repo}/delete"`);
+    expect(settings).toContain(`Type ${repo} to confirm`);
+    const remove = (confirm: string, who = browser) =>
+      post(who, `/${repo}/delete`, { csrf: who.csrf, confirm });
+    // The wrong name keeps it.
+    const wrong = await remove("someone/else");
+    expect(wrong.headers.get("location")).toBe(
+      `/${repo}/settings?error=not-confirmed`,
+    );
+    expect(
+      (await call("GET", `/api/repos/${repo}`, { token: owner.token })).status,
+    ).toBe(200);
+    // A writer may not, even typing the name.
+    const writer = await createUser();
+    await call("PUT", `/api/repos/${repo}/collaborators/${writer.login}`, {
+      token: owner.token,
+      body: { role: "write" },
+    });
+    const writerBrowser = await signIn(writer);
+    expect((await remove(repo, writerBrowser)).headers.get("location")).toBe(
+      `/${repo}/settings?error=forbidden`,
+    );
+    const done = await remove(repo);
+    expect(done.headers.get("location")).toBe("/?done=repo-deleted");
+    expect(
+      (await call("GET", `/api/repos/${repo}`, { token: owner.token })).status,
+    ).toBe(404);
+    const home = await (
+      await call("GET", "/?done=repo-deleted", {
+        headers: { cookie: browser.cookie },
+      })
+    ).text();
+    expect(home).toContain("Repository deleted.");
+  });
+
   it("counts a head already merged outside ore as merged", async () => {
     const { owner, writer, name, repo, baseSha, headSha } = await pullFixture();
     // main moves to the head commit without ore's merge.

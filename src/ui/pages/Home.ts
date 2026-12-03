@@ -12,7 +12,10 @@ import { OwnerPage } from "./Owner";
 
 export const HomePage = Html.component({
   name: "HomePage",
-  props: Schema.Struct({ error: Schema.optional(Schema.String) }),
+  props: Schema.Struct({
+    error: Schema.optional(Schema.String),
+    done: Schema.optional(Schema.String),
+  }),
   model: Schema.Null,
   message: Schema.Never,
   queries: {
@@ -86,6 +89,9 @@ export const HomePage = Html.component({
               )
             : h.div(
                 formError(h, h.props.error),
+                h.props.done === "repo-deleted"
+                  ? h.p.attr("role", "status").children("Repository deleted.")
+                  : null,
                 newRepo,
                 OwnerPage(h, {
                   key: value.user.login,

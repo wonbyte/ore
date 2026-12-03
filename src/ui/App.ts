@@ -92,7 +92,7 @@ export const App = Html.component({
             Home: (r) =>
               HomePage(h, {
                 key: AppRoute.printPath(r),
-                props: { error: r.search.error },
+                props: { error: r.search.error, done: r.search.done },
               }),
             Login: (r) =>
               LoginPage(h, {
