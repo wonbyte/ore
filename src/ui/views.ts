@@ -130,6 +130,7 @@ const FORM_ERRORS: Record<string, string> = {
   "too-large": "That is too long.",
   "cannot-merge":
     "This cannot merge now: see what blocks it, or reload the page if the branch moved.",
+  "branch-kept": "Merged, but the branch could not be deleted.",
 };
 
 export function formError<Msg>(

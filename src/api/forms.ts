@@ -35,7 +35,8 @@ export type FormError =
   | "missing"
   | "conflict"
   | "too-large"
-  | "cannot-merge";
+  | "cannot-merge"
+  | "branch-kept";
 
 function errorCode(status: number): FormError | null {
   switch (status) {
@@ -75,9 +76,13 @@ interface FormSpec {
   readonly back: (params: RouteParams) => string;
   // Where to go once the API accepted it, from its JSON answer.
   readonly done: (params: RouteParams, answer: unknown) => string;
-  // A code of the form's own for a refusal status, before the general
-  // ones (a merge's 409 means it cannot merge, not that it raced).
-  readonly refusal?: (status: number) => FormError | undefined;
+  // A code of the form's own for a refusal, before the general ones (a
+  // merge's 409 means it cannot merge, not that it raced); "done" when
+  // the refusal means what was asked happened anyway.
+  readonly refusal?: (
+    status: number,
+    message: string,
+  ) => FormError | "done" | undefined;
 }
 
 function formRoute(spec: FormSpec): ApiHandler {
@@ -124,23 +129,31 @@ function formRoute(spec: FormSpec): ApiHandler {
         body: JSON.stringify(spec.body(form)),
       }),
     };
-    const refused = (status: number) =>
-      spec.refusal?.(status) ?? errorCode(status);
+    const refused = (status: number, message: string) =>
+      spec.refusal?.(status, message) ?? errorCode(status);
+    const after = (code: FormError | "done") =>
+      redirect(
+        code === "done"
+          ? spec.done(context.params, null)
+          : withError(back, code),
+      );
     let response: Response;
     try {
       response = await spec.handler(apiContext);
     } catch (error) {
-      const code = isHttpError(error) ? refused(error.status) : null;
+      const code = isHttpError(error)
+        ? refused(error.status, error.message)
+        : null;
       if (code === null) throw error;
-      return redirect(withError(back, code));
+      return after(code);
     }
     // Some handlers answer a refusal rather than throw it (a merge's
     // blockers).
     if (!response.ok) {
-      const code = refused(response.status);
+      const code = refused(response.status, "");
       if (code === null) return response;
       await response.body?.cancel();
-      return redirect(withError(back, code));
+      return after(code);
     }
     const answer: unknown =
       response.status === 204 ? null : await response.json();
@@ -206,10 +219,16 @@ function pullPath(params: RouteParams): string {
 // approve or request changes, from the button pressed).
 export const reviewPull = formRoute({
   handler: reviews.createReview,
-  body: (form) => ({
-    verdict: form.get("verdict") ?? "comment",
-    body: field(form, "body"),
-  }),
+  // The head commit the page showed, so a push since then is not
+  // approved unseen (the API answers 409: conflict).
+  body: (form) => {
+    const commit = form.get("commit");
+    return {
+      verdict: form.get("verdict") ?? "comment",
+      body: field(form, "body"),
+      ...(commit !== null && commit !== "" ? { commit } : {}),
+    };
+  },
   back: pullPath,
   done: pullPath,
 });
@@ -224,8 +243,20 @@ export const mergePull = formRoute({
     deleteHeadBranch: form.get("deleteHeadBranch") === "on",
   }),
   back: pullPath,
-  done: pullPath,
-  refusal: (status) => (status === 409 ? "cannot-merge" : undefined),
+  // Said when asked to delete the branch and it could not be.
+  done: (params, answer) =>
+    (answer as { headBranchDeleted?: unknown } | null)?.headBranchDeleted ===
+    false
+      ? withError(pullPath(params), "branch-kept")
+      : pullPath(params),
+  // A head already in its base was merged outside ore: the pull request
+  // is now merged, which is what was asked (mergePull's message).
+  refusal: (status, message) =>
+    status !== 409
+      ? undefined
+      : / is now merged$/.test(message)
+        ? "done"
+        : "cannot-merge",
 });
 
 // POST /<owner>/<name>/pulls/<number>/state: close or reopen it.
@@ -248,7 +279,14 @@ export const replyToThread = formRoute({
 // or reopen it.
 export const resolveThread = formRoute({
   handler: reviews.updateThread,
-  body: (form) => ({ resolved: form.get("resolved") === "true" }),
+  // Anything but true or false goes to the API as it is, to be refused.
+  body: (form) => {
+    const resolved = form.get("resolved");
+    return {
+      resolved:
+        resolved === "true" ? true : resolved === "false" ? false : resolved,
+    };
+  },
   back: pullPath,
   done: (params) => `${pullPath(params)}#thread-${params["thread"] ?? ""}`,
 });

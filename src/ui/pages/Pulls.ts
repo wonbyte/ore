@@ -153,8 +153,8 @@ function threadView<Msg>(
         .class("muted")
         .children(
           thread.resolved
-            ? h.span.class("badge closed").children("resolved")
-            : h.span.class("badge open").children("open"),
+            ? h.span.class("badge state-closed").children("resolved")
+            : h.span.class("badge state-open").children("open"),
           ` ${thread.author}${where} · ${date(thread.at)}`,
           thread.severity === undefined ? "" : ` · ${thread.severity}`,
         ),
@@ -162,6 +162,13 @@ function threadView<Msg>(
       thread.suggestion === undefined
         ? null
         : h.pre.class("suggestion").children(h.code(thread.suggestion)),
+      (thread.repliesOmitted ?? 0) === 0
+        ? null
+        : h.p
+            .class("muted")
+            .children(
+              `${thread.repliesOmitted} earlier repl${thread.repliesOmitted === 1 ? "y is" : "ies are"} not shown.`,
+            ),
       thread.replies.length === 0
         ? null
         : h.ol
@@ -280,6 +287,13 @@ export const PullPage = Html.component({
         session === null || session.scope === "read" ? null : session.csrf;
       const writer = role === "write" || role === "admin";
       const isAuthor = session !== null && pull?.author === session.login;
+      // An agent and its owner are one party: neither reviews the other.
+      const sameParty =
+        isAuthor ||
+        (session !== null &&
+          pull !== null &&
+          (pull.authorOwner === session.login ||
+            session.owner === pull.author));
       const mayChangeState = csrf !== null && (writer || isAuthor);
 
       const reviewForm =
@@ -291,11 +305,20 @@ export const PullPage = Html.component({
                 h,
                 `${base}/reviews`,
                 csrf,
+                ...(pull.headSha === undefined || pull.headSha === null
+                  ? []
+                  : [
+                      h.input.attrs({
+                        type: "hidden",
+                        name: "commit",
+                        value: pull.headSha,
+                      }),
+                    ]),
                 ...bodyField(h, "review", "Review (Markdown)"),
                 h.button
                   .attrs({ type: "submit", name: "verdict", value: "comment" })
                   .children("Comment"),
-                ...(!writer || isAuthor
+                ...(!writer || sameParty
                   ? []
                   : [
                       h.button

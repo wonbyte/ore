@@ -144,6 +144,9 @@ export const sessionInfo: ApiHandler = async (context) => {
     {
       login: found.principal.user.login,
       scope: found.principal.pat.scope,
+      ...(found.principal.user.owner !== undefined
+        ? { owner: found.principal.user.owner }
+        : {}),
       csrf: await csrfToken(context.env.PAT_PEPPER, found.sessionId),
     },
     200,

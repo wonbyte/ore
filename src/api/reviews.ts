@@ -61,6 +61,8 @@ const MAX_REASON = 1024;
 const PARALLEL_FILE_READS = 4;
 // Catalog records read at once when listing.
 const PARALLEL_RECORD_READS = 16;
+// The most reply records one ?replies=true listing reads.
+export const MAX_LISTED_REPLIES = 200;
 const encoder = new TextEncoder();
 
 // ---- parsing -----------------------------------------------------------------
@@ -492,19 +494,36 @@ export const listThreads: ApiHandler = async (context) => {
     for (const thread of read) if (thread !== null) threads.push(thread);
   }
   if (withReplies !== "true") return json({ threads });
+  // A bounded number of reply reads per call: each thread gets its latest
+  // replies while the budget lasts, and says how many earlier ones it
+  // left out (repliesOmitted), so a busy pull request costs no more than
+  // a page of issue comments times a few.
+  let budget = MAX_LISTED_REPLIES;
+  const wanted = threads.map((thread) => {
+    const take = Math.min(budget, thread.replies.length);
+    budget -= take;
+    return thread.replies.slice(thread.replies.length - take);
+  });
   const full = [];
   for (let at = 0; at < threads.length; at += PARALLEL_RECORD_READS)
     full.push(
       ...(await Promise.all(
-        threads.slice(at, at + PARALLEL_RECORD_READS).map(async (thread) => ({
-          ...thread,
-          replies: await context.catalog.getComments(
-            repo,
-            pull.number,
-            thread.id,
-            thread.replies,
-          ),
-        })),
+        threads.slice(at, at + PARALLEL_RECORD_READS).map(async (thread, i) => {
+          const ids = wanted[at + i] ?? [];
+          return {
+            ...thread,
+            replies:
+              ids.length === 0
+                ? []
+                : await context.catalog.getComments(
+                    repo,
+                    pull.number,
+                    thread.id,
+                    ids,
+                  ),
+            repliesOmitted: thread.replies.length - ids.length,
+          };
+        }),
       )),
     );
   return json({ threads: full });

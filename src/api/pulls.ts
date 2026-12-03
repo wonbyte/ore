@@ -654,7 +654,16 @@ export const listPulls: ApiHandler = async (context) => {
 export const getPull: ApiHandler = async (context) => {
   const { repo } = await loadRepo(context, "read");
   const pull = await loadPull(context, repo);
-  return json(await liveView(context, repo, pull));
+  // An agent author's owner, so a page can tell who may not review it
+  // (an agent and its owner are one party).
+  const [view, author] = await Promise.all([
+    liveView(context, repo, pull),
+    context.catalog.getUser(pull.author),
+  ]);
+  return json({
+    ...view,
+    ...(author?.owner !== undefined ? { authorOwner: author.owner } : {}),
+  });
 };
 
 export const updatePull: ApiHandler = async (context) => {
