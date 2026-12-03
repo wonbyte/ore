@@ -260,8 +260,12 @@ export async function exchangeCode(
     typeof profile.id !== "number" ||
     !Number.isSafeInteger(profile.id) ||
     profile.id <= 0 ||
+    // The id is what counts; the login is only shown, as text. Managed
+    // accounts' logins carry an underscore, so it is only bounded.
     typeof profile.login !== "string" ||
-    !/^[A-Za-z0-9-]{1,39}$/.test(profile.login)
+    profile.login === "" ||
+    profile.login.length > 100 ||
+    /[\0-\x1f\x7f]/.test(profile.login)
   )
     throw new GithubExchangeError(
       "unavailable",

@@ -258,6 +258,81 @@ describe("signing in with GitHub", () => {
     expect(declined.headers.get("location")).toBe("/login?error=github-denied");
   });
 
+  it("needs an admin-scoped session to link", async () => {
+    const owner = await createUser();
+    const created = await call("POST", "/api/user/tokens", {
+      token: owner.token,
+      body: { scope: "read" },
+    });
+    const reader: TestUser = {
+      login: owner.login,
+      token: ((await created.json()) as { token: string }).token,
+    };
+    const session = await sessionOf(reader);
+    const response = await call("POST", "/login/oauth/github/link", {
+      headers: { origin: BASE, cookie: header(session) },
+    });
+    expect(response.status).toBe(303);
+    expect(response.headers.get("location")).toBe(
+      "/settings?error=github-scope",
+    );
+    // A session whose token was revoked cannot link either.
+    const admin = await sessionOf(owner);
+    const tokens = (await (
+      await call("GET", "/api/user/tokens", { token: owner.token })
+    ).json()) as { tokens: { id: string }[] };
+    for (const token of tokens.tokens)
+      await call("DELETE", `/api/user/tokens/${token.id}`, {
+        token: owner.token,
+      });
+    const stale = await call("POST", "/login/oauth/github/link", {
+      headers: { origin: BASE, cookie: header(admin) },
+    });
+    expect(stale.headers.get("location")).toBe("/login?next=%2Fsettings");
+  });
+
+  it("does not bring back a session when the account is linked again", async () => {
+    const user = await createUser();
+    const github = account();
+    await link(user, github);
+    const flow = await started(await call("GET", "/login/oauth/github"));
+    const session = header(cookiesOf(await callback(flow, github)));
+    const me = () => call("GET", "/api/user", { headers: { cookie: session } });
+    expect((await me()).status).toBe(200);
+    await call("DELETE", "/api/user/github", { token: user.token });
+    expect((await me()).status).toBe(401);
+    await link(user, github);
+    expect((await me()).status).toBe(401);
+  });
+
+  it("revokes links with all of the user's tokens", async () => {
+    const user = await createUser();
+    const github = account();
+    await link(user, github);
+    const flow = await started(await call("GET", "/login/oauth/github"));
+    const session = header(cookiesOf(await callback(flow, github)));
+    const reissued = await call("POST", `/admin/users/${user.login}/tokens`, {
+      admin: true,
+      body: { revokeExisting: true },
+    });
+    expect(reissued.status).toBe(201);
+    expect(
+      (await call("GET", "/api/user", { headers: { cookie: session } })).status,
+    ).toBe(401);
+    const again = await started(await call("GET", "/login/oauth/github"));
+    expect((await callback(again, github)).headers.get("location")).toBe(
+      "/login?error=github-unlinked",
+    );
+  });
+
+  it("accepts a managed account's login with an underscore", async () => {
+    const user = await createUser();
+    const github = { id: nextGithubId++, login: "jdoe_acme" };
+    expect((await link(user, github)).headers.get("location")).toBe(
+      "/settings?done=linked",
+    );
+  });
+
   it("links only for the user still signed in", async () => {
     const user = await createUser();
     const session = await sessionOf(user);

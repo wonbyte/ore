@@ -1,7 +1,10 @@
 // Signing in with GitHub (src/auth/github.ts). Only a GitHub account that
 // a user has linked signs in, as that user; GitHub never creates an ore
-// account. A signed-in user links an account from the settings page, and
-// may unlink it there or through the API.
+// account. A user signed in with an admin-scoped token links an account
+// from the settings page (a link is a way in, as a token is); any live
+// session may unlink it there, and the API unlinks it too. Revoking all
+// of a user's tokens also revokes the links made before
+// (isGithubLinkUsable).
 //
 // Every outcome is a redirect to an ore page, whose message is picked by
 // a fixed code in the URL: nothing GitHub sends is shown.
@@ -21,6 +24,7 @@ import {
   sealFlow,
   type OAuthFlow,
 } from "../auth/github";
+import { isGithubLinkUsable, sessionOwner } from "../auth/principal";
 import { createSession, readCookie, sessionCookie } from "../auth/session";
 import { HttpError } from "../errors";
 import { json, noContent } from "../http";
@@ -52,7 +56,13 @@ async function leaveForGithub(
   flow: Omit<OAuthFlow, "state" | "verifier" | "expiresAt">,
 ): Promise<Response> {
   const config = githubOAuthConfig(context.env);
-  if (config === null) return redirect(status, loginError("github-off"));
+  if (config === null)
+    return redirect(
+      status,
+      flow.mode === "link"
+        ? `${SETTINGS}?error=github-off`
+        : loginError("github-off"),
+    );
   const full: OAuthFlow = {
     ...flow,
     state: randomToken(),
@@ -84,12 +94,18 @@ export const startGithubLogin: ApiHandler = async (context) =>
 export const startGithubLink: ApiHandler = async (context) => {
   if (!sameOrigin(context))
     throw new HttpError("forbidden", "link from ore's own page");
-  const session = await currentSession(context);
-  if (session === null)
+  const owner = await sessionOwner(
+    context.request,
+    context.catalog,
+    context.env.PAT_PEPPER,
+  );
+  if (owner === null)
     return redirect(303, `/login?next=${encodeURIComponent(SETTINGS)}`);
+  if (owner.pat.scope !== "admin")
+    return redirect(303, `${SETTINGS}?error=github-scope`);
   return leaveForGithub(context, 303, {
     mode: "link",
-    login: session.login,
+    login: owner.user.login,
     next: SETTINGS,
   });
 };
@@ -98,12 +114,16 @@ export const startGithubLink: ApiHandler = async (context) => {
 export const unlinkGithubForm: ApiHandler = async (context) => {
   if (!sameOrigin(context))
     throw new HttpError("forbidden", "unlink from ore's own page");
-  const session = await currentSession(context);
-  if (session === null)
+  const owner = await sessionOwner(
+    context.request,
+    context.catalog,
+    context.env.PAT_PEPPER,
+  );
+  if (owner === null)
     return redirect(303, `/login?next=${encodeURIComponent(SETTINGS)}`);
-  const link = await context.catalog.unlinkGithub(session.login);
+  const link = await context.catalog.unlinkGithub(owner.user.login);
   if (link !== null)
-    context.logger.info("github.unlinked", { login: session.login });
+    context.logger.info("github.unlinked", { login: owner.user.login });
   // A session the account started has just ended.
   return redirect(303, link === null ? SETTINGS : `${SETTINGS}?done=unlinked`);
 };
@@ -145,25 +165,43 @@ export const githubCallback: ApiHandler = async (context) => {
     return failed("github-failed");
   }
 
-  const session = await currentSession(context);
   if (flow.mode === "link") {
-    // Still signed in as the user who started it.
-    if (session === null || session.login !== flow.login)
+    // Still signed in, with an admin-scoped token, as the user who
+    // started it.
+    const owner = await sessionOwner(
+      context.request,
+      context.catalog,
+      context.env.PAT_PEPPER,
+    );
+    if (
+      owner === null ||
+      owner.user.login !== flow.login ||
+      owner.pat.scope !== "admin"
+    )
       return redirect(302, loginError("github-expired", SETTINGS), [cleared]);
-    const linked = await context.catalog.linkGithub(session.login, {
+    const login = owner.user.login;
+    const linked = await context.catalog.linkGithub(login, {
       id: account.id,
       login: account.login,
       linkedAt: new Date().toISOString(),
     });
     if (!linked) return failed("github-taken");
-    context.logger.info("github.linked", { login: session.login });
+    context.logger.info("github.linked", { login });
     return redirect(302, `${SETTINGS}?done=linked`, [cleared]);
   }
 
-  const login = await context.catalog.userForGithub(account.id);
-  if (login === null || (await context.catalog.getUser(login)) === null)
+  const linked = await context.catalog.userForGithub(account.id);
+  const user =
+    linked === null ? null : await context.catalog.getUser(linked.login);
+  if (
+    linked === null ||
+    user === null ||
+    !isGithubLinkUsable(linked.link, user)
+  )
     return failed("github-unlinked");
+  const login = linked.login;
   // Signing in over a live session ends that one.
+  const session = await currentSession(context);
   if (session !== null) await context.catalog.deleteSession(session);
   const cookie = await createSession(
     context.catalog,

@@ -192,14 +192,16 @@ export class Catalog {
 
   // ---- linked GitHub accounts -------------------------------------------
 
-  // The user a GitHub account signs in as, or null. Both records must
-  // agree: a link or unlink that crashed between its two writes leaves
-  // one of them, which signs no one in.
-  async userForGithub(githubId: string): Promise<string | null> {
+  // The user a GitHub account signs in as, with the link, or null. Both
+  // records must agree: a link or unlink that crashed between its two
+  // writes leaves one of them, which signs no one in.
+  async userForGithub(
+    githubId: string,
+  ): Promise<{ login: string; link: GithubLink } | null> {
     const login = parse<string>(await this.#db.get(keys.github(githubId)));
     if (login === null) return null;
     const link = await this.getGithubLink(login.value);
-    return link?.id === githubId ? login.value : null;
+    return link?.id === githubId ? { login: login.value, link } : null;
   }
 
   async getGithubLink(login: string): Promise<GithubLink | null> {
@@ -212,16 +214,18 @@ export class Catalog {
   // Links a GitHub account to a user, replacing the user's earlier link.
   // The account's own record is claimed first, so two users cannot both
   // link one account; a claim left by a crash (no matching user record)
-  // or already the user's own is taken over. Returns false when another
-  // user holds the account.
+  // is taken over. Since a takeover can race the holder's second write,
+  // the claim is checked again once the user's record is written, and
+  // the loser backs out. Returns false when another user holds the
+  // account.
   async linkGithub(login: string, link: GithubLink): Promise<boolean> {
     const claimed = await withRetry(RETRIES, async () => {
       const current = parse<string>(await this.#db.get(keys.github(link.id)));
-      if (current !== null && current.value !== login) {
+      if (current?.value === login) return true;
+      if (current !== null) {
         const holder = await this.getGithubLink(current.value);
         if (holder?.id === link.id) return false;
       }
-      if (current?.value === login) return true;
       await this.#db.put(
         keys.github(link.id),
         JSON.stringify(login),
@@ -230,21 +234,40 @@ export class Catalog {
       return true;
     });
     if (!claimed) return false;
-    const previous = await this.getGithubLink(login);
-    await this.#db.put(keys.userGithub(login), JSON.stringify(link));
-    if (previous !== null && previous.id !== link.id)
-      await this.#releaseGithub(previous.id, login);
+    const previous = parse<GithubLink>(
+      await this.#db.get(keys.userGithub(login)),
+    );
+    const version = await this.#db.put(
+      keys.userGithub(login),
+      JSON.stringify(link),
+    );
+    const claim = parse<string>(await this.#db.get(keys.github(link.id)));
+    if (claim?.value !== login) {
+      try {
+        await this.#db.delete(keys.userGithub(login), { ifMatch: version });
+      } catch (error) {
+        if (!(error instanceof StrataConflict)) throw error;
+      }
+      return false;
+    }
+    if (previous !== null && previous.value.id !== link.id)
+      await this.#releaseGithub(previous.value.id, login);
     return true;
   }
 
-  // Unlinks the user's GitHub account: the user's record goes first, so
-  // the account stops signing in before its claim is released.
+  // Unlinks the user's GitHub account: the user's record goes first (and
+  // only the version read, so a link written meanwhile stays), so the
+  // account stops signing in before its claim is released.
   async unlinkGithub(login: string): Promise<GithubLink | null> {
-    const link = await this.getGithubLink(login);
-    if (link === null) return null;
-    await this.#db.delete(keys.userGithub(login));
-    await this.#releaseGithub(link.id, login);
-    return link;
+    return withRetry(RETRIES, async () => {
+      const link = parse<GithubLink>(
+        await this.#db.get(keys.userGithub(login)),
+      );
+      if (link === null) return null;
+      await this.#db.delete(keys.userGithub(login), { ifMatch: link.version });
+      await this.#releaseGithub(link.value.id, login);
+      return link.value;
+    });
   }
 
   async #releaseGithub(githubId: string, login: string): Promise<void> {

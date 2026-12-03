@@ -73,7 +73,7 @@ if [ "${#CI_SECRETS_KEY}" -lt 32 ]; then
 fi
 if { [ -n "${OAUTH_CLIENT_ID:-}" ] && [ -z "${OAUTH_CLIENT_SECRET:-}" ]; } || { [ -z "${OAUTH_CLIENT_ID:-}" ] && [ -n "${OAUTH_CLIENT_SECRET:-}" ]; }; then
   echo "deploy: set both OAUTH_CLIENT_ID and OAUTH_CLIENT_SECRET, or neither" >&2
-  exit 1
+  exit 2
 fi
 if [ "${#PAT_PEPPER}" -lt 32 ]; then
   echo "deploy: PAT_PEPPER must be at least 32 characters" >&2

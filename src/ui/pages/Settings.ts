@@ -15,6 +15,8 @@ const ERRORS: Record<string, string> = {
   "github-denied": "GitHub did not grant access.",
   "github-failed": "Linking the GitHub account failed. Try again.",
   "github-off": "Signing in with GitHub is not set up on this server.",
+  "github-scope":
+    "Linking a GitHub account needs a session started with an admin-scoped token.",
 };
 const DONE: Record<string, string> = {
   linked: "GitHub account linked. You can now sign in with GitHub.",

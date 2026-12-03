@@ -46,6 +46,9 @@ for (const name of [
   ...DEPLOY_SECRETS,
 ]) {
   if (!env[name]) {
+    // ore's own deploy step (.ore/ci.json) names every deploy secret, so
+    // git.wonbyte.dev runs with GitHub sign-in on. To turn it off, take
+    // the OAuth names out of DEPLOY_SECRETS and of that step together.
     console.error(`ore-on-ore: ${name} is not set`);
     process.exit(2);
   }
