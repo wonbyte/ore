@@ -18,6 +18,7 @@ import type { Catalog } from "../catalog/catalog";
 import type { PushRecord } from "../catalog/model";
 import { log } from "../log";
 import { isCheckEvent } from "./check";
+import { isIssueEvent } from "./issue";
 import { isPullRequestEvent } from "./pull";
 import { isPushEvent, type PushEvent } from "./push";
 
@@ -43,6 +44,18 @@ export async function consumePushEvents(
       // Nothing consumes these yet; the log line is their record.
       const event = message.body;
       log("info", "events.pull_request", {
+        owner: event.owner,
+        repo: event.repo,
+        number: event.number,
+        action: event.action,
+        by: event.by,
+      });
+      message.ack();
+      continue;
+    }
+    if (isIssueEvent(message.body)) {
+      const event = message.body;
+      log("info", "events.issue", {
         owner: event.owner,
         repo: event.repo,
         number: event.number,

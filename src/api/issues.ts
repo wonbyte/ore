@@ -1,0 +1,720 @@
+// Issues: bugs, tasks and questions, with labels, assignees and comments.
+// They share one number sequence with pull requests, so "#12" names one
+// thing in a repository, and a pull request whose title or body says
+// "closes #12" (or fixes, resolves) closes issue 12 when it is merged
+// into the default branch.
+//
+// Who may do what:
+//   read       see issues, labels and comments
+//   signed in  open an issue, comment (any reader with a token that is
+//              not read-only)
+//   author     edit the title and body, close and reopen their own issue;
+//              edit their own comments
+//   write      all of the above on any issue, set labels and assignees,
+//              manage the label set
+//
+// A read-scoped token never writes, even where the role would allow it.
+
+import type { Principal } from "../auth/principal";
+import {
+  MAX_ASSIGNEES_PER_ISSUE,
+  MAX_CLOSED_BY_PULL,
+  MAX_COMMENT_BYTES,
+  MAX_ISSUE_BODY_BYTES,
+  MAX_ISSUE_TITLE,
+  MAX_LABEL_DESCRIPTION,
+  MAX_LABEL_NAME,
+  MAX_LABELS_PER_ISSUE,
+  MAX_LABELS_PER_REPO,
+  type IssueCloseReason,
+  type IssueCommentRecord,
+  type IssueRecord,
+  type IssueState,
+  type LabelRecord,
+  type PullRequestRecord,
+  type RepoRecord,
+} from "../catalog/model";
+import type { IssueAction, IssueEvent } from "../events/issue";
+import { HttpError } from "../errors";
+import { roleAtLeast, type Role } from "../git/policy";
+import { json, noContent, readJson } from "../http";
+import type { RequestLogger } from "../log";
+import type { Catalog } from "../catalog/catalog";
+import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
+
+const encoder = new TextEncoder();
+const STATES: ReadonlySet<IssueState> = new Set(["open", "closed"]);
+const REASONS: ReadonlySet<IssueCloseReason> = new Set([
+  "completed",
+  "not_planned",
+]);
+
+// ---- parsing -------------------------------------------------------------------
+
+function numberParam(context: ApiContext): number {
+  const raw = param(context, "number");
+  const number = /^[1-9][0-9]{0,8}$/.test(raw) ? Number(raw) : NaN;
+  if (!Number.isSafeInteger(number))
+    throw new HttpError("not_found", "issue not found");
+  return number;
+}
+
+function parseTitle(value: unknown): string {
+  if (
+    typeof value !== "string" ||
+    value.trim().length === 0 ||
+    value.length > MAX_ISSUE_TITLE ||
+    /[\n\r]/.test(value)
+  )
+    throw new HttpError(
+      "unprocessable",
+      `title must be one line of 1 to ${MAX_ISSUE_TITLE} characters`,
+    );
+  return value.trim();
+}
+
+function parseText(
+  value: unknown,
+  field: string,
+  maxBytes: number,
+  required: boolean,
+): string {
+  if (value === undefined && !required) return "";
+  if (
+    typeof value !== "string" ||
+    (required && value.trim().length === 0) ||
+    encoder.encode(value).byteLength > maxBytes
+  )
+    throw new HttpError(
+      "unprocessable",
+      `${field} must be ${required ? "non-empty " : ""}text of at most ${maxBytes} bytes`,
+    );
+  return value;
+}
+
+function validLabelName(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.trim() === value &&
+    value.length >= 1 &&
+    value.length <= MAX_LABEL_NAME &&
+    !/[,\0-\x1f\x7f]/.test(value)
+  );
+}
+
+function parseLabelName(value: unknown): string {
+  if (!validLabelName(value))
+    throw new HttpError(
+      "unprocessable",
+      `a label name is 1 to ${MAX_LABEL_NAME} characters, without commas, control characters or surrounding spaces`,
+    );
+  return value;
+}
+
+function parseColor(value: unknown): string {
+  if (typeof value !== "string" || !/^#?[0-9a-fA-F]{6}$/.test(value))
+    throw new HttpError(
+      "unprocessable",
+      "color must be six hex digits, such as d73a4a",
+    );
+  return value.replace(/^#/, "").toLowerCase();
+}
+
+function parseDescription(value: unknown): string {
+  if (value === undefined) return "";
+  if (
+    typeof value !== "string" ||
+    value.length > MAX_LABEL_DESCRIPTION ||
+    /[\n\r]/.test(value)
+  )
+    throw new HttpError(
+      "unprocessable",
+      `description must be one line of at most ${MAX_LABEL_DESCRIPTION} characters`,
+    );
+  return value;
+}
+
+function parseList(
+  value: unknown,
+  field: string,
+  max: number,
+  valid: (item: unknown) => item is string,
+): string[] {
+  if (!Array.isArray(value) || !value.every(valid))
+    throw new HttpError("unprocessable", `${field} must be a list of names`);
+  const unique = [...new Set(value)];
+  if (unique.length > max)
+    throw new HttpError(
+      "unprocessable",
+      `an issue may have at most ${max} ${field}`,
+    );
+  return unique;
+}
+
+function isLogin(value: unknown): value is string {
+  return typeof value === "string" && /^[a-z0-9][a-z0-9._-]{0,62}$/.test(value);
+}
+
+// ---- access ----------------------------------------------------------------------
+
+// The caller, who must be signed in with a token that may write.
+function participant(principal: Principal | null): Principal {
+  if (principal === null)
+    throw new HttpError("unauthorized", "sign in to take part in issues");
+  if (principal.pat.scope === "read")
+    throw new HttpError("forbidden", "a read-only token cannot change issues");
+  return principal;
+}
+
+function mustWrite(role: Role, action: string): void {
+  if (!roleAtLeast(role, "write"))
+    throw new HttpError("forbidden", `only writers may ${action}`);
+}
+
+async function loadIssue(
+  context: ApiContext,
+  repo: RepoRecord,
+): Promise<IssueRecord> {
+  const issue = await context.catalog.getIssue(repo, numberParam(context));
+  if (issue === null) throw new HttpError("not_found", "issue not found");
+  return issue;
+}
+
+// Labels must exist in the repository's set; they are stored as the
+// set spells them.
+function resolveLabels(
+  names: readonly string[],
+  labels: readonly LabelRecord[],
+): string[] {
+  const byName = new Map(
+    labels.map((label) => [label.name.toLowerCase(), label.name]),
+  );
+  const resolved = names.map((name) => {
+    const found = byName.get(name.toLowerCase());
+    if (found === undefined)
+      throw new HttpError("unprocessable", `no label named ${name}`);
+    return found;
+  });
+  return [...new Set(resolved)];
+}
+
+// Assignees must be users who can read the repository.
+async function checkAssignees(
+  context: ApiContext,
+  repo: RepoRecord,
+  logins: readonly string[],
+): Promise<void> {
+  await Promise.all(
+    logins.map(async (login) => {
+      const user = await context.catalog.getUser(login);
+      const role =
+        user === null ? "none" : await context.catalog.resolveRole(repo, user);
+      if (!roleAtLeast(role, "read"))
+        throw new HttpError(
+          "unprocessable",
+          `${login} cannot be assigned: no such user with access to this repository`,
+        );
+    }),
+  );
+}
+
+// ---- views -----------------------------------------------------------------------
+
+// Labels are shown with their color and description; a label deleted
+// from the set is no longer shown on the issues that carried it.
+function issueView(issue: IssueRecord, labels: readonly LabelRecord[]) {
+  const byName = new Map(labels.map((label) => [label.name, label]));
+  return {
+    ...issue,
+    labels: issue.labels.flatMap((name) => {
+      const label = byName.get(name);
+      return label === undefined ? [] : [label];
+    }),
+  };
+}
+
+// ---- events ----------------------------------------------------------------------
+
+async function emitIssue(
+  env: Env,
+  logger: RequestLogger,
+  repo: RepoRecord,
+  issue: IssueRecord,
+  action: IssueAction,
+  by: string,
+  about: Pick<IssueEvent, "commentId" | "pull"> = {},
+): Promise<void> {
+  const event: IssueEvent = {
+    type: "issue",
+    action,
+    ...about,
+    owner: repo.owner,
+    repo: repo.name,
+    generation: repo.generation,
+    number: issue.number,
+    by,
+    at: new Date().toISOString(),
+    requestId: logger.requestId,
+  };
+  logger.info(`issue.${action}`, {
+    owner: repo.owner,
+    repo: repo.name,
+    number: issue.number,
+    by,
+  });
+  try {
+    await env.REPO_OBJECT.getByName(repo.artifactsName).enqueuePushEvents([
+      event,
+    ]);
+  } catch (error) {
+    // The change is recorded; only its event was lost.
+    logger.error("issue.event_failed", {
+      owner: repo.owner,
+      repo: repo.name,
+      number: issue.number,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+// ---- issues ----------------------------------------------------------------------
+
+export const createIssue: ApiHandler = async (context) => {
+  const { repo, role, principal: maybe } = await loadRepo(context, "read");
+  const principal = participant(maybe);
+  const body = await readJson<Record<string, unknown>>(context.request);
+  const title = parseTitle(body["title"]);
+  const text = parseText(body["body"], "body", MAX_ISSUE_BODY_BYTES, false);
+  const labelSet = await context.catalog.getLabels(repo);
+  let labels: string[] = [];
+  let assignees: string[] = [];
+  if (body["labels"] !== undefined || body["assignees"] !== undefined)
+    mustWrite(role, "set labels or assignees");
+  if (body["labels"] !== undefined)
+    labels = resolveLabels(
+      parseList(body["labels"], "labels", MAX_LABELS_PER_ISSUE, validLabelName),
+      labelSet,
+    );
+  if (body["assignees"] !== undefined) {
+    assignees = parseList(
+      body["assignees"],
+      "assignees",
+      MAX_ASSIGNEES_PER_ISSUE,
+      isLogin,
+    );
+    await checkAssignees(context, repo, assignees);
+  }
+  const now = new Date().toISOString();
+  const by = principal.user.login;
+  const issue = await context.catalog.createIssue(repo, {
+    title,
+    body: text,
+    state: "open",
+    author: by,
+    labels,
+    assignees,
+    comments: 0,
+    createdAt: now,
+    updatedAt: now,
+  });
+  await emitIssue(context.env, context.logger, repo, issue, "opened", by);
+  return json(issueView(issue, labelSet), 201);
+};
+
+export const listIssues: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "read");
+  const search = context.url.searchParams;
+  const state = search.get("state") ?? "open";
+  if (state !== "all" && !STATES.has(state as IssueState))
+    throw new HttpError("unprocessable", "state must be open, closed or all");
+  const limit = Number(search.get("limit") ?? "30");
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100)
+    throw new HttpError("unprocessable", "limit must be from 1 to 100");
+  const rawBefore = search.get("before");
+  const before = rawBefore === null ? null : Number(rawBefore);
+  if (before !== null && (!Number.isSafeInteger(before) || before < 1))
+    throw new HttpError("unprocessable", "before must be an issue number");
+  const rawLabels = search.get("labels");
+  const wanted =
+    rawLabels === null
+      ? []
+      : rawLabels
+          .split(",")
+          .map((name) => name.trim().toLowerCase())
+          .filter((name) => name !== "");
+  const assignee = search.get("assignee");
+  const author = search.get("author");
+  const labelSet = await context.catalog.getLabels(repo);
+  const { issues, next } = await context.catalog.listIssues(
+    repo,
+    (issue) => {
+      if (state !== "all" && issue.state !== state) return false;
+      if (assignee !== null && !issue.assignees.includes(assignee))
+        return false;
+      if (author !== null && issue.author !== author) return false;
+      const carried = new Set(issue.labels.map((name) => name.toLowerCase()));
+      return wanted.every((name) => carried.has(name));
+    },
+    before,
+    limit,
+  );
+  return json({
+    issues: issues.map((issue) => issueView(issue, labelSet)),
+    next,
+  });
+};
+
+export const getIssue: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "read");
+  const [issue, labelSet] = await Promise.all([
+    loadIssue(context, repo),
+    context.catalog.getLabels(repo),
+  ]);
+  return json(issueView(issue, labelSet));
+};
+
+export const updateIssue: ApiHandler = async (context) => {
+  const { repo, role, principal: maybe } = await loadRepo(context, "read");
+  const principal = participant(maybe);
+  const issue = await loadIssue(context, repo);
+  const by = principal.user.login;
+  const writer = roleAtLeast(role, "write");
+  if (issue.author !== by && !writer)
+    throw new HttpError(
+      "forbidden",
+      "only the author or a writer may change an issue",
+    );
+  const body = await readJson<Record<string, unknown>>(context.request);
+  const title =
+    body["title"] === undefined ? undefined : parseTitle(body["title"]);
+  const text =
+    body["body"] === undefined
+      ? undefined
+      : parseText(body["body"], "body", MAX_ISSUE_BODY_BYTES, false);
+  const state = body["state"];
+  if (state !== undefined && !STATES.has(state as IssueState))
+    throw new HttpError("unprocessable", "state must be open or closed");
+  const reason = body["reason"];
+  if (reason !== undefined) {
+    if (!REASONS.has(reason as IssueCloseReason))
+      throw new HttpError(
+        "unprocessable",
+        "reason must be completed or not_planned",
+      );
+    if (state !== "closed")
+      throw new HttpError("unprocessable", "reason goes with state closed");
+  }
+  const labelSet = await context.catalog.getLabels(repo);
+  let labels: string[] | undefined;
+  let assignees: string[] | undefined;
+  if (body["labels"] !== undefined || body["assignees"] !== undefined)
+    mustWrite(role, "set labels or assignees");
+  if (body["labels"] !== undefined)
+    labels = resolveLabels(
+      parseList(body["labels"], "labels", MAX_LABELS_PER_ISSUE, validLabelName),
+      labelSet,
+    );
+  if (body["assignees"] !== undefined) {
+    assignees = parseList(
+      body["assignees"],
+      "assignees",
+      MAX_ASSIGNEES_PER_ISSUE,
+      isLogin,
+    );
+    // Only newly added assignees are checked: removing one who lost
+    // access must stay possible.
+    await checkAssignees(
+      context,
+      repo,
+      assignees.filter((login) => !issue.assignees.includes(login)),
+    );
+  }
+
+  const now = new Date().toISOString();
+  const actions: IssueAction[] = [];
+  const updated = await context.catalog.updateIssue(
+    repo,
+    issue.number,
+    (current) => {
+      actions.length = 0;
+      let next: IssueRecord = current;
+      if (
+        (title !== undefined && title !== current.title) ||
+        (text !== undefined && text !== current.body)
+      ) {
+        next = {
+          ...next,
+          ...(title !== undefined ? { title } : {}),
+          ...(text !== undefined ? { body: text } : {}),
+        };
+        actions.push("edited");
+      }
+      if (labels !== undefined && !sameList(labels, current.labels)) {
+        next = { ...next, labels };
+        actions.push("labeled");
+      }
+      if (assignees !== undefined && !sameList(assignees, current.assignees)) {
+        next = { ...next, assignees };
+        actions.push("assigned");
+      }
+      if (state === "closed" && current.state === "open") {
+        next = {
+          ...next,
+          state: "closed",
+          closedAt: now,
+          closedBy: by,
+          closeReason: (reason as IssueCloseReason | undefined) ?? "completed",
+        };
+        actions.push("closed");
+      } else if (state === "open" && current.state === "closed") {
+        const {
+          closedAt: _at,
+          closedBy: _by,
+          closeReason: _reason,
+          closedByPull: _pull,
+          ...rest
+        } = next;
+        next = { ...rest, state: "open" };
+        actions.push("reopened");
+      }
+      return next;
+    },
+  );
+  for (const action of actions)
+    await emitIssue(context.env, context.logger, repo, updated, action, by);
+  return json(issueView(updated, labelSet));
+};
+
+function sameList(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((item, index) => item === b[index]);
+}
+
+// ---- comments --------------------------------------------------------------------
+
+function commentId(): string {
+  // Time first, so ids sort in the order comments were made.
+  const time = Date.now().toString(36).padStart(9, "0");
+  const bytes = crypto.getRandomValues(new Uint8Array(4));
+  return `${time}${[...bytes].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+}
+
+export const listComments: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "read");
+  const issue = await loadIssue(context, repo);
+  const search = context.url.searchParams;
+  const limit = Number(search.get("limit") ?? "100");
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100)
+    throw new HttpError("unprocessable", "limit must be from 1 to 100");
+  const after = search.get("after");
+  const ids = await context.catalog.getIssueCommentIds(repo, issue.number);
+  const start = after === null ? 0 : ids.indexOf(after) + 1;
+  if (after !== null && start === 0)
+    throw new HttpError("unprocessable", "after must be a comment id");
+  const page = ids.slice(start, start + limit);
+  const comments = await context.catalog.getIssueComments(
+    repo,
+    issue.number,
+    page,
+  );
+  const last = page.at(-1);
+  return json({
+    comments,
+    next: start + limit < ids.length && last !== undefined ? last : null,
+  });
+};
+
+export const addComment: ApiHandler = async (context) => {
+  const { repo, principal: maybe } = await loadRepo(context, "read");
+  const principal = participant(maybe);
+  const issue = await loadIssue(context, repo);
+  const body = await readJson<Record<string, unknown>>(context.request);
+  const comment: IssueCommentRecord = {
+    id: commentId(),
+    author: principal.user.login,
+    authorKind: principal.user.kind ?? "human",
+    body: parseText(body["body"], "body", MAX_COMMENT_BYTES, true),
+    createdAt: new Date().toISOString(),
+  };
+  const updated = await context.catalog.addIssueComment(
+    repo,
+    issue.number,
+    comment,
+  );
+  await emitIssue(
+    context.env,
+    context.logger,
+    repo,
+    updated,
+    "commented",
+    comment.author,
+    { commentId: comment.id },
+  );
+  return json(comment, 201);
+};
+
+export const updateComment: ApiHandler = async (context) => {
+  const { repo, principal: maybe } = await loadRepo(context, "read");
+  const principal = participant(maybe);
+  const issue = await loadIssue(context, repo);
+  const id = param(context, "comment");
+  const body = await readJson<Record<string, unknown>>(context.request);
+  const text = parseText(body["body"], "body", MAX_COMMENT_BYTES, true);
+  const updated = await context.catalog.updateIssueComment(
+    repo,
+    issue.number,
+    id,
+    (current) => {
+      if (current.author !== principal.user.login)
+        throw new HttpError("forbidden", "only its author may edit a comment");
+      return { ...current, body: text, updatedAt: new Date().toISOString() };
+    },
+  );
+  return json(updated);
+};
+
+// ---- labels ----------------------------------------------------------------------
+
+export const listLabels: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "read");
+  return json({ labels: await context.catalog.getLabels(repo) });
+};
+
+export const createLabel: ApiHandler = async (context) => {
+  const { repo, principal } = await loadRepo(context, "write");
+  participant(principal);
+  const body = await readJson<Record<string, unknown>>(context.request);
+  const label: LabelRecord = {
+    name: parseLabelName(body["name"]),
+    color: parseColor(body["color"]),
+    description: parseDescription(body["description"]),
+  };
+  await context.catalog.updateLabels(repo, (current) => {
+    if (
+      current.some(
+        (each) => each.name.toLowerCase() === label.name.toLowerCase(),
+      )
+    )
+      throw new HttpError("conflict", `a label named ${label.name} exists`);
+    if (current.length >= MAX_LABELS_PER_REPO)
+      throw new HttpError(
+        "unprocessable",
+        `a repository may have at most ${MAX_LABELS_PER_REPO} labels`,
+      );
+    return [...current, label];
+  });
+  return json(label, 201);
+};
+
+export const updateLabel: ApiHandler = async (context) => {
+  const { repo, principal } = await loadRepo(context, "write");
+  participant(principal);
+  const name = param(context, "label").toLowerCase();
+  const body = await readJson<Record<string, unknown>>(context.request);
+  if (body["name"] !== undefined)
+    throw new HttpError(
+      "unprocessable",
+      "a label cannot be renamed; create a new one",
+    );
+  const color =
+    body["color"] === undefined ? undefined : parseColor(body["color"]);
+  const description =
+    body["description"] === undefined
+      ? undefined
+      : parseDescription(body["description"]);
+  let updated: LabelRecord | undefined;
+  await context.catalog.updateLabels(repo, (current) => {
+    updated = undefined;
+    const next = current.map((label) => {
+      if (label.name.toLowerCase() !== name) return label;
+      updated = {
+        ...label,
+        ...(color !== undefined ? { color } : {}),
+        ...(description !== undefined ? { description } : {}),
+      };
+      return updated;
+    });
+    if (updated === undefined)
+      throw new HttpError("not_found", "label not found");
+    return next;
+  });
+  return json(updated);
+};
+
+export const deleteLabel: ApiHandler = async (context) => {
+  const { repo, principal } = await loadRepo(context, "write");
+  participant(principal);
+  const name = param(context, "label").toLowerCase();
+  await context.catalog.updateLabels(repo, (current) => {
+    if (!current.some((label) => label.name.toLowerCase() === name))
+      throw new HttpError("not_found", "label not found");
+    return current.filter((label) => label.name.toLowerCase() !== name);
+  });
+  return noContent();
+};
+
+// ---- closing issues from a merge -----------------------------------------------------
+
+const CLOSING =
+  /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#([1-9][0-9]{0,8})\b/gi;
+
+// The issue numbers a pull request's title and body say it closes, in
+// the order they appear, without repeats, at most MAX_CLOSED_BY_PULL.
+export function closingReferences(text: string): number[] {
+  const numbers: number[] = [];
+  for (const match of text.matchAll(CLOSING)) {
+    const number = Number(match[1]);
+    if (!numbers.includes(number)) numbers.push(number);
+    if (numbers.length >= MAX_CLOSED_BY_PULL) break;
+  }
+  return numbers;
+}
+
+// Closes the open issues a merged pull request names, when it was merged
+// into the default branch. `by` is null for a merge ore found made
+// outside it. A failure to close one issue is logged and does not undo
+// the merge or stop the others.
+export async function closeLinkedIssues(
+  env: Env,
+  catalog: Catalog,
+  logger: RequestLogger,
+  repo: RepoRecord,
+  pull: PullRequestRecord,
+  by: string | null,
+): Promise<void> {
+  if (pull.state !== "merged" || pull.base !== repo.defaultBranch) return;
+  const numbers = closingReferences(`${pull.title}\n${pull.body}`).filter(
+    (number) => number !== pull.number,
+  );
+  for (const number of numbers) {
+    try {
+      const issue = await catalog.getIssue(repo, number);
+      if (issue === null || issue.state !== "open") continue;
+      let closed = false;
+      const now = new Date().toISOString();
+      const updated = await catalog.updateIssue(repo, number, (current) => {
+        closed = current.state === "open";
+        if (!closed) return current;
+        return {
+          ...current,
+          state: "closed",
+          closedAt: now,
+          ...(by !== null ? { closedBy: by } : {}),
+          closeReason: "completed",
+          closedByPull: pull.number,
+        };
+      });
+      if (closed)
+        await emitIssue(env, logger, repo, updated, "closed", by ?? "", {
+          pull: pull.number,
+        });
+    } catch (error) {
+      logger.error("issue.close_failed", {
+        owner: repo.owner,
+        repo: repo.name,
+        number,
+        pull: pull.number,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+}

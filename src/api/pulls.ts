@@ -55,6 +55,7 @@ import { json, readJson } from "../http";
 import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
 import { applyAsPush, exactRefs, tipRuns } from "./refs";
 import { checkView, commitChecks, type CheckState } from "./checks";
+import { closeLinkedIssues } from "./issues";
 import {
   blockers,
   describeBlocker,
@@ -307,8 +308,17 @@ async function reconcile(
             },
           },
   );
-  if (updated.state === "merged" && pull.state === "open")
+  if (updated.state === "merged" && pull.state === "open") {
     await emit(context, repo, updated, "merged", "");
+    await closeLinkedIssues(
+      context.env,
+      context.catalog,
+      context.logger,
+      repo,
+      updated,
+      null,
+    );
+  }
   return updated;
 }
 
@@ -1090,6 +1100,14 @@ export const mergePull: ApiHandler = async (context) => {
     }),
   );
   await emit(context, repo, merged, "merged", by);
+  await closeLinkedIssues(
+    context.env,
+    context.catalog,
+    context.logger,
+    repo,
+    merged,
+    by,
+  );
 
   let headBranchDeleted: boolean | undefined;
   let headBranchError: string | undefined;

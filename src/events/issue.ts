@@ -1,0 +1,43 @@
+// Issue events: opened, edited, closed, reopened, labeled (the labels
+// changed), assigned (the assignees changed) and commented. They travel
+// through the repository's outbox with push, pull request and check
+// events, so the event feed reads one ordered stream per repository.
+// Today the consumer only logs them.
+
+export type IssueAction =
+  | "opened"
+  | "edited"
+  | "closed"
+  | "reopened"
+  | "labeled"
+  | "assigned"
+  | "commented";
+
+export interface IssueEvent {
+  readonly type: "issue";
+  readonly action: IssueAction;
+  readonly owner: string;
+  readonly repo: string;
+  readonly generation: string;
+  readonly number: number;
+  readonly by: string;
+  readonly at: string;
+  readonly requestId: string;
+  // For "commented": the comment.
+  readonly commentId?: string;
+  // For "closed" by a merged pull request: its number.
+  readonly pull?: number;
+}
+
+export function isIssueEvent(value: unknown): value is IssueEvent {
+  if (typeof value !== "object" || value === null) return false;
+  const event = value as Record<string, unknown>;
+  return (
+    event["type"] === "issue" &&
+    typeof event["action"] === "string" &&
+    typeof event["owner"] === "string" &&
+    typeof event["repo"] === "string" &&
+    typeof event["number"] === "number" &&
+    typeof event["by"] === "string"
+  );
+}

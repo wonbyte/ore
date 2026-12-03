@@ -29,12 +29,13 @@
 //    object holds the call until an event is appended or the wait ends.
 
 import type { CheckEvent } from "../events/check";
+import type { IssueEvent } from "../events/issue";
 import { DurableObject } from "cloudflare:workers";
 import type { PullRequestEvent } from "../events/pull";
 import type { PushEvent } from "../events/push";
 
 // What the outbox carries to the PUSH_EVENTS queue.
-export type RepoEvent = PushEvent | PullRequestEvent | CheckEvent;
+export type RepoEvent = PushEvent | PullRequestEvent | CheckEvent | IssueEvent;
 import { artifactsErrorCode, errorMessage } from "./errors";
 
 export type ArtifactsScope = "read" | "write";

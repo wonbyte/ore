@@ -19,9 +19,13 @@
 //   {ore:repo:<owner>/<name>}:<generation>:ci-secrets     CiSecretIndex (name -> metadata)
 //   {ore:repo:<owner>/<name>}:<generation>:ci-secret:<n>  Sealed (AES-GCM, src/ci/sealed.ts)
 //   {ore:repo:<owner>/<name>}:<generation>:mirror         MirrorConfig
-//   {ore:repo:<owner>/<name>}:<generation>:numbers        NumberCounter (pull requests, later issues)
+//   {ore:repo:<owner>/<name>}:<generation>:numbers        NumberCounter (pull requests and issues share it)
 //   {ore:repo:<owner>/<name>}:<generation>:pull:<n>       PullRequestRecord
 //   {ore:repo:<owner>/<name>}:<generation>:pulls-open     OpenPull[]: the open pull requests and their branches
+//   {ore:repo:<owner>/<name>}:<generation>:issue:<n>      IssueRecord
+//   {ore:repo:<owner>/<name>}:<generation>:issue:<n>:comments      string[]: comment ids, oldest first
+//   {ore:repo:<owner>/<name>}:<generation>:issue:<n>:comment:<id>  IssueCommentRecord
+//   {ore:repo:<owner>/<name>}:<generation>:labels         LabelRecord[]
 //   {ore:repo:<owner>/<name>}:<generation>:checks:<sha>             CheckSummary[] for a commit
 //   {ore:repo:<owner>/<name>}:<generation>:check:<sha>:<login>/<name>  CheckRecord
 //   {ore:repo:<owner>/<name>}:<generation>:pull:<n>:reviews        ReviewIndex
@@ -168,7 +172,8 @@ export interface MirrorConfig {
   readonly updatedBy: string;
 }
 
-// The next number a pull request (and, later, an issue) gets.
+// The next number a pull request or an issue gets: they share one
+// sequence, so "#12" names one thing in a repository.
 export interface NumberCounter {
   readonly next: number;
 }
@@ -221,6 +226,60 @@ export interface PullRequestRecord {
     readonly base: string | null;
   };
 }
+
+export type IssueState = "open" | "closed";
+export type IssueCloseReason = "completed" | "not_planned";
+
+// An issue: a bug, a task or a question, with labels and assignees.
+export interface IssueRecord {
+  readonly number: number;
+  readonly title: string;
+  readonly body: string;
+  readonly state: IssueState;
+  readonly author: string;
+  readonly labels: readonly string[];
+  readonly assignees: readonly string[];
+  // How many comments it has (the ids are in their own index).
+  readonly comments: number;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  // Set when the state is closed. `closedBy` is absent when a pull
+  // request merged outside ore closed it; `closedByPull` names the pull
+  // request whose merge closed it.
+  readonly closedAt?: string;
+  readonly closedBy?: string;
+  readonly closeReason?: IssueCloseReason;
+  readonly closedByPull?: number;
+}
+
+export interface IssueCommentRecord {
+  readonly id: string;
+  readonly author: string;
+  readonly authorKind: UserKind;
+  readonly body: string;
+  readonly createdAt: string;
+  readonly updatedAt?: string;
+}
+
+// A label a repository's issues can carry. Names are unique ignoring
+// case.
+export interface LabelRecord {
+  readonly name: string;
+  // Six hex digits, without "#".
+  readonly color: string;
+  readonly description: string;
+}
+
+export const MAX_ISSUE_TITLE = 256;
+export const MAX_ISSUE_BODY_BYTES = 32 * 1024;
+export const MAX_COMMENTS_PER_ISSUE = 1000;
+export const MAX_LABELS_PER_REPO = 100;
+export const MAX_LABELS_PER_ISSUE = 20;
+export const MAX_ASSIGNEES_PER_ISSUE = 10;
+export const MAX_LABEL_NAME = 50;
+export const MAX_LABEL_DESCRIPTION = 100;
+// The most issues one pull request's merge closes.
+export const MAX_CLOSED_BY_PULL = 20;
 
 export type UserKind = "human" | "agent";
 
@@ -400,6 +459,14 @@ export const keys = {
     `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:pull:${number}`,
   repoOpenPulls: (repo: RepoRef) =>
     `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:pulls-open`,
+  repoIssue: (repo: RepoRef, number: number) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:issue:${number}`,
+  issueComments: (repo: RepoRef, number: number) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:issue:${number}:comments`,
+  issueComment: (repo: RepoRef, number: number, id: string) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:issue:${number}:comment:${id}`,
+  repoLabels: (repo: RepoRef) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:labels`,
   commitChecks: (repo: RepoRef, sha: string) =>
     `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:checks:${sha}`,
   commitCheck: (repo: RepoRef, sha: string, id: string) =>
