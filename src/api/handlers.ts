@@ -214,6 +214,8 @@ function userView(user: UserRecord): Record<string, unknown> {
     email: user.email,
     createdAt: user.createdAt,
     siteAdmin: user.siteAdmin,
+    kind: user.kind ?? "human",
+    ...(user.owner !== undefined ? { owner: user.owner } : {}),
   };
 }
 
@@ -298,6 +300,8 @@ interface CreateUserBody {
   name?: unknown;
   email?: unknown;
   siteAdmin?: unknown;
+  kind?: unknown;
+  owner?: unknown;
 }
 
 // Creates a user and the first token they will use. Operator only: ore
@@ -316,12 +320,30 @@ export const createUser: ApiHandler = async (context) => {
   if (body.siteAdmin !== undefined && typeof body.siteAdmin !== "boolean") {
     throw new HttpError("unprocessable", "siteAdmin must be a boolean");
   }
+  if (body.kind !== undefined && body.kind !== "human" && body.kind !== "agent")
+    throw new HttpError("unprocessable", "kind must be human or agent");
+  // An agent belongs to a human who answers for it; an agent cannot be a
+  // site administrator.
+  let agent: Pick<UserRecord, "kind" | "owner"> = {};
+  if (body.kind === "agent") {
+    if (!isValidLogin(body.owner))
+      throw new HttpError("unprocessable", "an agent needs an owner login");
+    const owner = await context.catalog.getUser(body.owner);
+    if (owner === null || owner.kind === "agent")
+      throw new HttpError("unprocessable", "owner must be a human user");
+    if (body.siteAdmin === true)
+      throw new HttpError("unprocessable", "an agent cannot be a site admin");
+    agent = { kind: "agent", owner: body.owner };
+  } else if (body.owner !== undefined) {
+    throw new HttpError("unprocessable", "only an agent has an owner");
+  }
   const user: UserRecord = {
     login: body.login,
     name,
     email,
     createdAt: new Date().toISOString(),
     siteAdmin: body.siteAdmin === true,
+    ...agent,
   };
   await context.catalog.createUser(user);
   const pat = await newPat(context, user.login, "initial", "admin", null);
@@ -1082,6 +1104,53 @@ function parseFlag(value: unknown, field: string): boolean | undefined {
   return value;
 }
 
+// A check id: "ore/ci" or "<login>/<name>".
+const CHECK_ID = /^[a-z0-9][a-z0-9._-]{0,62}\/[a-z0-9][a-z0-9._-]{0,62}$/;
+const MAX_REQUIRED_CHECKS = 20;
+const MAX_REQUIRED_APPROVALS = 10;
+
+function parseChecks(value: unknown): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (
+    !Array.isArray(value) ||
+    value.length > MAX_REQUIRED_CHECKS ||
+    !value.every((entry) => typeof entry === "string" && CHECK_ID.test(entry))
+  )
+    throw new HttpError(
+      "unprocessable",
+      `requiredChecks must be at most ${MAX_REQUIRED_CHECKS} ids of the form owner/name`,
+    );
+  return [...new Set(value as string[])];
+}
+
+function parseApprovals(
+  value: unknown,
+): { humans?: number; agents?: number } | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "object" || value === null)
+    throw new HttpError(
+      "unprocessable",
+      "requiredApprovals must be { humans?, agents? }",
+    );
+  const out: { humans?: number; agents?: number } = {};
+  for (const field of ["humans", "agents"] as const) {
+    const count = (value as Record<string, unknown>)[field];
+    if (count === undefined) continue;
+    if (
+      typeof count !== "number" ||
+      !Number.isInteger(count) ||
+      count < 0 ||
+      count > MAX_REQUIRED_APPROVALS
+    )
+      throw new HttpError(
+        "unprocessable",
+        `requiredApprovals.${field} must be an integer from 0 to ${MAX_REQUIRED_APPROVALS}`,
+      );
+    out[field] = count;
+  }
+  return out;
+}
+
 function parsePattern(value: unknown, what: string): string {
   if (typeof value !== "string" || !isValidBranchPattern(value)) {
     throw new HttpError(
@@ -1129,6 +1198,10 @@ export const setBranchRules: ApiHandler = async (context) => {
       allowDelete?: boolean;
       allowForcePush?: boolean;
       requireCiPass?: boolean;
+      requiredChecks?: string[];
+      requiredApprovals?: { humans?: number; agents?: number };
+      requireResolvedThreads?: boolean;
+      dismissStaleApprovals?: boolean;
     } = {
       pattern: parsePattern(rule["pattern"], "branch"),
     };
@@ -1140,6 +1213,21 @@ export const setBranchRules: ApiHandler = async (context) => {
     if (allowForcePush !== undefined) out.allowForcePush = allowForcePush;
     const requireCiPass = parseFlag(rule["requireCiPass"], "requireCiPass");
     if (requireCiPass !== undefined) out.requireCiPass = requireCiPass;
+    const requiredChecks = parseChecks(rule["requiredChecks"]);
+    if (requiredChecks !== undefined) out.requiredChecks = requiredChecks;
+    const requiredApprovals = parseApprovals(rule["requiredApprovals"]);
+    if (requiredApprovals !== undefined)
+      out.requiredApprovals = requiredApprovals;
+    const resolved = parseFlag(
+      rule["requireResolvedThreads"],
+      "requireResolvedThreads",
+    );
+    if (resolved !== undefined) out.requireResolvedThreads = resolved;
+    const dismiss = parseFlag(
+      rule["dismissStaleApprovals"],
+      "dismissStaleApprovals",
+    );
+    if (dismiss !== undefined) out.dismissStaleApprovals = dismiss;
     return out;
   });
   const tagRules: TagRule[] = parseRuleList(body.tagRules, "tagRules").map(

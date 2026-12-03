@@ -34,6 +34,15 @@ import {
   MAX_OPEN_PULLS,
   type NumberCounter,
   type OpenPull,
+  type CommentRecord,
+  type ReviewIndex,
+  type ReviewRecord,
+  type ReviewSummary,
+  type ThreadIndex,
+  type ThreadRecord,
+  MAX_REPLIES_PER_THREAD,
+  MAX_REVIEWS_PER_PULL,
+  MAX_THREADS_PER_PULL,
   type PullRequestRecord,
   type PullRequestState,
   type PushRecord,
@@ -979,6 +988,319 @@ export class Catalog {
       }
     }
     return { pulls, next: number > 0 ? number + 1 : null };
+  }
+
+  // ---- reviews and threads --------------------------------------------------
+
+  async getReviewIndex(repo: RepoRef, number: number): Promise<ReviewIndex> {
+    return (
+      parse<ReviewIndex>(await this.#db.get(keys.pullReviews(repo, number)))
+        ?.value ?? []
+    );
+  }
+
+  async getReview(
+    repo: RepoRef,
+    number: number,
+    id: string,
+  ): Promise<ReviewRecord | null> {
+    return (
+      parse<ReviewRecord>(await this.#db.get(keys.pullReview(repo, number, id)))
+        ?.value ?? null
+    );
+  }
+
+  async getThreadIndex(repo: RepoRef, number: number): Promise<ThreadIndex> {
+    return (
+      parse<ThreadIndex>(await this.#db.get(keys.pullThreads(repo, number)))
+        ?.value ?? []
+    );
+  }
+
+  async getThread(
+    repo: RepoRef,
+    number: number,
+    id: string,
+  ): Promise<ThreadRecord | null> {
+    return (
+      parse<ThreadRecord>(await this.#db.get(keys.pullThread(repo, number, id)))
+        ?.value ?? null
+    );
+  }
+
+  async getComments(
+    repo: RepoRef,
+    number: number,
+    thread: string,
+    ids: readonly string[],
+  ): Promise<CommentRecord[]> {
+    const records = await Promise.all(
+      ids.map((id) => this.#db.get(keys.pullComment(repo, number, thread, id))),
+    );
+    return records
+      .map((raw) => parse<CommentRecord>(raw)?.value)
+      .filter((record): record is CommentRecord => record !== undefined);
+  }
+
+  // Writes a review and the threads its findings open in one transaction
+  // with both indexes, under the pull request's version so a review of a
+  // pull request that was merged or closed meanwhile is refused by
+  // `check`.
+  async createReview(
+    repo: RepoRef,
+    number: number,
+    review: ReviewRecord,
+    threads: readonly ThreadRecord[],
+    check: (pull: PullRequestRecord) => void,
+  ): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const pullKey = keys.repoPull(repo, number);
+      const reviewsKey = keys.pullReviews(repo, number);
+      const threadsKey = keys.pullThreads(repo, number);
+      const [rawPull, rawReviews, rawThreads] = await Promise.all([
+        this.#db.get(pullKey),
+        this.#db.get(reviewsKey),
+        this.#db.get(threadsKey),
+      ]);
+      const pull = parse<PullRequestRecord>(rawPull);
+      if (pull === null)
+        throw new HttpError("not_found", "pull request not found");
+      check(pull.value);
+      const reviews = parse<ReviewIndex>(rawReviews);
+      const index = parse<ThreadIndex>(rawThreads);
+      if ((reviews?.value.length ?? 0) >= MAX_REVIEWS_PER_PULL)
+        throw new HttpError(
+          "unprocessable",
+          `a pull request holds at most ${MAX_REVIEWS_PER_PULL} reviews`,
+        );
+      if ((index?.value.length ?? 0) + threads.length > MAX_THREADS_PER_PULL)
+        throw new HttpError(
+          "unprocessable",
+          `a pull request holds at most ${MAX_THREADS_PER_PULL} threads`,
+        );
+      const summary: ReviewSummary = {
+        id: review.id,
+        author: review.author,
+        authorKind: review.authorKind,
+        verdict: review.verdict,
+        commit: review.commit,
+        at: review.at,
+      };
+      await this.#db.commit(
+        [
+          { key: pullKey, version: pull.version },
+          { key: reviewsKey, version: reviews?.version ?? null },
+          { key: threadsKey, version: index?.version ?? null },
+        ],
+        [
+          {
+            key: reviewsKey,
+            value: JSON.stringify([...(reviews?.value ?? []), summary]),
+          },
+          {
+            key: threadsKey,
+            value: JSON.stringify([
+              ...(index?.value ?? []),
+              ...threads.map((thread) => ({
+                id: thread.id,
+                resolved: thread.resolved,
+              })),
+            ] satisfies ThreadIndex),
+          },
+          {
+            key: keys.pullReview(repo, number, review.id),
+            value: JSON.stringify(review),
+          },
+          ...threads.map((thread) => ({
+            key: keys.pullThread(repo, number, thread.id),
+            value: JSON.stringify(thread),
+          })),
+        ],
+      );
+    });
+  }
+
+  async dismissReview(
+    repo: RepoRef,
+    number: number,
+    id: string,
+    dismissal: NonNullable<ReviewRecord["dismissal"]>,
+  ): Promise<ReviewRecord> {
+    return withRetry(RETRIES, async () => {
+      const reviewKey = keys.pullReview(repo, number, id);
+      const reviewsKey = keys.pullReviews(repo, number);
+      const [rawReview, rawReviews] = await Promise.all([
+        this.#db.get(reviewKey),
+        this.#db.get(reviewsKey),
+      ]);
+      const review = parse<ReviewRecord>(rawReview);
+      const reviews = parse<ReviewIndex>(rawReviews);
+      if (review === null || reviews === null)
+        throw new HttpError("not_found", "review not found");
+      if (review.value.dismissed === true)
+        throw new HttpError("conflict", "the review is already dismissed");
+      const next: ReviewRecord = {
+        ...review.value,
+        dismissed: true,
+        dismissal,
+      };
+      await this.#db.commit(
+        [
+          { key: reviewKey, version: review.version },
+          { key: reviewsKey, version: reviews.version },
+        ],
+        [
+          { key: reviewKey, value: JSON.stringify(next) },
+          {
+            key: reviewsKey,
+            value: JSON.stringify(
+              reviews.value.map((entry) =>
+                entry.id === id ? { ...entry, dismissed: true } : entry,
+              ),
+            ),
+          },
+        ],
+      );
+      return next;
+    });
+  }
+
+  // A thread opened on its own (not by a review).
+  async createThread(
+    repo: RepoRef,
+    number: number,
+    thread: ThreadRecord,
+    check: (pull: PullRequestRecord) => void,
+  ): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const pullKey = keys.repoPull(repo, number);
+      const threadsKey = keys.pullThreads(repo, number);
+      const [rawPull, rawThreads] = await Promise.all([
+        this.#db.get(pullKey),
+        this.#db.get(threadsKey),
+      ]);
+      const pull = parse<PullRequestRecord>(rawPull);
+      if (pull === null)
+        throw new HttpError("not_found", "pull request not found");
+      check(pull.value);
+      const index = parse<ThreadIndex>(rawThreads);
+      if ((index?.value.length ?? 0) >= MAX_THREADS_PER_PULL)
+        throw new HttpError(
+          "unprocessable",
+          `a pull request holds at most ${MAX_THREADS_PER_PULL} threads`,
+        );
+      await this.#db.commit(
+        [
+          { key: pullKey, version: pull.version },
+          { key: threadsKey, version: index?.version ?? null },
+        ],
+        [
+          {
+            key: threadsKey,
+            value: JSON.stringify([
+              ...(index?.value ?? []),
+              { id: thread.id, resolved: thread.resolved },
+            ] satisfies ThreadIndex),
+          },
+          {
+            key: keys.pullThread(repo, number, thread.id),
+            value: JSON.stringify(thread),
+          },
+        ],
+      );
+    });
+  }
+
+  // Changes a thread (resolve, reopen, edit its opening comment) and keeps
+  // the index's resolved flag in step. `change` may throw to refuse.
+  async updateThread(
+    repo: RepoRef,
+    number: number,
+    id: string,
+    change: (current: ThreadRecord) => ThreadRecord,
+  ): Promise<ThreadRecord> {
+    return withRetry(RETRIES, async () => {
+      const threadKey = keys.pullThread(repo, number, id);
+      const threadsKey = keys.pullThreads(repo, number);
+      const [rawThread, rawThreads] = await Promise.all([
+        this.#db.get(threadKey),
+        this.#db.get(threadsKey),
+      ]);
+      const thread = parse<ThreadRecord>(rawThread);
+      const index = parse<ThreadIndex>(rawThreads);
+      if (thread === null || index === null)
+        throw new HttpError("not_found", "thread not found");
+      const next: ThreadRecord = { ...change(thread.value), id };
+      const writes = [{ key: threadKey, value: JSON.stringify(next) }];
+      const reads = [{ key: threadKey, version: thread.version }];
+      if (next.resolved !== thread.value.resolved) {
+        reads.push({ key: threadsKey, version: index.version });
+        writes.push({
+          key: threadsKey,
+          value: JSON.stringify(
+            index.value.map((entry) =>
+              entry.id === id ? { ...entry, resolved: next.resolved } : entry,
+            ),
+          ),
+        });
+      }
+      await this.#db.commit(reads, writes);
+      return next;
+    });
+  }
+
+  // Adds a reply: its record and its id on the thread, in one transaction.
+  async addComment(
+    repo: RepoRef,
+    number: number,
+    threadId: string,
+    comment: CommentRecord,
+  ): Promise<ThreadRecord> {
+    return withRetry(RETRIES, async () => {
+      const threadKey = keys.pullThread(repo, number, threadId);
+      const thread = parse<ThreadRecord>(await this.#db.get(threadKey));
+      if (thread === null) throw new HttpError("not_found", "thread not found");
+      if (thread.value.replies.length >= MAX_REPLIES_PER_THREAD)
+        throw new HttpError(
+          "unprocessable",
+          `a thread holds at most ${MAX_REPLIES_PER_THREAD} replies; open a new one`,
+        );
+      const next: ThreadRecord = {
+        ...thread.value,
+        replies: [...thread.value.replies, comment.id],
+      };
+      await this.#db.commit(
+        [{ key: threadKey, version: thread.version }],
+        [
+          { key: threadKey, value: JSON.stringify(next) },
+          {
+            key: keys.pullComment(repo, number, threadId, comment.id),
+            value: JSON.stringify(comment),
+          },
+        ],
+      );
+      return next;
+    });
+  }
+
+  async updateComment(
+    repo: RepoRef,
+    number: number,
+    threadId: string,
+    id: string,
+    change: (current: CommentRecord) => CommentRecord,
+  ): Promise<CommentRecord> {
+    return withRetry(RETRIES, async () => {
+      const key = keys.pullComment(repo, number, threadId, id);
+      const current = parse<CommentRecord>(await this.#db.get(key));
+      if (current === null)
+        throw new HttpError("not_found", "comment not found");
+      const next: CommentRecord = { ...change(current.value), id };
+      await this.#db.put(key, JSON.stringify(next), {
+        ifMatch: current.version,
+      });
+      return next;
+    });
   }
 
   async listPushes(repo: RepoRef): Promise<PushRecord[]> {

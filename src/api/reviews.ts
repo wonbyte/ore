@@ -1,0 +1,616 @@
+// Reviews, threads and comments on a pull request.
+//
+// A review is one reviewer's verdict on the head commit as it stands
+// (approve, request changes, or just comment) with a body and findings.
+// Each finding opens a thread: on a line of a file at that commit, or on
+// the pull request as a whole, with a severity, a category and, where the
+// reviewer has one, a replacement for the line. Findings are the shape an
+// agent reviewer produces anyway and what another agent (or the author)
+// acts on, so they are structured rather than buried in prose. A thread
+// can also be opened on its own, by anyone who can read the repository
+// and is signed in, and anyone may reply. Threads are resolved by the
+// pull request's author, the thread's author or a writer, and a branch
+// rule may require every thread resolved before a merge.
+//
+// Approving or requesting changes needs write access and a reviewer who
+// is not the author. Whether an approval still counts once the head moves
+// is decided at read time by the rules (see blockers.ts); only an admin
+// dismisses a review outright, with a reason, and that is recorded.
+//
+// A review's commit must be the head as it stands when the review is
+// posted: a review of an older commit would never count and its line
+// numbers would point nowhere.
+
+import {
+  MAX_COMMENT_BYTES,
+  MAX_FINDINGS_PER_REVIEW,
+  MAX_REVIEW_BODY_BYTES,
+  type CommentRecord,
+  type FindingSeverity,
+  type PullRequestRecord,
+  type RepoRecord,
+  type ReviewRecord,
+  type ReviewVerdict,
+  type ThreadRecord,
+  type UserKind,
+} from "../catalog/model";
+import { HttpError } from "../errors";
+import { MAX_PATCH_FILE_BYTES } from "../git/diff";
+import { roleAtLeast } from "../git/policy";
+import { json, readJson } from "../http";
+import type { Principal } from "../auth/principal";
+import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
+import { branchTips, compare, emit, loadPull, withArtifacts } from "./pulls";
+
+const VERDICTS: ReadonlySet<ReviewVerdict> = new Set([
+  "approve",
+  "request_changes",
+  "comment",
+]);
+const SEVERITIES: ReadonlySet<FindingSeverity> = new Set([
+  "info",
+  "warning",
+  "error",
+]);
+const MAX_PATH = 1024;
+const MAX_LINE = 10_000_000;
+const MAX_CATEGORY = 64;
+const MAX_REASON = 1024;
+// Files read at once while checking a review's findings.
+const PARALLEL_FILE_READS = 4;
+const encoder = new TextEncoder();
+
+// ---- parsing -----------------------------------------------------------------
+
+function shortId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(6));
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function text(
+  value: unknown,
+  field: string,
+  maxBytes: number,
+  required: boolean,
+): string {
+  if (value === undefined && !required) return "";
+  if (
+    typeof value !== "string" ||
+    (required && value.trim().length === 0) ||
+    encoder.encode(value).byteLength > maxBytes
+  )
+    throw new HttpError(
+      "unprocessable",
+      `${field} must be ${required ? "non-empty " : ""}text of at most ${maxBytes} bytes`,
+    );
+  return value;
+}
+
+function validPath(path: string): boolean {
+  return (
+    path.length > 0 &&
+    path.length <= MAX_PATH &&
+    !path.startsWith("/") &&
+    !path.endsWith("/") &&
+    !/[\0\n\r]/.test(path) &&
+    path
+      .split("/")
+      .every((part) => part !== "" && part !== "." && part !== "..")
+  );
+}
+
+interface Finding {
+  readonly path?: string;
+  readonly line?: number;
+  readonly side?: "new" | "old";
+  readonly severity?: FindingSeverity;
+  readonly category?: string;
+  readonly suggestion?: string;
+  readonly body: string;
+}
+
+// A finding, or a thread opened on its own: a location (path and line on
+// a side) is optional, a body is not.
+function parseFinding(value: unknown, where: string): Finding {
+  if (typeof value !== "object" || value === null)
+    throw new HttpError("unprocessable", `${where} must be an object`);
+  const raw = value as Record<string, unknown>;
+  const finding: {
+    -readonly [K in keyof Finding]: Finding[K];
+  } = { body: text(raw["body"], `${where}.body`, MAX_COMMENT_BYTES, true) };
+  if (raw["path"] !== undefined) {
+    if (typeof raw["path"] !== "string" || !validPath(raw["path"]))
+      throw new HttpError("unprocessable", `${where}.path must be a file path`);
+    finding.path = raw["path"];
+    if (raw["line"] !== undefined) {
+      const line = raw["line"];
+      if (
+        typeof line !== "number" ||
+        !Number.isInteger(line) ||
+        line < 1 ||
+        line > MAX_LINE
+      )
+        throw new HttpError(
+          "unprocessable",
+          `${where}.line must be a positive line number`,
+        );
+      finding.line = line;
+    }
+    const side = raw["side"] ?? "new";
+    if (side !== "new" && side !== "old")
+      throw new HttpError("unprocessable", `${where}.side must be new or old`);
+    finding.side = side;
+  } else if (raw["line"] !== undefined || raw["side"] !== undefined)
+    throw new HttpError("unprocessable", `${where}.line needs a path`);
+  if (raw["severity"] !== undefined) {
+    if (!SEVERITIES.has(raw["severity"] as FindingSeverity))
+      throw new HttpError(
+        "unprocessable",
+        `${where}.severity must be info, warning or error`,
+      );
+    finding.severity = raw["severity"] as FindingSeverity;
+  }
+  if (raw["category"] !== undefined) {
+    const category = raw["category"];
+    if (
+      typeof category !== "string" ||
+      !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(category)
+    )
+      throw new HttpError(
+        "unprocessable",
+        `${where}.category must be a short lower-case slug (at most ${MAX_CATEGORY} characters)`,
+      );
+    finding.category = category;
+  }
+  if (raw["suggestion"] !== undefined) {
+    if (finding.line === undefined)
+      throw new HttpError(
+        "unprocessable",
+        `${where}.suggestion needs a path and a line to replace`,
+      );
+    finding.suggestion = text(
+      raw["suggestion"],
+      `${where}.suggestion`,
+      MAX_COMMENT_BYTES,
+      false,
+    );
+  }
+  return finding;
+}
+
+function kindOf(principal: Principal): UserKind {
+  return principal.user.kind ?? "human";
+}
+
+function requirePrincipal(principal: Principal | null): Principal {
+  if (principal === null)
+    throw new HttpError("unauthorized", "sign in to take part in a review");
+  return principal;
+}
+
+// ---- checking findings against the commit -----------------------------------
+
+// Each located finding must name a file the reviewed side has, and a line
+// it has. The new side is the head commit; the old side is the merge base
+// (what the diff shows as removed). Files too large to count are taken as
+// they are.
+async function checkLocations(
+  context: ApiContext,
+  repo: RepoRecord,
+  pull: PullRequestRecord,
+  head: string,
+  findings: readonly Finding[],
+): Promise<void> {
+  const located = findings.filter(
+    (finding): finding is Finding & { path: string } =>
+      finding.path !== undefined,
+  );
+  if (located.length === 0) return;
+  const tips = await branchTips(context, repo, pull.base, pull.head);
+  if (tips.base === null)
+    throw new HttpError(
+      "unprocessable",
+      `base branch ${pull.base} no longer exists`,
+    );
+  const base = tips.base;
+  await withArtifacts(context, repo, async (artifacts) => {
+    let mergeBase: string | null | undefined;
+    const lines = new Map<string, number | null>();
+    const refFor = async (side: "new" | "old"): Promise<string> => {
+      if (side === "new") return head;
+      mergeBase ??= (await compare(artifacts, base, head)).mergeBase;
+      if (mergeBase === null)
+        throw new HttpError(
+          "unprocessable",
+          "the old side cannot be reviewed: the branches share no history",
+        );
+      return mergeBase;
+    };
+    const count = async (finding: Finding & { path: string }) => {
+      const side = finding.side ?? "new";
+      const key = `${side}:${finding.path}`;
+      if (lines.has(key)) return;
+      lines.set(key, null);
+      const blob = await artifacts.readFile({
+        ref: await refFor(side),
+        path: finding.path,
+      });
+      if (blob === null)
+        throw new HttpError(
+          "unprocessable",
+          `${finding.path} is not a file on the ${side} side of the pull request`,
+        );
+      if (blob.size > MAX_PATCH_FILE_BYTES) return;
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      let total = 0;
+      for (const byte of bytes) if (byte === 10) total++;
+      if (bytes.length > 0 && bytes[bytes.length - 1] !== 10) total++;
+      lines.set(key, total);
+    };
+    for (let at = 0; at < located.length; at += PARALLEL_FILE_READS)
+      await Promise.all(located.slice(at, at + PARALLEL_FILE_READS).map(count));
+    for (const finding of located) {
+      const total = lines.get(`${finding.side ?? "new"}:${finding.path}`);
+      if (
+        finding.line !== undefined &&
+        total !== null &&
+        total !== undefined &&
+        finding.line > total
+      )
+        throw new HttpError(
+          "unprocessable",
+          `${finding.path} has ${total} line(s) on the ${finding.side ?? "new"} side, not ${finding.line}`,
+        );
+    }
+  });
+}
+
+function threadFrom(
+  finding: Finding,
+  author: Principal,
+  commit: string,
+  at: string,
+  review?: string,
+): ThreadRecord {
+  return {
+    id: shortId(),
+    author: author.user.login,
+    authorKind: kindOf(author),
+    body: finding.body,
+    at,
+    ...(review !== undefined ? { review } : {}),
+    commit,
+    ...(finding.path !== undefined
+      ? { path: finding.path, side: finding.side ?? "new" }
+      : {}),
+    ...(finding.line !== undefined ? { line: finding.line } : {}),
+    ...(finding.severity !== undefined ? { severity: finding.severity } : {}),
+    ...(finding.category !== undefined ? { category: finding.category } : {}),
+    ...(finding.suggestion !== undefined
+      ? { suggestion: finding.suggestion }
+      : {}),
+    resolved: false,
+    replies: [],
+  };
+}
+
+async function currentHead(
+  context: ApiContext,
+  repo: RepoRecord,
+  pull: PullRequestRecord,
+): Promise<string> {
+  const tips = await branchTips(context, repo, pull.base, pull.head);
+  if (tips.head === null)
+    throw new HttpError(
+      "unprocessable",
+      `head branch ${pull.head} no longer exists`,
+    );
+  return tips.head;
+}
+
+const mustBeOpen = (pull: PullRequestRecord): void => {
+  if (pull.state !== "open")
+    throw new HttpError("unprocessable", `the pull request is ${pull.state}`);
+};
+
+// ---- reviews -------------------------------------------------------------------
+
+export const createReview: ApiHandler = async (context) => {
+  const { repo, role, principal: maybe } = await loadRepo(context, "read");
+  const principal = requirePrincipal(maybe);
+  const pull = await loadPull(context, repo);
+  mustBeOpen(pull);
+  const body = await readJson<Record<string, unknown>>(context.request);
+  const verdict = body["verdict"] ?? "comment";
+  if (!VERDICTS.has(verdict as ReviewVerdict))
+    throw new HttpError(
+      "unprocessable",
+      "verdict must be approve, request_changes or comment",
+    );
+  const by = principal.user.login;
+  if (verdict !== "comment") {
+    if (!roleAtLeast(role, "write"))
+      throw new HttpError(
+        "forbidden",
+        "approving or requesting changes needs write access; a reader may comment",
+      );
+    if (by === pull.author)
+      throw new HttpError(
+        "forbidden",
+        "the author of a pull request cannot review it; ask another reviewer",
+      );
+  }
+  const reviewBody = text(body["body"], "body", MAX_REVIEW_BODY_BYTES, false);
+  const rawFindings = body["findings"] ?? [];
+  if (
+    !Array.isArray(rawFindings) ||
+    rawFindings.length > MAX_FINDINGS_PER_REVIEW
+  )
+    throw new HttpError(
+      "unprocessable",
+      `findings must be a list of at most ${MAX_FINDINGS_PER_REVIEW}`,
+    );
+  const findings = rawFindings.map((raw, index) =>
+    parseFinding(raw, `findings[${index}]`),
+  );
+  if (
+    reviewBody.trim() === "" &&
+    findings.length === 0 &&
+    verdict === "comment"
+  )
+    throw new HttpError(
+      "unprocessable",
+      "a comment review needs a body or findings",
+    );
+
+  const head = await currentHead(context, repo, pull);
+  const commit = body["commit"] ?? head;
+  if (commit !== head)
+    throw new HttpError(
+      "conflict",
+      `the head branch is at ${head}, not ${String(commit).slice(0, 40)}; review the current commit`,
+    );
+  await checkLocations(context, repo, pull, head, findings);
+
+  const at = new Date().toISOString();
+  const threads = findings.map((finding) =>
+    threadFrom(finding, principal, head, at),
+  );
+  const review: ReviewRecord = {
+    id: shortId(),
+    author: by,
+    authorKind: kindOf(principal),
+    verdict: verdict as ReviewVerdict,
+    commit: head,
+    at,
+    body: reviewBody,
+    threads: threads.map((thread) => thread.id),
+  };
+  const withReview = threads.map((thread) => ({
+    ...thread,
+    review: review.id,
+  }));
+  await context.catalog.createReview(
+    repo,
+    pull.number,
+    review,
+    withReview,
+    mustBeOpen,
+  );
+  await emit(context, repo, pull, "reviewed", by, { reviewId: review.id });
+  return json({ ...review, findings: withReview }, 201);
+};
+
+export const listReviews: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "read");
+  const pull = await loadPull(context, repo);
+  const index = await context.catalog.getReviewIndex(repo, pull.number);
+  const reviews = await Promise.all(
+    index.map((entry) =>
+      context.catalog.getReview(repo, pull.number, entry.id),
+    ),
+  );
+  return json({
+    reviews: reviews.filter((review) => review !== null),
+  });
+};
+
+export const dismissReview: ApiHandler = async (context) => {
+  const { repo, principal: maybe } = await loadRepo(context, "admin");
+  const principal = requirePrincipal(maybe);
+  const pull = await loadPull(context, repo);
+  const id = param(context, "review");
+  const body = await readJson<Record<string, unknown>>(context.request);
+  const reason = text(body["reason"], "reason", MAX_REASON, true);
+  const review = await context.catalog.getReview(repo, pull.number, id);
+  if (review === null) throw new HttpError("not_found", "review not found");
+  if (review.verdict === "comment")
+    throw new HttpError(
+      "unprocessable",
+      "a comment review counts for nothing; there is nothing to dismiss",
+    );
+  const dismissed = await context.catalog.dismissReview(repo, pull.number, id, {
+    by: principal.user.login,
+    at: new Date().toISOString(),
+    reason,
+  });
+  await emit(context, repo, pull, "review_dismissed", principal.user.login, {
+    reviewId: id,
+  });
+  return json(dismissed);
+};
+
+// ---- threads -------------------------------------------------------------------
+
+export const listThreads: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "read");
+  const pull = await loadPull(context, repo);
+  const url = new URL(context.request.url);
+  const resolved = url.searchParams.get("resolved");
+  if (resolved !== null && resolved !== "true" && resolved !== "false")
+    throw new HttpError("unprocessable", "resolved must be true or false");
+  const index = (
+    await context.catalog.getThreadIndex(repo, pull.number)
+  ).filter(
+    (entry) => resolved === null || entry.resolved === (resolved === "true"),
+  );
+  const threads: ThreadRecord[] = [];
+  for (let at = 0; at < index.length; at += 16) {
+    const read = await Promise.all(
+      index
+        .slice(at, at + 16)
+        .map((entry) => context.catalog.getThread(repo, pull.number, entry.id)),
+    );
+    for (const thread of read) if (thread !== null) threads.push(thread);
+  }
+  return json({ threads });
+};
+
+export const createThread: ApiHandler = async (context) => {
+  const { repo, principal: maybe } = await loadRepo(context, "read");
+  const principal = requirePrincipal(maybe);
+  const pull = await loadPull(context, repo);
+  mustBeOpen(pull);
+  const finding = parseFinding(await readJson(context.request), "thread");
+  const head = await currentHead(context, repo, pull);
+  await checkLocations(context, repo, pull, head, [finding]);
+  const thread = threadFrom(finding, principal, head, new Date().toISOString());
+  await context.catalog.createThread(repo, pull.number, thread, mustBeOpen);
+  await emit(context, repo, pull, "commented", principal.user.login, {
+    threadId: thread.id,
+  });
+  return json(thread, 201);
+};
+
+async function loadThread(
+  context: ApiContext,
+  repo: RepoRecord,
+  pull: PullRequestRecord,
+): Promise<ThreadRecord> {
+  const thread = await context.catalog.getThread(
+    repo,
+    pull.number,
+    param(context, "thread"),
+  );
+  if (thread === null) throw new HttpError("not_found", "thread not found");
+  return thread;
+}
+
+export const getThread: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "read");
+  const pull = await loadPull(context, repo);
+  const thread = await loadThread(context, repo, pull);
+  const replies = await context.catalog.getComments(
+    repo,
+    pull.number,
+    thread.id,
+    thread.replies,
+  );
+  return json({ ...thread, replies });
+};
+
+// Resolves or reopens a thread (the pull request's author, the thread's
+// author or a writer), or edits its opening comment (its author).
+export const updateThread: ApiHandler = async (context) => {
+  const { repo, role, principal: maybe } = await loadRepo(context, "read");
+  const principal = requirePrincipal(maybe);
+  const pull = await loadPull(context, repo);
+  const thread = await loadThread(context, repo, pull);
+  const body = await readJson<Record<string, unknown>>(context.request);
+  const by = principal.user.login;
+  const resolved = body["resolved"];
+  if (resolved !== undefined && typeof resolved !== "boolean")
+    throw new HttpError("unprocessable", "resolved must be a boolean");
+  const edited =
+    body["body"] !== undefined
+      ? text(body["body"], "body", MAX_COMMENT_BYTES, true)
+      : undefined;
+  if (resolved === undefined && edited === undefined)
+    throw new HttpError(
+      "unprocessable",
+      "nothing to change: give resolved or body",
+    );
+  if (
+    resolved !== undefined &&
+    !(roleAtLeast(role, "write") || by === pull.author || by === thread.author)
+  )
+    throw new HttpError(
+      "forbidden",
+      "only the pull request's author, the thread's author or a writer resolves a thread",
+    );
+  if (edited !== undefined && by !== thread.author)
+    throw new HttpError("forbidden", "only the author edits a comment");
+  const at = new Date().toISOString();
+  const updated = await context.catalog.updateThread(
+    repo,
+    pull.number,
+    thread.id,
+    (current) => {
+      const { resolvedBy: _by, resolvedAt: _at, ...rest } = current;
+      const next: ThreadRecord =
+        resolved === undefined || resolved === current.resolved
+          ? current
+          : resolved
+            ? { ...current, resolved: true, resolvedBy: by, resolvedAt: at }
+            : { ...rest, resolved: false };
+      return edited !== undefined
+        ? { ...next, body: edited, editedAt: at }
+        : next;
+    },
+  );
+  if (resolved !== undefined && resolved !== thread.resolved)
+    await emit(
+      context,
+      repo,
+      pull,
+      resolved ? "thread_resolved" : "thread_reopened",
+      by,
+      { threadId: thread.id },
+    );
+  return json(updated);
+};
+
+export const addComment: ApiHandler = async (context) => {
+  const { repo, principal: maybe } = await loadRepo(context, "read");
+  const principal = requirePrincipal(maybe);
+  const pull = await loadPull(context, repo);
+  const thread = await loadThread(context, repo, pull);
+  const body = await readJson<Record<string, unknown>>(context.request);
+  const comment: CommentRecord = {
+    id: shortId(),
+    author: principal.user.login,
+    authorKind: kindOf(principal),
+    body: text(body["body"], "body", MAX_COMMENT_BYTES, true),
+    at: new Date().toISOString(),
+  };
+  await context.catalog.addComment(repo, pull.number, thread.id, comment);
+  await emit(context, repo, pull, "commented", principal.user.login, {
+    threadId: thread.id,
+  });
+  return json(comment, 201);
+};
+
+export const updateComment: ApiHandler = async (context) => {
+  const { repo, principal: maybe } = await loadRepo(context, "read");
+  const principal = requirePrincipal(maybe);
+  const pull = await loadPull(context, repo);
+  const thread = await loadThread(context, repo, pull);
+  const id = param(context, "comment");
+  if (!thread.replies.includes(id))
+    throw new HttpError("not_found", "comment not found");
+  const body = await readJson<Record<string, unknown>>(context.request);
+  const edited = text(body["body"], "body", MAX_COMMENT_BYTES, true);
+  const by = principal.user.login;
+  const updated = await context.catalog.updateComment(
+    repo,
+    pull.number,
+    thread.id,
+    id,
+    (current) => {
+      if (current.author !== by)
+        throw new HttpError("forbidden", "only the author edits a comment");
+      return { ...current, body: edited, editedAt: new Date().toISOString() };
+    },
+  );
+  return json(updated);
+};

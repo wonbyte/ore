@@ -42,16 +42,24 @@ import {
   packfile,
   type Identity,
 } from "../git/objects";
-import { refusedCommands, roleAtLeast } from "../git/policy";
 import {
-  branchPatternMatches,
-  isValidBranchName,
-  isValidOid,
-} from "../git/refs";
+  mergeRequirements,
+  refusedCommands,
+  roleAtLeast,
+  type MergeRequirements,
+} from "../git/policy";
+import { isValidBranchName, isValidOid } from "../git/refs";
 import type { PullRequestAction, PullRequestEvent } from "../events/pull";
 import { json, readJson } from "../http";
 import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
 import { applyAsPush, exactRefs, tipRuns } from "./refs";
+import {
+  blockers,
+  describeBlocker,
+  reviewDecision,
+  reviewState,
+  type Blocker,
+} from "./blockers";
 
 type Commit = ArtifactsCommitMetadata;
 
@@ -77,7 +85,7 @@ function numberParam(context: ApiContext): number {
   return number;
 }
 
-async function loadPull(
+export async function loadPull(
   context: ApiContext,
   repo: RepoRecord,
 ): Promise<PullRequestRecord> {
@@ -86,7 +94,7 @@ async function loadPull(
   return pull;
 }
 
-function login(principal: Principal | null): string {
+export function login(principal: Principal | null): string {
   return principal?.user.login ?? "";
 }
 
@@ -130,7 +138,7 @@ interface Tips {
   readonly head: string | null;
 }
 
-async function branchTips(
+export async function branchTips(
   context: ApiContext,
   repo: RepoRecord,
   base: string,
@@ -147,7 +155,7 @@ async function branchTips(
 
 // Runs `work` with the repository's Artifacts stub, mapping storage
 // failures to HTTP errors.
-async function withArtifacts<T>(
+export async function withArtifacts<T>(
   context: ApiContext,
   repo: RepoRecord,
   work: (artifacts: ArtifactsRepo) => Promise<T>,
@@ -179,7 +187,7 @@ function compared(result: Comparison<Commit>): Compared {
   return result;
 }
 
-async function compare(
+export async function compare(
   artifacts: ArtifactsRepo,
   base: string,
   head: string,
@@ -334,6 +342,13 @@ async function liveView(
       { name: `refs/heads/${pull.head}`, oid: head },
     ])
   ).get(`refs/heads/${pull.head}`);
+  const review =
+    result.current.state === "open"
+      ? await reviewSummary(context, repo, result.current, head, ci?.status, {
+          conflicts:
+            result.merge?.state === "conflict" ? result.merge.conflicts : [],
+        })
+      : {};
   return {
     ...result.current,
     baseSha: base,
@@ -343,21 +358,86 @@ async function liveView(
     behindBy: result.comparison.behindBy,
     ...(result.merge !== null ? { mergeable: result.merge } : {}),
     ...(ci !== undefined ? { ci } : {}),
+    ...review,
+  };
+}
+
+// ---- the merge decision ---------------------------------------------------------
+
+interface Decision {
+  readonly requirements: MergeRequirements;
+  readonly blockers: Blocker[];
+  readonly reviewDecision: ReturnType<typeof reviewDecision>;
+  readonly approvals: { readonly humans: number; readonly agents: number };
+  readonly changesRequested: readonly string[];
+  readonly staleApprovals: number;
+}
+
+// What the rules of the base branch demand of the pull request and what
+// of it is still missing; `ci` is the head commit's run status.
+async function decide(
+  context: ApiContext,
+  repo: RepoRecord,
+  pull: PullRequestRecord,
+  head: string,
+  ci: string | undefined,
+  extra: { conflicts?: readonly string[] } = {},
+): Promise<Decision> {
+  const [rules, reviews, threads] = await Promise.all([
+    context.catalog.getBranchRules(repo),
+    context.catalog.getReviewIndex(repo, pull.number),
+    context.catalog.getThreadIndex(repo, pull.number),
+  ]);
+  const requirements = mergeRequirements(rules, `refs/heads/${pull.base}`);
+  const state = reviewState(reviews, head, requirements.dismissStale);
+  return {
+    requirements,
+    blockers: blockers({
+      requirements,
+      reviews,
+      threads,
+      head,
+      ci,
+      ...(extra.conflicts !== undefined ? { conflicts: extra.conflicts } : {}),
+    }),
+    reviewDecision: reviewDecision(state, requirements),
+    ...state,
+  };
+}
+
+async function reviewSummary(
+  context: ApiContext,
+  repo: RepoRecord,
+  pull: PullRequestRecord,
+  head: string,
+  ci: string | undefined,
+  extra: { conflicts?: readonly string[] },
+) {
+  const decision = await decide(context, repo, pull, head, ci, extra);
+  return {
+    reviewDecision: decision.reviewDecision,
+    approvals: decision.approvals,
+    changesRequested: decision.changesRequested,
+    staleApprovals: decision.staleApprovals,
+    requirements: decision.requirements,
+    blockers: decision.blockers,
   };
 }
 
 // ---- events ------------------------------------------------------------------
 
-async function emit(
+export async function emit(
   context: ApiContext,
   repo: RepoRecord,
   pull: PullRequestRecord,
   action: PullRequestAction,
   by: string,
+  about: Pick<PullRequestEvent, "reviewId" | "threadId"> = {},
 ): Promise<void> {
   const event: PullRequestEvent = {
     type: "pull_request",
     action,
+    ...about,
     owner: repo.owner,
     repo: repo.name,
     generation: repo.generation,
@@ -786,29 +866,29 @@ export const mergePull: ApiHandler = async (context) => {
       `the head branch is at ${headOid}, not ${expected}`,
     );
 
-  // The rules, checked before any work: may this caller write the base,
-  // and does a rule demand that CI passed for the head commit?
+  // The rules, checked before any work: may this caller write the base?
   const rules = await context.catalog.getBranchRules(repo);
   const refused = refusedCommands(
     [{ ref: baseRef, oldOid: baseOid, newOid: headOid, kind: "update" }],
     { role, defaultBranch: repo.defaultBranch, rules },
   ).get(baseRef);
   if (refused !== undefined) throw new HttpError("forbidden", refused);
-  const ciRule = rules.rules.find(
-    (rule) =>
-      rule.requireCiPass === true &&
-      branchPatternMatches(rule.pattern, baseRef),
-  );
-  if (ciRule !== undefined) {
-    const run = (
-      await tipRuns(context, repo, [{ name: headRef, oid: headOid }])
-    ).get(headRef);
-    if (run?.status !== "passed")
-      throw new HttpError(
-        "conflict",
-        `protected branch (${ciRule.pattern}) requires CI to pass for ${headOid.slice(0, 12)}; it is ${run?.status ?? "not run"}`,
-      );
-  }
+  // The merge decision: reviews, checks and threads the base branch's rules
+  // demand. Conflicts are found while planning, below.
+  const run = (
+    await tipRuns(context, repo, [{ name: headRef, oid: headOid }])
+  ).get(headRef);
+  const decision = await decide(context, repo, pull, headOid, run?.status);
+  if (decision.blockers.length > 0)
+    return json(
+      {
+        error: "conflict",
+        reason: `the pull request cannot merge yet: ${decision.blockers.map(describeBlocker).join("; ")}`,
+        blockers: decision.blockers,
+        requestId: context.logger.requestId,
+      },
+      409,
+    );
 
   const now = Math.floor(Date.now() / 1000);
   const planned = await withArtifacts(context, repo, async (artifacts) => {

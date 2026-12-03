@@ -22,6 +22,11 @@
 //   {ore:repo:<owner>/<name>}:<generation>:numbers        NumberCounter (pull requests, later issues)
 //   {ore:repo:<owner>/<name>}:<generation>:pull:<n>       PullRequestRecord
 //   {ore:repo:<owner>/<name>}:<generation>:pulls-open     OpenPull[]: the open pull requests and their branches
+//   {ore:repo:<owner>/<name>}:<generation>:pull:<n>:reviews        ReviewIndex
+//   {ore:repo:<owner>/<name>}:<generation>:pull:<n>:review:<id>    ReviewRecord
+//   {ore:repo:<owner>/<name>}:<generation>:pull:<n>:threads        ThreadIndex
+//   {ore:repo:<owner>/<name>}:<generation>:pull:<n>:thread:<id>    ThreadRecord (with its opening comment)
+//   {ore:repo:<owner>/<name>}:<generation>:pull:<n>:thread:<id>:<cid>  CommentRecord (a reply)
 //
 // The generation is a random id minted when a repository is created. Every
 // per-repository record other than the metadata lives under it, so a
@@ -42,6 +47,12 @@ export interface UserRecord {
   readonly createdAt: string;
   // Site administrators may create users and act with admin role anywhere.
   readonly siteAdmin: boolean;
+  // An agent is a user operated by software (a reviewer bot, a coding
+  // agent) on behalf of `owner`, a human user. Branch rules count agent
+  // and human approvals separately, and the kind is on the user record,
+  // set by the operator, so a token cannot change it. Absent: human.
+  readonly kind?: "agent";
+  readonly owner?: string;
   // ISO 8601. Every token whose lineage began before this time is revoked
   // (see PatRecord.lineageAt). Setting it revokes all of a user's tokens in
   // one conditional write, which no concurrent request can race. Absent
@@ -209,6 +220,84 @@ export interface PullRequestRecord {
   };
 }
 
+export type UserKind = "human" | "agent";
+
+export type ReviewVerdict = "approve" | "request_changes" | "comment";
+
+// One entry of a pull request's review index: what the merge decision
+// needs without reading every review.
+export interface ReviewSummary {
+  readonly id: string;
+  readonly author: string;
+  readonly authorKind: UserKind;
+  readonly verdict: ReviewVerdict;
+  // The head commit the review looked at.
+  readonly commit: string;
+  readonly at: string;
+  readonly dismissed?: true;
+}
+
+export type ReviewIndex = readonly ReviewSummary[];
+
+export interface ReviewRecord extends ReviewSummary {
+  readonly body: string;
+  // The threads the review's findings opened.
+  readonly threads: readonly string[];
+  readonly dismissal?: {
+    readonly by: string;
+    readonly at: string;
+    readonly reason: string;
+  };
+}
+
+export type FindingSeverity = "info" | "warning" | "error";
+
+export interface CommentRecord {
+  readonly id: string;
+  readonly author: string;
+  readonly authorKind: UserKind;
+  readonly body: string;
+  readonly at: string;
+  readonly editedAt?: string;
+}
+
+// A thread: a finding of a review or a comment on its own, on a line of
+// a file at a commit or on the pull request as a whole, with replies.
+// The opening comment is the record itself; replies are CommentRecords.
+export interface ThreadRecord extends CommentRecord {
+  readonly review?: string;
+  readonly commit: string;
+  // Absent for a thread on the pull request as a whole.
+  readonly path?: string;
+  readonly line?: number;
+  // Which side of the diff the line is on: the head ("new") or the merge
+  // base ("old").
+  readonly side?: "new" | "old";
+  readonly severity?: FindingSeverity;
+  readonly category?: string;
+  // Replacement for the line, offered by the reviewer; applied by a later
+  // slice.
+  readonly suggestion?: string;
+  readonly resolved: boolean;
+  readonly resolvedBy?: string;
+  readonly resolvedAt?: string;
+  readonly replies: readonly string[];
+}
+
+export interface ThreadSummary {
+  readonly id: string;
+  readonly resolved: boolean;
+}
+
+export type ThreadIndex = readonly ThreadSummary[];
+
+export const MAX_REVIEWS_PER_PULL = 200;
+export const MAX_THREADS_PER_PULL = 500;
+export const MAX_REPLIES_PER_THREAD = 100;
+export const MAX_FINDINGS_PER_REVIEW = 100;
+export const MAX_COMMENT_BYTES = 8 * 1024;
+export const MAX_REVIEW_BODY_BYTES = 32 * 1024;
+
 export const MAX_PULL_TITLE = 256;
 export const MAX_PULL_BODY_BYTES = 32 * 1024;
 export const MAX_OPEN_PULLS = 1000;
@@ -261,6 +350,16 @@ export const keys = {
     `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:pull:${number}`,
   repoOpenPulls: (repo: RepoRef) =>
     `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:pulls-open`,
+  pullReviews: (repo: RepoRef, number: number) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:pull:${number}:reviews`,
+  pullReview: (repo: RepoRef, number: number, id: string) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:pull:${number}:review:${id}`,
+  pullThreads: (repo: RepoRef, number: number) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:pull:${number}:threads`,
+  pullThread: (repo: RepoRef, number: number, id: string) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:pull:${number}:thread:${id}`,
+  pullComment: (repo: RepoRef, number: number, thread: string, id: string) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:pull:${number}:thread:${thread}:${id}`,
 } as const;
 
 // The three fields that address one incarnation of a repository.

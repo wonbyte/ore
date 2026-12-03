@@ -1,4 +1,6 @@
-// Pull request events: opened, edited, closed, reopened and merged. They
+// Pull request events: opened, edited, closed, reopened and merged, and
+// the review activity on one (reviewed, review_dismissed, commented,
+// thread_resolved, thread_reopened). They
 // travel through the repository's Durable Object outbox to the same queue
 // as push events, so later consumers (notifications, webhooks, the web
 // UI's activity) read one ordered stream per repository. Today the
@@ -6,7 +8,16 @@
 // base branch moving, as any other write to a branch does.
 
 export type PullRequestAction =
-  "opened" | "edited" | "closed" | "reopened" | "merged";
+  | "opened"
+  | "edited"
+  | "closed"
+  | "reopened"
+  | "merged"
+  | "reviewed"
+  | "review_dismissed"
+  | "commented"
+  | "thread_resolved"
+  | "thread_reopened";
 
 export interface PullRequestEvent {
   readonly type: "pull_request";
@@ -20,6 +31,9 @@ export interface PullRequestEvent {
   readonly base: string;
   readonly head: string;
   readonly requestId: string;
+  // For review activity: the review or thread concerned.
+  readonly reviewId?: string;
+  readonly threadId?: string;
 }
 
 export function isPullRequestEvent(value: unknown): value is PullRequestEvent {
