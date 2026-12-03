@@ -5,7 +5,6 @@
 
 import { Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { Effect } from "effect";
 import { Component, Head, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
@@ -23,6 +22,7 @@ import {
   formError,
   loading,
   repoHeader,
+  RestoreText,
   writeForm,
 } from "../views";
 
@@ -54,19 +54,6 @@ const ROLES = ["read", "write", "admin"] as const;
 const RepoSettingsMessage = UiSchema.TaggedEnum({
   EditedRules: { value: Schema.String },
 });
-
-// Hydration adopts the server's textarea, finds its controlled value
-// already equal and skips writing it, then drops the text child, which
-// empties a textarea whose value was never set. This puts the text back
-// once the element is mounted (mounts run only in the browser).
-const RestoreText = Mount.make(
-  "RestoreText",
-  { args: { text: Schema.String } },
-  (node: { value: string }, { text }) =>
-    Effect.sync(() => {
-      if (node.value !== text) node.value = text;
-    }),
-);
 
 function parses(text: string): boolean {
   try {

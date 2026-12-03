@@ -12,7 +12,7 @@ import {
   Blob,
   GithubLink,
   SessionInfo,
-  type Comment,
+  Comment,
   Comments,
   Issue,
   Issues,
@@ -521,6 +521,28 @@ export class GetIssue extends Query.Service<GetIssue>()("ore/GetIssue", {
       const ore = yield* Ore;
       return ({ owner, name, number }) =>
         ore.get(`${repoPath(owner, name)}/issues/${number}`, Issue);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// One comment on an issue.
+export class GetIssueComment extends Query.Service<GetIssueComment>()(
+  "ore/GetIssueComment",
+  {
+    args: { ...RepoArgs, number: Schema.Number, comment: Schema.String },
+    success: Comment,
+    error: ApiError,
+    staleTime: "0 millis",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, number, comment }) =>
+        ore.get(
+          `${repoPath(owner, name)}/issues/${number}/comments/${encodeURIComponent(comment)}`,
+          Comment,
+        );
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

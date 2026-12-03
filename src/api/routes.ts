@@ -105,6 +105,11 @@ export function buildRouter(): Router<h.ApiHandler> {
       issues.addComment,
     )
     .add(
+      "GET",
+      "/api/repos/:owner/:name/issues/:number/comments/:comment",
+      issues.getComment,
+    )
+    .add(
       "PATCH",
       "/api/repos/:owner/:name/issues/:number/comments/:comment",
       issues.updateComment,
@@ -213,6 +218,13 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/:owner/:name/issues", forms.createIssue)
     .add("POST", "/:owner/:name/issues/:number/comments", forms.addIssueComment)
     .add("POST", "/:owner/:name/issues/:number/state", forms.setIssueState)
+    .add("POST", "/:owner/:name/issues/:number/edit", forms.editIssue)
+    .add(
+      "POST",
+      "/:owner/:name/issues/:number/comments/:comment/edit",
+      forms.editIssueComment,
+    )
+    .add("POST", "/:owner/:name/pulls/:number/edit", forms.editPull)
     .add("POST", "/:owner/:name/issues/:number/labels", forms.setIssueLabels)
     .add("POST", "/:owner/:name/labels", forms.createLabel)
     .add("POST", "/:owner/:name/settings", forms.updateRepo)

@@ -437,36 +437,38 @@ raw HTML), its history (first-parent, from any ref) and its branches and
 tags, its CI runs (each with its steps and their logs as downloads), a
 file, pull requests (with their merge blockers, commits and changed
 files as unified diffs; commits show author names, not email addresses)
-and issues (with comments), and settings. Signed in, the issue pages
-have forms to open an issue, comment, and close (as completed or not
-planned) or reopen one; writers also create labels and set an issue's
-labels and assignees; the pull request list has a form to open one from
-two of the repository's branches (writers); the pull request page has
-forms to comment on it, approve it or request changes (writers other
-than its author), merge it at the head commit the page showed (writers),
-close or reopen it (its author or a writer), and reply to or resolve its
-threads. Writers start a CI run at a branch's tip and re-run a finished
-one. A repository's admins get a settings page
-(`/<owner>/<name>/settings`) with forms for its description, visibility
-and default branch, its collaborators, its branch and tag rules (edited
-as the API's JSON), its CI secrets (names only once set; a value is
-never shown again) and its push mirror. The home page has a form to
-create a repository, and settings list your tokens with forms to create
-and revoke them (admin-scoped sessions only, as in the API). A new
-token's secret is shown once at `/settings/new-token`: the form's answer
-carries it there in a five-minute cookie sealed to the session and sent
-only to that path, which the first view clears, so it never goes in a
-URL and reloading cannot mint another. Every form, sign-in and sign-out
-included, is a plain form post that answers with a redirect, so it works
-before the script loads; a form the API refuses comes back to its page
-with a fixed error code (`expired`, `invalid`, `forbidden`, `missing`,
-`conflict`, `too-large`, `cannot-merge` when a merge is blocked or the
-branch moved, `no-pipeline` when a ref has nothing to run, `run-active`
-for a re-run of an unfinished run, `ci-secrets` when the pipeline's
-secrets are missing or withheld from that ref, `ci-unavailable`, and
-`branch-kept` when a merged branch could not be deleted). Pages are
-`no-store` and send a Content-Security-Policy that allows scripts and
-styles from ore only.
+and issues (with comments), and settings. Signed in, issues and pull
+requests can be edited (title and description: the author or a writer; a
+comment: its author), the issue pages have forms to open an issue,
+comment, and close (as completed or not planned) or reopen one; writers
+also create labels and set an issue's labels and assignees; the pull
+request list has a form to open one from two of the repository's
+branches (writers); the pull request page has forms to comment on it,
+approve it or request changes (writers other than its author), merge it
+at the head commit the page showed (writers), close or reopen it (its
+author or a writer), and reply to or resolve its threads. Writers start
+a CI run at a branch's tip and re-run a finished one. A repository's
+admins get a settings page (`/<owner>/<name>/settings`) with forms for
+its description, visibility and default branch, its collaborators, its
+branch and tag rules (edited as the API's JSON), its CI secrets (names
+only once set; a value is never shown again) and its push mirror. The
+home page has a form to create a repository, and settings list your
+tokens with forms to create and revoke them (admin-scoped sessions only,
+as in the API). A new token's secret is shown once at
+`/settings/new-token`: the form's answer carries it there in a
+five-minute cookie sealed to the session and sent only to that path,
+which the first view clears, so it never goes in a URL and reloading
+cannot mint another. Every form, sign-in and sign-out included, is a
+plain form post that answers with a redirect, so it works before the
+script loads; a form the API refuses comes back to its page with a fixed
+error code (`expired`, `invalid`, `forbidden`, `missing`, `conflict`,
+`too-large`, `cannot-merge` when a merge is blocked or the branch moved,
+`no-pipeline` when a ref has nothing to run, `run-active` for a re-run
+of an unfinished run, `ci-secrets` when the pipeline's secrets are
+missing or withheld from that ref, `ci-unavailable`, and `branch-kept`
+when a merged branch could not be deleted). Pages are `no-store` and
+send a Content-Security-Policy that allows scripts and styles from ore
+only.
 
 The browser bundle is built by `npm run build:ui` (Vite, `ui/`) into
 `public/ui/`, which Workers static assets serve; `check`, `test`, `dev`,
@@ -687,6 +689,9 @@ route means an admin-scoped token is required.
 | `POST /:owner/:name/mirror`                                             | session + CSRF   | form `csrf`, `url`, `tokenSecret`: set the push mirror (admins)                                                                                                                                                                                                            |
 | `POST /:owner/:name/mirror/remove`                                      | session + CSRF   | form `csrf`: remove the push mirror (admins)                                                                                                                                                                                                                               |
 | `POST /:owner/:name/pulls`                                              | session + CSRF   | form `csrf`, `head`, `base?`, `title`, `body`: open a pull request; 303 to it                                                                                                                                                                                              |
+| `POST /:owner/:name/issues/:number/edit`                                | session + CSRF   | form `csrf`, `title`, `body`: change an issue (its author or a writer); 303 to it                                                                                                                                                                                          |
+| `POST /:owner/:name/issues/:number/comments/:id/edit`                   | session + CSRF   | form `csrf`, `body`: change a comment (its author); 303 to it                                                                                                                                                                                                              |
+| `POST /:owner/:name/pulls/:number/edit`                                 | session + CSRF   | form `csrf`, `title`, `body`: change a pull request (its author or a writer); 303 to it                                                                                                                                                                                    |
 | `POST /:owner/:name/ci`                                                 | session + CSRF   | form `csrf`, `ref`: run CI at a branch's tip (writers); 303 to the run, or `?error=no-pipeline`                                                                                                                                                                            |
 | `POST /:owner/:name/ci/:run/rerun`                                      | session + CSRF   | form `csrf`: re-run a finished run (writers); `?error=run-active` while it runs                                                                                                                                                                                            |
 | `POST /:owner/:name/pulls/:number/reviews`                              | session + CSRF   | form `csrf`, `verdict` (`comment`, `approve`, `request_changes`), `commit?`, `body`: review; a moved head comes back as `conflict`                                                                                                                                         |
@@ -735,6 +740,7 @@ route means an admin-scoped token is required.
 | `GET`/`POST /api/repos/:owner/:name/issues`                             | read / signed in | list (`state`, `labels`, `assignee`, `author`, `before`, `limit`); open `{ title, body?, labels?, assignees? }` (labels and assignees need write)                                                                                                                          |
 | `GET`/`PATCH /api/repos/:owner/:name/issues/:number`                    | read / author    | one issue; change `{ title?, body?, state?, reason?: "completed" \| "not_planned", labels?, assignees? }` (labels and assignees need write)                                                                                                                                |
 | `GET`/`POST /api/repos/:owner/:name/issues/:number/comments`            | read / signed in | list (`after`, `limit`); comment `{ body }`                                                                                                                                                                                                                                |
+| `GET /api/repos/:owner/:name/issues/:number/comments/:id`               | read             | one comment                                                                                                                                                                                                                                                                |
 | `PATCH /api/repos/:owner/:name/issues/:number/comments/:id`             | author           | `{ body }`                                                                                                                                                                                                                                                                 |
 | `GET`/`POST /api/repos/:owner/:name/labels`                             | read / write     | list the labels; create `{ name, color, description? }`                                                                                                                                                                                                                    |
 | `PATCH`/`DELETE /api/repos/:owner/:name/labels/:name`                   | write            | change `{ color?, description? }`; delete                                                                                                                                                                                                                                  |
@@ -1040,6 +1046,7 @@ read for the ore-ci deploy.
 | 6h   | A repository's history, branches and tags in the web UI                                                           | done     |
 | 6i   | CI in the web UI: runs, a run's steps and logs; start a run and re-run one                                        | done     |
 | 6j   | CI secrets and the push mirror in repository settings                                                             | done     |
+| 6k   | Edit issues, pull requests and issue comments from the web UI                                                     | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

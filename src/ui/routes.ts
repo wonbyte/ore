@@ -90,6 +90,10 @@ export const AppRoute = Route.union({
     params: numbered,
     search: formResult,
   }),
+  PullEdit: Route.make("/:owner/:name/pulls/:number/edit", {
+    params: numbered,
+    search: formResult,
+  }),
   PullCommits: Route.make("/:owner/:name/pulls/:number/commits", {
     params: numbered,
   }),
@@ -104,6 +108,14 @@ export const AppRoute = Route.union({
     params: numbered,
     search: formResult,
   }),
+  IssueEdit: Route.make("/:owner/:name/issues/:number/edit", {
+    params: numbered,
+    search: formResult,
+  }),
+  IssueCommentEdit: Route.make(
+    "/:owner/:name/issues/:number/comments/:comment/edit",
+    { params: { ...numbered, comment: Schema.String }, search: formResult },
+  ),
   RepoSettings: Route.make("/:owner/:name/settings", {
     params: repo,
     search: {
