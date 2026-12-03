@@ -17,6 +17,7 @@ import { sessionAndOwner } from "../auth/principal";
 import { RESERVED_OWNER_NAMES } from "../catalog/model";
 import { csrfToken, readCookie } from "../auth/session";
 import { HttpError, isHttpError } from "../errors";
+import { json } from "../http";
 import { editedDigest } from "../ui/digest";
 import { pageHeaders } from "../ui/render";
 import { CI_RUN_ID, CI_SECRET_NAME } from "../ci/contract";
@@ -55,6 +56,8 @@ export type FormError =
   | "tag-exists"
   | "not-confirmed"
   | "delete-failed"
+  | "org-exists"
+  | "last-admin"
   | "ref-refused";
 
 function errorCode(status: number): FormError | null {
@@ -124,8 +127,10 @@ function formRoute(spec: FormSpec): ApiHandler {
     const run = context.params["run"];
     const secret = context.params["secret"];
     const comment = context.params["comment"];
+    const org = context.params["org"];
     if (
       RESERVED_OWNER_NAMES.has(context.params["owner"] ?? "") ||
+      (org !== undefined && !/^[a-z0-9][a-z0-9._-]{0,62}$/.test(org)) ||
       (number !== undefined && !/^[1-9][0-9]{0,8}$/.test(number)) ||
       (thread !== undefined && !/^[0-9a-f]{12}$/.test(thread)) ||
       (token !== undefined && !/^[a-z0-9]{16}$/.test(token)) ||
@@ -983,6 +988,72 @@ export const deleteRepo = formRoute({
       : status >= 500
         ? "delete-failed"
         : undefined,
+});
+
+function orgPath(params: RouteParams): string {
+  return `/settings/orgs/${encodeURIComponent(params["org"] ?? "")}`;
+}
+
+// The catalog's rule that an organisation keeps an admin.
+function orgRefusal(status: number, message: string): FormError | undefined {
+  return status === 422 && message.includes("at least one admin")
+    ? "last-admin"
+    : undefined;
+}
+
+// POST /settings/orgs: create an organisation, its creator its admin
+// (admin-scoped sessions).
+export const createOrg = formRoute({
+  handler: handlers.createOrg,
+  body: (form) => ({ name: (form.get("name") ?? "").trim() }),
+  back: () => "/settings",
+  done: (_params, answer) =>
+    `/settings/orgs/${encodeURIComponent(String((answer as { name?: unknown } | null)?.name ?? ""))}?done=created`,
+  refusal: (status) => (status === 409 ? "org-exists" : undefined),
+});
+
+// POST /settings/orgs/<org>/members: add a member or change their role
+// (organisation admins).
+export const setOrgMember = formRoute({
+  handler: (context) =>
+    context.request.json().then((body) => {
+      const { login, role } = body as { login: string; role: unknown };
+      return handlers.setMember({
+        ...context,
+        params: { ...context.params, login },
+        request: new Request(context.url.toString(), {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ role }),
+        }),
+      });
+    }),
+  body: (form) => ({
+    login: (form.get("login") ?? "").trim().toLowerCase(),
+    role: form.get("role") ?? "member",
+  }),
+  back: orgPath,
+  done: (params) => `${orgPath(params)}?done=members`,
+  refusal: orgRefusal,
+});
+
+// POST /settings/orgs/<org>/members/<login>/remove (organisation admins).
+// Leaving it yourself lands on the home page, as the members page is
+// then no longer yours to see.
+export const removeOrgMember = formRoute({
+  handler: async (context) => {
+    await handlers.removeMember(context);
+    return json({
+      self: context.principal?.user.login === context.params["login"],
+    });
+  },
+  body: () => ({}),
+  back: orgPath,
+  done: (params, answer) =>
+    (answer as { self?: unknown } | null)?.self === true
+      ? "/"
+      : `${orgPath(params)}?done=members`,
+  refusal: orgRefusal,
 });
 
 // POST /<owner>/<name>/collaborators: add one or change their role.

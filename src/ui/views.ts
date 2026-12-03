@@ -182,6 +182,8 @@ const FORM_ERRORS: Record<string, string> = {
   "tag-exists": "A tag with that name already exists.",
   "delete-failed":
     "Deleting did not finish. The repository stays hidden until it does: confirm again to finish.",
+  "org-exists": "That name is taken by a user or an organization.",
+  "last-admin": "An organization must keep at least one admin.",
   "not-confirmed":
     "Type the repository's full name, owner/name, to confirm deleting it.",
   "ref-refused":

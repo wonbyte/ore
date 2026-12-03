@@ -37,6 +37,7 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("GET", "/api/user/github", oauth.getGithubLink)
     .add("DELETE", "/api/user/github", oauth.deleteGithubLink)
     .add("POST", "/api/orgs", h.createOrg)
+    .add("GET", "/api/orgs/:org", h.getOrg)
     .add("GET", "/api/orgs/:org/members", h.listMembers)
     .add("PUT", "/api/orgs/:org/members/:login", h.setMember)
     .add("DELETE", "/api/orgs/:org/members/:login", h.removeMember)
@@ -246,6 +247,13 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/:owner/:name/tags", forms.createTag)
     .add("POST", "/:owner/:name/tags/delete", forms.deleteTag)
     .add("POST", "/:owner/:name/delete", forms.deleteRepo)
+    .add("POST", "/settings/orgs", forms.createOrg)
+    .add("POST", "/settings/orgs/:org/members", forms.setOrgMember)
+    .add(
+      "POST",
+      "/settings/orgs/:org/members/:login/remove",
+      forms.removeOrgMember,
+    )
     .add("POST", "/:owner/:name/pulls", forms.createPull)
     .add("POST", "/:owner/:name/pulls/:number/reviews", forms.reviewPull)
     .add("POST", "/:owner/:name/pulls/:number/threads", forms.createThread)

@@ -4,7 +4,7 @@ import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { OwnerRepos } from "../api";
+import { GetOrg, OwnerRepos } from "../api";
 import { AppRoute } from "../routes";
 import { failed, loading } from "../views";
 
@@ -15,6 +15,8 @@ export const OwnerPage = Html.component({
   message: Schema.Never,
   queries: {
     repos: { query: OwnerRepos, args: ({ props }) => ({ owner: props.owner }) },
+    // A 404 here only means the owner is a user.
+    org: { query: GetOrg, args: ({ props }) => ({ org: props.owner }) },
   },
 })
   .make({
@@ -23,7 +25,31 @@ export const OwnerPage = Html.component({
     head: ({ props }) => [Head.title(props.owner)],
     view: (h) =>
       h.section(
-        h.h1(h.props.owner),
+        h.h1(
+          h.props.owner,
+          AsyncResult.isSuccess(h.queries.org)
+            ? [" ", h.span.class("badge").children("organization")]
+            : null,
+        ),
+        AsyncResult.isSuccess(h.queries.org) &&
+          h.queries.org.value.yourRole !== null
+          ? h.p(
+              h.a
+                .attr(
+                  "href",
+                  AppRoute.OrgMembers.href({
+                    params: { org: h.props.owner },
+                    search: {},
+                  }),
+                )
+                .children("Members"),
+              h.span
+                .class("muted")
+                .children(
+                  ` · you are ${h.queries.org.value.yourRole === "admin" ? "an admin" : "a member"}`,
+                ),
+            )
+          : null,
         AsyncResult.match(h.queries.repos, {
           onInitial: () => loading(h, "repositories"),
           onFailure: (result) =>
@@ -58,4 +84,4 @@ export const OwnerPage = Html.component({
         }),
       ),
   })
-  .pipe(Component.provide(OwnerRepos.layer));
+  .pipe(Component.provide([OwnerRepos.layer, GetOrg.layer]));

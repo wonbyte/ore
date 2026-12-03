@@ -1146,6 +1146,113 @@ describe("web UI forms", () => {
     expect(home).toContain("Repository deleted.");
   });
 
+  it("creates an organization and manages its members", async () => {
+    const admin = await createUser();
+    const browser = await signIn(admin);
+    const org = `o${admin.login.slice(0, 20)}`;
+    const settings = await (
+      await call("GET", "/settings", { headers: { cookie: browser.cookie } })
+    ).text();
+    expect(settings).toContain('action="/settings/orgs"');
+    const created = await post(browser, "/settings/orgs", {
+      csrf: browser.csrf,
+      name: org,
+    });
+    expect(created.headers.get("location")).toBe(
+      `/settings/orgs/${org}?done=created`,
+    );
+    expect(
+      (
+        await post(browser, "/settings/orgs", { csrf: browser.csrf, name: org })
+      ).headers.get("location"),
+    ).toBe("/settings?error=org-exists");
+    const page = async (who: Browser, path = `/settings/orgs/${org}`) => {
+      const response = await call("GET", path, {
+        headers: { cookie: who.cookie },
+      });
+      return { status: response.status, html: await response.text() };
+    };
+    const first = await page(browser, `/settings/orgs/${org}?done=created`);
+    expect(first.html).toContain("Organization created.");
+    expect(first.html).toContain(`<strong>${admin.login}</strong>`);
+    expect(first.html).toContain(`action="/settings/orgs/${org}/members"`);
+    // The owner page says it is an organization and links its members.
+    const owner = await page(browser, `/${org}`);
+    expect(owner.status).toBe(200);
+    expect(owner.html).toContain(">organization</span>");
+    expect(owner.html).toContain(`href="/settings/orgs/${org}"`);
+    // A user's own page is still a page, not a 404.
+    expect((await page(browser, `/${admin.login}`)).status).toBe(200);
+    // Add a member, then make them an admin.
+    const other = await createUser();
+    const add = (fields: Record<string, string>) =>
+      post(browser, `/settings/orgs/${org}/members`, {
+        csrf: browser.csrf,
+        ...fields,
+      });
+    expect(
+      (await add({ login: other.login, role: "member" })).headers.get(
+        "location",
+      ),
+    ).toBe(`/settings/orgs/${org}?done=members`);
+    expect(
+      (await add({ login: "nobody-here", role: "member" })).headers.get(
+        "location",
+      ),
+    ).toBe(`/settings/orgs/${org}?error=missing`);
+    // A member sees the list but no forms.
+    const otherBrowser = await signIn(other);
+    const asMember = await page(otherBrowser);
+    expect(asMember.html).toContain(`<strong>${admin.login}</strong>`);
+    expect(asMember.html).not.toContain('class="write"');
+    // The last admin cannot step down.
+    expect(
+      (await add({ login: admin.login, role: "member" })).headers.get(
+        "location",
+      ),
+    ).toBe(`/settings/orgs/${org}?error=last-admin`);
+    expect(
+      (
+        await post(
+          browser,
+          `/settings/orgs/${org}/members/${admin.login}/remove`,
+          { csrf: browser.csrf },
+        )
+      ).headers.get("location"),
+    ).toBe(`/settings/orgs/${org}?error=last-admin`);
+    // A member may not manage.
+    expect(
+      (
+        await post(otherBrowser, `/settings/orgs/${org}/members`, {
+          csrf: otherBrowser.csrf,
+          login: other.login,
+          role: "admin",
+        })
+      ).headers.get("location"),
+    ).toBe(`/settings/orgs/${org}?error=forbidden`);
+    await add({ login: other.login, role: "admin" });
+    // Leaving lands on the home page.
+    expect(
+      (
+        await post(
+          browser,
+          `/settings/orgs/${org}/members/${admin.login}/remove`,
+          { csrf: browser.csrf },
+        )
+      ).headers.get("location"),
+    ).toBe("/");
+    // Outsiders see no members.
+    expect((await page(browser)).status).toBe(404);
+    // An organization name no route takes is no route.
+    expect(
+      (
+        await post(browser, `/settings/orgs/NOPE!/members`, {
+          csrf: browser.csrf,
+        })
+      ).status,
+    ).toBe(404);
+  });
+
   it("counts a head already merged outside ore as merged", async () => {
     const { owner, writer, name, repo, baseSha, headSha } = await pullFixture();
     // main moves to the head commit without ore's merge.
