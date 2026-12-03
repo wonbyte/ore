@@ -573,12 +573,43 @@ describe("web UI forms", () => {
       scope: "read",
       expiresInDays: "7",
     });
-    expect(made.status).toBe(201);
-    expect(made.headers.get("cache-control")).toBe("no-store");
-    expect(made.headers.get("referrer-policy")).toBe("no-referrer");
-    const page = await made.text();
+    // The secret goes to the page that shows it in a cookie sealed to the
+    // session, never in the URL.
+    expect(made.status).toBe(303);
+    expect(made.headers.get("location")).toBe("/settings/new-token");
+    const flash = (made.headers.get("set-cookie") ?? "").split(";")[0]!;
+    expect(flash).toMatch(/^ore_new_token=[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+    expect(made.headers.get("set-cookie")).toContain(
+      "Path=/settings/new-token",
+    );
+    expect(flash.slice("ore_new_token=".length)).not.toMatch(
+      /ore_[a-z0-9]{16}_/,
+    );
+    const shown = await call("GET", "/settings/new-token", {
+      headers: { cookie: `${browser.cookie}; ${flash}` },
+    });
+    expect(shown.status).toBe(200);
+    expect(shown.headers.get("cache-control")).toBe("no-store");
+    expect(shown.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(shown.headers.get("set-cookie")).toContain("Max-Age=0");
+    const page = await shown.text();
     const token = /value="(ore_[a-z0-9]+_[a-z0-9]+)"/.exec(page)?.[1];
     expect(token).toBeDefined();
+    // Another session cannot open it, and it is shown only once (the
+    // browser drops the cleared cookie).
+    const other = await signIn(owner);
+    const elsewhere = await (
+      await call("GET", "/settings/new-token", {
+        headers: { cookie: `${other.cookie}; ${flash}` },
+      })
+    ).text();
+    expect(elsewhere).not.toContain(token!);
+    const again = await (
+      await call("GET", "/settings/new-token", {
+        headers: { cookie: browser.cookie },
+      })
+    ).text();
+    expect(again).toContain("already shown");
     const me = await call("GET", "/api/user", { token: token! });
     expect(me.status).toBe(200);
     expect(await me.json()).toMatchObject({
@@ -596,6 +627,8 @@ describe("web UI forms", () => {
     expect(settings).toContain("laptop");
     expect(settings).toContain(`action="/settings/tokens/${id}/revoke"`);
     expect(settings).not.toContain(token!);
+    // The session's own token is marked and has no revoke form.
+    expect(settings).toContain("this session's token");
 
     const revoked = await post(browser, `/settings/tokens/${id}/revoke`, {
       csrf: browser.csrf,

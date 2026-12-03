@@ -479,7 +479,14 @@ export const listTokens: ApiHandler = async (context) => {
   const valid = pats.filter(
     (pat) => !isRevokedBy(pat, principal.user.tokensValidFrom),
   );
-  return json({ tokens: valid.map(patView) });
+  // The token this caller is using (a browser session's own), so a page
+  // can say that revoking it signs out.
+  return json({
+    tokens: valid.map((pat) => ({
+      ...patView(pat),
+      ...(pat.id === principal.pat.id ? { current: true } : {}),
+    })),
+  });
 };
 
 interface CreateTokenBody {

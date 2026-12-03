@@ -85,35 +85,30 @@ export const SettingsPage = Html.component({
           onSuccess: ({ value }) =>
             value.tokens.length === 0
               ? h.p.class("muted").children("No tokens.")
-              : h.ul
-                  .class("list")
-                  .children(
-                    value.tokens.map((token) =>
-                      h.li
-                        .key(token.id)
+              : h.ul.class("list").children(
+                  value.tokens.map((token) =>
+                    h.li.key(token.id).children(
+                      h.strong(token.label === "" ? "(no label)" : token.label),
+                      ` · ${token.scope}`,
+                      token.current === true ? " · this session's token" : "",
+                      h.p
+                        .class("muted")
                         .children(
-                          h.strong(
-                            token.label === "" ? "(no label)" : token.label,
-                          ),
-                          ` · ${token.scope}`,
-                          h.p
-                            .class("muted")
-                            .children(
-                              `created ${date(token.createdAt)} · ${token.expiresAt === null ? "does not expire" : `expires ${date(token.expiresAt)}`}`,
-                            ),
-                          admin === null
-                            ? null
-                            : writeForm(
-                                h,
-                                `/settings/tokens/${token.id}/revoke`,
-                                admin,
-                                h.button
-                                  .attr("type", "submit")
-                                  .children("Revoke"),
-                              ),
+                          `created ${date(token.createdAt)} · ${token.expiresAt === null ? "does not expire" : `expires ${date(token.expiresAt)}`}`,
                         ),
+                      // Revoking the session's own token signs out:
+                      // that is what signing out is for.
+                      admin === null || token.current === true
+                        ? null
+                        : writeForm(
+                            h,
+                            `/settings/tokens/${token.id}/revoke`,
+                            admin,
+                            h.button.attr("type", "submit").children("Revoke"),
+                          ),
                     ),
                   ),
+                ),
         }),
         admin === null
           ? h.p
