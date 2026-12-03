@@ -14,6 +14,7 @@ import { unauthorized } from "../errors";
 import type { Role } from "../git/policy";
 import { minRole } from "../git/policy";
 import { credentialFrom } from "./credentials";
+import { cookieName, findSession, readCookie } from "./session";
 import {
   isExpired,
   isRevokedBy,
@@ -38,7 +39,7 @@ export async function authenticate(
   if (credential === null) {
     if (request.headers.has("authorization"))
       throw unauthorized("unsupported authorization scheme");
-    return null;
+    return sessionPrincipal(request, catalog, pepper, now);
   }
   const parsed = parsePat(credential.token);
   if (parsed === null) throw unauthorized("malformed token");
@@ -51,6 +52,31 @@ export async function authenticate(
   if (user === null) throw unauthorized("token belongs to a deleted user");
   if (isRevokedBy(pat, user.tokensValidFrom))
     throw unauthorized("revoked token");
+  return { user, pat };
+}
+
+// A browser session's principal, for reads of the JSON API only (the web
+// UI reads through it too): never git, never a write. A cookie that no
+// longer names a live session reads as signed out, since a browser keeps
+// sending a stale cookie on its own.
+async function sessionPrincipal(
+  request: Request,
+  catalog: Catalog,
+  pepper: string,
+  now: Date,
+): Promise<Principal | null> {
+  if (request.method !== "GET" && request.method !== "HEAD") return null;
+  const url = new URL(request.url);
+  if (!url.pathname.startsWith("/api/")) return null;
+  const value = readCookie(request, cookieName(url));
+  if (value === null) return null;
+  const session = await findSession(catalog, pepper, value, now);
+  if (session === null) return null;
+  const pat = await catalog.getPat(session.patId);
+  if (pat === null || pat.login !== session.login || isExpired(pat, now))
+    return null;
+  const user = await catalog.getUser(pat.login);
+  if (user === null || isRevokedBy(pat, user.tokensValidFrom)) return null;
   return { user, pat };
 }
 

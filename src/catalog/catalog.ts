@@ -48,6 +48,7 @@ import {
   MAX_THREADS_PER_PULL,
   type PullRequestRecord,
   type PullRequestState,
+  type SessionRecord,
   type IssueCommentRecord,
   type IssueRecord,
   type LabelRecord,
@@ -137,6 +138,22 @@ export class Catalog {
   }
 
   // ---- personal access tokens ------------------------------------------
+
+  async getSession(id: string): Promise<SessionRecord | null> {
+    return (
+      parse<SessionRecord>(await this.#db.get(keys.session(id)))?.value ?? null
+    );
+  }
+
+  async putSession(session: SessionRecord): Promise<void> {
+    await this.#db.put(keys.session(session.id), JSON.stringify(session), {
+      create: true,
+    });
+  }
+
+  async deleteSession(id: string): Promise<void> {
+    await this.#db.delete(keys.session(id));
+  }
 
   async getPat(id: string): Promise<PatRecord | null> {
     return parse<PatRecord>(await this.#db.get(keys.pat(id)))?.value ?? null;

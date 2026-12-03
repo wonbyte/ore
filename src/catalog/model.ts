@@ -284,6 +284,31 @@ export const MAX_LABEL_DESCRIPTION = 100;
 // The most issues one pull request's merge closes.
 export const MAX_CLOSED_BY_PULL = 20;
 
+// A browser session (src/auth/session.ts): the HMAC of its secret, whose
+// it is and the token it was started with.
+export interface SessionRecord {
+  readonly id: string;
+  readonly hash: string;
+  readonly login: string;
+  readonly patId: string;
+  readonly createdAt: string;
+  readonly expiresAt: string;
+}
+
+// Names the web UI uses for its own pages, which no user or organisation
+// may take: "/login" must not be someone's profile.
+export const RESERVED_OWNER_NAMES: ReadonlySet<string> = new Set([
+  "admin",
+  "api",
+  "assets",
+  "health",
+  "login",
+  "logout",
+  "new",
+  "settings",
+  "ui",
+]);
+
 export type UserKind = "human" | "agent";
 
 export type ReviewVerdict = "approve" | "request_changes" | "comment";
@@ -437,6 +462,7 @@ export const keys = {
   userProfile: (login: string) => `{ore:user:${login}}:profile`,
   userPats: (login: string) => `{ore:user:${login}}:pats`,
   pat: (id: string) => `{ore:pat:${id}}`,
+  session: (id: string) => `{ore:session:${id}}`,
   owner: (name: string) => `{ore:owner:${name}}`,
   ownerRepos: (name: string) => `{ore:owner:${name}}:repos`,
   orgProfile: (name: string) => `{ore:org:${name}}:profile`,
