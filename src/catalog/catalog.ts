@@ -48,6 +48,10 @@ import {
   MAX_THREADS_PER_PULL,
   type PullRequestRecord,
   type PullRequestState,
+  type IssueCommentRecord,
+  type IssueRecord,
+  type LabelRecord,
+  MAX_COMMENTS_PER_ISSUE,
   type PushRecord,
   type RepoRecord,
   type RepoRef,
@@ -991,6 +995,244 @@ export class Catalog {
       }
     }
     return { pulls, next: number > 0 ? number + 1 : null };
+  }
+
+  // ---- issues --------------------------------------------------------------
+
+  // Opens an issue under the next number of the sequence pull requests
+  // share, in one transaction with the counter, so an issue and a pull
+  // request opened at once never get the same number.
+  async createIssue(
+    repo: RepoRef,
+    draft: Omit<IssueRecord, "number">,
+  ): Promise<IssueRecord> {
+    return withRetry(RETRIES, async () => {
+      const metaKey = keys.repoMeta(repo.owner, repo.name);
+      const numbersKey = keys.repoNumbers(repo);
+      const [rawMeta, rawNumbers] = await Promise.all([
+        this.#db.get(metaKey),
+        this.#db.get(numbersKey),
+      ]);
+      const meta = parse<RepoRecord>(rawMeta);
+      if (
+        meta === null ||
+        meta.value.state !== "active" ||
+        meta.value.generation !== repo.generation
+      )
+        throw new HttpError("not_found", "repository not found");
+      const numbers = parse<NumberCounter>(rawNumbers);
+      const number = numbers?.value.next ?? 1;
+      const record: IssueRecord = { number, ...draft };
+      const issueKey = keys.repoIssue(repo, number);
+      await this.#db.commit(
+        [
+          { key: metaKey, version: meta.version },
+          { key: numbersKey, version: numbers?.version ?? null },
+          { key: issueKey, version: null },
+        ],
+        [
+          {
+            key: numbersKey,
+            value: JSON.stringify({ next: number + 1 } satisfies NumberCounter),
+          },
+          { key: issueKey, value: JSON.stringify(record) },
+        ],
+      );
+      return record;
+    });
+  }
+
+  async getIssue(repo: RepoRef, number: number): Promise<IssueRecord | null> {
+    return (
+      parse<IssueRecord>(await this.#db.get(keys.repoIssue(repo, number)))
+        ?.value ?? null
+    );
+  }
+
+  // Changes an issue under its version. `change` sees the current record
+  // on every retry and may throw an HttpError to refuse.
+  async updateIssue(
+    repo: RepoRef,
+    number: number,
+    change: (current: IssueRecord) => IssueRecord,
+  ): Promise<IssueRecord> {
+    return withRetry(RETRIES, async () => {
+      const key = keys.repoIssue(repo, number);
+      const current = parse<IssueRecord>(await this.#db.get(key));
+      if (current === null) throw new HttpError("not_found", "issue not found");
+      const changed = change(current.value);
+      if (changed === current.value) return changed;
+      const next: IssueRecord = {
+        ...changed,
+        number,
+        updatedAt: new Date().toISOString(),
+      };
+      await this.#db.put(key, JSON.stringify(next), {
+        ifMatch: current.version,
+      });
+      return next;
+    });
+  }
+
+  // Issues numbered below `before` (all when null), newest first, that
+  // `keep` accepts, until `limit` are found or `scan` numbers were read.
+  // Numbers that belong to pull requests are skipped. `next` is the
+  // cursor for the following page, null at the end.
+  async listIssues(
+    repo: RepoRef,
+    keep: (issue: IssueRecord) => boolean,
+    before: number | null,
+    limit: number,
+    scan = 200,
+  ): Promise<{ issues: IssueRecord[]; next: number | null }> {
+    const counter = parse<NumberCounter>(
+      await this.#db.get(keys.repoNumbers(repo)),
+    );
+    let number = Math.min(before ?? Infinity, counter?.value.next ?? 1) - 1;
+    const issues: IssueRecord[] = [];
+    const floor = Math.max(0, number - scan);
+    while (number > floor && issues.length < limit) {
+      const chunk: number[] = [];
+      for (let n = number; n > floor && chunk.length < 25; n--) chunk.push(n);
+      const records = await Promise.all(
+        chunk.map((entry) => this.getIssue(repo, entry)),
+      );
+      for (const [index, record] of records.entries()) {
+        number = (chunk[index] as number) - 1;
+        if (record !== null && keep(record)) {
+          issues.push(record);
+          if (issues.length >= limit) break;
+        }
+      }
+    }
+    return { issues, next: number > 0 ? number + 1 : null };
+  }
+
+  async getIssueCommentIds(repo: RepoRef, number: number): Promise<string[]> {
+    return (
+      parse<string[]>(await this.#db.get(keys.issueComments(repo, number)))
+        ?.value ?? []
+    );
+  }
+
+  async getIssueComments(
+    repo: RepoRef,
+    number: number,
+    ids: readonly string[],
+  ): Promise<IssueCommentRecord[]> {
+    const comments: IssueCommentRecord[] = [];
+    for (let at = 0; at < ids.length; at += 16) {
+      const records = await Promise.all(
+        ids
+          .slice(at, at + 16)
+          .map((id) => this.#db.get(keys.issueComment(repo, number, id))),
+      );
+      for (const raw of records) {
+        const record = parse<IssueCommentRecord>(raw)?.value;
+        if (record !== undefined) comments.push(record);
+      }
+    }
+    return comments;
+  }
+
+  // Adds a comment: its record, its id in the index and the issue's
+  // count, in one transaction.
+  async addIssueComment(
+    repo: RepoRef,
+    number: number,
+    comment: IssueCommentRecord,
+  ): Promise<IssueRecord> {
+    return withRetry(RETRIES, async () => {
+      const issueKey = keys.repoIssue(repo, number);
+      const indexKey = keys.issueComments(repo, number);
+      const [rawIssue, rawIndex] = await Promise.all([
+        this.#db.get(issueKey),
+        this.#db.get(indexKey),
+      ]);
+      const issue = parse<IssueRecord>(rawIssue);
+      if (issue === null) throw new HttpError("not_found", "issue not found");
+      const index = parse<string[]>(rawIndex);
+      const ids = index?.value ?? [];
+      if (ids.length >= MAX_COMMENTS_PER_ISSUE)
+        throw new HttpError(
+          "unprocessable",
+          `an issue holds at most ${MAX_COMMENTS_PER_ISSUE} comments; open a new one`,
+        );
+      const next: IssueRecord = {
+        ...issue.value,
+        comments: ids.length + 1,
+        updatedAt: comment.createdAt,
+      };
+      const commentKey = keys.issueComment(repo, number, comment.id);
+      await this.#db.commit(
+        [
+          { key: issueKey, version: issue.version },
+          { key: indexKey, version: index?.version ?? null },
+          { key: commentKey, version: null },
+        ],
+        [
+          { key: issueKey, value: JSON.stringify(next) },
+          { key: indexKey, value: JSON.stringify([...ids, comment.id]) },
+          { key: commentKey, value: JSON.stringify(comment) },
+        ],
+      );
+      return next;
+    });
+  }
+
+  async getIssueComment(
+    repo: RepoRef,
+    number: number,
+    id: string,
+  ): Promise<IssueCommentRecord | null> {
+    return (
+      parse<IssueCommentRecord>(
+        await this.#db.get(keys.issueComment(repo, number, id)),
+      )?.value ?? null
+    );
+  }
+
+  async updateIssueComment(
+    repo: RepoRef,
+    number: number,
+    id: string,
+    change: (current: IssueCommentRecord) => IssueCommentRecord,
+  ): Promise<IssueCommentRecord> {
+    return withRetry(RETRIES, async () => {
+      const key = keys.issueComment(repo, number, id);
+      const current = parse<IssueCommentRecord>(await this.#db.get(key));
+      if (current === null)
+        throw new HttpError("not_found", "comment not found");
+      const next: IssueCommentRecord = { ...change(current.value), id };
+      await this.#db.put(key, JSON.stringify(next), {
+        ifMatch: current.version,
+      });
+      return next;
+    });
+  }
+
+  // ---- labels ----------------------------------------------------------------
+
+  async getLabels(repo: RepoRef): Promise<LabelRecord[]> {
+    return (
+      parse<LabelRecord[]>(await this.#db.get(keys.repoLabels(repo)))?.value ??
+      []
+    );
+  }
+
+  // Changes the label set under its version; `change` may throw an
+  // HttpError to refuse and sees the current set on every retry.
+  async updateLabels(
+    repo: RepoRef,
+    change: (current: readonly LabelRecord[]) => LabelRecord[],
+  ): Promise<LabelRecord[]> {
+    return withRetry(RETRIES, async () => {
+      const key = keys.repoLabels(repo);
+      const current = parse<LabelRecord[]>(await this.#db.get(key));
+      const next = change(current?.value ?? []);
+      await this.#db.put(key, JSON.stringify(next), writeOptions(current));
+      return next;
+    });
   }
 
   // ---- checks --------------------------------------------------------------

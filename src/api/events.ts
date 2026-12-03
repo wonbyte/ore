@@ -1,7 +1,7 @@
 // The event feed: what happened in a repository, in order, for agents and
 // integrations that would otherwise poll several routes. Pushes, pull
-// request activity (opened, reviewed, commented, merged...) and checks
-// all appear here, each with a sequence number. A reader keeps the
+// request activity (opened, reviewed, commented, merged...), checks and
+// issue activity all appear here, each with a sequence number. A reader keeps the
 // `next` number and asks for the events after it; with `wait`, the call
 // is held until an event arrives (up to 25 seconds), so a loop of reads
 // sees changes as they happen.
@@ -23,6 +23,7 @@ const TYPES: ReadonlySet<FeedEvent["type"]> = new Set([
   "push",
   "pull_request",
   "check",
+  "issue",
 ]);
 
 function intParam(
@@ -56,14 +57,14 @@ export const listEvents: ApiHandler = async (context) => {
   if (types?.size === 0)
     throw new HttpError(
       "unprocessable",
-      "types lists push, pull_request or check",
+      "types lists push, pull_request, check or issue",
     );
   if (types !== null)
     for (const type of types)
       if (!TYPES.has(type as FeedEvent["type"]))
         throw new HttpError(
           "unprocessable",
-          "types lists push, pull_request or check",
+          "types lists push, pull_request, check or issue",
         );
   if (waitSeconds > 0 && after === null)
     throw new HttpError("unprocessable", "wait needs an after cursor");

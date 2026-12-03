@@ -4,6 +4,7 @@
 import * as ci from "./ci";
 import * as h from "./handlers";
 import * as pulls from "./pulls";
+import * as issues from "./issues";
 import * as reviews from "./reviews";
 import * as checks from "./checks";
 import * as events from "./events";
@@ -74,6 +75,29 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("GET", "/api/repos/:owner/:name/mirror", ci.getMirror)
     .add("PUT", "/api/repos/:owner/:name/mirror", ci.putMirror)
     .add("DELETE", "/api/repos/:owner/:name/mirror", ci.deleteMirror)
+    .add("GET", "/api/repos/:owner/:name/issues", issues.listIssues)
+    .add("POST", "/api/repos/:owner/:name/issues", issues.createIssue)
+    .add("GET", "/api/repos/:owner/:name/issues/:number", issues.getIssue)
+    .add("PATCH", "/api/repos/:owner/:name/issues/:number", issues.updateIssue)
+    .add(
+      "GET",
+      "/api/repos/:owner/:name/issues/:number/comments",
+      issues.listComments,
+    )
+    .add(
+      "POST",
+      "/api/repos/:owner/:name/issues/:number/comments",
+      issues.addComment,
+    )
+    .add(
+      "PATCH",
+      "/api/repos/:owner/:name/issues/:number/comments/:comment",
+      issues.updateComment,
+    )
+    .add("GET", "/api/repos/:owner/:name/labels", issues.listLabels)
+    .add("POST", "/api/repos/:owner/:name/labels", issues.createLabel)
+    .add("PATCH", "/api/repos/:owner/:name/labels/:label", issues.updateLabel)
+    .add("DELETE", "/api/repos/:owner/:name/labels/:label", issues.deleteLabel)
     .add("GET", "/api/repos/:owner/:name/pulls", pulls.listPulls)
     .add("POST", "/api/repos/:owner/:name/pulls", pulls.createPull)
     .add("GET", "/api/repos/:owner/:name/pulls/:number", pulls.getPull)

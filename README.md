@@ -341,17 +341,36 @@ suggestion applies only while its file is as it was at the commit its
 thread was opened on; if a later push changed that file, it is refused
 as outdated. Only regular text files up to 512 KiB are edited.
 
+### Issues
+
+Issues share one number sequence with pull requests, so `#12` names one
+thing in a repository. Anyone who can read a repository and is signed in
+with a token that is not read-only can open an issue and comment; the
+author edits, closes (`reason`: `completed` or `not_planned`) and reopens
+their own issue and edits their own comments; writers do all of that on
+any issue, set labels and assignees and manage the repository's labels.
+Assignees must be able to read the repository. Labels are a set per
+repository (name, color, description; names unique ignoring case); a
+label deleted from the set is no longer shown on the issues that carried
+it. The list filters by `state`, `labels` (all of them), `assignee` and
+`author`, and pages with `before`, reading at most 200 numbers per page.
+
+A pull request whose title or body says `closes #N`, `fixes #N` or
+`resolves #N` (and their other tenses) closes those open issues when it
+is merged into the default branch, by ore or outside it, recording
+`closedByPull`. Issue activity is in the event feed as `issue` events.
+
 ### Event feed
 
 Everything that happens in a repository is also an event in its feed:
 pushes, pull request activity (opened, edited, reviewed, commented,
-thread resolved, merged and so on) and checks. `GET .../events` returns
+thread resolved, merged and so on), checks and issue activity. `GET .../events` returns
 them oldest first, each with a sequence number `seq`, plus `next`, the
 number to pass as `after` on the next call. Without `after` it returns the
 newest events. With `wait=<seconds>` (up to 25) and an `after` cursor, the
 call is held until an event arrives (one that `types` keeps), so an agent can follow a repository
 with a loop of reads instead of polling every route. `types` narrows the
-list to `push`, `pull_request` or `check`.
+list to `push`, `pull_request`, `check` or `issue`.
 
 The repository's Durable Object numbers each event as it takes it into
 the outbox, in the same storage write, and keeps the newest 10,000. A
@@ -561,6 +580,12 @@ route means an admin-scoped token is required.
 | `PUT /api/repos/:owner/:name/pulls/:number/reviews/:id/dismiss`         | admin            | `{ reason }`                                                                                                                                                                                                                                                              |
 | `POST /api/repos/:owner/:name/pulls/:number/suggestions`                | write            | `{ threads: [ids], message? }`: apply suggestions as one commit on the head branch                                                                                                                                                                                        |
 | `GET /api/repos/:owner/:name/events?after=&limit=&wait=&types=`         | read             | the repository's events after a cursor (up to 100, held up to 25 s with `wait`)                                                                                                                                                                                           |
+| `GET`/`POST /api/repos/:owner/:name/issues`                             | read / signed in | list (`state`, `labels`, `assignee`, `author`, `before`, `limit`); open `{ title, body?, labels?, assignees? }` (labels and assignees need write)                                                                                                                         |
+| `GET`/`PATCH /api/repos/:owner/:name/issues/:number`                    | read / author    | one issue; change `{ title?, body?, state?, reason?: "completed" \| "not_planned", labels?, assignees? }` (labels and assignees need write)                                                                                                                               |
+| `GET`/`POST /api/repos/:owner/:name/issues/:number/comments`            | read / signed in | list (`after`, `limit`); comment `{ body }`                                                                                                                                                                                                                               |
+| `PATCH /api/repos/:owner/:name/issues/:number/comments/:id`             | author           | `{ body }`                                                                                                                                                                                                                                                                |
+| `GET`/`POST /api/repos/:owner/:name/labels`                             | read / write     | list the labels; create `{ name, color, description? }`                                                                                                                                                                                                                   |
+| `PATCH`/`DELETE /api/repos/:owner/:name/labels/:name`                   | write            | change `{ color?, description? }`; delete                                                                                                                                                                                                                                 |
 | `GET /api/repos/:owner/:name/commits/:sha/checks`                       | read             | `ore/ci` and the posted checks on a commit                                                                                                                                                                                                                                |
 | `PUT /api/repos/:owner/:name/commits/:sha/checks/:name`                 | write            | post or update `<login>/<name>`: `{ status?, conclusion?, title?, summary?, detailsUrl?, annotations?: [{ path, line, endLine?, level?, message, title? }] }`                                                                                                             |
 | `GET /api/repos/:owner/:name/commits/:sha/checks/:login/:name`          | read             | one check with its annotations                                                                                                                                                                                                                                            |
@@ -634,6 +659,9 @@ with their own type, and everything else (SVG included) as
 | Checks                                             | 50 per commit, 100 annotations each, 56 KiB per check                      | ore                                                                      |
 | Suggestions applied at once                        | 50, in text files up to 512 KiB                                            | ore                                                                      |
 | Event feed                                         | newest 10,000 events per repository; 100 per read; 25 s wait               | ore                                                                      |
+| Issues                                             | titles 256 characters, bodies 32 KiB, 1,000 comments of 8 KiB              | ore                                                                      |
+| Labels and assignees                               | 100 labels per repository, 20 per issue; 10 assignees per issue            | ore                                                                      |
+| Issues closed by one merge                         | 20                                                                         | ore                                                                      |
 
 Not supported: SSH, Git LFS, signed pushes (`push-cert`), partial clone
 (`filter`), the dumb HTTP protocol, and push over protocol v2 (git itself
@@ -780,12 +808,13 @@ read for the ore-ci deploy.
 | `src/api/pulls.ts`                              | Pull requests: open, compare, merge                            |
 | `src/api/reviews.ts`, `blockers.ts`             | Reviews, threads, comments; what stands between a PR and merge |
 | `src/api/checks.ts`, `suggestions.ts`           | Posted checks; applying suggestions as a commit                |
+| `src/api/issues.ts`                             | Issues, comments, labels; closing issues from a merge          |
 | `src/api/events.ts`                             | The event feed                                                 |
 | `src/git/edit.ts`                               | Looking up and replacing files and lines in a tree             |
 | `src/git/graph.ts`, `diff.ts`, `merge.ts`       | Merge base, tree and line diffs, file-level three-way merge    |
 | `src/git/objects.ts`                            | Writing trees, commits and packfiles                           |
 | `src/git/upstream.ts`                           | Artifacts over smart HTTP: tokens, ls-refs, single-ref updates |
-| `src/events/push.ts`, `pull.ts`, `check.ts`     | Push, pull request and check events                            |
+| `src/events/*.ts`                               | Push, pull request, check and issue events                     |
 | `src/events/consumer.ts`                        | The queue consumer                                             |
 | `src/http.ts`, `errors.ts`, `log.ts`            | Responses, errors, structured logs                             |
 | `test/helpers/fake-stratadb.ts`                 | In-memory stratadb for the suite                               |
@@ -811,7 +840,7 @@ read for the ore-ci deploy.
 | 4b-1 | Agent users, reviews with structured findings, threads, required approvals/checks/threads, merge blockers         | done    |
 | 4b-2 | Checks API (`<login>/<name>` with annotations), applying suggestions as a commit                                  | done    |
 | 4b-3 | Event feed: pull request and push events readable by agents                                                       | done    |
-| 4c   | Issues, numbered with pull requests; labels; comments; closing issues from a merge                                | planned |
+| 4c   | Issues, numbered with pull requests; labels; comments; closing issues from a merge                                | done    |
 | 4d   | Web UI rendered by the Worker                                                                                     | planned |
 | 5    | OAuth login, SSH keys (needs an inbound TCP path such as Spectrum), Git LFS                                       | planned |
 
