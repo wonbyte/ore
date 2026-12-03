@@ -604,6 +604,8 @@ route means an admin-scoped token is required.
 | `PUT`/`DELETE /api/repos/:owner/:name/ci/secrets/:name`                 | admin            | `{ value }` (up to 16 KiB): set or replace a secret; delete it                                                                                                                                                                                                            |
 | `GET`/`PUT`/`DELETE /api/repos/:owner/:name/mirror`                     | admin            | `{ url, tokenSecret }`: copy every push to an https git remote, with the token in the named repository secret                                                                                                                                                             |
 | `GET /api/repos/:owner/:name/commits?ref=&limit=`                       | read             | first-parent history from Artifacts                                                                                                                                                                                                                                       |
+| `GET /api/repos/:owner/:name/tree?ref=&path=`                           | read             | a directory's entries (`tree`, `blob`, `symlink`, `submodule`), directories first, at a branch, tag or commit                                                                                                                                                             |
+| `GET /api/repos/:owner/:name/blob?ref=&path=`                           | read             | a file's `size`, `binary` and, for text up to 1 MiB, its `text`                                                                                                                                                                                                           |
 | `GET /api/repos/:owner/:name/contents/<path>?ref=`                      | read             | file bytes, always as a download (see below)                                                                                                                                                                                                                              |
 | `GET /<owner>/<name>.git/info/refs?service=`                            | git              | ref advertisement (v1 or v2)                                                                                                                                                                                                                                              |
 | `POST /<owner>/<name>.git/git-upload-pack`                              | git              | clone, fetch, pull                                                                                                                                                                                                                                                        |
@@ -811,6 +813,7 @@ read for the ore-ci deploy.
 | `src/api/checks.ts`, `suggestions.ts`           | Posted checks; applying suggestions as a commit                |
 | `src/api/issues.ts`                             | Issues, comments, labels; closing issues from a merge          |
 | `src/api/events.ts`                             | The event feed                                                 |
+| `src/api/browse.ts`                             | Directory listings and file text for browsing                  |
 | `src/git/edit.ts`                               | Looking up and replacing files and lines in a tree             |
 | `src/git/graph.ts`, `diff.ts`, `merge.ts`       | Merge base, tree and line diffs, file-level three-way merge    |
 | `src/git/objects.ts`                            | Writing trees, commits and packfiles                           |
@@ -842,7 +845,8 @@ read for the ore-ci deploy.
 | 4b-2 | Checks API (`<login>/<name>` with annotations), applying suggestions as a commit                                  | done    |
 | 4b-3 | Event feed: pull request and push events readable by agents                                                       | done    |
 | 4c   | Issues, numbered with pull requests; labels; comments; closing issues from a merge                                | done    |
-| 4d   | Web UI rendered by the Worker                                                                                     | planned |
+| 4d-1 | Browsing API: directory listings and file text at a branch, tag or commit                                         | done    |
+| 4d   | Web UI rendered by the Worker with Effect UI; sign-in with a token into a session cookie                          | planned |
 | 5    | OAuth login, SSH keys (needs an inbound TCP path such as Spectrum), Git LFS                                       | planned |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
