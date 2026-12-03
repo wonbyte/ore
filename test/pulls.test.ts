@@ -1147,3 +1147,258 @@ describe("pull request reviews", () => {
     expect(merged.body).not.toHaveProperty("blockers");
   });
 });
+
+describe("checks", () => {
+  it("are posted by their author and gate a merge when required", async () => {
+    const repo = await fixture();
+    const head = await commitOn(repo, "topic", { "b.txt": "b\n" }, "add b");
+    await api("POST", repo, "/pulls", repo.owner, {
+      title: "Add b",
+      head: "topic",
+    });
+    const id = `${repo.writer.login}/lint`;
+    await api("PUT", repo, "/branch-rules", repo.owner, {
+      rules: [{ pattern: "main", requiredChecks: [id] }],
+    });
+    const path = `/commits/${head}/checks/lint`;
+
+    expect(
+      (await api("PUT", repo, path, repo.reader, { status: "queued" })).status,
+    ).toBe(403);
+    expect(
+      (await api("PUT", repo, path, repo.writer, { status: "completed" }))
+        .status,
+    ).toBe(422);
+    expect(
+      (
+        await api(
+          "PUT",
+          repo,
+          `/commits/${"0".repeat(39)}1/checks/lint`,
+          repo.writer,
+          {
+            status: "queued",
+          },
+        )
+      ).status,
+    ).toBe(422);
+    expect(
+      (
+        await api("PUT", repo, path, repo.writer, {
+          detailsUrl: "http://example.com",
+        })
+      ).status,
+    ).toBe(422);
+
+    const started = await api("PUT", repo, path, repo.writer, {
+      title: "Lint",
+    });
+    expect(started.status).toBe(201);
+    expect(started.body).toMatchObject({
+      id,
+      status: "in_progress",
+      by: repo.writer.login,
+    });
+    expect(
+      (await api("GET", repo, "/pulls/1", repo.reader)).body["blockers"],
+    ).toEqual([{ kind: "check_pending", check: id, status: "in_progress" }]);
+
+    const failed = await api("PUT", repo, path, repo.writer, {
+      conclusion: "failure",
+      summary: "1 problem",
+      annotations: [
+        { path: "b.txt", line: 1, level: "warning", message: "b is short" },
+      ],
+    });
+    expect(failed.status).toBe(200);
+    expect(failed.body).toMatchObject({
+      status: "completed",
+      conclusion: "failure",
+      title: "Lint",
+    });
+    const refused = await api("PUT", repo, "/pulls/1/merge", repo.owner, {});
+    expect(refused.status).toBe(409);
+    expect(refused.body["blockers"]).toEqual([
+      { kind: "check_failed", check: id, conclusion: "failure" },
+    ]);
+
+    const fetched = await api(
+      "GET",
+      repo,
+      `/commits/${head}/checks/${repo.writer.login}/lint`,
+      repo.reader,
+    );
+    expect(fetched.body["annotations"]).toEqual([
+      { path: "b.txt", line: 1, level: "warning", message: "b is short" },
+    ]);
+
+    await api("PUT", repo, path, repo.writer, {
+      conclusion: "success",
+      annotations: [],
+    });
+    const listed = await api(
+      "GET",
+      repo,
+      `/commits/${head}/checks`,
+      repo.reader,
+    );
+    expect(listed.body["checks"]).toEqual([
+      expect.objectContaining({
+        id,
+        status: "completed",
+        conclusion: "success",
+      }),
+    ]);
+    const view = await api("GET", repo, "/pulls/1", repo.reader);
+    expect(view.body).toMatchObject({ blockers: [] });
+    expect(view.body["checks"]).toEqual([
+      expect.objectContaining({ id, conclusion: "success" }),
+    ]);
+    expect(
+      (await api("PUT", repo, "/pulls/1/merge", repo.owner, {})).status,
+    ).toBe(200);
+  });
+
+  it("cannot be posted as ore", async () => {
+    const repo = await fixture();
+    const head = repo.tips.get("main") as string;
+    const response = await call("POST", "/admin/users", {
+      admin: true,
+      body: { login: "ore" },
+    });
+    expect(response.status).toBe(201);
+    const { token } = (await response.json()) as { token: string };
+    await call(
+      "PUT",
+      `/api/repos/${repo.owner.login}/${repo.name}/collaborators/ore`,
+      { token: repo.owner.token, body: { role: "write" } },
+    );
+    const posted = await api(
+      "PUT",
+      repo,
+      `/commits/${head}/checks/ci`,
+      { login: "ore", token },
+      { conclusion: "success" },
+    );
+    expect(posted.status).toBe(403);
+  });
+});
+
+describe("suggestions", () => {
+  it("apply as one commit on the head branch and resolve their threads", async () => {
+    const repo = await fixture();
+    const agent = await agentFor(repo);
+    await commitOn(
+      repo,
+      "topic",
+      { "b.txt": "b1\nb2\nb3\n", "src/x.ts": "x2\n" },
+      "add b",
+    );
+    await api("POST", repo, "/pulls", repo.writer, {
+      title: "Add b",
+      head: "topic",
+    });
+    const review = await api("POST", repo, "/pulls/1/reviews", agent, {
+      verdict: "request_changes",
+      findings: [
+        { path: "b.txt", line: 2, suggestion: "b2 fixed", body: "fix b2" },
+        { path: "src/x.ts", line: 1, suggestion: "x3\nx4", body: "split x" },
+        { path: "a.txt", line: 1, suggestion: "a2", body: "later" },
+        { path: "b.txt", line: 3, body: "no suggestion" },
+      ],
+    });
+    const [onB, onX, onA, plain] = (
+      review.body["findings"] as { id: string }[]
+    ).map((thread) => thread.id) as [string, string, string, string];
+    const before = repo.tips.get("topic") as string;
+
+    expect(
+      (
+        await api("POST", repo, "/pulls/1/suggestions", repo.reader, {
+          threads: [onB],
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await api("POST", repo, "/pulls/1/suggestions", repo.writer, {
+          threads: [plain],
+        })
+      ).status,
+    ).toBe(422);
+
+    const applied = await api(
+      "POST",
+      repo,
+      "/pulls/1/suggestions",
+      repo.writer,
+      {
+        threads: [onB, onX],
+      },
+    );
+    expect(applied.status).toBe(201);
+    const commitId = applied.body["commit"] as string;
+    expect(await fileAt(repo, commitId, "b.txt")).toBe("b1\nb2 fixed\nb3\n");
+    expect(await fileAt(repo, commitId, "src/x.ts")).toBe("x3\nx4\n");
+    expect(await fileAt(repo, commitId, "a.txt")).toBe("a1\n");
+    const made = await readCommit(repo, commitId);
+    expect(made?.parents).toEqual([before]);
+    expect(made?.message).toMatch(/^Apply 2 suggestions/);
+    expect(
+      (await api("GET", repo, "/branches/topic", repo.reader)).body["oid"],
+    ).toBe(commitId);
+    expect(applied.body["threads"]).toEqual([
+      expect.objectContaining({
+        id: onB,
+        resolved: true,
+        applied: expect.objectContaining({ commit: commitId }),
+      }),
+      expect.objectContaining({ id: onX, resolved: true }),
+    ]);
+    repo.tips.set("topic", commitId);
+    repo.files.set(commitId, {
+      ...(repo.files.get(before) as Record<string, string>),
+      "b.txt": "b1\nb2 fixed\nb3\n",
+      "src/x.ts": "x3\nx4\n",
+    });
+
+    const again = await api("POST", repo, "/pulls/1/suggestions", repo.writer, {
+      threads: [onB],
+    });
+    expect(again.status).toBe(409);
+
+    // a.txt is unchanged since the review, so its suggestion still applies
+    // after the head moved; one on a file changed since is outdated.
+    const late = await api("POST", repo, "/pulls/1/threads", agent, {
+      path: "b.txt",
+      line: 1,
+      suggestion: "b0",
+      body: "b0",
+    });
+    await commitOn(repo, "topic", { "b.txt": "b1\nb2 fixed\nb3\nb4\n" }, "b4");
+    const outdated = await api(
+      "POST",
+      repo,
+      "/pulls/1/suggestions",
+      repo.writer,
+      {
+        threads: [late.body["id"]],
+      },
+    );
+    expect(outdated.status).toBe(409);
+    expect(outdated.body["reason"]).toMatch(/outdated/);
+    const stillGood = await api(
+      "POST",
+      repo,
+      "/pulls/1/suggestions",
+      repo.owner,
+      {
+        threads: [onA],
+      },
+    );
+    expect(stillGood.status).toBe(201);
+    expect(
+      await fileAt(repo, stillGood.body["commit"] as string, "a.txt"),
+    ).toBe("a2\n");
+  });
+});

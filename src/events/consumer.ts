@@ -17,6 +17,7 @@
 import type { Catalog } from "../catalog/catalog";
 import type { PushRecord } from "../catalog/model";
 import { log } from "../log";
+import { isCheckEvent } from "./check";
 import { isPullRequestEvent } from "./pull";
 import { isPushEvent, type PushEvent } from "./push";
 
@@ -46,6 +47,20 @@ export async function consumePushEvents(
         repo: event.repo,
         number: event.number,
         action: event.action,
+        by: event.by,
+      });
+      message.ack();
+      continue;
+    }
+    if (isCheckEvent(message.body)) {
+      const event = message.body;
+      log("info", "events.check", {
+        owner: event.owner,
+        repo: event.repo,
+        sha: event.sha,
+        check: event.check,
+        status: event.status,
+        conclusion: event.conclusion,
         by: event.by,
       });
       message.ack();

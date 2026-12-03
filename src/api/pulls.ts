@@ -54,6 +54,7 @@ import type { PullRequestAction, PullRequestEvent } from "../events/pull";
 import { json, readJson } from "../http";
 import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
 import { applyAsPush, exactRefs, tipRuns } from "./refs";
+import { checkView, commitChecks, type CheckState } from "./checks";
 import {
   blockers,
   describeBlocker,
@@ -196,7 +197,7 @@ export async function compare(
   return compared(await compareCommits<Commit>(artifacts, base, head));
 }
 
-async function readCommitOrFail(
+export async function readCommitOrFail(
   artifacts: ArtifactsRepo,
   oid: string,
 ): Promise<Commit> {
@@ -372,6 +373,7 @@ interface Decision {
   readonly approvals: { readonly humans: number; readonly agents: number };
   readonly changesRequested: readonly string[];
   readonly staleApprovals: number;
+  readonly checks: ReturnType<typeof checkView>[];
 }
 
 // What the rules of the base branch demand of the pull request and what
@@ -384,11 +386,15 @@ async function decide(
   ci: string | undefined,
   extra: { conflicts?: readonly string[] } = {},
 ): Promise<Decision> {
-  const [rules, reviews, threads] = await Promise.all([
+  const [rules, reviews, threads, checks] = await Promise.all([
     context.catalog.getBranchRules(repo),
     context.catalog.getReviewIndex(repo, pull.number),
     context.catalog.getThreadIndex(repo, pull.number),
+    commitChecks(context, repo, head, ci ?? null),
   ]);
+  const states = new Map<string, CheckState>(
+    checks.map((check) => [check.id, check.state]),
+  );
   const requirements = mergeRequirements(rules, `refs/heads/${pull.base}`);
   const counted = await withoutLostAccess(context, repo, reviews);
   const state = reviewState(counted, head, requirements.dismissStale);
@@ -399,10 +405,11 @@ async function decide(
       reviews: counted,
       threads,
       head,
-      ci,
+      checks: states,
       ...(extra.conflicts !== undefined ? { conflicts: extra.conflicts } : {}),
     }),
     reviewDecision: reviewDecision(state, requirements),
+    checks: checks.map(checkView),
     ...state,
   };
 }
@@ -458,6 +465,7 @@ async function reviewSummary(
     approvals: decision.approvals,
     changesRequested: decision.changesRequested,
     staleApprovals: decision.staleApprovals,
+    checks: decision.checks,
     requirements: decision.requirements,
     blockers: decision.blockers,
   };
@@ -836,7 +844,7 @@ const METHODS: ReadonlySet<MergeMethod> = new Set([
   "fast-forward",
 ]);
 
-async function identityOf(
+export async function identityOf(
   context: ApiContext,
   loginName: string,
   at: number,

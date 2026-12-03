@@ -5,6 +5,8 @@ import * as ci from "./ci";
 import * as h from "./handlers";
 import * as pulls from "./pulls";
 import * as reviews from "./reviews";
+import * as checks from "./checks";
+import * as suggestions from "./suggestions";
 import * as refs from "./refs";
 import { Router } from "./router";
 
@@ -88,6 +90,21 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("PUT", "/api/repos/:owner/:name/pulls/:number/merge", pulls.mergePull)
     .add(
       "GET",
+      "/api/repos/:owner/:name/commits/:sha/checks",
+      checks.listChecks,
+    )
+    .add(
+      "PUT",
+      "/api/repos/:owner/:name/commits/:sha/checks/:checkName",
+      checks.putCheck,
+    )
+    .add(
+      "GET",
+      "/api/repos/:owner/:name/commits/:sha/checks/:checkOwner/:checkName",
+      checks.getCheck,
+    )
+    .add(
+      "GET",
       "/api/repos/:owner/:name/pulls/:number/reviews",
       reviews.listReviews,
     )
@@ -100,6 +117,11 @@ export function buildRouter(): Router<h.ApiHandler> {
       "PUT",
       "/api/repos/:owner/:name/pulls/:number/reviews/:review/dismiss",
       reviews.dismissReview,
+    )
+    .add(
+      "POST",
+      "/api/repos/:owner/:name/pulls/:number/suggestions",
+      suggestions.applySuggestions,
     )
     .add(
       "GET",
