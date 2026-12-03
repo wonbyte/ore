@@ -49,6 +49,35 @@ export const Tag = Schema.Struct({
 });
 export const Tags = Schema.Struct({ tags: Schema.Array(Tag) });
 
+// A CI run as the repository's history records it, with its live status.
+export const CiRun = Schema.Struct({
+  // None for a run that never started (its error says why).
+  id: Schema.NullOr(Schema.String),
+  at: Schema.String,
+  by: Schema.String,
+  ref: Schema.String,
+  sha: Schema.String,
+  trigger: Schema.String,
+  status: Schema.String,
+  error: Schema.optional(Schema.String),
+  failure: Schema.optional(Schema.String),
+});
+export type CiRun = typeof CiRun.Type;
+export const CiRuns = Schema.Struct({ runs: Schema.Array(CiRun) });
+export const CiStep = Schema.Struct({
+  name: Schema.String,
+  status: Schema.String,
+  startedAt: Schema.String,
+  durationMs: Schema.optional(Schema.Number),
+  cacheHit: Schema.optional(Schema.Boolean),
+  error: Schema.optional(Schema.String),
+});
+export const CiRunDetail = Schema.Struct({
+  ...CiRun.fields,
+  id: Schema.String,
+  steps: Schema.Array(CiStep),
+});
+
 export const Token = Schema.Struct({
   id: Schema.String,
   label: Schema.String,

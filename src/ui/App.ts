@@ -14,6 +14,7 @@ import { LoginPage } from "./pages/Login";
 import { OwnerPage } from "./pages/Owner";
 import { PullPage, PullsPage } from "./pages/Pulls";
 import { BranchesPage, CommitsPage } from "./pages/History";
+import { CiRunPage, CiRunsPage } from "./pages/Ci";
 import { PullCommitsPage, PullFilesPage } from "./pages/PullChanges";
 import { SettingsPage } from "./pages/Settings";
 import { RepoSettingsPage } from "./pages/RepoSettings";
@@ -157,6 +158,16 @@ export const App = Html.component({
               }),
             Issue: (r) =>
               IssuePage(h, {
+                key: AppRoute.printPath(r),
+                props: { ...r.params, error: r.search.error },
+              }),
+            CiRuns: (r) =>
+              CiRunsPage(h, {
+                key: AppRoute.printPath(r),
+                props: { ...r.params, error: r.search.error },
+              }),
+            CiRun: (r) =>
+              CiRunPage(h, {
                 key: AppRoute.printPath(r),
                 props: { ...r.params, error: r.search.error },
               }),

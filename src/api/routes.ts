@@ -223,6 +223,8 @@ export function buildFormRouter(): Router<h.ApiHandler> {
       forms.removeCollaborator,
     )
     .add("POST", "/:owner/:name/branch-rules", forms.setBranchRules)
+    .add("POST", "/:owner/:name/ci", forms.startRun)
+    .add("POST", "/:owner/:name/ci/:run/rerun", forms.rerunRun)
     .add("POST", "/:owner/:name/pulls", forms.createPull)
     .add("POST", "/:owner/:name/pulls/:number/reviews", forms.reviewPull)
     .add("POST", "/:owner/:name/pulls/:number/merge", forms.mergePull)

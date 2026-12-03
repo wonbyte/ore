@@ -18,6 +18,8 @@ import { RESERVED_OWNER_NAMES } from "../catalog/model";
 import { csrfToken, readCookie } from "../auth/session";
 import { HttpError, isHttpError } from "../errors";
 import { pageHeaders } from "../ui/render";
+import { CI_RUN_ID } from "../ci/contract";
+import * as ci from "./ci";
 import * as handlers from "./handlers";
 import type { ApiContext, ApiHandler } from "./handlers";
 import * as issues from "./issues";
@@ -40,7 +42,10 @@ export type FormError =
   | "cannot-merge"
   | "branch-kept"
   | "pull-exists"
-  | "label-exists";
+  | "label-exists"
+  | "no-pipeline"
+  | "ci-unavailable"
+  | "run-active";
 
 function errorCode(status: number): FormError | null {
   switch (status) {
@@ -105,12 +110,14 @@ function formRoute(spec: FormSpec): ApiHandler {
     const thread = context.params["thread"];
     const token = context.params["token"];
     const login = context.params["login"];
+    const run = context.params["run"];
     if (
       RESERVED_OWNER_NAMES.has(context.params["owner"] ?? "") ||
       (number !== undefined && !/^[1-9][0-9]{0,8}$/.test(number)) ||
       (thread !== undefined && !/^[0-9a-f]{12}$/.test(thread)) ||
       (token !== undefined && !/^[a-z0-9]{16}$/.test(token)) ||
-      (login !== undefined && !/^[a-z0-9][a-z0-9._-]{0,62}$/.test(login))
+      (login !== undefined && !/^[a-z0-9][a-z0-9._-]{0,62}$/.test(login)) ||
+      (run !== undefined && !CI_RUN_ID.test(run))
     )
       throw new HttpError("not_found", "no such route");
     if (!sameOrigin(context))
@@ -226,6 +233,40 @@ export const setIssueState = formRoute({
   },
   back: (params) => issuePath(params),
   done: (params) => issuePath(params),
+});
+
+function ciPath(params: RouteParams, run?: unknown): string {
+  return `${repoPath(params)}/ci${typeof run === "string" ? `/${encodeURIComponent(run)}` : ""}`;
+}
+
+// CI is a service of its own: when ore-ci cannot answer, say so.
+function ciRefusal(status: number): FormError | undefined {
+  return status === 502 || status === 503 ? "ci-unavailable" : undefined;
+}
+
+// POST /<owner>/<name>/ci: run the pipeline at a branch's or tag's tip
+// (or find the run its commit already has).
+export const startRun = formRoute({
+  handler: ci.startRunForRef,
+  body: (form) => ({ ref: form.get("ref") ?? "" }),
+  back: (params) => ciPath(params),
+  done: (params, answer) =>
+    ciPath(params, (answer as { id?: unknown } | null)?.id ?? undefined),
+  // Past a bad ref, a 422 is about the pipeline: none, invalid, or no
+  // step for that ref.
+  refusal: (status, message) =>
+    status === 422 && !/^ref /.test(message)
+      ? "no-pipeline"
+      : ciRefusal(status),
+});
+
+// POST /<owner>/<name>/ci/<run>/rerun: run the same commit again.
+export const rerunRun = formRoute({
+  handler: ci.rerun,
+  body: () => ({}),
+  back: (params) => ciPath(params, params["run"]),
+  done: (params) => ciPath(params, params["run"]),
+  refusal: (status) => (status === 409 ? "run-active" : ciRefusal(status)),
 });
 
 // POST /<owner>/<name>/pulls: open a pull request.

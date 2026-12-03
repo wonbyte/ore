@@ -23,6 +23,8 @@ import {
   Pulls,
   BranchRules,
   Branches,
+  CiRunDetail,
+  CiRuns,
   History,
   Tags,
   Collaborators,
@@ -287,6 +289,41 @@ export class ListBranches extends Query.Service<ListBranches>()(
       const ore = yield* Ore;
       return ({ owner, name }) =>
         ore.get(`${repoPath(owner, name)}/branches`, Branches);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A repository's recent CI runs, newest first.
+export class ListCiRuns extends Query.Service<ListCiRuns>()("ore/ListCiRuns", {
+  args: RepoArgs,
+  success: CiRuns,
+  error: ApiError,
+  staleTime: "5 seconds",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name }) =>
+        ore.get(`${repoPath(owner, name)}/ci/runs`, CiRuns);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// One CI run with its steps.
+export class GetCiRun extends Query.Service<GetCiRun>()("ore/GetCiRun", {
+  args: { ...RepoArgs, run: Schema.String },
+  success: CiRunDetail,
+  error: ApiError,
+  staleTime: "5 seconds",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, run }) =>
+        ore.get(
+          `${repoPath(owner, name)}/ci/runs/${encodeURIComponent(run)}`,
+          CiRunDetail,
+        );
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

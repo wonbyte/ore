@@ -9,6 +9,7 @@ import { ciRunsOn, parseCiConfig } from "../src/ci/config";
 import type { CiStartRequest } from "../src/ci/contract";
 import {
   basic,
+  BASE,
   call,
   createRepo,
   createUser,
@@ -658,5 +659,164 @@ describe("the runs API", () => {
     } finally {
       await control("outage", { down: false, artifactsName });
     }
+  });
+});
+
+describe("the CI pages", () => {
+  const FORM = "application/x-www-form-urlencoded";
+
+  async function signIn(user: TestUser) {
+    const response = await call("POST", "/login", {
+      headers: { "content-type": FORM, origin: BASE },
+      rawBody: new URLSearchParams({ token: user.token }).toString(),
+    });
+    const cookie = (response.headers.get("set-cookie") ?? "").split(";")[0]!;
+    const info = await call("GET", "/api/session", { headers: { cookie } });
+    const { csrf } = (await info.json()) as { csrf: string };
+    return { cookie, csrf };
+  }
+
+  function post(
+    browser: { cookie: string },
+    path: string,
+    fields: Record<string, string>,
+  ) {
+    return call("POST", path, {
+      headers: { "content-type": FORM, origin: BASE, cookie: browser.cookie },
+      rawBody: new URLSearchParams(fields).toString(),
+    });
+  }
+
+  async function page(browser: { cookie: string }, path: string) {
+    const response = await call("GET", path, {
+      headers: { cookie: browser.cookie },
+    });
+    expect(response.status).toBe(200);
+    return response.text();
+  }
+
+  it("lists runs, shows a run's steps and re-runs it", async () => {
+    const owner = await createUser();
+    const reader = await createUser();
+    const name = await createRepo(owner, undefined, { visibility: "private" });
+    await call(
+      "PUT",
+      `/api/repos/${owner.login}/${name}/collaborators/${reader.login}`,
+      { token: owner.token, body: { role: "read" } },
+    );
+    const repo = `${owner.login}/${name}`;
+    const browser = await signIn(owner);
+    // No runs yet; a writer may start one once a branch exists.
+    expect(await page(browser, `/${repo}/ci`)).toContain("No runs yet.");
+    const head = await commitWith(PIPELINE, "pages");
+    await push(
+      owner,
+      owner.login,
+      name,
+      [{ ref: "refs/heads/main", oldOid: ZERO, newOid: head.oid }],
+      head.objects,
+    );
+    await deliver(owner.login, name);
+    const [run] = await runsEventually(owner, owner.login, name, 1);
+    const id = run?.id as string;
+    await control(`runs/${id}`, {
+      status: "failed",
+      error: "test failed <b>",
+      steps: [
+        {
+          name: "install",
+          status: "passed",
+          startedAt: "2026-12-02T00:00:00.000Z",
+          durationMs: 1500,
+          cacheHit: true,
+        },
+        {
+          name: "test",
+          status: "failed",
+          startedAt: "2026-12-02T00:00:01.000Z",
+          durationMs: 200,
+          error: "exit code 1",
+        },
+      ],
+    });
+    const list = await page(browser, `/${repo}/ci`);
+    expect(list).toContain(`href="/${repo}/ci/${id}">main</a>`);
+    expect(list).toContain('class="badge ci-failed"');
+    expect(list).toContain("test failed &lt;b&gt;");
+    expect(list).toContain(`action="/${repo}/ci"`);
+    const detail = await page(browser, `/${repo}/ci/${id}`);
+    expect(detail).toContain("<strong>install</strong>");
+    expect(detail).toContain("1.5 s · cache hit");
+    expect(detail).toContain("200 ms");
+    expect(detail).toContain(
+      `href="/api/repos/${repo}/ci/runs/${id}/steps/test/log"`,
+    );
+    expect(detail).toContain(`action="/${repo}/ci/${id}/rerun"`);
+    // A reader sees the run, without the forms.
+    const readerBrowser = await signIn(reader);
+    expect(await page(readerBrowser, `/${repo}/ci`)).not.toContain(
+      'class="write"',
+    );
+    expect(await page(readerBrowser, `/${repo}/ci/${id}`)).not.toContain(
+      "rerun",
+    );
+    // Re-run, back to the run.
+    const rerun = await post(browser, `/${repo}/ci/${id}/rerun`, {
+      csrf: browser.csrf,
+    });
+    expect(rerun.status).toBe(303);
+    expect(rerun.headers.get("location")).toBe(`/${repo}/ci/${id}`);
+    // Starting at main finds the run its commit already has.
+    const started = await post(browser, `/${repo}/ci`, {
+      csrf: browser.csrf,
+      ref: "main",
+    });
+    expect(started.headers.get("location")).toBe(`/${repo}/ci/${id}`);
+    // A run id the route does not take is no route; an unknown one is a
+    // 404 page.
+    expect(
+      (
+        await post(browser, `/${repo}/ci/NOT_AN_ID/rerun`, {
+          csrf: browser.csrf,
+        })
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await call("GET", `/${repo}/ci/ci-nope`, {
+          headers: { cookie: browser.cookie },
+        })
+      ).status,
+    ).toBe(404);
+  });
+
+  it("says when a ref has nothing to run", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner, undefined, { visibility: "private" });
+    const head = await commitWith(null, "bare");
+    await push(
+      owner,
+      owner.login,
+      name,
+      [{ ref: "refs/heads/main", oldOid: ZERO, newOid: head.oid }],
+      head.objects,
+    );
+    const browser = await signIn(owner);
+    const repo = `${owner.login}/${name}`;
+    const refused = await post(browser, `/${repo}/ci`, {
+      csrf: browser.csrf,
+      ref: "main",
+    });
+    expect(refused.headers.get("location")).toBe(
+      `/${repo}/ci?error=no-pipeline`,
+    );
+    const bad = await post(browser, `/${repo}/ci`, {
+      csrf: browser.csrf,
+      ref: "nope",
+    });
+    expect(bad.headers.get("location")).toBe(`/${repo}/ci?error=invalid`);
+    expect(await page(browser, `/${repo}/ci?error=no-pipeline`)).toContain(
+      "Nothing to run there",
+    );
   });
 });

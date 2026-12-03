@@ -1,0 +1,326 @@
+// A repository's CI: its recent runs, and one run with its steps. Writers
+// start a run at a branch's or tag's tip and re-run a finished run (form
+// posts, src/api/forms.ts). A step's log is the API's download: output of
+// the repository's own commands, never rendered on ore's pages.
+
+import { Schema } from "effect";
+import { AsyncResult } from "effect/reactivity";
+import { Component, Head } from "effect/ui";
+import { Html } from "effect/ui/html";
+import {
+  CurrentSession,
+  GetCiRun,
+  GetRepo,
+  ListBranches,
+  ListCiRuns,
+} from "../api";
+import type { CiRun } from "../domain";
+import { AppRoute } from "../routes";
+import {
+  administers,
+  failed,
+  formError,
+  loading,
+  repoHeader,
+  writeForm,
+} from "../views";
+
+const Props = Schema.Struct({
+  owner: Schema.String,
+  name: Schema.String,
+  error: Schema.optional(Schema.String),
+});
+
+// A ref as people say it: main, v1.0.
+function shortRef(ref: string): string {
+  return ref.replace(/^refs\/(heads|tags)\//, "");
+}
+
+function when(iso: string): string {
+  return `${iso.slice(0, 16).replace("T", " ")} UTC`;
+}
+
+function seconds(ms: number): string {
+  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
+}
+
+function statusBadge<Msg>(h: Html.H<Msg>, status: string) {
+  return h.span.class("badge", `ci-${status}`).children(status);
+}
+
+// Who may start and re-run: as the API, writers with a token that writes
+// (the repository's yourRole is already the token's effective role).
+function canWrite(
+  session: AsyncResult.AsyncResult<{ readonly scope: string } | null, unknown>,
+  repo: AsyncResult.AsyncResult<
+    { readonly yourRole?: string | undefined },
+    unknown
+  >,
+): boolean {
+  return (
+    AsyncResult.isSuccess(session) &&
+    session.value !== null &&
+    session.value.scope !== "read" &&
+    AsyncResult.isSuccess(repo) &&
+    (repo.value.yourRole === "write" || repo.value.yourRole === "admin")
+  );
+}
+
+function runSummary<Msg>(h: Html.H<Msg>, run: CiRun) {
+  return [
+    h.code(run.sha.slice(0, 7)),
+    ` on ${shortRef(run.ref)} · ${run.trigger} by ${run.by || "ore"} · `,
+    h.time.attr("datetime", run.at).children(when(run.at)),
+  ];
+}
+
+export const CiRunsPage = Html.component({
+  name: "CiRunsPage",
+  props: Props,
+  model: Schema.Null,
+  message: Schema.Never,
+  queries: {
+    session: { query: CurrentSession, args: () => ({}) },
+    repo: {
+      query: GetRepo,
+      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+    },
+    runs: {
+      query: ListCiRuns,
+      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+    },
+    // Writers only: the refs a run can start at.
+    branches: {
+      query: ListBranches,
+      args: ({ props, queries }) =>
+        canWrite(queries.session, queries.repo)
+          ? { owner: props.owner, name: props.name }
+          : undefined,
+    },
+  },
+})
+  .make({
+    init: () => null,
+    update: () => null,
+    head: ({ props }) => [Head.title(`CI · ${props.owner}/${props.name}`)],
+    view: (h) => {
+      const { owner, name } = h.props;
+      const here = AppRoute.CiRuns.href({
+        params: { owner, name },
+        search: {},
+      });
+      const base = `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
+      const session = AsyncResult.isSuccess(h.queries.session)
+        ? h.queries.session.value
+        : null;
+      return h.section(
+        repoHeader(h, owner, name, "ci", administers(h.queries.repo)),
+        formError(h, h.props.error),
+        session === null || !canWrite(h.queries.session, h.queries.repo)
+          ? null
+          : AsyncResult.match(h.queries.branches, {
+              onInitial: () => null,
+              onFailure: () => null,
+              onSuccess: ({ value }) =>
+                value.branches.length === 0
+                  ? null
+                  : writeForm(
+                      h,
+                      `${base}/ci`,
+                      session.csrf,
+                      h.select
+                        .attrs({ name: "ref", "aria-label": "Branch" })
+                        .children(
+                          ...value.branches.map((branch) =>
+                            h.option
+                              .key(branch.name)
+                              .attrs({
+                                value: branch.name,
+                                ...(branch.default ? { selected: "" } : {}),
+                              })
+                              .children(branch.name),
+                          ),
+                        ),
+                      h.button.attr("type", "submit").children("Run CI"),
+                    ),
+            }),
+        AsyncResult.match(h.queries.runs, {
+          onInitial: () => loading(h, "runs"),
+          onFailure: (result) => failed(h, result, "runs", here),
+          onSuccess: ({ value }) =>
+            value.runs.length === 0
+              ? h.p
+                  .class("muted")
+                  .children(
+                    "No runs yet. Pushing a branch with a .ore/ci.json starts one.",
+                  )
+              : h.ul.class("list").children(
+                  ...value.runs.map((run, i) =>
+                    h.li.key(run.id ?? `unstarted-${i}`).children(
+                      statusBadge(h, run.status),
+                      " ",
+                      run.id === null
+                        ? h.strong(shortRef(run.ref))
+                        : h.a
+                            .attr(
+                              "href",
+                              AppRoute.CiRun.href({
+                                params: { owner, name, run: run.id },
+                                search: {},
+                              }),
+                            )
+                            .children(shortRef(run.ref)),
+                      h.p.class("muted").children(...runSummary(h, run)),
+                      run.error === undefined && run.failure === undefined
+                        ? null
+                        : h.p
+                            .class("muted")
+                            .children(run.error ?? run.failure ?? ""),
+                    ),
+                  ),
+                ),
+        }),
+      );
+    },
+  })
+  .pipe(
+    Component.provide([
+      CurrentSession.layer,
+      GetRepo.layer,
+      ListCiRuns.layer,
+      ListBranches.layer,
+    ]),
+  );
+
+export const CiRunPage = Html.component({
+  name: "CiRunPage",
+  props: Schema.Struct({
+    owner: Schema.String,
+    name: Schema.String,
+    run: Schema.String,
+    error: Schema.optional(Schema.String),
+  }),
+  model: Schema.Null,
+  message: Schema.Never,
+  queries: {
+    session: { query: CurrentSession, args: () => ({}) },
+    repo: {
+      query: GetRepo,
+      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+    },
+    detail: {
+      query: GetCiRun,
+      args: ({ props }) => ({
+        owner: props.owner,
+        name: props.name,
+        run: props.run,
+      }),
+    },
+  },
+})
+  .make({
+    init: () => null,
+    update: () => null,
+    head: ({ props }) => [Head.title(`CI run · ${props.owner}/${props.name}`)],
+    view: (h) => {
+      const { owner, name, run } = h.props;
+      const here = AppRoute.CiRun.href({
+        params: { owner, name, run },
+        search: {},
+      });
+      const base = `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
+      const session = AsyncResult.isSuccess(h.queries.session)
+        ? h.queries.session.value
+        : null;
+      return h.section(
+        repoHeader(h, owner, name, "ci", administers(h.queries.repo)),
+        formError(h, h.props.error),
+        AsyncResult.match(h.queries.detail, {
+          onInitial: () => loading(h, "run"),
+          onFailure: (result) => failed(h, result, "run", here),
+          onSuccess: ({ value }) => {
+            const finished = !["queued", "running"].includes(value.status);
+            return [
+              h.h2(statusBadge(h, value.status), " ", shortRef(value.ref)),
+              h.p.class("muted").children(
+                h.a
+                  .attr(
+                    "href",
+                    AppRoute.Tree.href({
+                      params: { owner, name },
+                      search: { ref: value.sha },
+                    }),
+                  )
+                  .children(h.code(value.sha.slice(0, 7))),
+                ...runSummary(h, value).slice(1),
+              ),
+              value.failure === undefined
+                ? null
+                : h.p.attr("role", "alert").children(value.failure),
+              value.status === "expired"
+                ? h.p
+                    .class("muted")
+                    .children("This run is older than CI keeps its steps for.")
+                : null,
+              value.steps.length === 0
+                ? null
+                : h.ol.class("list").children(
+                    ...value.steps.map((step) =>
+                      h.li.key(step.name).children(
+                        statusBadge(h, step.status),
+                        " ",
+                        h.strong(step.name),
+                        h.span
+                          .class("muted")
+                          .children(
+                            step.durationMs === undefined
+                              ? ""
+                              : ` · ${seconds(step.durationMs)}`,
+                            step.cacheHit === true ? " · cache hit" : "",
+                          ),
+                        " ",
+                        h.a
+                          .attr(
+                            "href",
+                            `/api/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/ci/runs/${encodeURIComponent(value.id)}/steps/${encodeURIComponent(step.name)}/log`,
+                          )
+                          .attr("download", `${step.name}.log`)
+                          .children("Download log"),
+                        step.error === undefined
+                          ? null
+                          : h.p.class("muted").children(step.error),
+                      ),
+                    ),
+                  ),
+              h.p(
+                h.a.attr("href", here).children("Refresh"),
+                " · ",
+                h.a
+                  .attr(
+                    "href",
+                    AppRoute.CiRuns.href({
+                      params: { owner, name },
+                      search: {},
+                    }),
+                  )
+                  .children("All runs"),
+              ),
+              session === null ||
+              !canWrite(h.queries.session, h.queries.repo) ||
+              !finished
+                ? null
+                : writeForm(
+                    h,
+                    `${base}/ci/${encodeURIComponent(value.id)}/rerun`,
+                    session.csrf,
+                    h.button.attr("type", "submit").children("Re-run"),
+                  ),
+            ];
+          },
+        }),
+      );
+    },
+  })
+  .pipe(
+    Component.provide([CurrentSession.layer, GetRepo.layer, GetCiRun.layer]),
+  );
