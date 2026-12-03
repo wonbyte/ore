@@ -214,6 +214,7 @@ export function buildRouter(): Router<h.ApiHandler> {
 export function buildFormRouter(): Router<h.ApiHandler> {
   return new Router<h.ApiHandler>()
     .add("POST", "/new", forms.createRepo)
+    .add("POST", "/new/import", forms.importRepo)
     .add("POST", "/settings/tokens", forms.createToken)
     .add("POST", "/settings/tokens/:token/revoke", forms.revokeToken)
     .add("POST", "/:owner/:name/issues", forms.createIssue)

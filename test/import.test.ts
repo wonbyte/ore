@@ -22,6 +22,7 @@ import {
 } from "../src/pktline";
 import {
   basic,
+  BASE,
   call,
   createRepo,
   createUser,
@@ -459,5 +460,60 @@ describe("repository import", () => {
     expect(
       (await importRepo(owner.token, { name, source: { url: SOURCE } })).status,
     ).toBe(409);
+  });
+
+  it("shows an import's state on the repository page, and takes the form", async () => {
+    const owner = await createUser();
+    const signedIn = await call("POST", "/login", {
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        origin: BASE,
+      },
+      rawBody: new URLSearchParams({ token: owner.token }).toString(),
+    });
+    const cookie = (signedIn.headers.get("set-cookie") ?? "").split(";")[0]!;
+    const { csrf } = (await (
+      await call("GET", "/api/session", { headers: { cookie } })
+    ).json()) as { csrf: string };
+    const page = async (path: string) => {
+      const response = await call("GET", path, { headers: { cookie } });
+      return { status: response.status, html: await response.text() };
+    };
+    // Still copying: said so, with no file listing.
+    const young = unique("imp");
+    await plantImporting(owner.login, young, `not-yet-${young}`);
+    const importing = await page(`/${owner.login}/${young}`);
+    expect(importing.status).toBe(200);
+    expect(importing.html).toContain(">importing</span>");
+    expect(importing.html).toContain("https://example.com/x.git");
+    expect(importing.html).not.toContain("This repository is empty");
+    expect((await page(`/${owner.login}`)).html).toContain(">importing</span>");
+    // Failed: the reason, and the way to free the name.
+    const failed = unique("imp");
+    await plantImporting(
+      owner.login,
+      failed,
+      `never-created-${failed}`,
+      new Date(Date.now() - IMPORT_NOT_FOUND_GRACE_MS - 1000).toISOString(),
+    );
+    const broken = await page(`/${owner.login}/${failed}`);
+    expect(broken.status).toBe(200);
+    expect(broken.html).toMatch(/failed: [^<]*did not complete/);
+    expect(broken.html).toContain(`href="/${owner.login}/${failed}/delete"`);
+    // The home page's form, and a source it cannot take.
+    expect((await page("/")).html).toContain('action="/new/import"');
+    const refused = await call("POST", "/new/import", {
+      headers: {
+        cookie,
+        origin: BASE,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      rawBody: new URLSearchParams({
+        csrf,
+        name: unique("imp"),
+        url: "http://example.com/x.git",
+      }).toString(),
+    });
+    expect(refused.headers.get("location")).toBe("/?error=import-refused");
   });
 });

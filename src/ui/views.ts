@@ -184,6 +184,8 @@ const FORM_ERRORS: Record<string, string> = {
     "Deleting did not finish. The repository stays hidden until it does: confirm again to finish.",
   "org-exists": "That name is taken by a user or an organization.",
   "last-admin": "An organization must keep at least one admin.",
+  "import-refused":
+    "That could not be imported: it must be a public https git remote that ore can reach, within the repository limits.",
   "member-exists":
     "They already belong: change their role in the list instead.",
   "too-many-members": "This organization has as many members as it may.",

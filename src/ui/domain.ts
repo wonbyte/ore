@@ -109,6 +109,16 @@ export const Repo = Schema.Struct({
   cloneUrl: Schema.String,
   // The viewer's role, after their session's scope cap.
   yourRole: Schema.optional(Schema.String),
+  // active, or (shown to admins only) importing or import_failed.
+  state: Schema.optional(Schema.String),
+  import: Schema.optional(
+    Schema.Struct({
+      url: Schema.String,
+      branch: Schema.NullOr(Schema.String),
+      startedAt: Schema.String,
+      failure: Schema.optional(Schema.String),
+    }),
+  ),
 });
 export type Repo = typeof Repo.Type;
 

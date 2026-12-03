@@ -10,6 +10,68 @@ import { AppRoute } from "../routes";
 import { failed, formError, loading, writeForm } from "../views";
 import { OwnerPage } from "./Owner";
 
+// Importing a public https git repository: the API copies it, and the
+// repository's page shows the import until it is done.
+function importRepo<Msg>(h: Html.H<Msg>, csrf: string, login: string) {
+  return h.details.class("new").children(
+    h.summary("Import repository"),
+    writeForm(
+      h,
+      "/new/import",
+      csrf,
+      h.label
+        .attr("for", "import-url")
+        .children("Source (a public https git URL)"),
+      h.input.attrs({
+        id: "import-url",
+        name: "url",
+        type: "url",
+        required: "",
+        pattern: "https://.*",
+        placeholder: "https://github.com/owner/name.git",
+        autocomplete: "off",
+      }),
+      h.label
+        .attr("for", "import-branch")
+        .children("Branch (optional: the source's default branch)"),
+      h.input.attrs({
+        id: "import-branch",
+        name: "branch",
+        autocomplete: "off",
+      }),
+      h.label
+        .attr("for", "import-owner")
+        .children("Owner (optional: an organization you belong to)"),
+      h.input.attrs({
+        id: "import-owner",
+        name: "owner",
+        placeholder: login,
+        autocomplete: "off",
+        pattern: "\\s*[A-Za-z0-9][A-Za-z0-9._\\-]*\\s*",
+      }),
+      h.label.attr("for", "import-name").children("Name"),
+      h.input.attrs({
+        id: "import-name",
+        name: "name",
+        required: "",
+        maxlength: "63",
+        pattern: "\\s*[A-Za-z0-9][A-Za-z0-9._\\-]*\\s*",
+      }),
+      h.label
+        .attr("for", "import-description")
+        .children("Description (optional)"),
+      h.input.attrs({ id: "import-description", name: "description" }),
+      h.select
+        .attrs({ name: "visibility", "aria-label": "Visibility" })
+        .children(
+          h.option.attr("value", "private").children("Private"),
+          h.option.attr("value", "public").children("Public"),
+        ),
+      h.button.attr("type", "submit").children("Import repository"),
+    ),
+  );
+}
+
 export const HomePage = Html.component({
   name: "HomePage",
   props: Schema.Struct({
@@ -41,47 +103,52 @@ export const HomePage = Html.component({
                 .children(
                   "Creating repositories needs a session started with an admin-scoped token.",
                 )
-            : h.details.class("new").children(
-                h.summary("New repository"),
-                writeForm(
-                  h,
-                  "/new",
-                  session.csrf,
-                  h.label.attr("for", "repo-name").children("Name"),
-                  h.input.attrs({
-                    id: "repo-name",
-                    name: "name",
-                    required: "",
-                    maxlength: "63",
-                    pattern: "[A-Za-z0-9][A-Za-z0-9._\\-]*",
-                  }),
-                  h.label
-                    .attr("for", "repo-owner")
-                    .children(
-                      "Owner (optional: an organization you belong to)",
-                    ),
-                  h.input.attrs({
-                    id: "repo-owner",
-                    name: "owner",
-                    placeholder: session.login,
-                    autocomplete: "off",
-                    pattern: "\\s*[A-Za-z0-9][A-Za-z0-9._\\-]*\\s*",
-                  }),
-                  h.label
-                    .attr("for", "repo-description")
-                    .children("Description (optional)"),
-                  h.input.attrs({
-                    id: "repo-description",
-                    name: "description",
-                  }),
-                  h.select
-                    .attrs({ name: "visibility", "aria-label": "Visibility" })
-                    .children(
-                      h.option.attr("value", "private").children("Private"),
-                      h.option.attr("value", "public").children("Public"),
-                    ),
-                  h.button.attr("type", "submit").children("Create repository"),
+            : h.div(
+                h.details.class("new").children(
+                  h.summary("New repository"),
+                  writeForm(
+                    h,
+                    "/new",
+                    session.csrf,
+                    h.label.attr("for", "repo-name").children("Name"),
+                    h.input.attrs({
+                      id: "repo-name",
+                      name: "name",
+                      required: "",
+                      maxlength: "63",
+                      pattern: "[A-Za-z0-9][A-Za-z0-9._\\-]*",
+                    }),
+                    h.label
+                      .attr("for", "repo-owner")
+                      .children(
+                        "Owner (optional: an organization you belong to)",
+                      ),
+                    h.input.attrs({
+                      id: "repo-owner",
+                      name: "owner",
+                      placeholder: session.login,
+                      autocomplete: "off",
+                      pattern: "\\s*[A-Za-z0-9][A-Za-z0-9._\\-]*\\s*",
+                    }),
+                    h.label
+                      .attr("for", "repo-description")
+                      .children("Description (optional)"),
+                    h.input.attrs({
+                      id: "repo-description",
+                      name: "description",
+                    }),
+                    h.select
+                      .attrs({ name: "visibility", "aria-label": "Visibility" })
+                      .children(
+                        h.option.attr("value", "private").children("Private"),
+                        h.option.attr("value", "public").children("Public"),
+                      ),
+                    h.button
+                      .attr("type", "submit")
+                      .children("Create repository"),
+                  ),
                 ),
+                importRepo(h, session.csrf, session.login),
               );
       return AsyncResult.match(h.queries.me, {
         onInitial: () => loading(h, "your account"),
