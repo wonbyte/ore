@@ -670,6 +670,12 @@ export const updatePull: ApiHandler = async (context) => {
   const { repo, role, principal } = await loadRepo(context, "read");
   const pull = await loadPull(context, repo);
   const by = login(principal);
+  // The author's own changes too: a read-only token writes nothing.
+  if (principal?.pat.scope === "read")
+    throw new HttpError(
+      "forbidden",
+      "a read-only token cannot change a pull request",
+    );
   if (pull.author !== by && !roleAtLeast(role, "write"))
     throw new HttpError(
       "forbidden",

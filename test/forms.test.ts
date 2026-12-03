@@ -758,6 +758,63 @@ describe("web UI forms", () => {
         await call("GET", `/api/repos/${repo}/pulls/1`, { token: owner.token })
       ).json(),
     ).toMatchObject({ title: "A better change", body: "Why" });
+    // A save built on text someone changed since is refused.
+    const shownOf = (html: string) =>
+      /name="shown" value="([0-9a-f]{16})"/.exec(html)?.[1] ?? "";
+    const stale = shownOf(await get(author, `/${repo}/pulls/1/edit`));
+    expect(stale).not.toBe("");
+    await post(other, `/${repo}/pulls/1/edit`, {
+      csrf: other.csrf,
+      title: "Changed meanwhile",
+      body: "Why",
+      shown: shownOf(await get(other, `/${repo}/pulls/1/edit`)),
+    });
+    expect(
+      (
+        await post(author, `/${repo}/pulls/1/edit`, {
+          csrf: author.csrf,
+          title: "From a stale tab",
+          body: "Why",
+          shown: stale,
+        })
+      ).headers.get("location"),
+    ).toBe(`/${repo}/pulls/1/edit?error=conflict`);
+    // Other activity is no conflict: a comment leaves the text alone.
+    const fresh = shownOf(await get(author, `/${repo}/issues/2/edit`));
+    await post(other, `/${repo}/issues/2/comments`, {
+      csrf: other.csrf,
+      body: "Meanwhile",
+    });
+    expect(
+      (
+        await post(author, `/${repo}/issues/2/edit`, {
+          csrf: author.csrf,
+          title: "Typo fixed",
+          body: "Newer",
+          shown: fresh,
+        })
+      ).headers.get("location"),
+    ).toBe(`/${repo}/issues/2`);
+    // A read-only token edits nothing, even its author's pull request.
+    const readToken = (await (
+      await call("POST", "/api/user/tokens", {
+        token: owner.token,
+        body: { label: "ro", scope: "read" },
+      })
+    ).json()) as { token: string };
+    expect(
+      (
+        await call("PATCH", `/api/repos/${repo}/pulls/1`, {
+          token: readToken.token,
+          body: { title: "Read-only" },
+        })
+      ).status,
+    ).toBe(403);
+    // Signed out: asked to sign in.
+    const signedOut = await (
+      await call("GET", `/${repo}/issues/2/edit`)
+    ).text();
+    expect(signedOut).not.toContain('name="shown"');
     // A comment id the route does not take is no route.
     expect(
       (

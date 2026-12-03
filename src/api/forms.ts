@@ -17,6 +17,7 @@ import { sessionAndOwner } from "../auth/principal";
 import { RESERVED_OWNER_NAMES } from "../catalog/model";
 import { csrfToken, readCookie } from "../auth/session";
 import { HttpError, isHttpError } from "../errors";
+import { editedDigest } from "../ui/digest";
 import { pageHeaders } from "../ui/render";
 import { CI_RUN_ID, CI_SECRET_NAME } from "../ci/contract";
 import * as ci from "./ci";
@@ -241,11 +242,53 @@ export const setIssueState = formRoute({
   done: (params) => issuePath(params),
 });
 
+// An edit that refuses to overwrite text changed since its page showed
+// it: `shown` is the digest of what the form was filled with, checked
+// against the record as it is now (other activity leaves it alone).
+function unlessChanged(
+  read: ApiHandler,
+  write: ApiHandler,
+  titled: boolean,
+): ApiHandler {
+  return async (context) => {
+    const { shown, ...change } = (await context.request.json()) as {
+      shown?: unknown;
+    } & Record<string, unknown>;
+    const current = (await (await read(context)).json()) as {
+      title?: string;
+      body: string;
+    };
+    if (
+      typeof shown === "string" &&
+      shown !==
+        editedDigest(titled ? (current.title ?? "") : null, current.body)
+    )
+      throw new HttpError("conflict", "it was changed meanwhile");
+    return write({
+      ...context,
+      request: new Request(context.url.toString(), {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(change),
+      }),
+    });
+  };
+}
+
+function edited(form: URLSearchParams, titled: boolean) {
+  const shown = form.get("shown");
+  return {
+    ...(titled ? { title: field(form, "title") } : {}),
+    body: field(form, "body"),
+    ...(shown !== null ? { shown } : {}),
+  };
+}
+
 // POST /<owner>/<name>/issues/<n>/edit: change an issue's title and
 // description (its author or a writer).
 export const editIssue = formRoute({
-  handler: issues.updateIssue,
-  body: (form) => ({ title: field(form, "title"), body: field(form, "body") }),
+  handler: unlessChanged(issues.getIssue, issues.updateIssue, true),
+  body: (form) => edited(form, true),
   back: (params) => `${issuePath(params)}/edit`,
   done: (params) => issuePath(params),
 });
@@ -253,8 +296,8 @@ export const editIssue = formRoute({
 // POST /<owner>/<name>/issues/<n>/comments/<id>/edit: change a comment
 // (its author).
 export const editIssueComment = formRoute({
-  handler: issues.updateComment,
-  body: (form) => ({ body: field(form, "body") }),
+  handler: unlessChanged(issues.getComment, issues.updateComment, false),
+  body: (form) => edited(form, false),
   back: (params) =>
     `${issuePath(params)}/comments/${params["comment"] ?? ""}/edit`,
   done: (params) => `${issuePath(params)}#comment-${params["comment"] ?? ""}`,
@@ -263,8 +306,16 @@ export const editIssueComment = formRoute({
 // POST /<owner>/<name>/pulls/<n>/edit: change a pull request's title and
 // description (its author or a writer).
 export const editPull = formRoute({
-  handler: pulls.updatePull,
-  body: (form) => ({ title: field(form, "title"), body: field(form, "body") }),
+  // The stored record: getPull's merge blockers are not needed here.
+  handler: unlessChanged(
+    async (context) => {
+      const { repo } = await handlers.loadRepo(context, "read");
+      return Response.json(await pulls.loadPull(context, repo));
+    },
+    pulls.updatePull,
+    true,
+  ),
+  body: (form) => edited(form, true),
   back: (params) => `${repoPath(params)}/pulls/${params["number"] ?? ""}/edit`,
   done: (params) => `${repoPath(params)}/pulls/${params["number"] ?? ""}`,
 });

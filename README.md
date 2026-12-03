@@ -319,9 +319,10 @@ was opened, reopened or retargeted) is now in its base, because it was
 merged locally and pushed, is marked merged, with method `external`, the
 next time it is read. A head branch reset to a commit the base already
 had stays open with no commits. Opening, editing, closing, reopening and
-merging are recorded as `pull_request` events in the repository's outbox,
-next to push events;
-nothing consumes them yet beyond a log line.
+merging are recorded as `pull_request` events in the repository's
+outbox, next to push events; nothing consumes them yet beyond a log
+line. A read-only token changes no pull request and takes no part in a
+review, as for issues, even its author's.
 
 ### Reviews
 
@@ -689,9 +690,9 @@ route means an admin-scoped token is required.
 | `POST /:owner/:name/mirror`                                             | session + CSRF   | form `csrf`, `url`, `tokenSecret`: set the push mirror (admins)                                                                                                                                                                                                            |
 | `POST /:owner/:name/mirror/remove`                                      | session + CSRF   | form `csrf`: remove the push mirror (admins)                                                                                                                                                                                                                               |
 | `POST /:owner/:name/pulls`                                              | session + CSRF   | form `csrf`, `head`, `base?`, `title`, `body`: open a pull request; 303 to it                                                                                                                                                                                              |
-| `POST /:owner/:name/issues/:number/edit`                                | session + CSRF   | form `csrf`, `title`, `body`: change an issue (its author or a writer); 303 to it                                                                                                                                                                                          |
-| `POST /:owner/:name/issues/:number/comments/:id/edit`                   | session + CSRF   | form `csrf`, `body`: change a comment (its author); 303 to it                                                                                                                                                                                                              |
-| `POST /:owner/:name/pulls/:number/edit`                                 | session + CSRF   | form `csrf`, `title`, `body`: change a pull request (its author or a writer); 303 to it                                                                                                                                                                                    |
+| `POST /:owner/:name/issues/:number/edit`                                | session + CSRF   | form `csrf`, `title`, `body`, `shown?`: change an issue (its author or a writer); 303 to it; 409 `conflict` if the text changed since `shown`                                                                                                                              |
+| `POST /:owner/:name/issues/:number/comments/:id/edit`                   | session + CSRF   | form `csrf`, `body`, `shown?`: change a comment (its author); 303 to it; as above                                                                                                                                                                                          |
+| `POST /:owner/:name/pulls/:number/edit`                                 | session + CSRF   | form `csrf`, `title`, `body`, `shown?`: change a pull request (its author or a writer); 303 to it; as above                                                                                                                                                                |
 | `POST /:owner/:name/ci`                                                 | session + CSRF   | form `csrf`, `ref`: run CI at a branch's tip (writers); 303 to the run, or `?error=no-pipeline`                                                                                                                                                                            |
 | `POST /:owner/:name/ci/:run/rerun`                                      | session + CSRF   | form `csrf`: re-run a finished run (writers); `?error=run-active` while it runs                                                                                                                                                                                            |
 | `POST /:owner/:name/pulls/:number/reviews`                              | session + CSRF   | form `csrf`, `verdict` (`comment`, `approve`, `request_changes`), `commit?`, `body`: review; a moved head comes back as `conflict`                                                                                                                                         |
