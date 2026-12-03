@@ -241,6 +241,8 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/:owner/:name/mirror/remove", forms.removeMirror)
     .add("POST", "/:owner/:name/ci", forms.startRun)
     .add("POST", "/:owner/:name/ci/:run/rerun", forms.rerunRun)
+    .add("POST", "/:owner/:name/branches", forms.createBranch)
+    .add("POST", "/:owner/:name/branches/delete", forms.deleteBranch)
     .add("POST", "/:owner/:name/pulls", forms.createPull)
     .add("POST", "/:owner/:name/pulls/:number/reviews", forms.reviewPull)
     .add("POST", "/:owner/:name/pulls/:number/merge", forms.mergePull)

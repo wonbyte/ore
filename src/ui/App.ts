@@ -200,7 +200,11 @@ export const App = Html.component({
             Branches: (r) =>
               BranchesPage(h, {
                 key: AppRoute.printPath(r),
-                props: r.params,
+                props: {
+                  ...r.params,
+                  error: r.search.error,
+                  done: r.search.done,
+                },
               }),
             PullCommits: (r) =>
               PullCommitsPage(h, {
