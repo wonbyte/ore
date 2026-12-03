@@ -98,7 +98,7 @@ export async function findSession(
   )
     return null;
   if (Date.parse(record.expiresAt) <= now.getTime()) {
-    await catalog.deleteSession(record.id);
+    await catalog.deleteSession(record);
     return null;
   }
   return record;

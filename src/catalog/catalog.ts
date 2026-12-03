@@ -48,7 +48,9 @@ import {
   MAX_THREADS_PER_PULL,
   type PullRequestRecord,
   type PullRequestState,
+  type SessionEntry,
   type SessionRecord,
+  MAX_SESSIONS_PER_USER,
   type IssueCommentRecord,
   type IssueRecord,
   type LabelRecord,
@@ -145,14 +147,46 @@ export class Catalog {
     );
   }
 
-  async putSession(session: SessionRecord): Promise<void> {
+  // Records a new session: first in its user's index (so every session
+  // record is indexed and can be found to prune), then the record. The
+  // index drops expired sessions and, past MAX_SESSIONS_PER_USER, the
+  // oldest; their records are deleted after.
+  async putSession(session: SessionRecord, now = new Date()): Promise<void> {
+    const indexKey = keys.userSessions(session.login);
+    const dropped = await withRetry(RETRIES, async () => {
+      const current = parse<SessionEntry[]>(await this.#db.get(indexKey));
+      const live = (current?.value ?? []).filter(
+        (entry) => Date.parse(entry.expiresAt) > now.getTime(),
+      );
+      const kept = [
+        ...live,
+        { id: session.id, expiresAt: session.expiresAt },
+      ].slice(-MAX_SESSIONS_PER_USER);
+      await this.#db.put(indexKey, JSON.stringify(kept), writeOptions(current));
+      const keptIds = new Set(kept.map((entry) => entry.id));
+      return (current?.value ?? []).filter((entry) => !keptIds.has(entry.id));
+    });
     await this.#db.put(keys.session(session.id), JSON.stringify(session), {
       create: true,
     });
+    await Promise.all(
+      dropped.map((entry) => this.#db.delete(keys.session(entry.id))),
+    );
   }
 
-  async deleteSession(id: string): Promise<void> {
-    await this.#db.delete(keys.session(id));
+  // Deletes a session and its index entry.
+  async deleteSession(session: SessionRecord): Promise<void> {
+    await this.#db.delete(keys.session(session.id));
+    const indexKey = keys.userSessions(session.login);
+    await withRetry(RETRIES, async () => {
+      const current = parse<SessionEntry[]>(await this.#db.get(indexKey));
+      if (current === null) return;
+      const kept = current.value.filter((entry) => entry.id !== session.id);
+      if (kept.length === current.value.length) return;
+      await this.#db.put(indexKey, JSON.stringify(kept), {
+        ifMatch: current.version,
+      });
+    });
   }
 
   async getPat(id: string): Promise<PatRecord | null> {

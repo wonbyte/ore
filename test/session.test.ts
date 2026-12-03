@@ -130,11 +130,55 @@ describe("sessions", () => {
       ).status,
     ).toBe(422);
 
+    // A token with a control character is refused, not a server error.
+    expect((await signIn("ore_abc\ndef")).headers.get("location")).toContain(
+      "error=invalid",
+    );
     const cookie = cookieOf(await signIn(user.token));
     const forged = cookie.replace(/\.[a-z0-9]+$/, `.${"a".repeat(40)}`);
     expect(
       (await call("GET", "/api/user", { headers: { cookie: forged } })).status,
     ).toBe(401);
+  });
+
+  it("serves the sign-in and home pages", async () => {
+    const user = await createUser();
+    const form = await call("GET", "/login?error=invalid&next=%2F%22%3E");
+    expect(form.status).toBe(200);
+    const html = await form.text();
+    expect(html).toContain('action="/login"');
+    expect(html).toContain("not accepted");
+    expect(html).toContain('value="/&quot;&gt;"');
+    expect(await (await call("GET", "/")).text()).toContain('href="/login"');
+    const cookie = cookieOf(await signIn(user.token));
+    expect(
+      await (await call("GET", "/", { headers: { cookie } })).text(),
+    ).toContain(`Signed in as ${user.login}`);
+  });
+
+  it("replaces a session signed in over and keeps at most twenty", async () => {
+    const user = await createUser();
+    const first = cookieOf(await signIn(user.token));
+    const second = cookieOf(
+      await signIn(user.token, {}, { origin: BASE, cookie: first }),
+    );
+    expect(
+      (await call("GET", "/api/user", { headers: { cookie: first } })).status,
+    ).toBe(401);
+    const cookies = [second];
+    for (let index = 0; index < 20; index++)
+      cookies.push(cookieOf(await signIn(user.token)));
+    // The oldest of the twenty-one live sessions was ended.
+    expect(
+      (await call("GET", "/api/user", { headers: { cookie: second } })).status,
+    ).toBe(401);
+    expect(
+      (
+        await call("GET", "/api/user", {
+          headers: { cookie: cookies.at(-1) as string },
+        })
+      ).status,
+    ).toBe(200);
   });
 
   it("only redirects within the site", () => {

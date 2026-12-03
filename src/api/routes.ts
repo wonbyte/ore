@@ -17,6 +17,8 @@ import { Router } from "./router";
 export function buildRouter(): Router<h.ApiHandler> {
   return new Router<h.ApiHandler>()
     .add("GET", "/health", h.health)
+    .add("GET", "/", session.homePage)
+    .add("GET", "/login", session.loginPage)
     .add("POST", "/login", session.login)
     .add("POST", "/logout", session.logout)
     .add("POST", "/admin/users", h.createUser)

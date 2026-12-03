@@ -171,9 +171,12 @@ the rule allows it.
   caps the session. The cookie authenticates only `GET` and `HEAD`
   requests to `/api/...`, never git and never a write, so another site
   cannot make a signed-in browser change anything. A stale cookie reads
-  as signed out. `POST /logout` ends the session. Owner names the UI uses
-  for its own pages (`login`, `logout`, `api`, `admin`, `assets`,
-  `health`, `new`, `settings`, `ui`) cannot be taken.
+  as signed out. `POST /logout` ends the session; signing in over a live
+  session ends that one; a user keeps at most 20 sessions (the oldest
+  ends) and expired ones are pruned at each sign-in. Owner names the UI
+  uses for its own paths (`login`, `logout`, `api`, `admin`, `assets`,
+  `health`, `new`, `settings`, `ui`, `favicon.ico`, `robots.txt`,
+  `.well-known`) cannot be taken by new users or organisations.
 
 ### Storage
 
