@@ -162,6 +162,18 @@ the rule allows it.
   organisation always keeps at least one admin.
 - Artifacts tokens are internal. Users never see an Artifacts remote or
   token, and the proxy mints the narrowest scope the request needs.
+- The web UI signs in with a token once: a form posts it to `/login`
+  (refused unless it comes from ore's own origin) and ore answers with a
+  session cookie (`__Host-ore_session` over HTTPS; HttpOnly, SameSite=Lax,
+  7 days). The token itself is never stored in the cookie; the catalog
+  keeps an HMAC of the session secret and the token the session started
+  with, so revoking or expiring that token ends the session and its scope
+  caps the session. The cookie authenticates only `GET` and `HEAD`
+  requests to `/api/...`, never git and never a write, so another site
+  cannot make a signed-in browser change anything. A stale cookie reads
+  as signed out. `POST /logout` ends the session. Owner names the UI uses
+  for its own pages (`login`, `logout`, `api`, `admin`, `assets`,
+  `health`, `new`, `settings`, `ui`) cannot be taken.
 
 ### Storage
 
@@ -546,6 +558,8 @@ route means an admin-scoped token is required.
 | `GET /health`                                                           | none             | liveness                                                                                                                                                                                                                                                                  |
 | `POST /admin/users`                                                     | ADMIN            | create a user: `{ login, name?, email?, siteAdmin?, kind?: "human" \| "agent", owner? }` (an agent needs a human `owner`); returns the user's first token                                                                                                                 |
 | `POST /admin/users/:login/tokens`                                       | ADMIN            | issue a new token for an existing user: `{ label?, scope?, expiresInDays?, revokeExisting? }`; admin scope and no expiry by default                                                                                                                                       |
+| `POST /login`                                                           | none             | form `token`, `next`: start a browser session (same-origin only); 303 to `next`                                                                                                                                                                                           |
+| `POST /logout`                                                          | session          | end the browser session; 303 to `/`                                                                                                                                                                                                                                       |
 | `GET /api/user`                                                         | PAT              | the caller and the token in use                                                                                                                                                                                                                                           |
 | `GET /api/user/tokens`                                                  | PAT              | list the caller's tokens (no secrets)                                                                                                                                                                                                                                     |
 | `POST /api/user/tokens`                                                 | PAT (admin)      | `{ label?, scope, expiresInDays? }`; the token is returned once                                                                                                                                                                                                           |
@@ -801,6 +815,7 @@ read for the ore-ci deploy.
 | `src/auth/pat.ts`                               | Personal access tokens: mint, hash, verify                     |
 | `src/auth/credentials.ts`                       | Basic and Bearer parsing                                       |
 | `src/auth/principal.ts`                         | Who is calling, and the scope cap                              |
+| `src/auth/session.ts`, `src/api/session.ts`     | Browser sessions; signing in and out                           |
 | `src/catalog/stratadb.ts`                       | Typed stratadb HTTP client with conditions and retries         |
 | `src/catalog/model.ts`                          | Records and key layout                                         |
 | `src/catalog/catalog.ts`                        | Every catalog read and write                                   |
@@ -846,7 +861,8 @@ read for the ore-ci deploy.
 | 4b-3 | Event feed: pull request and push events readable by agents                                                       | done    |
 | 4c   | Issues, numbered with pull requests; labels; comments; closing issues from a merge                                | done    |
 | 4d-1 | Browsing API: directory listings and file text at a branch, tag or commit                                         | done    |
-| 4d   | Web UI rendered by the Worker with Effect UI; sign-in with a token into a session cookie                          | planned |
+| 4d-2 | Browser sessions: sign in with a token into a read-only session cookie                                            | done    |
+| 4d   | Web UI rendered by the Worker with Effect UI                                                                      | planned |
 | 5    | OAuth login, SSH keys (needs an inbound TCP path such as Spectrum), Git LFS                                       | planned |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)

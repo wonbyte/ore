@@ -11,11 +11,14 @@ import * as events from "./events";
 import * as suggestions from "./suggestions";
 import * as refs from "./refs";
 import * as browse from "./browse";
+import * as session from "./session";
 import { Router } from "./router";
 
 export function buildRouter(): Router<h.ApiHandler> {
   return new Router<h.ApiHandler>()
     .add("GET", "/health", h.health)
+    .add("POST", "/login", session.login)
+    .add("POST", "/logout", session.logout)
     .add("POST", "/admin/users", h.createUser)
     .add("POST", "/admin/users/:login/tokens", h.issueUserToken)
     .add("GET", "/api/user", h.whoami)

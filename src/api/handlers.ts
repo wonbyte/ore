@@ -15,6 +15,7 @@ import {
   artifactsRepoName,
   isValidLogin,
   isValidName,
+  RESERVED_OWNER_NAMES,
   type CollaboratorRole,
   type OrgRole,
   type RepoRecord,
@@ -315,6 +316,8 @@ export const createUser: ApiHandler = async (context) => {
       "login must be lower case letters, digits, '.', '_' or '-'",
     );
   }
+  if (RESERVED_OWNER_NAMES.has(body.login))
+    throw new HttpError("unprocessable", `${body.login} is reserved`);
   const name = optionalString(body.name, "name", MAX_LABEL) ?? body.login;
   const email = optionalString(body.email, "email", 254) ?? "";
   if (body.siteAdmin !== undefined && typeof body.siteAdmin !== "boolean") {
@@ -551,6 +554,8 @@ export const createOrg: ApiHandler = async (context) => {
       "unprocessable",
       "name must be lower case letters, digits, '.', '_' or '-'",
     );
+  if (RESERVED_OWNER_NAMES.has(body.name))
+    throw new HttpError("unprocessable", `${body.name} is reserved`);
   await context.catalog.createOrg({
     name: body.name,
     createdAt: new Date().toISOString(),
