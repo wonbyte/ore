@@ -1034,12 +1034,21 @@ export class Catalog {
     thread: string,
     ids: readonly string[],
   ): Promise<CommentRecord[]> {
-    const records = await Promise.all(
-      ids.map((id) => this.#db.get(keys.pullComment(repo, number, thread, id))),
-    );
-    return records
-      .map((raw) => parse<CommentRecord>(raw)?.value)
-      .filter((record): record is CommentRecord => record !== undefined);
+    const comments: CommentRecord[] = [];
+    for (let at = 0; at < ids.length; at += 16) {
+      const records = await Promise.all(
+        ids
+          .slice(at, at + 16)
+          .map((id) =>
+            this.#db.get(keys.pullComment(repo, number, thread, id)),
+          ),
+      );
+      for (const raw of records) {
+        const record = parse<CommentRecord>(raw)?.value;
+        if (record !== undefined) comments.push(record);
+      }
+    }
+    return comments;
   }
 
   // Writes a review and the threads its findings open in one transaction

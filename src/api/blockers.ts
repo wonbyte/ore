@@ -10,7 +10,8 @@
 // approval of a commit the head has moved past no longer counts (a
 // request for changes still does, until its author reviews again).
 // Humans' and agents' approvals are counted apart: a rule asking for two
-// human approvals is not met by any number of agents.
+// human approvals is not met by any number of agents. The caller marks
+// approvals from reviewers who no longer have write access as dismissed.
 
 import type {
   ReviewIndex,
@@ -52,15 +53,19 @@ export function reviewState(
   head: string,
   dismissStale: boolean,
 ): ReviewState {
+  // A dismissed review stays its author's latest verdict, standing for
+  // nothing: dismissing a request for changes does not bring back an
+  // approval its author gave before it.
   const latest = new Map<string, ReviewSummary>();
   for (const review of reviews) {
-    if (review.dismissed === true || review.verdict === "comment") continue;
+    if (review.verdict === "comment") continue;
     latest.set(review.author, review);
   }
   const approvals = { humans: 0, agents: 0 };
   const changesRequested: string[] = [];
   let staleApprovals = 0;
   for (const review of latest.values()) {
+    if (review.dismissed === true) continue;
     if (review.verdict === "request_changes") {
       changesRequested.push(review.author);
       continue;

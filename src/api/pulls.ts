@@ -27,6 +27,7 @@ import {
   type PullRequestRecord,
   type PullRequestState,
   type RepoRecord,
+  type ReviewIndex,
 } from "../catalog/model";
 import { HttpError } from "../errors";
 import {
@@ -389,12 +390,13 @@ async function decide(
     context.catalog.getThreadIndex(repo, pull.number),
   ]);
   const requirements = mergeRequirements(rules, `refs/heads/${pull.base}`);
-  const state = reviewState(reviews, head, requirements.dismissStale);
+  const counted = await withoutLostAccess(context, repo, reviews);
+  const state = reviewState(counted, head, requirements.dismissStale);
   return {
     requirements,
     blockers: blockers({
       requirements,
-      reviews,
+      reviews: counted,
       threads,
       head,
       ci,
@@ -403,6 +405,43 @@ async function decide(
     reviewDecision: reviewDecision(state, requirements),
     ...state,
   };
+}
+
+// An approval counts only while its author can still write to the
+// repository: approvals from reviewers who were removed or demoted are
+// treated as dismissed (so an earlier verdict of theirs does not return).
+async function withoutLostAccess(
+  context: ApiContext,
+  repo: RepoRecord,
+  reviews: ReviewIndex,
+): Promise<ReviewIndex> {
+  const approvers = [
+    ...new Set(
+      reviews
+        .filter((r) => r.verdict === "approve" && r.dismissed !== true)
+        .map((r) => r.author),
+    ),
+  ];
+  if (approvers.length === 0) return reviews;
+  const lost = new Set<string>();
+  for (let at = 0; at < approvers.length; at += 8) {
+    await Promise.all(
+      approvers.slice(at, at + 8).map(async (login) => {
+        const user = await context.catalog.getUser(login);
+        const role =
+          user === null
+            ? "none"
+            : await context.catalog.resolveRole(repo, user);
+        if (!roleAtLeast(role, "write")) lost.add(login);
+      }),
+    );
+  }
+  if (lost.size === 0) return reviews;
+  return reviews.map((review) =>
+    review.verdict === "approve" && lost.has(review.author)
+      ? { ...review, dismissed: true as const }
+      : review,
+  );
 }
 
 async function reviewSummary(
@@ -879,7 +918,16 @@ export const mergePull: ApiHandler = async (context) => {
     await tipRuns(context, repo, [{ name: headRef, oid: headOid }])
   ).get(headRef);
   const decision = await decide(context, repo, pull, headOid, run?.status);
-  if (decision.blockers.length > 0)
+  // A pull request already in its base (merged outside ore) is reconciled
+  // below rather than refused for its blockers.
+  const addsCommits =
+    decision.blockers.length > 0 &&
+    (
+      await withArtifacts(context, repo, (artifacts) =>
+        compare(artifacts, baseOid, headOid),
+      )
+    ).ahead.length > 0;
+  if (addsCommits)
     return json(
       {
         error: "conflict",

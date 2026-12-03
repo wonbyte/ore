@@ -34,6 +34,7 @@ import {
   type ThreadRecord,
   type UserKind,
 } from "../catalog/model";
+import { artifactsErrorCode } from "../artifacts/errors";
 import { HttpError } from "../errors";
 import { MAX_PATCH_FILE_BYTES } from "../git/diff";
 import { roleAtLeast } from "../git/policy";
@@ -58,6 +59,8 @@ const MAX_CATEGORY = 64;
 const MAX_REASON = 1024;
 // Files read at once while checking a review's findings.
 const PARALLEL_FILE_READS = 4;
+// Catalog records read at once when listing.
+const PARALLEL_RECORD_READS = 16;
 const encoder = new TextEncoder();
 
 // ---- parsing -----------------------------------------------------------------
@@ -206,19 +209,21 @@ async function checkLocations(
       finding.path !== undefined,
   );
   if (located.length === 0) return;
-  const tips = await branchTips(context, repo, pull.base, pull.head);
-  if (tips.base === null)
-    throw new HttpError(
-      "unprocessable",
-      `base branch ${pull.base} no longer exists`,
-    );
-  const base = tips.base;
   await withArtifacts(context, repo, async (artifacts) => {
     let mergeBase: string | null | undefined;
     const lines = new Map<string, number | null>();
     const refFor = async (side: "new" | "old"): Promise<string> => {
       if (side === "new") return head;
-      mergeBase ??= (await compare(artifacts, base, head)).mergeBase;
+      if (mergeBase === undefined) {
+        // Only the old side needs the base branch.
+        const tips = await branchTips(context, repo, pull.base, pull.head);
+        if (tips.base === null)
+          throw new HttpError(
+            "unprocessable",
+            `base branch ${pull.base} no longer exists; the old side cannot be reviewed`,
+          );
+        mergeBase = (await compare(artifacts, tips.base, head)).mergeBase;
+      }
       if (mergeBase === null)
         throw new HttpError(
           "unprocessable",
@@ -231,10 +236,15 @@ async function checkLocations(
       const key = `${side}:${finding.path}`;
       if (lines.has(key)) return;
       lines.set(key, null);
-      const blob = await artifacts.readFile({
-        ref: await refFor(side),
-        path: finding.path,
-      });
+      const ref = await refFor(side);
+      let blob: Blob | null;
+      try {
+        blob = await artifacts.readFile({ ref, path: finding.path });
+      } catch (error) {
+        // Too large to buffer: the file exists; its lines go unchecked.
+        if (artifactsErrorCode(error) === "MEMORY_LIMIT") return;
+        throw error;
+      }
       if (blob === null)
         throw new HttpError(
           "unprocessable",
@@ -339,6 +349,17 @@ export const createReview: ApiHandler = async (context) => {
         "forbidden",
         "the author of a pull request cannot review it; ask another reviewer",
       );
+    // An agent and the human who owns it are one party: neither approves
+    // the other's pull request.
+    const author = await context.catalog.getUser(pull.author);
+    if (
+      principal.user.owner === pull.author ||
+      (author?.kind === "agent" && author.owner === by)
+    )
+      throw new HttpError(
+        "forbidden",
+        "an agent and its owner cannot review each other's pull requests; ask another reviewer",
+      );
   }
   const reviewBody = text(body["body"], "body", MAX_REVIEW_BODY_BYTES, false);
   const rawFindings = body["findings"] ?? [];
@@ -405,14 +426,16 @@ export const listReviews: ApiHandler = async (context) => {
   const { repo } = await loadRepo(context, "read");
   const pull = await loadPull(context, repo);
   const index = await context.catalog.getReviewIndex(repo, pull.number);
-  const reviews = await Promise.all(
-    index.map((entry) =>
-      context.catalog.getReview(repo, pull.number, entry.id),
-    ),
-  );
-  return json({
-    reviews: reviews.filter((review) => review !== null),
-  });
+  const reviews: ReviewRecord[] = [];
+  for (let at = 0; at < index.length; at += PARALLEL_RECORD_READS) {
+    const read = await Promise.all(
+      index
+        .slice(at, at + PARALLEL_RECORD_READS)
+        .map((entry) => context.catalog.getReview(repo, pull.number, entry.id)),
+    );
+    for (const review of read) if (review !== null) reviews.push(review);
+  }
+  return json({ reviews });
 };
 
 export const dismissReview: ApiHandler = async (context) => {
@@ -455,10 +478,10 @@ export const listThreads: ApiHandler = async (context) => {
     (entry) => resolved === null || entry.resolved === (resolved === "true"),
   );
   const threads: ThreadRecord[] = [];
-  for (let at = 0; at < index.length; at += 16) {
+  for (let at = 0; at < index.length; at += PARALLEL_RECORD_READS) {
     const read = await Promise.all(
       index
-        .slice(at, at + 16)
+        .slice(at, at + PARALLEL_RECORD_READS)
         .map((entry) => context.catalog.getThread(repo, pull.number, entry.id)),
     );
     for (const thread of read) if (thread !== null) threads.push(thread);
@@ -541,11 +564,14 @@ export const updateThread: ApiHandler = async (context) => {
   if (edited !== undefined && by !== thread.author)
     throw new HttpError("forbidden", "only the author edits a comment");
   const at = new Date().toISOString();
+  // Whether this call, in its winning attempt, flipped the flag.
+  let flipped = false;
   const updated = await context.catalog.updateThread(
     repo,
     pull.number,
     thread.id,
     (current) => {
+      flipped = resolved !== undefined && resolved !== current.resolved;
       const { resolvedBy: _by, resolvedAt: _at, ...rest } = current;
       const next: ThreadRecord =
         resolved === undefined || resolved === current.resolved
@@ -558,7 +584,7 @@ export const updateThread: ApiHandler = async (context) => {
         : next;
     },
   );
-  if (resolved !== undefined && resolved !== thread.resolved)
+  if (flipped)
     await emit(
       context,
       repo,
