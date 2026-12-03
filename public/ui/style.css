@@ -326,3 +326,9 @@ pre.diff > .note {
   color: var(--accent);
   border-color: var(--accent);
 }
+.ci-cancelled,
+.ci-unknown,
+.ci-expired {
+  color: var(--muted);
+  border-style: dashed;
+}

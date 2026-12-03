@@ -818,5 +818,27 @@ describe("the CI pages", () => {
     expect(await page(browser, `/${repo}/ci?error=no-pipeline`)).toContain(
       "Nothing to run there",
     );
+    // A step whose secrets this ref may not have is about secrets.
+    const secret = await commitWith(
+      JSON.stringify({
+        steps: [{ name: "deploy", run: "true", secrets: ["DEPLOY_TOKEN"] }],
+      }),
+      "secret",
+      head.oid,
+    );
+    await push(
+      owner,
+      owner.login,
+      name,
+      [{ ref: "refs/heads/main", oldOid: head.oid, newOid: secret.oid }],
+      secret.objects,
+    );
+    const secrets = await post(browser, `/${repo}/ci`, {
+      csrf: browser.csrf,
+      ref: "main",
+    });
+    expect(secrets.headers.get("location")).toBe(
+      `/${repo}/ci?error=ci-secrets`,
+    );
   });
 });

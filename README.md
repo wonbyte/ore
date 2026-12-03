@@ -461,10 +461,11 @@ before the script loads; a form the API refuses comes back to its page
 with a fixed error code (`expired`, `invalid`, `forbidden`, `missing`,
 `conflict`, `too-large`, `cannot-merge` when a merge is blocked or the
 branch moved, `no-pipeline` when a ref has nothing to run, `run-active`
-for a re-run of an unfinished run, `ci-unavailable`, and `branch-kept`
-when a merged branch could not be deleted). Pages are `no-store` and
-send a Content-Security-Policy that allows scripts and styles from ore
-only.
+for a re-run of an unfinished run, `ci-secrets` when the pipeline's
+secrets are missing or withheld from that ref, `ci-unavailable`, and
+`branch-kept` when a merged branch could not be deleted). Pages are
+`no-store` and send a Content-Security-Policy that allows scripts and
+styles from ore only.
 
 The browser bundle is built by `npm run build:ui` (Vite, `ui/`) into
 `public/ui/`, which Workers static assets serve; `check`, `test`, `dev`,

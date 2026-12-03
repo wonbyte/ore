@@ -13,6 +13,7 @@ import {
   GetRepo,
   ListBranches,
   ListCiRuns,
+  ListTags,
 } from "../api";
 import type { CiRun } from "../domain";
 import { AppRoute } from "../routes";
@@ -97,6 +98,13 @@ export const CiRunsPage = Html.component({
           ? { owner: props.owner, name: props.name }
           : undefined,
     },
+    tags: {
+      query: ListTags,
+      args: ({ props, queries }) =>
+        canWrite(queries.session, queries.repo)
+          ? { owner: props.owner, name: props.name }
+          : undefined,
+    },
   },
 })
   .make({
@@ -129,17 +137,36 @@ export const CiRunsPage = Html.component({
                       `${base}/ci`,
                       session.csrf,
                       h.select
-                        .attrs({ name: "ref", "aria-label": "Branch" })
+                        .attrs({ name: "ref", "aria-label": "Branch or tag" })
                         .children(
-                          ...value.branches.map((branch) =>
-                            h.option
-                              .key(branch.name)
-                              .attrs({
-                                value: branch.name,
-                                ...(branch.default ? { selected: "" } : {}),
-                              })
-                              .children(branch.name),
-                          ),
+                          h.optgroup
+                            .key("branches")
+                            .attr("label", "Branches")
+                            .children(
+                              ...value.branches.map((branch) =>
+                                h.option
+                                  .key(branch.name)
+                                  .attrs({
+                                    value: branch.name,
+                                    ...(branch.default ? { selected: "" } : {}),
+                                  })
+                                  .children(branch.name),
+                              ),
+                            ),
+                          AsyncResult.isSuccess(h.queries.tags) &&
+                            h.queries.tags.value.tags.length > 0
+                            ? h.optgroup
+                                .key("tags")
+                                .attr("label", "Tags")
+                                .children(
+                                  ...h.queries.tags.value.tags.map((tag) =>
+                                    h.option
+                                      .key(tag.name)
+                                      .attr("value", tag.name)
+                                      .children(tag.name),
+                                  ),
+                                )
+                            : null,
                         ),
                       h.button.attr("type", "submit").children("Run CI"),
                     ),
@@ -189,6 +216,7 @@ export const CiRunsPage = Html.component({
       GetRepo.layer,
       ListCiRuns.layer,
       ListBranches.layer,
+      ListTags.layer,
     ]),
   );
 
@@ -239,7 +267,10 @@ export const CiRunPage = Html.component({
           onInitial: () => loading(h, "run"),
           onFailure: (result) => failed(h, result, "run", here),
           onSuccess: ({ value }) => {
-            const finished = !["queued", "running"].includes(value.status);
+            // Only a run ore-ci still has, and that ended, can re-run.
+            const finished = ["passed", "failed", "cancelled"].includes(
+              value.status,
+            );
             return [
               h.h2(statusBadge(h, value.status), " ", shortRef(value.ref)),
               h.p.class("muted").children(

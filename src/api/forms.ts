@@ -45,7 +45,8 @@ export type FormError =
   | "label-exists"
   | "no-pipeline"
   | "ci-unavailable"
-  | "run-active";
+  | "run-active"
+  | "ci-secrets";
 
 function errorCode(status: number): FormError | null {
   switch (status) {
@@ -255,9 +256,11 @@ export const startRun = formRoute({
   // Past a bad ref, a 422 is about the pipeline: none, invalid, or no
   // step for that ref.
   refusal: (status, message) =>
-    status === 422 && !/^ref /.test(message)
-      ? "no-pipeline"
-      : ciRefusal(status),
+    status !== 422 || /^ref /.test(message)
+      ? ciRefusal(status)
+      : /\bsecrets\b/.test(message)
+        ? "ci-secrets"
+        : "no-pipeline",
 });
 
 // POST /<owner>/<name>/ci/<run>/rerun: run the same commit again.
