@@ -23,6 +23,8 @@ import {
   Pulls,
   BranchRules,
   Branches,
+  History,
+  Tags,
   Collaborators,
   Labels,
   Reviews,
@@ -285,6 +287,45 @@ export class ListBranches extends Query.Service<ListBranches>()(
       const ore = yield* Ore;
       return ({ owner, name }) =>
         ore.get(`${repoPath(owner, name)}/branches`, Branches);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A repository's tags.
+export class ListTags extends Query.Service<ListTags>()("ore/ListTags", {
+  args: RepoArgs,
+  success: Tags,
+  error: ApiError,
+  staleTime: "15 seconds",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name }) =>
+        ore.get(`${repoPath(owner, name)}/tags`, Tags);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// First-parent history from a ref, newest first.
+export class GetHistory extends Query.Service<GetHistory>()("ore/GetHistory", {
+  args: {
+    ...RepoArgs,
+    ref: Schema.optional(Schema.String),
+    limit: Schema.Number,
+  },
+  success: History,
+  error: ApiError,
+  staleTime: "15 seconds",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, ref, limit }) =>
+        ore.get(
+          `${repoPath(owner, name)}/commits${query({ ref, limit: String(limit) })}`,
+          History,
+        );
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

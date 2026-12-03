@@ -25,12 +25,25 @@ export const AuthProviders = Schema.Struct({ github: Schema.Boolean });
 
 export const Branch = Schema.Struct({
   name: Schema.String,
+  oid: Schema.String,
   default: Schema.Boolean,
+  // The tip's latest CI run.
+  ci: Schema.optional(
+    Schema.Struct({ id: Schema.String, status: Schema.String }),
+  ),
 });
 export const Branches = Schema.Struct({
   defaultBranch: Schema.String,
   branches: Schema.Array(Branch),
 });
+
+export const Tag = Schema.Struct({
+  name: Schema.String,
+  // The commit it names (through an annotated tag object).
+  target: Schema.String,
+  annotated: Schema.Boolean,
+});
+export const Tags = Schema.Struct({ tags: Schema.Array(Tag) });
 
 export const Token = Schema.Struct({
   id: Schema.String,
@@ -170,15 +183,21 @@ export const Pull = Schema.Struct({
 });
 export type Pull = typeof Pull.Type;
 
-export const PullCommit = Schema.Struct({
+export const Commit = Schema.Struct({
   hash: Schema.String,
   message: Schema.String,
   author: Schema.Struct({ name: Schema.String }),
   authoredAt: Schema.Number,
+  parents: Schema.Array(Schema.String),
 });
+export type Commit = typeof Commit.Type;
 export const PullCommits = Schema.Struct({
-  commits: Schema.Array(PullCommit),
+  commits: Schema.Array(Commit),
   truncated: Schema.Boolean,
+});
+export const History = Schema.Struct({
+  ref: Schema.String,
+  commits: Schema.Array(Commit),
 });
 
 export const PullFile = Schema.Struct({

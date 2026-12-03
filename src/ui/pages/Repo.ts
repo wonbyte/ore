@@ -112,20 +112,41 @@ export const TreePage = Html.component({
             ),
           onSuccess: ({ value: tree }) =>
             h.div(
-              h.p
-                .class("crumbs")
-                .children(
-                  h.span.class("badge").children(tree.ref),
-                  tree.commit === null
-                    ? null
-                    : [
-                        " ",
-                        h.code
-                          .attr("title", tree.commit)
-                          .children(tree.commit.slice(0, 7)),
-                      ],
-                  tree.path === "" ? null : ` / ${tree.path}`,
-                ),
+              h.p.class("crumbs").children(
+                h.span.class("badge").children(tree.ref),
+                tree.commit === null
+                  ? null
+                  : [
+                      " ",
+                      h.code
+                        .attr("title", tree.commit)
+                        .children(tree.commit.slice(0, 7)),
+                    ],
+                tree.path === "" ? null : ` / ${tree.path}`,
+                tree.commit === null
+                  ? null
+                  : [
+                      " · ",
+                      h.a
+                        .attr(
+                          "href",
+                          AppRoute.Commits.href({
+                            params: { owner, name },
+                            search: { ref: tree.ref },
+                          }),
+                        )
+                        .children("History"),
+                      " · ",
+                      h.a
+                        .attr(
+                          "href",
+                          AppRoute.Branches.href({
+                            params: { owner, name },
+                          }),
+                        )
+                        .children("Branches"),
+                    ],
+              ),
               tree.commit === null
                 ? h.div(
                     h.p("This repository is empty. Push a branch to start:"),

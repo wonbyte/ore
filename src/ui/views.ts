@@ -5,7 +5,7 @@ import { Option } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import type { View } from "effect/ui";
 import { Markdown, MarkdownParser, type Html } from "effect/ui/html";
-import type { ApiError } from "./domain";
+import type { ApiError, Commit } from "./domain";
 import { AppRoute } from "./routes";
 
 export type Tab = "code" | "pulls" | "issues" | "settings";
@@ -184,6 +184,45 @@ export function writeForm<Msg>(
       h.input.attrs({ type: "hidden", name: "csrf", value: csrf }),
       ...fields,
     );
+}
+
+// A commit's time, from Unix seconds.
+function isoTime(seconds: number): string {
+  return new Date(seconds * 1000).toISOString();
+}
+
+// Commits as a list: each message's first line links to the tree at
+// that commit. Authors show by name, never by email address.
+export function commitList<Msg>(
+  h: Html.H<Msg>,
+  owner: string,
+  name: string,
+  commits: ReadonlyArray<Commit>,
+): View.Content<Msg> {
+  return h.ol.class("list").children(
+    ...commits.map((commit) =>
+      h.li.key(commit.hash).children(
+        h.a
+          .attr(
+            "href",
+            AppRoute.Tree.href({
+              params: { owner, name },
+              search: { ref: commit.hash },
+            }),
+          )
+          .children(commit.message.split("\n")[0]?.trim() || "(no message)"),
+        h.p
+          .class("muted")
+          .children(
+            h.code(commit.hash.slice(0, 7)),
+            ` · ${commit.author.name} · `,
+            h.time
+              .attr("datetime", isoTime(commit.authoredAt))
+              .children(`${isoTime(commit.authoredAt).slice(0, 10)} UTC`),
+          ),
+      ),
+    ),
+  );
 }
 
 // The tabs of one pull request: its conversation, commits and files.

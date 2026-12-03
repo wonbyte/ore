@@ -433,7 +433,8 @@ network round trip. The HTML carries the settled query results;
 `/ui/client.js` hydrates them without fetching again and handles later
 navigation in the page. Pages: home (your repositories), sign-in, an
 owner's repositories, a repository's tree and README (Markdown, without
-raw HTML), a file, pull requests (with their merge blockers, commits and
+raw HTML), its history (first-parent, from any ref) and its branches and
+tags, a file, pull requests (with their merge blockers, commits and
 changed files as unified diffs; commits show author names, not email
 addresses) and issues (with comments), and settings. Signed in, the
 issue pages have forms to open an issue, comment, and close (as
@@ -1024,6 +1025,7 @@ read for the ore-ci deploy.
 | 6e   | Labels and assignees from the web UI: create labels, set an issue's labels and assignees                          | done     |
 | 6f   | Repository settings from the web UI: description, visibility, default branch, collaborators, branch rules         | done     |
 | 6g   | A pull request's commits and changed files (unified diffs) in the web UI                                          | done     |
+| 6h   | A repository's history, branches and tags in the web UI                                                           | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be
