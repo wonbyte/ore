@@ -1,5 +1,6 @@
 // Worker entry point. Two triggers:
-//   fetch   git smart HTTP (matched first) and the JSON API
+//   fetch   git smart HTTP (matched first), the web UI's pages and the
+//           JSON API
 //   queue   push events recorded into the catalog
 // plus the RepoObject Durable Object class, exported for the runtime.
 
@@ -11,7 +12,8 @@ import { HttpError } from "./errors";
 import { startRunsForPushes } from "./ci/trigger";
 import { handleGit, matchGitRoute } from "./git/proxy";
 import { errorResponse, requestIdFrom, withHeader } from "./http";
-import { requestLogger } from "./log";
+import { requestLogger, type RequestLogger } from "./log";
+import { isPagePath, renderPage } from "./ui/render";
 
 export { RepoObject } from "./artifacts/repo-object";
 
@@ -19,6 +21,54 @@ const router = buildRouter();
 
 function catalogFor(env: Env): Catalog {
   return new Catalog(new StrataClient(env.STRATADB, env.STRATADB_TOKEN));
+}
+
+interface Services {
+  readonly env: Env;
+  readonly ctx: ExecutionContext;
+  readonly catalog: Catalog;
+  readonly logger: RequestLogger;
+}
+
+// Answers a request from the API route table. Returns the matched
+// pattern for the access line.
+async function dispatch(
+  request: Request,
+  url: URL,
+  services: Services,
+): Promise<{ route: string; response: Response }> {
+  const match = router.match(request.method, url.pathname);
+  if (match === null) throw new HttpError("not_found", "no such route");
+  if (match === "method_mismatch")
+    throw new HttpError(
+      "bad_request",
+      `method ${request.method} not allowed here`,
+    );
+  const response = await match.handler({
+    request,
+    ...services,
+    params: match.params,
+    url,
+  });
+  return { route: `api:${match.pattern}`, response };
+}
+
+// The API as a page render reaches it: a GET in this Worker, with the
+// page request's cookie and nothing else, so a render sees exactly what
+// the viewer's browser would.
+function inProcessApi(page: Request, url: URL, services: Services) {
+  const cookie = page.headers.get("cookie");
+  return async (path: string): Promise<Response> => {
+    const apiUrl = new URL(path, url.origin);
+    const request = new Request(apiUrl, {
+      headers: cookie === null ? {} : { cookie },
+    });
+    try {
+      return (await dispatch(request, apiUrl, services)).response;
+    } catch (error) {
+      return errorResponse(error, services.logger);
+    }
+  };
 }
 
 export default {
@@ -35,24 +85,21 @@ export default {
       if (git !== null) {
         route = `git:${git.endpoint}`;
         response = await handleGit(request, git, { env, ctx, catalog, logger });
-      } else {
-        const match = router.match(request.method, url.pathname);
-        if (match === null) throw new HttpError("not_found", "no such route");
-        if (match === "method_mismatch")
-          throw new HttpError(
-            "bad_request",
-            `method ${request.method} not allowed here`,
-          );
-        route = `api:${match.pattern}`;
-        response = await match.handler({
+      } else if (isPagePath(request.method, url.pathname)) {
+        route = "ui";
+        const services = { env, ctx, catalog, logger };
+        response = await renderPage(
           request,
+          url,
+          inProcessApi(request, url, services),
+        );
+      } else {
+        ({ route, response } = await dispatch(request, url, {
           env,
           ctx,
           catalog,
           logger,
-          params: match.params,
-          url,
-        });
+        }));
       }
     } catch (error) {
       response = errorResponse(error, logger);

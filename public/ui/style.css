@@ -1,0 +1,230 @@
+/* ore's web UI: one small stylesheet, light and dark. */
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --fg: #1f2328;
+  --muted: #59636e;
+  --line: #d1d9e0;
+  --panel: #f6f8fa;
+  --accent: #0969da;
+  --open: #1a7f37;
+  --merged: #8250df;
+  --closed: #cf222e;
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif;
+  line-height: 1.5;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117;
+    --fg: #e6edf3;
+    --muted: #9198a1;
+    --line: #3d444d;
+    --panel: #151b23;
+    --accent: #4493f8;
+    --open: #3fb950;
+    --merged: #ab7df8;
+    --closed: #f85149;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+}
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+code,
+pre {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.875em;
+}
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.brand {
+  font-weight: 700;
+  font-size: 1.25rem;
+  color: var(--fg);
+}
+.who {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.who form {
+  margin: 0;
+}
+main {
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+.narrow {
+  max-width: 24rem;
+}
+button {
+  font: inherit;
+  padding: 0.25rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--fg);
+  cursor: pointer;
+}
+form label {
+  display: block;
+  margin-bottom: 0.25rem;
+}
+form input[type="password"] {
+  display: block;
+  width: 100%;
+  margin-bottom: 0.75rem;
+  padding: 0.4rem;
+  font: inherit;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+}
+.muted {
+  color: var(--muted);
+}
+.error {
+  color: var(--closed);
+}
+.repo-header h1 {
+  font-size: 1.25rem;
+  font-weight: 400;
+  margin: 0 0 0.5rem;
+}
+.tabs,
+.filters {
+  display: flex;
+  gap: 0.25rem;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 1rem;
+  overflow-x: auto;
+}
+.tab,
+.filter {
+  padding: 0.4rem 0.75rem;
+  color: var(--fg);
+  border-bottom: 2px solid transparent;
+  white-space: nowrap;
+}
+.tab.active,
+.filter.active {
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+.list,
+.files,
+.comments {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.list > li,
+.files > li,
+.comments > li {
+  padding: 0.5rem 0.75rem;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.list > li:first-child,
+.files > li:first-child,
+.comments > li:first-child {
+  border-top: 0;
+}
+.list p,
+.comments p {
+  margin: 0.25rem 0 0;
+}
+.comments {
+  margin-top: 1rem;
+}
+.entry-tree a {
+  font-weight: 600;
+}
+.badge,
+.label {
+  display: inline-block;
+  padding: 0 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 0.75rem;
+  line-height: 1.5rem;
+}
+.label {
+  border-color: var(--label, var(--line));
+  margin-right: 0.25rem;
+}
+.state-open {
+  color: var(--open);
+  border-color: var(--open);
+}
+.state-merged {
+  color: var(--merged);
+  border-color: var(--merged);
+}
+.state-closed {
+  color: var(--closed);
+  border-color: var(--closed);
+}
+.crumbs {
+  overflow-wrap: anywhere;
+}
+pre.text {
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  overflow-x: auto;
+}
+.readme {
+  margin-top: 1.5rem;
+  padding: 0 1rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.markdown img {
+  max-width: 100%;
+}
+.markdown pre {
+  padding: 0.75rem;
+  background: var(--panel);
+  border-radius: 6px;
+  overflow-x: auto;
+}
+.merge-box {
+  margin-top: 1.5rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.merge-box h3 {
+  margin-top: 0;
+}
+.ok {
+  color: var(--open);
+}

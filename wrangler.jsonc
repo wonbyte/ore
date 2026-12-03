@@ -13,6 +13,10 @@
   "observability": {
     "enabled": true,
   },
+  // The web UI's browser bundle and stylesheet (public/ui/), served
+  // before the Worker runs. `npm run build:ui` writes client.js; any
+  // other path falls through to the Worker.
+  "assets": { "directory": "./public" },
   // Cloudflare Artifacts holds every repository's objects and refs. Locally
   // (dev and tests) the binding is a simulator on this machine; `remote:
   // false` says so explicitly and silences Wrangler's warning about it.
