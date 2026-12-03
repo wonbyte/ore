@@ -215,6 +215,14 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/:owner/:name/issues/:number/state", forms.setIssueState)
     .add("POST", "/:owner/:name/issues/:number/labels", forms.setIssueLabels)
     .add("POST", "/:owner/:name/labels", forms.createLabel)
+    .add("POST", "/:owner/:name/settings", forms.updateRepo)
+    .add("POST", "/:owner/:name/collaborators", forms.setCollaborator)
+    .add(
+      "POST",
+      "/:owner/:name/collaborators/:login/remove",
+      forms.removeCollaborator,
+    )
+    .add("POST", "/:owner/:name/branch-rules", forms.setBranchRules)
     .add("POST", "/:owner/:name/pulls", forms.createPull)
     .add("POST", "/:owner/:name/pulls/:number/reviews", forms.reviewPull)
     .add("POST", "/:owner/:name/pulls/:number/merge", forms.mergePull)

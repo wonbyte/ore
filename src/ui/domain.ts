@@ -68,6 +68,18 @@ export type Repo = typeof Repo.Type;
 
 export const Repos = Schema.Struct({ repos: Schema.Array(Repo) });
 
+export const Collaborators = Schema.Struct({
+  collaborators: Schema.Array(
+    Schema.Struct({ login: Schema.String, role: Schema.String }),
+  ),
+});
+
+// Branch and tag rules, shown and edited as the API's JSON.
+export const BranchRules = Schema.Struct({
+  rules: Schema.Array(Schema.Unknown),
+  tagRules: Schema.optional(Schema.Array(Schema.Unknown)),
+});
+
 export const TreeEntry = Schema.Struct({
   name: Schema.String,
   path: Schema.String,

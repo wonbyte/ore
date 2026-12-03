@@ -442,6 +442,9 @@ repository's branches (writers); the pull request page has forms to
 comment on it, approve it or request changes (writers other than its
 author), merge it at the head commit the page showed (writers), close or
 reopen it (its author or a writer), and reply to or resolve its threads.
+A repository's admins get a settings page (`/<owner>/<name>/settings`)
+with forms for its description, visibility and default branch, its
+collaborators, and its branch and tag rules (edited as the API's JSON).
 The home page has a form to create a repository, and settings list your
 tokens with forms to create and revoke them (admin-scoped sessions only,
 as in the API). A new token's secret is shown once at
@@ -667,6 +670,10 @@ route means an admin-scoped token is required.
 | `POST /:owner/:name/issues/:number/state`                               | session + CSRF   | form `csrf`, `state`, `reason?`: close or reopen; 303 to the issue                                                                                                                                                                                                         |
 | `POST /:owner/:name/issues/:number/labels`                              | session + CSRF   | form `csrf`, `label`/`shownLabel` (repeated), `assignees`/`shownAssignees` (logins split on commas or spaces): applies what changed from what the page showed to the issue as it is now                                                                                    |
 | `POST /:owner/:name/labels`                                             | session + CSRF   | form `csrf`, `name`, `color` (`#rrggbb`), `description?`: create a label; 303 to the issues                                                                                                                                                                                |
+| `POST /:owner/:name/settings`                                           | session + CSRF   | form `csrf`, `description?`, `visibility?`, `defaultBranch?`: update the repository (admins); 303 to its settings                                                                                                                                                          |
+| `POST /:owner/:name/collaborators`                                      | session + CSRF   | form `csrf`, `login`, `role`: add a collaborator or change their role (admins)                                                                                                                                                                                             |
+| `POST /:owner/:name/collaborators/:login/remove`                        | session + CSRF   | form `csrf`: remove a collaborator (admins)                                                                                                                                                                                                                                |
+| `POST /:owner/:name/branch-rules`                                       | session + CSRF   | form `csrf`, `rules` (the `PUT .../branch-rules` JSON): replace the branch and tag rules (admins)                                                                                                                                                                          |
 | `POST /:owner/:name/pulls`                                              | session + CSRF   | form `csrf`, `head`, `base?`, `title`, `body`: open a pull request; 303 to it                                                                                                                                                                                              |
 | `POST /:owner/:name/pulls/:number/reviews`                              | session + CSRF   | form `csrf`, `verdict` (`comment`, `approve`, `request_changes`), `commit?`, `body`: review; a moved head comes back as `conflict`                                                                                                                                         |
 | `POST /:owner/:name/pulls/:number/merge`                                | session + CSRF   | form `csrf`, `method`, `sha`, `deleteHeadBranch?` (`on`): merge; a blocked merge or a moved head comes back as `cannot-merge`                                                                                                                                              |
@@ -1014,6 +1021,7 @@ read for the ore-ci deploy.
 | 6c   | Accounts from the web UI: create repositories; list, create and revoke tokens                                     | done     |
 | 6d   | Open a pull request from the web UI, choosing its branches                                                        | done     |
 | 6e   | Labels and assignees from the web UI: create labels, set an issue's labels and assignees                          | done     |
+| 6f   | Repository settings from the web UI: description, visibility, default branch, collaborators, branch rules         | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be
