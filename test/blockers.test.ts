@@ -145,7 +145,10 @@ describe("blockers", () => {
           { id: "t2", resolved: true },
         ],
         head: HEAD,
-        ci: "failed",
+        checks: new Map([
+          ["ore/ci", { status: "completed", conclusion: "failure" }],
+          ["bot/lint", { status: "in_progress" }],
+        ]),
         conflicts: ["a.txt"],
       }),
     ).toEqual([
@@ -156,8 +159,8 @@ describe("blockers", () => {
         humans: { required: 1, have: 0 },
         agents: { required: 1, have: 0 },
       },
-      { kind: "check_failed", check: "ore/ci", status: "failed" },
-      { kind: "check_missing", check: "bot/lint" },
+      { kind: "check_failed", check: "ore/ci", conclusion: "failure" },
+      { kind: "check_pending", check: "bot/lint", status: "in_progress" },
       { kind: "threads_unresolved", count: 1 },
     ]);
   });
@@ -174,7 +177,9 @@ describe("blockers", () => {
         reviews,
         threads: [{ id: "t1", resolved: true }],
         head: HEAD,
-        ci: "passed",
+        checks: new Map([
+          ["ore/ci", { status: "completed", conclusion: "success" }],
+        ]),
       }),
     ).toEqual([]);
     expect(reviewDecision(reviewState(reviews, HEAD, true), met)).toBe(
@@ -192,7 +197,7 @@ describe("blockers", () => {
       reviews,
       threads: [],
       head: HEAD,
-      ci: undefined,
+      checks: new Map(),
     });
     expect(found).toEqual([
       {
@@ -204,5 +209,33 @@ describe("blockers", () => {
     expect(reviewDecision(reviewState(reviews, HEAD, true), requirements)).toBe(
       "review_required",
     );
+  });
+});
+
+describe("required checks", () => {
+  const requirements = {
+    humans: 0,
+    agents: 0,
+    checks: ["a/x", "b/y", "c/z", "d/w"],
+    resolvedThreads: false,
+    dismissStale: true,
+  };
+  it("pass on success, neutral and skipped", () => {
+    expect(
+      blockers({
+        requirements,
+        reviews: [],
+        threads: [],
+        head: HEAD,
+        checks: new Map([
+          ["a/x", { status: "completed", conclusion: "success" }],
+          ["b/y", { status: "completed", conclusion: "neutral" }],
+          ["c/z", { status: "completed", conclusion: "skipped" }],
+          ["d/w", { status: "completed", conclusion: "timed_out" }],
+        ]),
+      }),
+    ).toEqual([
+      { kind: "check_failed", check: "d/w", conclusion: "timed_out" },
+    ]);
   });
 });

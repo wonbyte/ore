@@ -20,6 +20,7 @@ import type {
   UserKind,
 } from "../catalog/model";
 import type { MergeRequirements } from "../git/policy";
+import type { CheckState } from "./checks";
 
 export type Blocker =
   | { readonly kind: "conflict"; readonly paths: readonly string[] }
@@ -31,6 +32,11 @@ export type Blocker =
   | { readonly kind: "changes_requested"; readonly by: readonly string[] }
   | {
       readonly kind: "check_failed";
+      readonly check: string;
+      readonly conclusion: string;
+    }
+  | {
+      readonly kind: "check_pending";
       readonly check: string;
       readonly status: string;
     }
@@ -89,10 +95,13 @@ export interface BlockerInput {
   readonly reviews: ReviewIndex;
   readonly threads: ThreadIndex;
   readonly head: string;
-  // The head commit's CI run status, or undefined when none ran.
-  readonly ci: string | undefined;
+  // The checks on the head commit by id, ore/ci included when it ran.
+  readonly checks: ReadonlyMap<string, CheckState>;
   readonly conflicts?: readonly string[];
 }
+
+// Conclusions that let a required check pass, as on GitHub.
+const PASSING: ReadonlySet<string> = new Set(["success", "neutral", "skipped"]);
 
 export function blockers(input: BlockerInput): Blocker[] {
   const { requirements } = input;
@@ -116,15 +125,16 @@ export function blockers(input: BlockerInput): Blocker[] {
       agents: { required: requirements.agents, have: state.approvals.agents },
     });
   for (const check of requirements.checks) {
-    // Only ore's own pipeline reports today; posted checks come with the
-    // checks API, until then a rule naming one cannot be met.
-    if (check !== "ore/ci") {
-      found.push({ kind: "check_missing", check });
-      continue;
-    }
-    if (input.ci === undefined) found.push({ kind: "check_missing", check });
-    else if (input.ci !== "passed")
-      found.push({ kind: "check_failed", check, status: input.ci });
+    const state = input.checks.get(check);
+    if (state === undefined) found.push({ kind: "check_missing", check });
+    else if (state.status !== "completed")
+      found.push({ kind: "check_pending", check, status: state.status });
+    else if (!PASSING.has(state.conclusion ?? ""))
+      found.push({
+        kind: "check_failed",
+        check,
+        conclusion: state.conclusion ?? "unknown",
+      });
   }
   if (requirements.resolvedThreads) {
     const count = input.threads.filter((thread) => !thread.resolved).length;
@@ -156,6 +166,8 @@ export function describeBlocker(blocker: Blocker): string {
     case "changes_requested":
       return `changes requested by ${blocker.by.join(", ")}`;
     case "check_failed":
+      return `check ${blocker.check} concluded ${blocker.conclusion}`;
+    case "check_pending":
       return `check ${blocker.check} is ${blocker.status}`;
     case "check_missing":
       return `check ${blocker.check} has not reported`;

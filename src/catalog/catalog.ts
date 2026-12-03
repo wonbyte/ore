@@ -35,6 +35,9 @@ import {
   type NumberCounter,
   type OpenPull,
   type CommentRecord,
+  type CheckRecord,
+  type CheckSummary,
+  MAX_CHECKS_PER_COMMIT,
   type ReviewIndex,
   type ReviewRecord,
   type ReviewSummary,
@@ -988,6 +991,80 @@ export class Catalog {
       }
     }
     return { pulls, next: number > 0 ? number + 1 : null };
+  }
+
+  // ---- checks --------------------------------------------------------------
+
+  async listChecks(
+    repo: RepoRef,
+    sha: string,
+  ): Promise<readonly CheckSummary[]> {
+    return (
+      parse<CheckSummary[]>(await this.#db.get(keys.commitChecks(repo, sha)))
+        ?.value ?? []
+    );
+  }
+
+  async getCheck(
+    repo: RepoRef,
+    sha: string,
+    id: string,
+  ): Promise<CheckRecord | null> {
+    return (
+      parse<CheckRecord>(await this.#db.get(keys.commitCheck(repo, sha, id)))
+        ?.value ?? null
+    );
+  }
+
+  // Creates or updates a check and its line in the commit's index, in one
+  // transaction. `change` gets the current record (or null) and returns
+  // the new one; it may throw to refuse. Returns the record and whether
+  // it is new.
+  async putCheck(
+    repo: RepoRef,
+    sha: string,
+    id: string,
+    change: (current: CheckRecord | null) => CheckRecord,
+  ): Promise<{ check: CheckRecord; previous: CheckRecord | null }> {
+    return withRetry(RETRIES, async () => {
+      const indexKey = keys.commitChecks(repo, sha);
+      const recordKey = keys.commitCheck(repo, sha, id);
+      const [rawIndex, rawRecord] = await Promise.all([
+        this.#db.get(indexKey),
+        this.#db.get(recordKey),
+      ]);
+      const index = parse<CheckSummary[]>(rawIndex);
+      const current = parse<CheckRecord>(rawRecord);
+      const entries = index?.value ?? [];
+      if (current === null && entries.length >= MAX_CHECKS_PER_COMMIT)
+        throw new HttpError(
+          "unprocessable",
+          `a commit holds at most ${MAX_CHECKS_PER_COMMIT} checks`,
+        );
+      const check = { ...change(current?.value ?? null), id, sha };
+      const summary: CheckSummary = {
+        id,
+        status: check.status,
+        ...(check.conclusion !== undefined
+          ? { conclusion: check.conclusion }
+          : {}),
+        updatedAt: check.updatedAt,
+      };
+      const next = entries.some((entry) => entry.id === id)
+        ? entries.map((entry) => (entry.id === id ? summary : entry))
+        : [...entries, summary];
+      await this.#db.commit(
+        [
+          { key: indexKey, version: index?.version ?? null },
+          { key: recordKey, version: current?.version ?? null },
+        ],
+        [
+          { key: indexKey, value: JSON.stringify(next) },
+          { key: recordKey, value: JSON.stringify(check) },
+        ],
+      );
+      return { check, previous: current?.value ?? null };
+    });
   }
 
   // ---- reviews and threads --------------------------------------------------

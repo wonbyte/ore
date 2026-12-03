@@ -22,6 +22,8 @@
 //   {ore:repo:<owner>/<name>}:<generation>:numbers        NumberCounter (pull requests, later issues)
 //   {ore:repo:<owner>/<name>}:<generation>:pull:<n>       PullRequestRecord
 //   {ore:repo:<owner>/<name>}:<generation>:pulls-open     OpenPull[]: the open pull requests and their branches
+//   {ore:repo:<owner>/<name>}:<generation>:checks:<sha>             CheckSummary[] for a commit
+//   {ore:repo:<owner>/<name>}:<generation>:check:<sha>:<login>/<name>  CheckRecord
 //   {ore:repo:<owner>/<name>}:<generation>:pull:<n>:reviews        ReviewIndex
 //   {ore:repo:<owner>/<name>}:<generation>:pull:<n>:review:<id>    ReviewRecord
 //   {ore:repo:<owner>/<name>}:<generation>:pull:<n>:threads        ThreadIndex
@@ -275,12 +277,18 @@ export interface ThreadRecord extends CommentRecord {
   readonly side?: "new" | "old";
   readonly severity?: FindingSeverity;
   readonly category?: string;
-  // Replacement for the line, offered by the reviewer; applied by a later
-  // slice.
+  // Replacement for the line, offered by the reviewer (empty: delete the
+  // line); applied as a commit through the suggestions route.
   readonly suggestion?: string;
   readonly resolved: boolean;
   readonly resolvedBy?: string;
   readonly resolvedAt?: string;
+  // Set when the suggestion was applied as a commit on the head branch.
+  readonly applied?: {
+    readonly commit: string;
+    readonly by: string;
+    readonly at: string;
+  };
   readonly replies: readonly string[];
 }
 
@@ -291,6 +299,48 @@ export interface ThreadSummary {
 
 export type ThreadIndex = readonly ThreadSummary[];
 
+// A check posted on a commit by a user or an agent: a linter, a test
+// suite, a security scanner. Its id is "<login>/<name>": the poster's
+// login is part of the name, so nobody posts as another.
+export type CheckStatus = "queued" | "in_progress" | "completed";
+export type CheckConclusion =
+  "success" | "failure" | "neutral" | "cancelled" | "skipped" | "timed_out";
+export type AnnotationLevel = "notice" | "warning" | "failure";
+
+export interface CheckAnnotation {
+  readonly path: string;
+  readonly line: number;
+  readonly endLine?: number;
+  readonly level: AnnotationLevel;
+  readonly message: string;
+  readonly title?: string;
+}
+
+export interface CheckSummary {
+  readonly id: string;
+  readonly status: CheckStatus;
+  readonly conclusion?: CheckConclusion;
+  readonly updatedAt: string;
+}
+
+export interface CheckRecord extends CheckSummary {
+  readonly sha: string;
+  readonly by: string;
+  readonly byKind: UserKind;
+  readonly title?: string;
+  readonly summary?: string;
+  readonly detailsUrl?: string;
+  readonly annotations: readonly CheckAnnotation[];
+  readonly startedAt: string;
+  readonly completedAt?: string;
+}
+
+export const MAX_CHECKS_PER_COMMIT = 50;
+export const MAX_ANNOTATIONS_PER_CHECK = 100;
+// A check record stays well under stratadb's 64 KiB value cap.
+export const MAX_CHECK_RECORD_BYTES = 56 * 1024;
+
+export const MAX_SUGGESTIONS_PER_COMMIT = 50;
 export const MAX_REVIEWS_PER_PULL = 200;
 export const MAX_THREADS_PER_PULL = 500;
 export const MAX_REPLIES_PER_THREAD = 100;
@@ -350,6 +400,10 @@ export const keys = {
     `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:pull:${number}`,
   repoOpenPulls: (repo: RepoRef) =>
     `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:pulls-open`,
+  commitChecks: (repo: RepoRef, sha: string) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:checks:${sha}`,
+  commitCheck: (repo: RepoRef, sha: string, id: string) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:check:${sha}:${id}`,
   pullReviews: (repo: RepoRef, number: number) =>
     `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:pull:${number}:reviews`,
   pullReview: (repo: RepoRef, number: number, id: string) =>
