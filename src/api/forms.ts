@@ -17,6 +17,8 @@ import { sessionAndOwner } from "../auth/principal";
 import { RESERVED_OWNER_NAMES } from "../catalog/model";
 import { csrfToken } from "../auth/session";
 import { HttpError, isHttpError } from "../errors";
+import { pageHeaders } from "../ui/render";
+import * as handlers from "./handlers";
 import type { ApiContext, ApiHandler } from "./handlers";
 import * as issues from "./issues";
 import * as pulls from "./pulls";
@@ -76,6 +78,9 @@ interface FormSpec {
   readonly back: (params: RouteParams) => string;
   // Where to go once the API accepted it, from its JSON answer.
   readonly done: (params: RouteParams, answer: unknown) => string;
+  // A page to answer with instead of a redirect, for an answer that must
+  // not go in a URL (a new token's secret).
+  readonly respond?: (answer: unknown) => Response;
   // A code of the form's own for a refusal, before the general ones (a
   // merge's 409 means it cannot merge, not that it raced); "done" when
   // the refusal means what was asked happened anyway.
@@ -92,10 +97,12 @@ function formRoute(spec: FormSpec): ApiHandler {
     // reaches a redirect's Location).
     const number = context.params["number"];
     const thread = context.params["thread"];
+    const token = context.params["token"];
     if (
       RESERVED_OWNER_NAMES.has(context.params["owner"] ?? "") ||
       (number !== undefined && !/^[1-9][0-9]{0,8}$/.test(number)) ||
-      (thread !== undefined && !/^[0-9a-f]{12}$/.test(thread))
+      (thread !== undefined && !/^[0-9a-f]{12}$/.test(thread)) ||
+      (token !== undefined && !/^[a-z0-9]{16}$/.test(token))
     )
       throw new HttpError("not_found", "no such route");
     if (!sameOrigin(context))
@@ -157,6 +164,7 @@ function formRoute(spec: FormSpec): ApiHandler {
     }
     const answer: unknown =
       response.status === 204 ? null : await response.json();
+    if (spec.respond !== undefined) return spec.respond(answer);
     return redirect(spec.done(context.params, answer));
   };
 }
@@ -289,4 +297,109 @@ export const resolveThread = formRoute({
   },
   back: pullPath,
   done: (params) => `${pullPath(params)}#thread-${params["thread"] ?? ""}`,
+});
+
+// POST /new: create a repository (under the signed-in user unless an
+// owner is named); the API decides who may create where.
+export const createRepo = formRoute({
+  handler: handlers.createRepo,
+  body: (form) => {
+    const owner = form.get("owner") ?? "";
+    return {
+      name: form.get("name") ?? "",
+      description: field(form, "description"),
+      visibility: form.get("visibility") ?? "private",
+      ...(owner !== "" ? { owner } : {}),
+    };
+  },
+  back: () => "/",
+  done: (_params, answer) => {
+    const created = answer as { owner?: unknown; name?: unknown } | null;
+    return typeof created?.owner === "string" &&
+      typeof created.name === "string"
+      ? `/${encodeURIComponent(created.owner)}/${encodeURIComponent(created.name)}`
+      : "/";
+  },
+});
+
+function escapeHtml(text: string): string {
+  return text.replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ] as string,
+  );
+}
+
+// The one page that shows a new token's secret: not cached, not in any
+// URL, and never shown again.
+function newTokenPage(answer: unknown): Response {
+  const minted = answer as {
+    token?: unknown;
+    scope?: unknown;
+    expiresAt?: unknown;
+  } | null;
+  const token = typeof minted?.token === "string" ? minted.token : "";
+  const scope = typeof minted?.scope === "string" ? minted.scope : "";
+  const expires =
+    typeof minted?.expiresAt === "string"
+      ? `expires ${minted.expiresAt.slice(0, 10)}`
+      : "does not expire";
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>New token</title>
+<link rel="stylesheet" href="/ui/style.css">
+</head>
+<body>
+<main><section class="narrow">
+<h1>New token</h1>
+<p>Copy it now: ore shows it only this once.</p>
+<p><input class="token" readonly aria-label="Token" value="${escapeHtml(token)}"></p>
+<p class="muted">Scope ${escapeHtml(scope)}; ${escapeHtml(expires)}.</p>
+<p><a href="/settings">Back to settings</a></p>
+</section></main>
+</body>
+</html>
+`;
+  return new Response(html, {
+    status: 201,
+    headers: pageHeaders({ "referrer-policy": "no-referrer" }),
+  });
+}
+
+// POST /settings/tokens: create a token (an admin-scoped session only, as
+// in the API); answers with the page that shows it once.
+export const createToken = formRoute({
+  handler: handlers.createToken,
+  body: (form) => {
+    const days = form.get("expiresInDays") ?? "";
+    return {
+      label: field(form, "label"),
+      scope: form.get("scope") ?? "",
+      // Digits only; anything else goes as it is, to be refused.
+      ...(days === ""
+        ? {}
+        : { expiresInDays: /^[0-9]{1,6}$/.test(days) ? Number(days) : days }),
+    };
+  },
+  back: () => "/settings",
+  done: () => "/settings",
+  respond: newTokenPage,
+});
+
+// POST /settings/tokens/<id>/revoke: revoke one of your tokens.
+export const revokeToken = formRoute({
+  handler: (context) =>
+    handlers.deleteToken({
+      ...context,
+      params: { ...context.params, id: context.params["token"] ?? "" },
+    }),
+  body: () => ({}),
+  back: () => "/settings",
+  done: () => "/settings?done=revoked",
 });

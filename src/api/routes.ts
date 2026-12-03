@@ -206,6 +206,9 @@ export function buildRouter(): Router<h.ApiHandler> {
 // into a method mismatch.
 export function buildFormRouter(): Router<h.ApiHandler> {
   return new Router<h.ApiHandler>()
+    .add("POST", "/new", forms.createRepo)
+    .add("POST", "/settings/tokens", forms.createToken)
+    .add("POST", "/settings/tokens/:token/revoke", forms.revokeToken)
     .add("POST", "/:owner/:name/issues", forms.createIssue)
     .add("POST", "/:owner/:name/issues/:number/comments", forms.addIssueComment)
     .add("POST", "/:owner/:name/issues/:number/state", forms.setIssueState)

@@ -84,7 +84,11 @@ export const App = Html.component({
         ),
         h.main(
           AppRoute.match(route, {
-            Home: (r) => HomePage(h, { key: AppRoute.printPath(r) }),
+            Home: (r) =>
+              HomePage(h, {
+                key: AppRoute.printPath(r),
+                props: { error: r.search.error },
+              }),
             Login: (r) =>
               LoginPage(h, {
                 key: AppRoute.printPath(r),

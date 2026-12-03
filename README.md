@@ -439,7 +439,11 @@ open an issue, comment, and close (as completed or not planned) or
 reopen one; the pull request page has forms to comment on it, approve
 it or request changes (writers other than its author), merge it at the
 head commit the page showed (writers), close or reopen it (its author or
-a writer), and reply to or resolve its threads. Every form, sign-in and sign-out included, is a plain form
+a writer), and reply to or resolve its threads. The home page has a form
+to create a repository, and settings list your tokens with forms to
+create and revoke them (admin-scoped sessions only, as in the API); a new
+token's secret is shown once, on the `no-store` page that answers the
+form, and never goes in a URL. Every form, sign-in and sign-out included, is a plain form
 post that answers with a redirect, so it works before the script loads;
 a form the API refuses comes back to its page with a fixed error code
 (`expired`, `invalid`, `forbidden`, `missing`, `conflict`, `too-large`,
@@ -649,6 +653,9 @@ route means an admin-scoped token is required.
 | `POST /login/oauth/github/link`                                         | session          | link a GitHub account to the signed-in user (same-origin only); 303 to GitHub, back to `/settings`                                                                                                                                                                         |
 | `POST /login/oauth/github/unlink`                                       | session          | unlink it (same-origin only); 303 to `/settings`                                                                                                                                                                                                                           |
 | `GET /api/session`                                                      | session          | `{ login, scope, owner?, csrf }`: the signed-in browser's CSRF token for forms (`owner`: an agent's human)                                                                                                                                                                 |
+| `POST /new`                                                             | session + CSRF   | form `csrf`, `name`, `description?`, `visibility?`, `owner?`: create a repository; 303 to it                                                                                                                                                                               |
+| `POST /settings/tokens`                                                 | session + CSRF   | form `csrf`, `label?`, `scope`, `expiresInDays?`: create a token; 201 page showing it once                                                                                                                                                                                 |
+| `POST /settings/tokens/:id/revoke`                                      | session + CSRF   | form `csrf`: revoke a token; 303 to `/settings`                                                                                                                                                                                                                            |
 | `POST /:owner/:name/issues`                                             | session + CSRF   | form `csrf`, `title`, `body`: open an issue; 303 to it                                                                                                                                                                                                                     |
 | `POST /:owner/:name/issues/:number/comments`                            | session + CSRF   | form `csrf`, `body`: comment; 303 to the comment                                                                                                                                                                                                                           |
 | `POST /:owner/:name/issues/:number/state`                               | session + CSRF   | form `csrf`, `state`, `reason?`: close or reopen; 303 to the issue                                                                                                                                                                                                         |
@@ -995,6 +1002,7 @@ read for the ore-ci deploy.
 | 5    | SSH keys                                                                                                          | deferred |
 | 6a   | Writes from the web UI: CSRF-checked forms; open, comment on, close and reopen issues                             | done     |
 | 6b   | Pull requests from the web UI: review, approve, merge, close and reopen; reply to and resolve threads             | done     |
+| 6c   | Accounts from the web UI: create repositories; list, create and revoke tokens                                     | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

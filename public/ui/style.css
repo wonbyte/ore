@@ -280,3 +280,13 @@ pre.suggestion {
   border: 1px solid var(--line);
   border-radius: 6px;
 }
+input.token {
+  width: 100%;
+  padding: 0.4rem;
+  font-family: ui-monospace, monospace;
+}
+form.write input[type="number"] {
+  font: inherit;
+  padding: 0.3rem;
+  width: 9rem;
+}
