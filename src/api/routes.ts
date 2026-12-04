@@ -49,6 +49,7 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("GET", "/api/user/keys", sshkeys.listSshKeys)
     .add("POST", "/api/user/keys", sshkeys.addSshKey)
     .add("DELETE", "/api/user/keys/:id", sshkeys.deleteSshKey)
+    .add("GET", "/api/ssh-gateway/whoami", sshkeys.gatewayWhoami)
     .add("GET", "/api/user/github", oauth.getGithubLink)
     .add("DELETE", "/api/user/github", oauth.deleteGithubLink)
     .add("POST", "/api/orgs", h.createOrg)

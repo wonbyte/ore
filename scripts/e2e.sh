@@ -16,11 +16,23 @@ port="${E2E_PORT:-8797}"
 # deploy; bump it deliberately when stratadb changes.
 stratadb_ref="${STRATADB_REF:-2eac85ac2f34a252cc8b5f96860ae50c39b6463b}"
 base="http://127.0.0.1:${port}"
+# The SSH gateway's port, when Go and OpenSSH are present (see below).
+ssh_port="${E2E_SSH_PORT:-2297}"
+root="$(pwd)"
+# The gateway's shared secret, local-only. It is passed as a var: wrangler
+# loads from .dev.vars only the secrets wrangler.jsonc declares, and the
+# gateway's are optional.
+ssh_secret="e2e-ssh-gateway-secret-0123456789abcdef"
 work="$(mktemp -d)"
 trap 'cleanup' EXIT
 
 dev_pid=""
+gateway_pid=""
 cleanup() {
+  if [ -n "${gateway_pid}" ]; then
+    kill "${gateway_pid}" 2>/dev/null || true
+    wait "${gateway_pid}" 2>/dev/null || true
+  fi
   # wrangler dev spawns workerd children; the whole process group goes,
   # or the next run finds the port taken by a server from this one.
   if [ -n "${dev_pid}" ]; then
@@ -76,7 +88,7 @@ if probe "${base}/health" > /dev/null 2>&1 || curl -s --max-time 2 "${base}/" > 
   fail "port ${port} is already in use; set E2E_PORT or stop the other server"
 fi
 setsid bash -c "cd '${ore_dir}' && exec npx wrangler dev -c wrangler.jsonc -c '${stratadb_dir}/wrangler.jsonc' \
-    --port '${port}' --ip 127.0.0.1 --show-interactive-dev-session=false --log-level=warn" \
+    --port '${port}' --ip 127.0.0.1 --var SSH_GATEWAY:on --var "SSH_GATEWAY_SECRET:${ssh_secret}" --show-interactive-dev-session=false --log-level=warn" \
   > "${work}/dev.log" 2>&1 &
 dev_pid=$!
 
@@ -313,6 +325,58 @@ if git lfs version > /dev/null 2>&1; then
   git checkout --quiet main
 else
   say "skipping Git LFS: git-lfs is not installed"
+fi
+
+# -- git over SSH through the gateway -----------------------------------------
+# ore's SSH server (ssh/) runs here as a plain process, as it would in its
+# container, signing its requests to the dev server with the shared secret.
+if command -v go > /dev/null 2>&1 && command -v ssh > /dev/null 2>&1 && command -v ssh-keygen > /dev/null 2>&1; then
+  say "cloning and pushing over SSH through the gateway"
+  (cd "${root}/ssh" && go build -o "${work}/ore-ssh" .)
+  ssh-keygen -q -t ed25519 -N '' -C e2e -f "${work}/host_key"
+  ssh-keygen -q -t ed25519 -N '' -C e2e -f "${work}/id_ssh"
+  ssh-keygen -q -t ed25519 -N '' -C e2e -f "${work}/id_other"
+  probe -X POST "${base}/api/user/keys" -H "Authorization: Bearer ${token}" -H 'content-type: application/json' \
+    -d "{\"key\":\"$(cat "${work}/id_ssh.pub")\",\"title\":\"e2e\"}" > /dev/null || fail "adding the SSH key failed"
+  ORE_URL="${base}" SSH_GATEWAY_SECRET="${ssh_secret}" \
+    SSH_HOST_KEY="$(cat "${work}/host_key")" LISTEN="127.0.0.1:${ssh_port}" \
+    "${work}/ore-ssh" > "${work}/ssh.log" 2>&1 &
+  gateway_pid=$!
+  ssh_opts="-o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -p ${ssh_port}"
+  for _ in $(seq 1 50); do
+    if (exec 3<>"/dev/tcp/127.0.0.1/${ssh_port}") 2>/dev/null; then break; fi
+    kill -0 "${gateway_pid}" 2>/dev/null || { cat "${work}/ssh.log"; fail "the SSH gateway exited"; }
+    sleep 0.2
+  done
+  ssh_url="ssh://git@127.0.0.1:${ssh_port}/${login}/hello.git"
+  export GIT_SSH_COMMAND="ssh -i ${work}/id_ssh ${ssh_opts}"
+  git clone --quiet "${ssh_url}" "${work}/ssh-clone" || { cat "${work}/ssh.log"; fail "clone over SSH failed"; }
+  [ "$(git -C "${work}/ssh-clone" rev-parse HEAD)" = "$(git rev-parse main)" ] || fail "the SSH clone is at a different commit"
+  # A key acts with write scope: main (admin only) is refused with the
+  # reason, a new branch is accepted, and deleting it sends no pack.
+  cd "${work}/ssh-clone"
+  git config user.email e2e@example.com && git config user.name e2e
+  printf 'over ssh\n' >> README.md && git commit --quiet -am "over ssh"
+  if output="$(git push origin main 2>&1)"; then fail "a push to admin-only main over SSH succeeded"; fi
+  contains "${output}" 'requires admin access' || { printf '%s\n' "${output}"; fail "the SSH push refusal was not shown"; }
+  git push --quiet origin HEAD:refs/heads/via-ssh || fail "push over SSH failed"
+  contains "$(git "${git_auth[@]}" ls-remote "${clone_url}" refs/heads/via-ssh)" "$(git rev-parse HEAD)" || fail "the SSH push did not land"
+  git push --quiet origin :refs/heads/via-ssh || fail "deleting a branch over SSH failed"
+  [ -z "$(git "${git_auth[@]}" ls-remote "${clone_url}" refs/heads/via-ssh)" ] || fail "the branch deleted over SSH still exists"
+  git pull --quiet || fail "pull over SSH failed"
+  cd "${work}/a"
+  # The shell greets and exits; an unknown key is refused.
+  greeting="$(ssh -i "${work}/id_ssh" ${ssh_opts} git@127.0.0.1 2>&1 < /dev/null || true)"
+  contains "${greeting}" "Hi ${login}!" || { printf '%s\n' "${greeting}"; fail "the SSH greeting does not name the user"; }
+  if GIT_SSH_COMMAND="ssh -i ${work}/id_other ${ssh_opts}" git ls-remote "${ssh_url}" > /dev/null 2>&1; then
+    fail "an unknown SSH key was accepted"
+  fi
+  unset GIT_SSH_COMMAND
+  kill "${gateway_pid}" 2>/dev/null || true
+  wait "${gateway_pid}" 2>/dev/null || true
+  gateway_pid=""
+else
+  say "skipping the SSH gateway: needs go and OpenSSH"
 fi
 
 # -- the web UI, signed in through the form ----------------------------------

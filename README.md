@@ -1086,16 +1086,11 @@ with their own type, and everything else (SVG included) as
 | Releases                                           | 100 per repository; 20 files each, 100 MB per file; notes 32 KiB           | ore                                                                      |
 | Git LFS object                                     | 100 MB (uploads stream through the Worker); 100 objects per batch          | Workers request body limit on ore's plan; ore                            |
 
-Not supported: SSH, Git LFS file locking, signed pushes (`push-cert`), partial clone
-(`filter`), the dumb HTTP protocol, and push over protocol v2 (git itself
-uses v1 for push).
-
-SSH is planned (5d). Users can already add their public keys (below);
-the gateway that serves git over SSH is built behind a flag and needs a
-Spectrum application with the Worker as its origin, which Cloudflare
-offers in public beta on Pro and Business zones as a paid add-on. HTTPS
-with a token (and a credential helper) covers every git operation in the
-meantime.
+Not supported: Git LFS file locking, signed pushes (`push-cert`), partial
+clone (`filter`), the dumb HTTP protocol, and push over protocol v2 (git
+itself uses v1 for push). Git over SSH is built behind a flag and off
+(below); HTTPS with a token (and a credential helper) covers every git
+operation.
 
 ### SSH keys
 
@@ -1109,6 +1104,63 @@ per user. Adding or deleting a key takes an admin-scoped token, as
 minting a token does. An operator's revoke-all
 (`POST /admin/users/:login/tokens` with `revokeExisting`) deletes the
 user's keys along with their tokens.
+
+### SSH gateway
+
+Git over SSH is built and off by default. A connection travels:
+
+```
+git ──ssh──► Spectrum ──TCP──► Worker connect() ──► SshGateway Durable Object
+                                                     └─► container: ore-ssh (ssh/)
+                                                           └─HTTPS─► ore's smart HTTP, as the key's owner
+```
+
+`ore-ssh` is a small Go SSH server (golang.org/x/crypto/ssh). When a
+client offers a key it asks ore whose it is (`GET /api/ssh-gateway/whoami`),
+then replays git over ore's own smart HTTP endpoints, so every rule
+(roles, branch rules, the push inspection) applies exactly as over
+HTTPS. A key acts with write scope, never admin. The gateway holds no
+token: each request it makes carries `Authorization: OreSSH
+<key digest>.<time>.<HMAC>`, signed with a secret it shares with the
+Worker, for one method and path, valid five minutes. Fetches use git
+protocol version 2 (git's default since 2.26); a shell gets a greeting
+naming the user and exits.
+
+It stays shut unless all of these are in place; until then the Worker's
+connect handler closes every connection and refuses every `OreSSH`
+credential:
+
+1. The var `SSH_GATEWAY` set to `on`, and the secrets
+   `SSH_GATEWAY_SECRET` (32 or more random characters) and `SSH_HOST_KEY`
+   (`ssh-keygen -t ed25519 -N '' -f host_key`, the private key file's
+   contents).
+2. The container and its Durable Object in the environment's
+   configuration:
+
+   ```jsonc
+   "containers": [
+     { "class_name": "SshGateway", "image": "./ssh/Dockerfile", "max_instances": 1 },
+   ],
+   "durable_objects": {
+     "bindings": [
+       { "name": "REPO_OBJECT", "class_name": "RepoObject" },
+       { "name": "SSH_GATEWAY_CONTAINER", "class_name": "SshGateway" },
+     ],
+   },
+   "exports": {
+     "RepoObject": { "type": "durable-object", "storage": "sqlite" },
+     "SshGateway": { "type": "durable-object", "storage": "sqlite" },
+   },
+   ```
+
+3. A Spectrum application on the zone with the Worker as its origin
+   (public beta on Pro and Business zones, a paid add-on), on the port
+   clients will use.
+
+Clone with `git clone ssh://git@<host>:<port>/<owner>/<name>.git`.
+`scripts/e2e.sh` runs `ore-ssh` beside `wrangler dev` and clones, pushes
+and deletes over real SSH whenever Go and OpenSSH are installed;
+`ssh/gateway_test.go` covers the server on its own.
 
 ## Develop
 
@@ -1254,6 +1306,8 @@ read for the ore-ci deploy.
 | `src/auth/pat.ts`                                 | Personal access tokens: mint, hash, verify                     |
 | `src/auth/credentials.ts`                         | Basic and Bearer parsing                                       |
 | `src/auth/principal.ts`                           | Who is calling, and the scope cap                              |
+| `src/ssh/gateway.ts`, `container.ts`              | SSH gateway: signed requests, connect handler, container       |
+| `ssh/*.go`, `ssh/Dockerfile`                      | ore-ssh, the gateway's SSH server, and its image               |
 | `src/auth/session.ts`, `src/api/session.ts`       | Browser sessions; signing in and out                           |
 | `src/api/forms.ts`                                | Web UI forms: CSRF-checked writes through the API's handlers   |
 | `src/auth/github.ts`, `src/api/oauth.ts`          | Signing in with a linked GitHub account (OAuth with PKCE)      |
@@ -1312,7 +1366,7 @@ read for the ore-ci deploy.
 | 5a   | Git LFS: batch API and basic transfers, objects in R2                                                             | done     |
 | 5b   | Sign in with GitHub: OAuth with PKCE for linked accounts; a settings page to link and unlink                      | done     |
 | 5c   | SSH keys: users add, list and delete public keys (settings page and API)                                          | done     |
-| 5d   | SSH gateway: git over SSH through Spectrum, a Worker connect() handler and a Container                            | upcoming |
+| 5d   | SSH gateway: git over SSH through Spectrum, a Worker connect() handler and a Container                            | flag off |
 | 6a   | Writes from the web UI: CSRF-checked forms; open, comment on, close and reopen issues                             | done     |
 | 6b   | Pull requests from the web UI: review, approve, merge, close and reopen; reply to and resolve threads             | done     |
 | 6c   | Accounts from the web UI: create repositories; list, create and revoke tokens                                     | done     |

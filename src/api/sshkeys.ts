@@ -17,6 +17,7 @@ import {
 } from "../catalog/model";
 import type { Catalog } from "../catalog/catalog";
 import { HttpError } from "../errors";
+import { gatewayPrincipal } from "../ssh/gateway";
 import { json, noContent, readJson } from "../http";
 import {
   param,
@@ -157,4 +158,16 @@ export const deleteSshKey: ApiHandler = async (context) => {
     fingerprint: removed.fingerprint,
   });
   return noContent();
+};
+
+// GET /api/ssh-gateway/whoami: the SSH gateway asks, while a client offers a
+// key, whose it is (src/ssh/gateway.ts). Answers only a signed gateway
+// request, and only while the gateway is on.
+export const gatewayWhoami: ApiHandler = async (context) => {
+  const principal = await gatewayPrincipal(
+    context.request,
+    context.env,
+    context.catalog,
+  );
+  return json({ login: principal.user.login });
 };

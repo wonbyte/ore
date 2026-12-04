@@ -26,3 +26,12 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  # ore-ssh, the SSH gateway (ssh/): its Go module and its base images.
+  - package-ecosystem: gomod
+    directory: /ssh
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /ssh
+    schedule:
+      interval: weekly
