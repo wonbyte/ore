@@ -281,7 +281,8 @@ export type Blame = typeof Blame.Type;
 // A search of a repository's files (GET .../search).
 export const SearchResults = Schema.Struct({
   ref: Schema.String,
-  commit: Schema.String,
+  // Null for a repository with nothing pushed yet.
+  commit: Schema.NullOr(Schema.String),
   query: Schema.String,
   path: Schema.String,
   caseSensitive: Schema.Boolean,
