@@ -29,8 +29,13 @@ function releasePrefix(repo: RepoRecord, id: string): string {
   return `${repoPrefix(repo)}releases/${id}/`;
 }
 
-function assetKey(repo: RepoRecord, id: string, name: string): string {
-  return `${releasePrefix(repo, id)}${name}`;
+// Each upload gets its own key, so replacing a file never touches the
+// one it replaces until the new one is recorded.
+function newAssetKey(repo: RepoRecord, id: string, name: string): string {
+  const nonce = [...crypto.getRandomValues(new Uint8Array(8))]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  return `${releasePrefix(repo, id)}${nonce}/${name}`;
 }
 
 function idParam(context: ApiContext): string {
@@ -78,7 +83,9 @@ function releaseView(repo: RepoRecord, env: Env, release: ReleaseRecord) {
   return {
     ...summaryView(release),
     body: release.body,
-    assets: release.assets.map((asset) => ({
+    // A draft whose tag is made at this target when it is published.
+    target: release.target ?? null,
+    assets: release.assets.map(({ key: _key, ...asset }) => ({
       ...asset,
       url: `${env.PUBLIC_URL}/api/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/releases/${release.id}/assets/${encodeURIComponent(asset.name)}`,
     })),
@@ -101,9 +108,11 @@ async function visible(
 async function readObject(
   context: ApiContext,
 ): Promise<Record<string, unknown>> {
+  // JSON may spell a character in up to six bytes; parseBody checks the
+  // notes' own size.
   const body = await readJson<unknown>(
     context.request,
-    MAX_RELEASE_BODY_BYTES + 4096,
+    6 * MAX_RELEASE_BODY_BYTES + 4096,
   );
   if (typeof body !== "object" || body === null || Array.isArray(body))
     throw new HttpError("unprocessable", "the body must be a JSON object");
@@ -183,7 +192,10 @@ export const getRelease: ApiHandler = async (context) => {
 };
 
 // POST /api/repos/:owner/:name/releases: `{ tag, target?, name?, body?,
-// draft?, prerelease? }`. One release per tag.
+// draft?, prerelease? }`. One release per tag. A missing tag is created
+// at `target` after the release is recorded, so a refused release leaves
+// no tag (a refused tag removes the release again); a draft keeps the
+// target and creates the tag only when it is published.
 export const createRelease: ApiHandler = async (context) => {
   const access = await loadRepo(context, "write");
   const { repo, principal } = access;
@@ -195,25 +207,22 @@ export const createRelease: ApiHandler = async (context) => {
   const notes = parseBody(body["body"]);
   const draft = parseFlag(body["draft"], "draft") ?? false;
   const prerelease = parseFlag(body["prerelease"], "prerelease") ?? false;
-  const existing = await context.catalog.getReleases(repo);
-  if (existing.some((release) => release.tag === tag))
-    throw new HttpError("conflict", "that tag already has a release");
-  if (existing.length >= MAX_RELEASES_PER_REPO)
+  const rawTarget = body["target"];
+  if (
+    rawTarget !== undefined &&
+    (typeof rawTarget !== "string" ||
+      rawTarget.trim() === "" ||
+      rawTarget.length > 256)
+  )
+    throw new HttpError("unprocessable", "target must name a branch or commit");
+  const target = typeof rawTarget === "string" ? rawTarget.trim() : undefined;
+  const ref = `refs/tags/${tag}`;
+  const tagged = (await exactRefs(context, repo, [ref])).has(ref);
+  if (!tagged && target === undefined)
     throw new HttpError(
       "unprocessable",
-      `a repository may have at most ${MAX_RELEASES_PER_REPO} releases`,
+      "the tag does not exist; give a target to create it",
     );
-  const tagged = (await exactRefs(context, repo, [`refs/tags/${tag}`])).has(
-    `refs/tags/${tag}`,
-  );
-  if (!tagged) {
-    if (body["target"] === undefined)
-      throw new HttpError(
-        "unprocessable",
-        "the tag does not exist; give a target to create it",
-      );
-    await createRef(context, access, "tag", tag, body["target"]);
-  }
   const id = [...crypto.getRandomValues(new Uint8Array(6))]
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
@@ -239,10 +248,21 @@ export const createRelease: ApiHandler = async (context) => {
         author: principal?.user.login ?? "",
         createdAt: now,
         publishedAt: draft ? null : now,
+        ...(!tagged && draft ? { target: target! } : {}),
         assets: [],
       };
     },
   );
+  if (!tagged && !draft) {
+    try {
+      await createRef(context, access, "tag", tag, target);
+    } catch (error) {
+      await context.catalog
+        .updateRelease(repo, id, () => null)
+        .catch(() => undefined);
+      throw error;
+    }
+  }
   context.logger.info("release.created", {
     owner: repo.owner,
     repo: repo.name,
@@ -253,20 +273,30 @@ export const createRelease: ApiHandler = async (context) => {
 };
 
 // PATCH /api/repos/:owner/:name/releases/:release: any of `{ name, body,
-// draft, prerelease }`. Publishing a draft stamps publishedAt.
+// draft, prerelease }`. Publishing a draft stamps publishedAt, and first
+// creates its tag at the kept target if the tag is still missing.
 export const updateRelease: ApiHandler = async (context) => {
-  const { repo } = await loadRepo(context, "write");
+  const access = await loadRepo(context, "write");
+  const { repo } = access;
   const id = idParam(context);
   const body = await readObject(context);
   const notes =
     body["body"] === undefined ? undefined : parseBody(body["body"]);
   const draft = parseFlag(body["draft"], "draft");
   const prerelease = parseFlag(body["prerelease"], "prerelease");
+  const before = await context.catalog.getRelease(repo, id);
+  if (before === null) throw new HttpError("not_found", "release not found");
+  if (draft === false && before.target !== undefined) {
+    const ref = `refs/tags/${before.tag}`;
+    if (!(await exactRefs(context, repo, [ref])).has(ref))
+      await createRef(context, access, "tag", before.tag, before.target);
+  }
   const release = await context.catalog.updateRelease(repo, id, (current) => {
     if (current === null) throw new HttpError("not_found", "release not found");
     const nextDraft = draft ?? current.draft;
+    const { target, ...rest } = current;
     return {
-      ...current,
+      ...rest,
       name: parseName(body["name"], current.name),
       ...(notes !== undefined ? { body: notes } : {}),
       draft: nextDraft,
@@ -274,6 +304,8 @@ export const updateRelease: ApiHandler = async (context) => {
       publishedAt: nextDraft
         ? null
         : (current.publishedAt ?? new Date().toISOString()),
+      // Once published the tag exists; a draft keeps where to make it.
+      ...(nextDraft && target !== undefined ? { target } : {}),
     };
   });
   return json(releaseView(repo, context.env, release!));
@@ -328,20 +360,23 @@ export const uploadAsset: ApiHandler = async (context) => {
   ).slice(0, 100);
   const body = (context.request.body ?? new Uint8Array(0)) as
     ReadableStream | Uint8Array;
+  const key = newAssetKey(repo, id, name);
   await context.env.LFS.put(
-    assetKey(repo, id, name),
+    key,
     body instanceof ReadableStream
       ? body.pipeThrough(new FixedLengthStream(size))
       : body,
     { httpMetadata: { contentType } },
   );
   const asset: ReleaseAsset = {
+    key,
     name,
     size,
     contentType,
     uploadedAt: new Date().toISOString(),
     uploader: principal?.user.login ?? "",
   };
+  let replaced: string | undefined;
   try {
     await context.catalog.updateRelease(repo, id, (current) => {
       if (current === null)
@@ -352,16 +387,18 @@ export const uploadAsset: ApiHandler = async (context) => {
           "unprocessable",
           `a release may have at most ${MAX_ASSETS_PER_RELEASE} assets`,
         );
+      replaced = current.assets.find((a) => a.name === name)?.key;
       return { ...current, assets: [...others, asset] };
     });
   } catch (error) {
-    // The bytes without their record would be unreachable: drop them.
-    await context.env.LFS.delete(assetKey(repo, id, name)).catch(
-      () => undefined,
-    );
+    // Only this upload's bytes go: a file it would have replaced stays.
+    await context.env.LFS.delete(key).catch(() => undefined);
     throw error;
   }
-  return json(asset, 201);
+  if (replaced !== undefined)
+    await context.env.LFS.delete(replaced).catch(() => undefined);
+  const { key: _key, ...shown } = asset;
+  return json(shown, 201);
 };
 
 // DELETE /api/repos/:owner/:name/releases/:release/assets/:asset
@@ -369,15 +406,17 @@ export const deleteAsset: ApiHandler = async (context) => {
   const { repo } = await loadRepo(context, "write");
   const id = idParam(context);
   const name = assetParam(context);
+  let key: string | undefined;
   await context.catalog.updateRelease(repo, id, (current) => {
-    if (current === null || !current.assets.some((a) => a.name === name))
+    key = current?.assets.find((a) => a.name === name)?.key;
+    if (current === null || key === undefined)
       throw new HttpError("not_found", "asset not found");
     return {
       ...current,
       assets: current.assets.filter((a) => a.name !== name),
     };
   });
-  await context.env.LFS.delete(assetKey(repo, id, name));
+  if (key !== undefined) await context.env.LFS.delete(key);
   return noContent();
 };
 
@@ -390,17 +429,20 @@ export const downloadAsset: ApiHandler = async (context) => {
   const release = await visible(context, repo, role, id);
   const asset = release.assets.find((a) => a.name === name);
   if (asset === undefined) throw new HttpError("not_found", "asset not found");
-  const object = await context.env.LFS.get(assetKey(repo, id, name));
+  const object = await context.env.LFS.get(asset.key);
   if (object === null) throw new HttpError("not_found", "asset not found");
   return new Response(object.body, {
     headers: {
       "content-type": "application/octet-stream",
       "content-length": String(object.size),
       "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(name)}`,
+      // A file can be replaced under its name, and a draft's is for
+      // writers only: shared caches keep only a published public one,
+      // and briefly.
       "cache-control":
-        repo.visibility === "public"
-          ? "public, max-age=300"
-          : "private, max-age=0",
+        repo.visibility === "public" && !release.draft
+          ? "public, max-age=60"
+          : "private, no-store",
       "x-content-type-options": "nosniff",
     },
   });

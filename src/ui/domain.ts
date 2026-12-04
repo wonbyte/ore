@@ -316,6 +316,7 @@ export const Releases = Schema.Struct({
 export const Release = Schema.Struct({
   ...ReleaseSummary.fields,
   body: Schema.String,
+  target: Schema.NullOr(Schema.String),
   assets: Schema.Array(
     Schema.Struct({
       name: Schema.String,

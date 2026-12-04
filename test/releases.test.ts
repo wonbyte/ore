@@ -102,7 +102,23 @@ describe("releases", () => {
     expect(JSON.stringify(tag)).toContain(commit);
     expect((await make({ tag: "v1" })).status).toBe(409);
     // A release for an existing tag needs no target.
-    expect((await make({ tag: "v1-extra", target: "v1" })).status).toBe(201);
+    expect(
+      (
+        await call("PUT", `/api/repos/${repo}/tags/v1-extra`, {
+          token: writer.token,
+          body: { target: "main" },
+        })
+      ).status,
+    ).toBe(201);
+    expect((await make({ tag: "v1-extra" })).status).toBe(201);
+    // A tag that cannot be made leaves no release behind.
+    expect(
+      (await make({ tag: "v-bad", target: "no-such-branch" })).status,
+    ).toBe(422);
+    const tags = await call("GET", `/api/repos/${repo}/tags/v-bad`, {
+      token: reader.token,
+    });
+    expect(tags.status).toBe(404);
     const latest = (await (
       await call("GET", `/api/repos/${repo}/releases/latest`, {
         token: reader.token,
@@ -120,6 +136,13 @@ describe("releases", () => {
       })
     ).json()) as ReleaseView;
     expect(draft.publishedAt).toBeNull();
+    // A draft makes no tag that readers would see.
+    expect(draft).toMatchObject({ target: "main" });
+    const tag = () =>
+      call("GET", `/api/repos/${repo}/tags/v2`, { token: writer.token }).then(
+        (r) => r.status,
+      );
+    expect(await tag()).toBe(404);
     const list = async (user: TestUser) =>
       (
         (await (
@@ -156,6 +179,8 @@ describe("releases", () => {
       name: "Two",
     });
     expect(published.publishedAt).not.toBeNull();
+    expect(published).toMatchObject({ target: null });
+    expect(await tag()).toBe(200);
     expect(await list(reader)).toEqual([draft.id]);
   });
 
@@ -205,8 +230,20 @@ describe("releases", () => {
       "attachment; filename*=UTF-8''ore%20x.tar",
     );
     expect(new Uint8Array(await download.arrayBuffer())).toEqual(bytes);
-    // Replacing keeps one asset of the name.
+    // The repository is private: no shared cache keeps it.
+    expect(download.headers.get("cache-control")).toBe("private, no-store");
+    expect(JSON.stringify(shown)).not.toContain('"key"');
+    // Replacing keeps one asset of the name, and one stored file.
     expect((await upload("ore x.tar")).status).toBe(201);
+    // An upload without a length is refused before anything is stored.
+    expect(
+      (
+        await call("PUT", `${at}/nolength.bin`, {
+          token: writer.token,
+          headers: { "content-type": "application/octet-stream" },
+        })
+      ).status,
+    ).toBe(400);
     expect((await upload("second.bin")).status).toBe(201);
     expect(
       (await call("DELETE", `${at}/second.bin`, { token: writer.token }))
@@ -306,14 +343,22 @@ describe("the release pages", () => {
       method: "POST",
       body: multipart,
     });
-    const uploaded = await call("POST", `/${repo}/releases/${id}/assets`, {
-      headers: {
-        "content-type": request.headers.get("content-type")!,
-        origin: BASE,
-        cookie: browser.cookie,
-      },
-      rawBody: await request.arrayBuffer(),
-    });
+    const raw = await request.arrayBuffer();
+    // Browsers send a length; without one the upload is refused.
+    const send = (length?: number) =>
+      call("POST", `/${repo}/releases/${id}/assets`, {
+        headers: {
+          "content-type": request.headers.get("content-type")!,
+          origin: BASE,
+          cookie: browser.cookie,
+          ...(length === undefined ? {} : { "content-length": String(length) }),
+        },
+        rawBody: raw,
+      });
+    expect((await send()).headers.get("location")).toBe(
+      `/${repo}/releases/${id}?error=invalid`,
+    );
+    const uploaded = await send(raw.byteLength);
     expect(uploaded.headers.get("location")).toBe(
       `/${repo}/releases/${id}?done=uploaded`,
     );
@@ -333,6 +378,7 @@ describe("the release pages", () => {
       method: "POST",
       body: forged,
     });
+    const forgedRaw = await forgedRequest.arrayBuffer();
     expect(
       (
         await call("POST", `/${repo}/releases/${id}/assets`, {
@@ -340,8 +386,9 @@ describe("the release pages", () => {
             "content-type": forgedRequest.headers.get("content-type")!,
             origin: BASE,
             cookie: browser.cookie,
+            "content-length": String(forgedRaw.byteLength),
           },
-          rawBody: await forgedRequest.arrayBuffer(),
+          rawBody: forgedRaw,
         })
       ).headers.get("location"),
     ).toBe(`/${repo}/releases/${id}?error=expired`);

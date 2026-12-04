@@ -639,6 +639,9 @@ export interface ReleaseSummary {
 }
 
 export interface ReleaseAsset {
+  // The object's key in the bucket: each upload gets its own, so a
+  // replacement that fails never touches the file it would replace.
+  readonly key: string;
   readonly name: string;
   readonly size: number;
   readonly contentType: string;
@@ -647,6 +650,9 @@ export interface ReleaseAsset {
 }
 
 export interface ReleaseRecord extends ReleaseSummary {
+  // A draft whose tag does not exist yet: where publishing creates it.
+  // A draft never creates its tag, which readers would see.
+  readonly target?: string;
   readonly body: string;
   readonly assets: readonly ReleaseAsset[];
 }
