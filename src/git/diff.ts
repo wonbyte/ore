@@ -246,10 +246,15 @@ export function unifiedDiff(
 }
 
 // For each line of `after`, the index of the line of `before` it is kept
-// from, or -1 for a line the change added; null past MAX_DIFF_EDITS. What
-// blame follows from one version of a file to the one before.
-export function lineOrigins(before: Lines, after: Lines): number[] | null {
-  const edits = diffLines(before, after);
+// from, or -1 for a line the change added; null past `maxEdits` lines
+// added and removed. What blame follows from one version of a file to the
+// one before.
+export function lineOrigins(
+  before: Lines,
+  after: Lines,
+  maxEdits = MAX_DIFF_EDITS,
+): number[] | null {
+  const edits = diffLines(before, after, maxEdits);
   if (edits === null) return null;
   const origins: number[] = [];
   let from = 0;
@@ -262,8 +267,12 @@ export function lineOrigins(before: Lines, after: Lines): number[] | null {
 }
 
 // Myers' O((N+M)D) diff on the lines between the common prefix and
-// suffix. Null past MAX_DIFF_EDITS.
-function diffLines(before: Lines, after: Lines): Edit[] | null {
+// suffix. Null past `maxEdits` (at most MAX_DIFF_EDITS).
+function diffLines(
+  before: Lines,
+  after: Lines,
+  maxEdits = MAX_DIFF_EDITS,
+): Edit[] | null {
   // The last line of a text without a final newline differs from the same
   // line with one; marking it keeps that difference visible to the diff.
   const mark = (text: Lines) =>
@@ -282,7 +291,7 @@ function diffLines(before: Lines, after: Lines): Edit[] | null {
     endA--;
     endB--;
   }
-  const middle = myers(a.slice(start, endA), b.slice(start, endB));
+  const middle = myers(a.slice(start, endA), b.slice(start, endB), maxEdits);
   if (middle === null) return null;
   const edits: { op: Edit["op"]; line: string }[] = [
     ...a.slice(0, start).map((line) => ({ op: " " as const, line })),
@@ -299,12 +308,13 @@ function diffLines(before: Lines, after: Lines): Edit[] | null {
 function myers(
   a: readonly string[],
   b: readonly string[],
+  maxEdits: number,
 ): { op: Edit["op"]; line: string }[] | null {
   const n = a.length;
   const m = b.length;
   const max = n + m;
   if (max === 0) return [];
-  const limit = Math.min(max, MAX_DIFF_EDITS);
+  const limit = Math.min(max, maxEdits, MAX_DIFF_EDITS);
   const offset = limit + 1;
   let v = new Int32Array(2 * limit + 3);
   const trace: Int32Array[] = [];
