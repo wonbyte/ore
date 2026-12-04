@@ -16,6 +16,7 @@ import {
   ListPulls,
   PullReviews,
   PullThreads,
+  ItemTimeline,
   RepoTemplates,
 } from "../api";
 import type { Thread } from "../domain";
@@ -40,6 +41,7 @@ import {
   writeForm,
   lockBanner,
   lockForm,
+  timelineItem,
 } from "../views";
 
 const STATES = ["open", "merged", "closed", "all"] as const;
@@ -535,6 +537,15 @@ export const PullPage = Html.component({
         number: props.number,
       }),
     },
+    timeline: {
+      query: ItemTimeline,
+      args: ({ props }) => ({
+        owner: props.owner,
+        name: props.name,
+        kind: "pulls" as const,
+        number: props.number,
+      }),
+    },
   },
 })
   .make({
@@ -1021,6 +1032,19 @@ export const PullPage = Html.component({
                     ),
                 ],
         }),
+        AsyncResult.isSuccess(h.queries.timeline) &&
+          h.queries.timeline.value.events.length > 0
+          ? [
+              h.h3.attr("id", "history").children("History"),
+              h.ol
+                .class("comments timeline")
+                .children(
+                  h.queries.timeline.value.events.map((entry, i) =>
+                    timelineItem(h, entry, { owner, name }, `event-${i}`),
+                  ),
+                ),
+            ]
+          : null,
         h.div
           .class("pull-actions")
           .children(
@@ -1041,5 +1065,6 @@ export const PullPage = Html.component({
       GetPull.layer,
       PullReviews.layer,
       PullThreads.layer,
+      ItemTimeline.layer,
     ]),
   );

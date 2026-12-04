@@ -48,6 +48,7 @@ import {
   Collaborators,
   Labels,
   Templates,
+  Timeline,
   Explored,
   Reviews,
   Tokens,
@@ -1019,6 +1020,32 @@ export class RepoTemplates extends Query.Service<RepoTemplates>()(
       const ore = yield* Ore;
       return ({ owner, name }) =>
         ore.get(`${repoPath(owner, name)}/templates`, Templates);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// What happened to an issue or pull request besides its comments.
+export class ItemTimeline extends Query.Service<ItemTimeline>()(
+  "ore/ItemTimeline",
+  {
+    args: {
+      ...RepoArgs,
+      kind: Schema.Literals(["issues", "pulls"]),
+      number: Schema.Number,
+    },
+    success: Timeline,
+    error: ApiError,
+    staleTime: "15 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, kind, number }) =>
+        ore.get(
+          `${repoPath(owner, name)}/${kind}/${number}/timeline`,
+          Timeline,
+        );
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

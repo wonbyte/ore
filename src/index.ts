@@ -13,6 +13,7 @@ import { Catalog } from "./catalog/catalog";
 import { StrataClient } from "./catalog/stratadb";
 import { consumePushEvents } from "./events/consumer";
 import { deliverEvents } from "./events/hooks";
+import { recordTimelines } from "./events/timeline";
 import { HttpError } from "./errors";
 import { startRunsForPushes } from "./ci/trigger";
 import { handleLfs, matchLfsRoute } from "./git/lfs";
@@ -148,6 +149,7 @@ export default {
       catalog,
       (events) => startRunsForPushes(env, catalog, logger, events),
       async (events) => {
+        await recordTimelines(catalog, events);
         await deliverEvents(env, catalog, events);
         await autoMergeAfterEvents(env, catalog, logger, ctx, events);
       },

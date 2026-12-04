@@ -326,14 +326,23 @@ async function syncMilestone(
 
 // ---- events ----------------------------------------------------------------------
 
-async function emitIssue(
+export async function emitIssue(
   env: Env,
   logger: RequestLogger,
   repo: RepoRecord,
   issue: IssueRecord,
   action: IssueAction,
   by: string,
-  about: Pick<IssueEvent, "commentId" | "pull" | "mentions"> = {},
+  about: Pick<
+    IssueEvent,
+    | "commentId"
+    | "pull"
+    | "mentions"
+    | "labels"
+    | "assignees"
+    | "milestone"
+    | "title"
+  > = {},
 ): Promise<void> {
   const event: IssueEvent = {
     type: "issue",
@@ -705,8 +714,27 @@ export const updateIssue: ApiHandler = async (context) => {
       action,
       by,
       action === "edited"
-        ? mentionField(newMentions(before.body, updated.body))
-        : {},
+        ? {
+            ...mentionField(newMentions(before.body, updated.body)),
+            ...(before.title !== updated.title
+              ? { title: { from: before.title, to: updated.title } }
+              : {}),
+          }
+        : action === "labeled"
+          ? {
+              labels: liveLabels(updated, labelSet).map(
+                (id) => labelSet.find((label) => label.id === id)?.name ?? id,
+              ),
+            }
+          : action === "assigned"
+            ? { assignees: updated.assignees }
+            : action === "milestoned"
+              ? {
+                  milestone:
+                    milestones.find((each) => each.id === updated.milestone)
+                      ?.title ?? null,
+                }
+              : {},
     );
   return json(issueView(updated, labelSet, milestones));
 };
@@ -781,6 +809,16 @@ export const addComment: ApiHandler = async (context) => {
     { commentId: comment.id, ...mentionField(mentions(comment.body)) },
   );
   return json(comment, 201);
+};
+
+// GET /api/repos/:owner/:name/issues/:number/timeline: what happened to
+// it besides its comments, oldest first (src/events/timeline.ts).
+export const getIssueTimeline: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "read");
+  const issue = await loadIssue(context, repo);
+  return json({
+    events: await context.catalog.getTimeline(repo, "issue", issue.number),
+  });
 };
 
 export const getComment: ApiHandler = async (context) => {

@@ -1567,3 +1567,17 @@ progress {
   border-radius: var(--radius);
   background: color-mix(in srgb, var(--fg) 4%, transparent);
 }
+
+/* Timeline entries among the comments: one quiet row each. */
+.comments > li.timeline-event {
+  padding: 0.4rem 1rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--fg) 2.5%, transparent);
+}
+.comments > li.timeline-event p {
+  margin: 0;
+}
+.comments > li.timeline-event strong {
+  color: var(--fg);
+}

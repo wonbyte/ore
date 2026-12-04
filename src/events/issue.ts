@@ -15,7 +15,9 @@ export type IssueAction =
   | "assigned"
   | "milestoned"
   | "commented"
-  | "comment_edited";
+  | "comment_edited"
+  | "locked"
+  | "unlocked";
 
 export interface IssueEvent {
   readonly type: "issue";
@@ -33,6 +35,13 @@ export interface IssueEvent {
   readonly mentions?: readonly string[];
   // For "closed" by a merged pull request: its number.
   readonly pull?: number;
+  // The state after the change: for "labeled" the label names, for
+  // "assigned" the assignees, for "milestoned" the milestone's title (null
+  // when cleared); for "edited" a renamed title.
+  readonly labels?: readonly string[];
+  readonly assignees?: readonly string[];
+  readonly milestone?: string | null;
+  readonly title?: { readonly from: string; readonly to: string };
 }
 
 export function isIssueEvent(value: unknown): value is IssueEvent {

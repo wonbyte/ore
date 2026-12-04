@@ -438,6 +438,26 @@ export const Comment = Schema.Struct({
 });
 export type Comment = typeof Comment.Type;
 
+// What happened to an issue or pull request besides its comments
+// (src/events/timeline.ts).
+export const TimelineEntry = Schema.Struct({
+  action: Schema.String,
+  by: Schema.String,
+  at: Schema.String,
+  labels: Schema.optional(Schema.Array(Schema.String)),
+  assignees: Schema.optional(Schema.Array(Schema.String)),
+  milestone: Schema.optional(Schema.NullOr(Schema.String)),
+  title: Schema.optional(
+    Schema.Struct({ from: Schema.String, to: Schema.String }),
+  ),
+  pull: Schema.optional(Schema.Number),
+});
+export type TimelineEntry = typeof TimelineEntry.Type;
+
+export const Timeline = Schema.Struct({
+  events: Schema.Array(TimelineEntry),
+});
+
 export const Comments = Schema.Struct({
   comments: Schema.Array(Comment),
   next: Schema.NullOr(Schema.String),

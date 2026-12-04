@@ -11,12 +11,13 @@ import {
   GetIssue,
   GetRepo,
   IssueComments,
+  ItemTimeline,
   ListIssues,
   RepoLabels,
   RepoMilestones,
   RepoTemplates,
 } from "../api";
-import type { Issue } from "../domain";
+import type { Comment, Issue } from "../domain";
 import { AppRoute } from "../routes";
 import {
   date,
@@ -34,6 +35,8 @@ import {
   descriptionField,
   writeForm,
   writes,
+  interleave,
+  timelineItem,
 } from "../views";
 import { MAX_LABEL_DESCRIPTION, MAX_LABEL_NAME } from "../../catalog/limits";
 
@@ -475,6 +478,15 @@ export const IssuePage = Html.component({
         number: props.number,
       }),
     },
+    timeline: {
+      query: ItemTimeline,
+      args: ({ props }) => ({
+        owner: props.owner,
+        name: props.name,
+        kind: "issues" as const,
+        number: props.number,
+      }),
+    },
   },
 })
   .make({
@@ -675,6 +687,46 @@ export const IssuePage = Html.component({
                   .children("Save"),
               ),
             );
+      const commentItem = (comment: Comment) =>
+        h.li
+          .key(comment.id)
+          .attr("id", `comment-${comment.id}`)
+          .children(
+            h.p.class("muted").children(
+              `${comment.author} · ${date(comment.createdAt)}`,
+              session !== null &&
+                session.scope !== "read" &&
+                !archived &&
+                !lockedOut &&
+                comment.author === session.login
+                ? [
+                    " · ",
+                    h.a
+                      .attr(
+                        "href",
+                        AppRoute.IssueCommentEdit.href({
+                          params: {
+                            owner,
+                            name,
+                            number,
+                            comment: comment.id,
+                          },
+                          search: {},
+                        }),
+                      )
+                      .children("Edit"),
+                  ]
+                : null,
+            ),
+            markdown(h, comment.body, { owner, name }),
+            reactionBar(
+              h,
+              comment.reactions,
+              reactor,
+              `${base}/reactions`,
+              comment.id,
+            ),
+          );
       return h.section(
         repoHeader(h, owner, name, "issues", h.queries.repo),
         formError(h, h.props.error),
@@ -771,49 +823,21 @@ export const IssuePage = Html.component({
               }),
             ),
           onSuccess: ({ value }) => [
-            h.ol.class("comments").children(
-              value.comments.map((comment) =>
-                h.li
-                  .key(comment.id)
-                  .attr("id", `comment-${comment.id}`)
-                  .children(
-                    h.p.class("muted").children(
-                      `${comment.author} · ${date(comment.createdAt)}`,
-                      session !== null &&
-                        session.scope !== "read" &&
-                        !archived &&
-                        !lockedOut &&
-                        comment.author === session.login
-                        ? [
-                            " · ",
-                            h.a
-                              .attr(
-                                "href",
-                                AppRoute.IssueCommentEdit.href({
-                                  params: {
-                                    owner,
-                                    name,
-                                    number,
-                                    comment: comment.id,
-                                  },
-                                  search: {},
-                                }),
-                              )
-                              .children("Edit"),
-                          ]
-                        : null,
-                    ),
-                    markdown(h, comment.body, { owner, name }),
-                    reactionBar(
-                      h,
-                      comment.reactions,
-                      reactor,
-                      `${base}/reactions`,
-                      comment.id,
-                    ),
-                  ),
+            h.ol
+              .class("comments")
+              .children(
+                interleave(
+                  value.comments,
+                  AsyncResult.isSuccess(h.queries.timeline)
+                    ? h.queries.timeline.value.events
+                    : [],
+                  value.next !== null,
+                ).map((item) =>
+                  item.kind === "event"
+                    ? timelineItem(h, item.entry, { owner, name }, item.key)
+                    : commentItem(item.comment),
+                ),
               ),
-            ),
             value.next === null
               ? null
               : h.p
@@ -836,5 +860,6 @@ export const IssuePage = Html.component({
       RepoLabels.layer,
       RepoMilestones.layer,
       IssueComments.layer,
+      ItemTimeline.layer,
     ]),
   );

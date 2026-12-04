@@ -715,7 +715,10 @@ export async function emit(
   pull: PullRequestRecord,
   action: PullRequestAction,
   by: string,
-  about: Pick<PullRequestEvent, "reviewId" | "threadId" | "mentions"> = {},
+  about: Pick<
+    PullRequestEvent,
+    "reviewId" | "threadId" | "mentions" | "title"
+  > = {},
 ): Promise<void> {
   const event: PullRequestEvent = {
     type: "pull_request",
@@ -1085,10 +1088,12 @@ export const updatePull: ApiHandler = async (context) => {
 
   const now = new Date().toISOString();
   let actions: PullRequestAction[] = [];
+  let before: PullRequestRecord = pull;
   const updated = await context.catalog.updatePull(
     repo,
     pull.number,
     (current) => {
+      before = current;
       if (editsText) refuseIfLocked(current, writer);
       if (
         current.state === "merged" &&
@@ -1142,7 +1147,12 @@ export const updatePull: ApiHandler = async (context) => {
       action,
       by,
       action === "edited"
-        ? mentionField(newMentions(pull.body, updated.body))
+        ? {
+            ...mentionField(newMentions(before.body, updated.body)),
+            ...(before.title !== updated.title
+              ? { title: { from: before.title, to: updated.title } }
+              : {}),
+          }
         : {},
     );
   // Closing it or changing its base ended auto-merge (catalog.updatePull).
@@ -1461,6 +1471,16 @@ function optionalText(
     );
   return value;
 }
+
+// GET /api/repos/:owner/:name/pulls/:number/timeline: what happened to
+// it besides its reviews and threads, oldest first.
+export const getPullTimeline: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "read");
+  const pull = await loadPull(context, repo);
+  return json({
+    events: await context.catalog.getTimeline(repo, "pull", pull.number),
+  });
+};
 
 // POST /api/repos/:owner/:name/pulls/:number/update-branch: `{ sha? }`.
 // Merges the base branch into the head branch of an open pull request
