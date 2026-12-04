@@ -54,7 +54,7 @@ import type { PullRequestAction, PullRequestEvent } from "../events/pull";
 import { json, readJson } from "../http";
 import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
 import { applyAsPush, exactRefs, tipRuns } from "./refs";
-import { checkView, commitChecks, type CheckState } from "./checks";
+import { checkView, checksView, commitChecks, type CheckState } from "./checks";
 import { closeLinkedIssues } from "./issues";
 import {
   blockers,
@@ -360,7 +360,8 @@ async function liveView(
           conflicts:
             result.merge?.state === "conflict" ? result.merge.conflicts : [],
         })
-      : {};
+      : // A closed pull request still shows its head's checks.
+        { checks: await checksView(context, repo, head, ci?.status ?? null) };
   return {
     ...result.current,
     baseSha: base,
@@ -383,7 +384,9 @@ interface Decision {
   readonly approvals: { readonly humans: number; readonly agents: number };
   readonly changesRequested: readonly string[];
   readonly staleApprovals: number;
-  readonly checks: ReturnType<typeof checkView>[];
+  readonly checks: (ReturnType<typeof checkView> & {
+    readonly counted?: false;
+  })[];
 }
 
 // What the rules of the base branch demand of the pull request and what
@@ -439,7 +442,15 @@ async function decide(
       ...(extra.conflicts !== undefined ? { conflicts: extra.conflicts } : {}),
     }),
     reviewDecision: reviewDecision(state, requirements),
-    checks: checks.map(checkView),
+    // A required check whose poster can no longer write does not count.
+    checks: checks.map((check) => ({
+      ...checkView(check),
+      ...(check.summary !== undefined &&
+      requirements.checks.includes(check.id) &&
+      lostPosters.has(check.id.split("/")[0] as string)
+        ? { counted: false }
+        : {}),
+    })),
     ...state,
   };
 }

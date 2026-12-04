@@ -249,6 +249,8 @@ export const CheckSummary = Schema.Struct({
   status: Schema.String,
   conclusion: Schema.optional(Schema.String),
   updatedAt: Schema.optional(Schema.String),
+  // False for a required check whose poster can no longer write.
+  counted: Schema.optional(Schema.Boolean),
 });
 export type CheckSummary = typeof CheckSummary.Type;
 
@@ -265,12 +267,13 @@ export const CheckAnnotation = Schema.Struct({
 export const Check = Schema.Struct({
   ...CheckSummary.fields,
   sha: Schema.String,
-  by: Schema.String,
+  // ore/ci answers with its outcome alone.
+  by: Schema.optional(Schema.String),
   title: Schema.optional(Schema.String),
   summary: Schema.optional(Schema.String),
   detailsUrl: Schema.optional(Schema.String),
-  annotations: Schema.Array(CheckAnnotation),
-  startedAt: Schema.String,
+  annotations: Schema.optional(Schema.Array(CheckAnnotation)),
+  startedAt: Schema.optional(Schema.String),
   completedAt: Schema.optional(Schema.String),
 });
 export type Check = typeof Check.Type;
@@ -293,6 +296,10 @@ export const Pull = Schema.Struct({
   reviewDecision: Schema.optional(Schema.String),
   // Each blocker is described with src/api/blockers.ts's describeBlocker.
   blockers: Schema.optional(Schema.Array(Schema.Unknown)),
+  // The head branch's latest CI run (no id for one that never started).
+  ci: Schema.optional(
+    Schema.Struct({ id: Schema.NullOr(Schema.String), status: Schema.String }),
+  ),
   // The head commit's checks, and which the base branch's rules require.
   checks: Schema.optional(Schema.Array(CheckSummary)),
   requirements: Schema.optional(

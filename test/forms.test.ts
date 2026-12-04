@@ -1525,6 +1525,29 @@ describe("web UI forms", () => {
     expect(html).toContain('href="https://ci.example/run/1"');
     expect(html).toContain("Avoid &lt;greetings&gt;");
     expect(html).toContain(`<code>README.md:1</code>`);
+    // Once its poster cannot write, a required check no longer counts.
+    await call("PUT", `/api/repos/${repo}/collaborators/${writer.login}`, {
+      token: owner.token,
+      body: { role: "read" },
+    });
+    const demoted = await (
+      await call("GET", `/${repo}/pulls/1`, {
+        headers: { cookie: author.cookie },
+      })
+    ).text();
+    expect(demoted).toContain("required, but does not count");
+    // A closed pull request still lists its head's checks.
+    await call("PATCH", `/api/repos/${repo}/pulls/1`, {
+      token: owner.token,
+      body: { state: "closed" },
+    });
+    const closed = await (
+      await call("GET", `/${repo}/pulls/1`, {
+        headers: { cookie: author.cookie },
+      })
+    ).text();
+    expect(closed).toContain(`href="${detail}">${lint}</a>`);
+    expect(closed).not.toContain("required");
     // A check that was never posted is a 404 page.
     expect(
       (
