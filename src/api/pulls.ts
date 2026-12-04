@@ -53,7 +53,13 @@ import { isValidBranchName, isValidOid } from "../git/refs";
 import type { PullRequestAction, PullRequestEvent } from "../events/pull";
 import { json, readJson } from "../http";
 import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
-import { applyAsPush, commitOrNull, exactRefs, tipRuns } from "./refs";
+import {
+  applyAsPush,
+  commitOrNull,
+  exactRefs,
+  resolveRefName,
+  tipRuns,
+} from "./refs";
 import { checkView, checksView, commitChecks, type CheckState } from "./checks";
 import { closeLinkedIssues } from "./issues";
 import {
@@ -915,6 +921,65 @@ export const getCommit: ApiHandler = async (context) => {
     };
   });
   return json({ commit, ...(ci !== undefined ? { ci } : {}), ...answer });
+};
+
+// A compare side: a branch or tag name (a branch first), or a commit id.
+// `ref` is the full ref name, null for a commit id.
+async function compareSide(
+  context: ApiContext,
+  repo: RepoRecord,
+  field: "base" | "head",
+): Promise<{ ref: string | null; oid: string }> {
+  const given = context.url.searchParams.get(field)?.trim() ?? "";
+  if (given === "")
+    throw new HttpError("unprocessable", `${field} is required`);
+  const named = await resolveRefName(context, repo, given);
+  if (named !== null) return named;
+  if (isValidOid(given) && (await commitOrNull(context, repo, given)) !== null)
+    return { ref: null, oid: given };
+  throw new HttpError(
+    "not_found",
+    `${field} names no branch, tag or commit of this repository`,
+  );
+}
+
+// GET /api/repos/:owner/:name/compare?base=&head=: what the head adds
+// since it forked from the base, as a pull request between them would
+// show it: its commits (oldest first) and a "three-dot" diff.
+export const compareRefs: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "read");
+  const withPatches = context.url.searchParams.get("patch") !== "false";
+  const [base, head] = await Promise.all([
+    compareSide(context, repo, "base"),
+    compareSide(context, repo, "head"),
+  ]);
+  const answer = await withArtifacts(context, repo, async (artifacts) => {
+    const comparison = await compare(artifacts, base.oid, head.oid);
+    // Unrelated histories: every file of the head shows as added.
+    const from =
+      comparison.mergeBase === null
+        ? null
+        : (await readCommitOrFail(artifacts, comparison.mergeBase)).treeHash;
+    const to = (await readCommitOrFail(artifacts, head.oid)).treeHash;
+    return {
+      comparison,
+      ...(await patchedFiles(artifacts, from, to, withPatches)),
+    };
+  });
+  const commits = [...answer.comparison.ahead].reverse();
+  return json({
+    baseRef: base.ref,
+    headRef: head.ref,
+    baseSha: base.oid,
+    headSha: head.oid,
+    mergeBase: answer.comparison.mergeBase,
+    aheadBy: commits.length,
+    behindBy: answer.comparison.behindBy,
+    commits: commits.slice(0, MAX_PULL_COMMITS),
+    commitsTruncated: commits.length > MAX_PULL_COMMITS,
+    files: answer.files,
+    truncated: answer.truncated,
+  });
 };
 
 export const listPullFiles: ApiHandler = async (context) => {

@@ -94,6 +94,14 @@ export const AppRoute = Route.union({
     },
   }),
   // `sha` is a full commit id; the API answers 404 for anything else.
+  Compare: Route.make("/:owner/:name/compare", {
+    params: repo,
+    // Branch or tag names, or commit ids.
+    search: {
+      base: Schema.optional(Schema.String),
+      head: Schema.optional(Schema.String),
+    },
+  }),
   Commit: Route.make("/:owner/:name/commit/:sha", {
     params: { ...repo, sha: Schema.String },
   }),

@@ -6,25 +6,10 @@ import { AsyncResult } from "effect/reactivity";
 import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { CommitChecksQuery, GetCommit, GetRepo } from "../api";
-import type { PullFile } from "../domain";
 import { AppRoute } from "../routes";
 import { administers, failed, isoTime, loading, repoHeader } from "../views";
 import { checkList } from "./Checks";
-import { diffFile } from "./PullChanges";
-
-function fileView<Msg>(h: Html.H<Msg>, file: PullFile, index: number) {
-  return diffFile(h, file, index, (line, i) =>
-    h.div
-      .key(String(i))
-      .class("line", line.kind)
-      .children(
-        h.span
-          .class("ln")
-          .children(line.line === undefined ? "" : String(line.line)),
-        h.span.class("code").children(line.text),
-      ),
-  );
-}
+import { plainDiffFile } from "./PullChanges";
 
 export const CommitPage = Html.component({
   name: "CommitPage",
@@ -143,7 +128,9 @@ export const CommitPage = Html.component({
                 ? h.p.class("muted").children("No files changed.")
                 : h.ol
                     .class("files diffs")
-                    .children(files.map((file, i) => fileView(h, file, i))),
+                    .children(
+                      files.map((file, i) => plainDiffFile(h, file, i)),
+                    ),
               truncated
                 ? h.p
                     .class("muted")

@@ -29,6 +29,7 @@ import {
   CiRuns,
   History,
   CommitDetail,
+  Comparison,
   CommitChecks,
   Check,
   Feed,
@@ -465,6 +466,27 @@ export class GetCommit extends Query.Service<GetCommit>()("ore/GetCommit", {
         ore.get(
           `${repoPath(owner, name)}/commits/${segment(sha)}`,
           CommitDetail,
+        );
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+export class GetComparison extends Query.Service<GetComparison>()(
+  "ore/GetComparison",
+  {
+    args: { ...RepoArgs, base: Schema.String, head: Schema.String },
+    success: Comparison,
+    error: ApiError,
+    staleTime: "15 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, base, head }) =>
+        ore.get(
+          `${repoPath(owner, name)}/compare${query({ base, head })}`,
+          Comparison,
         );
     }),
   ).pipe(Layer.provide(Ore.layer));

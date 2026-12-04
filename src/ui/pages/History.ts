@@ -258,15 +258,27 @@ export const BranchesPage = Html.component({
                               .attr("title", "The tip's latest CI run")
                               .children(`CI ${branch.ci.status}`),
                           ],
-                      h.p
-                        .class("muted")
-                        .children(
-                          h.code(branch.oid.slice(0, 7)),
-                          " · ",
-                          h.a
-                            .attr("href", history(branch.name))
-                            .children("History"),
-                        ),
+                      h.p.class("muted").children(
+                        h.code(branch.oid.slice(0, 7)),
+                        " · ",
+                        h.a
+                          .attr("href", history(branch.name))
+                          .children("History"),
+                        branch.default
+                          ? null
+                          : [
+                              " · ",
+                              h.a
+                                .attr(
+                                  "href",
+                                  AppRoute.Compare.href({
+                                    params: { owner, name },
+                                    search: { head: branch.name },
+                                  }),
+                                )
+                                .children("Compare"),
+                            ],
+                      ),
                       csrf === null ||
                         branch.default ||
                         !mayDelete(`refs/heads/${branch.name}`)
