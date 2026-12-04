@@ -330,6 +330,13 @@ export const Label = Schema.Struct({
 
 export const Labels = Schema.Struct({ labels: Schema.Array(Label) });
 
+// A repository's issue and pull request templates (src/api/templates.ts).
+const Template = Schema.Struct({ path: Schema.String, body: Schema.String });
+export const Templates = Schema.Struct({
+  issue: Schema.NullOr(Template),
+  pull: Schema.NullOr(Template),
+});
+
 export const Issue = Schema.Struct({
   number: Schema.Number,
   title: Schema.String,

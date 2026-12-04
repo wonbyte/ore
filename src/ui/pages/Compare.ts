@@ -7,7 +7,7 @@ import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { CurrentSession, GetComparison, GetRepo } from "../api";
+import { CurrentSession, GetComparison, GetRepo, RepoTemplates } from "../api";
 import { AppRoute } from "../routes";
 import {
   commitList,
@@ -15,6 +15,9 @@ import {
   formError,
   loading,
   repoHeader,
+  startText,
+  templateKey,
+  templateOf,
   writeForm,
   writes,
   draftCheckbox,
@@ -45,6 +48,10 @@ export const ComparePage = Html.component({
     session: { query: CurrentSession, args: () => ({}) },
     repo: {
       query: GetRepo,
+      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+    },
+    templates: {
+      query: RepoTemplates,
       args: ({ props }) => ({ owner: props.owner, name: props.name }),
     },
     // Only once both sides are named.
@@ -189,11 +196,18 @@ export const ComparePage = Html.component({
                             h.label
                               .attr("for", "compare-body")
                               .children("Description (Markdown)"),
-                            h.textarea.attrs({
-                              id: "compare-body",
-                              name: "body",
-                              rows: "6",
-                            }),
+                            h.textarea
+                              .attrs({
+                                id: "compare-body",
+                                name: "body",
+                                rows: "6",
+                              })
+                              .key(templateKey(h.queries.templates))
+                              .onMount(
+                                startText(
+                                  templateOf(h.queries.templates, "pull"),
+                                ),
+                              ),
                             draftCheckbox(h),
                             h.button
                               .class("primary")
@@ -252,6 +266,7 @@ export const ComparePage = Html.component({
     Component.provide([
       CurrentSession.layer,
       GetRepo.layer,
+      RepoTemplates.layer,
       GetComparison.layer,
     ]),
   );

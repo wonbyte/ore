@@ -18,6 +18,7 @@ import * as milestones from "./milestones";
 import * as forks from "./forks";
 import * as stars from "./stars";
 import * as notifications from "./notifications";
+import * as templates from "./templates";
 import * as hooks from "./hooks";
 import * as releases from "./releases";
 import * as forms from "./forms";
@@ -217,6 +218,7 @@ export function buildRouter(): Router<h.ApiHandler> {
       milestones.deleteMilestone,
     )
     .add("GET", "/api/repos/:owner/:name/labels", issues.listLabels)
+    .add("GET", "/api/repos/:owner/:name/templates", templates.getTemplates)
     .add("POST", "/api/repos/:owner/:name/labels", issues.createLabel)
     .add("PATCH", "/api/repos/:owner/:name/labels/:label", issues.updateLabel)
     .add("DELETE", "/api/repos/:owner/:name/labels/:label", issues.deleteLabel)
