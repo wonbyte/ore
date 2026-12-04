@@ -22,7 +22,17 @@ export type Blocker =
       readonly status: string;
     }
   | { readonly kind: "check_missing"; readonly check: string }
-  | { readonly kind: "threads_unresolved"; readonly count: number };
+  | { readonly kind: "threads_unresolved"; readonly count: number }
+  | {
+      readonly kind: "code_owners_missing";
+      // The first files still needing an owner's approval, and how many.
+      readonly files: readonly {
+        readonly path: string;
+        readonly owners: readonly string[];
+      }[];
+      readonly count: number;
+    }
+  | { readonly kind: "code_owners_unchecked"; readonly reason: string };
 
 export function describeBlocker(blocker: Blocker): string {
   switch (blocker.kind) {
@@ -42,5 +52,15 @@ export function describeBlocker(blocker: Blocker): string {
       return `check ${blocker.check} has not reported`;
     case "threads_unresolved":
       return `${blocker.count} unresolved thread(s)`;
+    case "code_owners_missing": {
+      const first = blocker.files[0];
+      const named =
+        first === undefined
+          ? ""
+          : `, such as ${first.path} (${first.owners.map((o) => `@${o}`).join(", ")})`;
+      return `${blocker.count} file(s) need a code owner's approval${named}`;
+    }
+    case "code_owners_unchecked":
+      return `code owner review cannot be checked: ${blocker.reason}`;
   }
 }

@@ -167,6 +167,7 @@ export const BranchRule = Schema.Struct({
   ),
   requireResolvedThreads: Schema.optional(Schema.Boolean),
   dismissStaleApprovals: Schema.optional(Schema.Boolean),
+  requireCodeOwnerReview: Schema.optional(Schema.Boolean),
 });
 export type BranchRule = typeof BranchRule.Type;
 
@@ -520,6 +521,8 @@ export const PullFile = Schema.Struct({
   patch: Schema.optional(Schema.String),
   // too_large, binary, submodule or unavailable.
   patchOmitted: Schema.optional(Schema.String),
+  // Its code owners under the base branch's CODEOWNERS (pull requests).
+  owners: Schema.optional(Schema.Array(Schema.String)),
 });
 export type PullFile = typeof PullFile.Type;
 // One commit with the changes it made to its first parent.
@@ -561,6 +564,15 @@ export const PullFiles = Schema.Struct({
   headSha: Schema.String,
   files: Schema.Array(PullFile),
   truncated: Schema.Boolean,
+  // The CODEOWNERS file the owners come from, and its problems.
+  codeOwners: Schema.optional(
+    Schema.Struct({
+      path: Schema.NullOr(Schema.String),
+      errors: Schema.Array(
+        Schema.Struct({ line: Schema.Number, message: Schema.String }),
+      ),
+    }),
+  ),
 });
 
 export const Review = Schema.Struct({

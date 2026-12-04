@@ -430,6 +430,8 @@ of every rule matching the base:
   are posted as `<login>/<name>` (see Checks). `requireCiPass` is
   shorthand for `["ore/ci"]`.
 - `requireResolvedThreads`: every thread resolved.
+- `requireCodeOwnerReview`: every changed file with code owners needs an
+  approval from one of them (see Code owners).
 - `dismissStaleApprovals` (default true): an approval stops counting once
   the head moves past the commit it approved. A request for changes stands
   until its author reviews again or it is dismissed.
@@ -439,7 +441,7 @@ Reading an open pull request returns `reviewDecision` (`approved`,
 counted, `staleApprovals`, the `requirements` and `blockers`: everything
 still standing between it and a merge (`conflict`, `changes_requested`,
 `approvals_missing`, `check_failed`, `check_pending`, `check_missing`,
-`threads_unresolved`), each with what an agent needs to act on it, and
+`threads_unresolved`, `code_owners_missing`, `code_owners_unchecked`), each with what an agent needs to act on it, and
 the head commit's `checks` (a required one whose poster can no longer
 write is marked `counted: false`; a closed pull request returns its
 head's checks too). A merge with blockers answers 409 with the same
@@ -448,6 +450,43 @@ rule `requiredRole: admin` to make merging the way in. Reviews,
 dismissals, comments and resolving or reopening a thread are
 `pull_request` events too (`reviewed`, `review_dismissed`, `commented`,
 `thread_resolved`, `thread_reopened`).
+
+### Code owners
+
+A `CODEOWNERS` file names who owns which files, as on GitHub. ore reads
+it from the pull request's base branch, at the first of
+`.ore/CODEOWNERS`, `CODEOWNERS`, `.github/CODEOWNERS` and
+`docs/CODEOWNERS` that exists (up to 128 KiB and 1000 rules):
+
+```
+# pattern      owners
+*.ts           @alice
+/docs/         @docs-org @bob
+src/**/db/     @carol
+/vendor/
+```
+
+Patterns follow gitignore: without a slash they match at any depth, a
+leading or middle slash anchors them at the root, a trailing slash
+matches a directory's contents, `*` stays within a path segment, `**`
+crosses segments and `?` is one character. The last matching line wins,
+and a line with no owners leaves its files unowned. Owners are `@login`
+of a user or `@name` of an organisation, any of whose members may
+approve for it. GitHub's teams and e-mail owners, `!` negation and
+`[...]` ranges are not supported: such lines are skipped and listed as
+problems.
+
+The pull request's files list gives each file's `owners` and the file it
+read (`codeOwners: { path, errors }`), and the Files changed tab shows
+both. Under a branch rule with `requireCodeOwnerReview`, a merge waits
+until each owned changed file has an approval that counts (current, by
+someone who can still write) from one of its owners: the
+`code_owners_missing` blocker names the first 20 files still waiting.
+When ore cannot tell (more than 300 files changed, a CODEOWNERS file
+over the limit, or more than 100 owners to look up) the merge is held
+with `code_owners_unchecked`. As on GitHub, the author's own ownership
+does not count: an author cannot approve their pull request, so a file
+only they own needs another owner named.
 
 ### Checks
 
@@ -899,7 +938,7 @@ route means an admin-scoped token is required.
 | `POST /:owner/:name/milestones/state`                                   | session + CSRF   | form `csrf`, `id`, `state`: close or reopen it                                                                                                                                                                                                                                                                              |
 | `POST /:owner/:name/milestones/delete`                                  | session + CSRF   | form `csrf`, `id`: delete it (already gone counts as done)                                                                                                                                                                                                                                                                  |
 | `POST /:owner/:name/branch-rules`                                       | session + CSRF   | form `csrf`, `rules` (the `PUT .../branch-rules` JSON): replace the branch and tag rules (admins)                                                                                                                                                                                                                           |
-| `POST /:owner/:name/branch-rules/rule`                                  | session + CSRF   | form `csrf`, `shown` (the rules' digest), `pattern`, `requiredRole`, `allowForcePush`, `allowDelete`, `humans`, `agents`, `requiredChecks`, `requireResolvedThreads`, `keepStaleApprovals`: add the branch rule, or replace the one with that pattern (admins)                                                              |
+| `POST /:owner/:name/branch-rules/rule`                                  | session + CSRF   | form `csrf`, `shown` (the rules' digest), `pattern`, `requiredRole`, `allowForcePush`, `allowDelete`, `humans`, `agents`, `requiredChecks`, `requireResolvedThreads`, `requireCodeOwnerReview`, `keepStaleApprovals`: add the branch rule, or replace the one with that pattern (admins)                                    |
 | `POST /:owner/:name/branch-rules/remove`                                | session + CSRF   | form `csrf`, `shown`, `pattern`: remove the branch rule with that pattern (admins)                                                                                                                                                                                                                                          |
 | `POST /:owner/:name/secrets`                                            | session + CSRF   | form `csrf`, `name`, `value`: set or replace a CI secret (admins); the value is never shown again                                                                                                                                                                                                                           |
 | `POST /:owner/:name/hooks`                                              | session + CSRF   | form `csrf`, `url`, `secret?`, `events` (repeated): add a webhook (admins); 303 to settings                                                                                                                                                                                                                                 |
@@ -974,7 +1013,7 @@ route means an admin-scoped token is required.
 | `GET /api/repos/:owner/:name/forks?before=`                             | read             | `{ forks, next }`: its forks the caller can read, newest first, 30 list entries a page, as named now (pruning may shift a page)                                                                                                                                                                                             |
 | `GET /api/repos/:owner/:name/subscription`                              | read             | `{ watching, watchers }`                                                                                                                                                                                                                                                                                                    |
 | `PUT`/`DELETE /api/repos/:owner/:name/subscription`                     | read, PAT(write) | watch it or stop for the caller (stop also after losing access, or before an import finishes; at most 250 watchers); 204                                                                                                                                                                                                    |
-| `GET`/`PUT /api/repos/:owner/:name/branch-rules`                        | read / admin     | `{ rules: [{ pattern, requiredRole?, allowDelete?, allowForcePush?, requireCiPass?, requiredChecks?, requiredApprovals?: { humans?, agents? }, requireResolvedThreads?, dismissStaleApprovals? }], tagRules?: [{ pattern, requiredRole?, allowUpdate?, allowDelete? }] }`; one per pattern; `shown?` digest: 409 if changed |
+| `GET`/`PUT /api/repos/:owner/:name/branch-rules`                        | read / admin     | `{ rules: [{ pattern, requiredRole?, allowDelete?, allowForcePush?, requireCiPass?, requiredChecks?, requiredApprovals?: { humans?, agents? }, requireResolvedThreads?, requireCodeOwnerReview?, dismissStaleApprovals? }], tagRules?: [{ pattern, requiredRole?, allowUpdate?, allowDelete? }] }`; `shown?`: 409 if edited |
 | `GET /api/repos/:owner/:name/collaborators`                             | admin            | the collaborators and their roles                                                                                                                                                                                                                                                                                           |
 | `PUT`/`DELETE /api/repos/:owner/:name/collaborators/:login`             | admin            | `{ role: "read" \| "write" \| "admin" }`                                                                                                                                                                                                                                                                                    |
 | `GET /api/repos/:owner/:name/branches`                                  | read             | `{ defaultBranch, branches: [{ name, oid, default, ci? }] }`, sorted by name; `ci` is the tip's run (`id`, `status`)                                                                                                                                                                                                        |
@@ -989,7 +1028,7 @@ route means an admin-scoped token is required.
 | `GET /api/repos/:owner/:name/pulls/:number`                             | read             | one pull request with `baseSha`, `headSha`, `mergeBase`, `commits`, `behindBy`, `mergeable`, the head's `ci` and, while open, `reviewDecision` and `blockers`                                                                                                                                                               |
 | `PATCH /api/repos/:owner/:name/pulls/:number`                           | author/write     | `{ title?, body?, base?, state?: "open" \| "closed", draft? }` (`draft` only while not merged)                                                                                                                                                                                                                              |
 | `GET /api/repos/:owner/:name/pulls/:number/commits`                     | read             | the head's commits, oldest first (up to 250)                                                                                                                                                                                                                                                                                |
-| `GET /api/repos/:owner/:name/pulls/:number/files?patch=`                | read             | changed files with unified diffs (`patch=false` for the list alone); up to 300 files and 1 MiB of patches                                                                                                                                                                                                                   |
+| `GET /api/repos/:owner/:name/pulls/:number/files?patch=`                | read             | changed files with unified diffs (`patch=false` for the list alone) and each file's code `owners`; up to 300 files and 1 MiB of patches                                                                                                                                                                                     |
 | `PUT /api/repos/:owner/:name/pulls/:number/merge`                       | write            | `{ method?: "merge" \| "squash" \| "fast-forward", sha?, title?, message?, deleteHeadBranch? }`; 409 with `conflicts` when files clash, `blockers` when rules are unmet                                                                                                                                                     |
 | `GET`/`POST /api/repos/:owner/:name/pulls/:number/reviews`              | read / read      | list reviews; post `{ verdict?: "approve" \| "request_changes" \| "comment", body?, commit?, findings?: [{ path?, line?, side?, severity?, category?, suggestion?, body }] }` (verdicts need write and not the author)                                                                                                      |
 | `PUT /api/repos/:owner/:name/pulls/:number/reviews/:id/dismiss`         | admin            | `{ reason }`                                                                                                                                                                                                                                                                                                                |
@@ -1047,6 +1086,7 @@ A rule pattern is a name (`main`, `v1.0`), a prefix with one trailing
 wildcard (`release/*`) or `*`. A branch rule refuses deletes and force
 pushes unless `allowDelete` or `allowForcePush` says otherwise; a tag rule
 refuses moves and deletes unless `allowUpdate` or `allowDelete` does.
+Each pattern has at most one rule of each kind.
 
 Branches and tags are read from Artifacts with protocol v2 `ls-refs` (the
 binding has no ref listing) and written as one `receive-pack` command with
@@ -1434,6 +1474,8 @@ read for the ore-ci deploy.
 | 6ao  | Blame                                                                                                             | done     |
 | 6ap  | Code search within a repository                                                                                   | done     |
 | 6aq  | Draft pull requests                                                                                               | done     |
+| 6ar  | Archive a repository: read-only until unarchived                                                                  | done     |
+| 6as  | CODEOWNERS: owners on a pull request's files, and a branch rule requiring their approval                          | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

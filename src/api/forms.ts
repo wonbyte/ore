@@ -1994,6 +1994,9 @@ export const saveBranchRule = formRoute({
         ...(checked("keepStaleApprovals")
           ? { dismissStaleApprovals: false }
           : {}),
+        ...(checked("requireCodeOwnerReview")
+          ? { requireCodeOwnerReview: true }
+          : {}),
       },
     };
   },

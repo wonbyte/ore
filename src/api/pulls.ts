@@ -39,6 +39,13 @@ import {
 import { compareCommits, type Comparison } from "../git/graph";
 import { mergeTrees } from "../git/merge";
 import {
+  codeOwnerGaps,
+  ownedChanges,
+  ownersFileView,
+  ownersOfFile,
+  readCodeOwners,
+} from "./codeowners";
+import {
   commit as commitObject,
   packfile,
   type Identity,
@@ -406,10 +413,18 @@ async function liveView(
   ).get(headRefOf(pull));
   const review =
     result.current.state === "open"
-      ? await reviewSummary(context, repo, result.current, head, ci?.status, {
-          conflicts:
-            result.merge?.state === "conflict" ? result.merge.conflicts : [],
-        })
+      ? await reviewSummary(
+          context,
+          repo,
+          result.current,
+          base,
+          head,
+          ci?.status,
+          {
+            conflicts:
+              result.merge?.state === "conflict" ? result.merge.conflicts : [],
+          },
+        )
       : // A closed pull request still shows its head's checks.
         { checks: await checksView(context, repo, head, ci?.status ?? null) };
   return {
@@ -446,6 +461,7 @@ async function decide(
   context: ApiContext,
   repo: RepoRecord,
   pull: PullRequestRecord,
+  base: string,
   head: string,
   ci: string | undefined,
   extra: { conflicts?: readonly string[] } = {},
@@ -482,6 +498,9 @@ async function decide(
   );
   const counted = await withoutLostAccess(context, repo, reviews);
   const state = reviewState(counted, head, requirements.dismissStale);
+  const codeOwners = requirements.codeOwners
+    ? await codeOwnerReview(context, repo, base, head, state.approvers)
+    : undefined;
   return {
     requirements,
     blockers: blockers({
@@ -491,6 +510,7 @@ async function decide(
       head,
       checks: states,
       ...(extra.conflicts !== undefined ? { conflicts: extra.conflicts } : {}),
+      ...(codeOwners !== undefined ? { codeOwners } : {}),
       draft: pull.draft === true,
     }),
     reviewDecision: reviewDecision(state, requirements),
@@ -505,6 +525,48 @@ async function decide(
     })),
     ...state,
   };
+}
+
+// The owned files of the head's changes that no owner has approved, under
+// the base branch's CODEOWNERS.
+async function codeOwnerReview(
+  context: ApiContext,
+  repo: RepoRecord,
+  base: string,
+  head: string,
+  approvers: readonly string[],
+) {
+  const { file, changes } = await withArtifacts(
+    context,
+    repo,
+    async (artifacts) => {
+      const file = await readCodeOwners(artifacts, base);
+      if (file.kind !== "found") return { file, changes: [] };
+      return {
+        file,
+        changes: await ownedChanges(
+          artifacts,
+          file,
+          await mergeBaseTree(artifacts, base, head),
+          (await readCommitOrFail(artifacts, head)).treeHash,
+        ),
+      };
+    },
+  );
+  return codeOwnerGaps(context.catalog, file, changes, approvers);
+}
+
+// The tree the head forked from: the merge base's, or none when the
+// branches share no history.
+async function mergeBaseTree(
+  artifacts: ArtifactsRepo,
+  base: string,
+  head: string,
+): Promise<string | null> {
+  const comparison = await compare(artifacts, base, head);
+  return comparison.mergeBase === null
+    ? null
+    : (await readCommitOrFail(artifacts, comparison.mergeBase)).treeHash;
 }
 
 // An approval counts only while its author can still write to the
@@ -558,11 +620,12 @@ async function reviewSummary(
   context: ApiContext,
   repo: RepoRecord,
   pull: PullRequestRecord,
+  base: string,
   head: string,
   ci: string | undefined,
   extra: { conflicts?: readonly string[] },
 ) {
-  const decision = await decide(context, repo, pull, head, ci, extra);
+  const decision = await decide(context, repo, pull, base, head, ci, extra);
   return {
     reviewDecision: decision.reviewDecision,
     approvals: decision.approvals,
@@ -1233,20 +1296,23 @@ export const listPullFiles: ApiHandler = async (context) => {
         ? null
         : (await readCommitOrFail(artifacts, comparison.mergeBase)).treeHash;
     const to = (await readCommitOrFail(artifacts, tips.head)).treeHash;
-    const { files, truncated } = await patchedFiles(
-      artifacts,
-      from,
-      to,
-      withPatches,
-    );
-    return { comparison, files, truncated };
+    const [{ files, truncated }, owners] = await Promise.all([
+      patchedFiles(artifacts, from, to, withPatches),
+      // Owners as the base branch's CODEOWNERS names them.
+      readCodeOwners(artifacts, tips.base),
+    ]);
+    return { comparison, files, truncated, owners };
   });
   return json({
     baseSha: tips.base,
     headSha: tips.head,
     mergeBase: answer.comparison.mergeBase,
-    files: answer.files,
+    files: answer.files.map((file) => ({
+      ...file,
+      owners: ownersOfFile(answer.owners, file["path"] as string),
+    })),
     truncated: answer.truncated,
+    codeOwners: ownersFileView(answer.owners),
   });
 };
 
@@ -1360,7 +1426,14 @@ export const mergePull: ApiHandler = async (context) => {
   const run = (
     await tipRuns(context, repo, [{ name: headRef, oid: headOid }])
   ).get(headRef);
-  const decision = await decide(context, repo, pull, headOid, run?.status);
+  const decision = await decide(
+    context,
+    repo,
+    pull,
+    baseOid,
+    headOid,
+    run?.status,
+  );
   // A pull request already in its base (merged outside ore) is reconciled
   // below rather than refused for its blockers.
   const addsCommits =

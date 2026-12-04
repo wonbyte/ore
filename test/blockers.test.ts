@@ -49,6 +49,7 @@ describe("merge requirements", () => {
       resolvedThreads: true,
       // The "*" rule leaves dismissStaleApprovals at its default.
       dismissStale: true,
+      codeOwners: false,
     });
   });
 
@@ -65,6 +66,7 @@ describe("merge requirements", () => {
       checks: [],
       resolvedThreads: false,
       dismissStale: true,
+      codeOwners: false,
     });
   });
 });
@@ -89,6 +91,7 @@ describe("review state", () => {
       approvals: { humans: 2, agents: 1 },
       changesRequested: ["cat"],
       staleApprovals: 0,
+      approvers: ["ann", "bob", "bot"],
     });
   });
 
@@ -114,6 +117,7 @@ describe("review state", () => {
       approvals: { humans: 0, agents: 0 },
       changesRequested: [],
       staleApprovals: 0,
+      approvers: [],
     });
   });
 
@@ -134,6 +138,7 @@ describe("blockers", () => {
     checks: ["ore/ci", "bot/lint"],
     resolvedThreads: true,
     dismissStale: true,
+    codeOwners: false,
   };
 
   it("list everything missing", () => {
@@ -220,6 +225,7 @@ describe("required checks", () => {
     checks: ["a/x", "b/y", "c/z", "d/w"],
     resolvedThreads: false,
     dismissStale: true,
+    codeOwners: false,
   };
   it("pass on success, neutral and skipped", () => {
     expect(
