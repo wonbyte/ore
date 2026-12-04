@@ -3203,4 +3203,110 @@ describe("web UI forms", () => {
       [`feature=${headSha}`, `main=${baseSha}`].sort(),
     );
   });
+
+  it("stars and unstars a repository through the API and the page", async () => {
+    const { owner, writer, name, repo } = await pullFixture();
+    const gazers = async (token: string) =>
+      (await (
+        await call("GET", `/api/repos/${repo}/stargazers`, { token })
+      ).json()) as { count: number; starred: boolean; stargazers: string[] };
+    const starred = async (user: TestUser, before?: number) =>
+      (await (
+        await call(
+          "GET",
+          `/api/user/starred${before === undefined ? "" : `?before=${before}`}`,
+          { token: user.token },
+        )
+      ).json()) as { repos: { fullName: string }[]; next: number | null };
+
+    expect(await gazers(owner.token)).toEqual({
+      count: 0,
+      starred: false,
+      stargazers: [],
+    });
+    // Someone who cannot read it cannot star it.
+    const stranger = await createUser();
+    expect(
+      (await call("PUT", `/api/repos/${repo}/star`, { token: stranger.token }))
+        .status,
+    ).toBe(404);
+    // Starring twice is one star.
+    for (const user of [writer, writer, owner])
+      expect(
+        (await call("PUT", `/api/repos/${repo}/star`, { token: user.token }))
+          .status,
+      ).toBe(204);
+    expect(await gazers(writer.token)).toEqual({
+      count: 2,
+      starred: true,
+      stargazers: [owner.login, writer.login],
+    });
+    expect((await starred(writer)).repos.map((r) => r.fullName)).toEqual([
+      repo,
+    ]);
+    // A read-only token stars nothing.
+    const readOnly = (await (
+      await call("POST", "/api/user/tokens", {
+        token: writer.token,
+        body: { label: "ro", scope: "read" },
+      })
+    ).json()) as { token: string };
+    expect(
+      (
+        await call("DELETE", `/api/repos/${repo}/star`, {
+          token: readOnly.token,
+        })
+      ).status,
+    ).toBe(403);
+
+    // Losing access hides the star from the list, without dropping it.
+    await call("DELETE", `/api/repos/${repo}/collaborators/${writer.login}`, {
+      token: owner.token,
+    });
+    expect((await starred(writer)).repos).toEqual([]);
+    await call("PUT", `/api/repos/${repo}/collaborators/${writer.login}`, {
+      token: owner.token,
+      body: { role: "read" },
+    });
+    expect((await starred(writer)).repos).toHaveLength(1);
+
+    // From the page.
+    const browser = await signIn(owner);
+    const page = await (
+      await call("GET", `/${repo}`, { headers: { cookie: browser.cookie } })
+    ).text();
+    expect(page).toContain(`action="/${repo}/unstar"`);
+    expect(page).toContain("2 stars");
+    expect(
+      (
+        await post(browser, `/${repo}/unstar`, { csrf: browser.csrf })
+      ).headers.get("location"),
+    ).toBe(`/${repo}`);
+    expect((await gazers(owner.token)).stargazers).toEqual([writer.login]);
+    const after = await (
+      await call("GET", `/${repo}`, { headers: { cookie: browser.cookie } })
+    ).text();
+    expect(after).toContain(`action="/${repo}/star"`);
+    expect(after).toContain("1 star<");
+    const list = await (
+      await call("GET", `/${repo}/stargazers`, {
+        headers: { cookie: browser.cookie },
+      })
+    ).text();
+    expect(list).toContain("1 stargazer");
+    expect(list).toContain(`href="/${writer.login}"`);
+    // The viewer's own list.
+    const mine = await (
+      await call("GET", "/settings/stars", {
+        headers: { cookie: (await signIn(writer)).cookie },
+      })
+    ).text();
+    expect(mine).toContain(`href="/${repo}"`);
+
+    // A deleted repository drops out of its stargazers' lists for good.
+    await call("DELETE", `/api/repos/${repo}`, { token: owner.token });
+    expect((await starred(writer)).repos).toEqual([]);
+    await createRepo(owner, name);
+    expect((await starred(writer)).repos).toEqual([]);
+  });
 });

@@ -69,6 +69,8 @@ export const AppRoute = Route.union({
       done: Schema.optional(Schema.String),
     },
   }),
+  // The viewer's starred repositories, newest first.
+  Stars: Route.make("/settings/stars", { search: before }),
   Owner: Route.make("/:owner", { params: { owner: Schema.String } }),
   Repo: Route.make("/:owner/:name", { params: repo }),
   Tree: Route.make("/:owner/:name/tree", {
@@ -105,6 +107,7 @@ export const AppRoute = Route.union({
       error: Schema.optional(Schema.String),
     },
   }),
+  Stargazers: Route.make("/:owner/:name/stargazers", { params: repo }),
   // Forking the repository; `error` is a refused fork.
   RepoFork: Route.make("/:owner/:name/fork", {
     params: repo,

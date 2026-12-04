@@ -5,7 +5,13 @@ import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { CurrentSession, GetBlob, GetRepo, GetTree } from "../api";
+import {
+  CurrentSession,
+  GetBlob,
+  GetRepo,
+  GetStargazers,
+  GetTree,
+} from "../api";
 import type { Repo, TreeEntry } from "../domain";
 import { AppRoute } from "../routes";
 import {
@@ -15,6 +21,7 @@ import {
   loading,
   markdown,
   repoHeader,
+  writeForm,
   writes,
 } from "../views";
 
@@ -70,6 +77,48 @@ function importState<Msg>(h: Html.H<Msg>, repo: Repo) {
       );
 }
 
+// The star count, linked to the stargazers, and a form to star or unstar
+// for a session that may write.
+function stars<Msg>(
+  h: Html.H<Msg>,
+  owner: string,
+  name: string,
+  session: AsyncResult.AsyncResult<
+    { readonly scope: string; readonly csrf: string } | null,
+    unknown
+  >,
+  gazers: AsyncResult.AsyncResult<
+    { readonly count: number; readonly starred: boolean },
+    unknown
+  >,
+) {
+  if (!AsyncResult.isSuccess(gazers)) return null;
+  const { count, starred } = gazers.value;
+  const counted = h.a
+    .attr("href", AppRoute.Stargazers.href({ params: { owner, name } }))
+    .children(count === 1 ? "1 star" : `${count} stars`);
+  const signedIn =
+    AsyncResult.isSuccess(session) &&
+    session.value !== null &&
+    session.value.scope !== "read"
+      ? session.value
+      : null;
+  return h.div.class("stars").children(
+    signedIn === null
+      ? h.p.class("muted").children(counted)
+      : writeForm(
+          h,
+          `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/${starred ? "unstar" : "star"}`,
+          signedIn.csrf,
+          h.button
+            .attr("type", "submit")
+            .attr("aria-pressed", starred ? "true" : "false")
+            .children(starred ? "Unstar" : "Star"),
+          counted,
+        ),
+  );
+}
+
 export const TreePage = Html.component({
   name: "TreePage",
   props: Schema.Struct({
@@ -99,6 +148,15 @@ export const TreePage = Html.component({
               ref: props.ref,
               path: props.path,
             }
+          : undefined,
+    },
+    // Stars, once the repository is ready.
+    gazers: {
+      query: GetStargazers,
+      args: ({ props, queries }) =>
+        AsyncResult.isSuccess(queries.repo) &&
+        (queries.repo.value.state ?? "active") === "active"
+          ? { owner: props.owner, name: props.name }
           : undefined,
     },
     // The README of the listed directory, once the tree names one.
@@ -168,6 +226,7 @@ export const TreePage = Html.component({
                         .attr("href", `/${value.forkedFrom}`)
                         .children(value.forkedFrom),
                     ),
+              stars(h, owner, name, h.queries.session, h.queries.gazers),
               h.p.class("muted").children(
                 h.code(value.cloneUrl),
                 ...((value.state ?? "active") === "active" &&
@@ -345,5 +404,6 @@ export const TreePage = Html.component({
       GetRepo.layer,
       GetTree.layer,
       GetBlob.layer,
+      GetStargazers.layer,
     ]),
   );

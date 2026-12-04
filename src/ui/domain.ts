@@ -494,3 +494,26 @@ export class ApiError extends Schema.TaggedError<ApiError>()("ApiError", {
   status: Schema.Number,
   message: Schema.String,
 }) {}
+
+// Who starred a repository, newest first, and whether the viewer did.
+export const Stargazers = Schema.Struct({
+  count: Schema.Number,
+  starred: Schema.Boolean,
+  stargazers: Schema.Array(Schema.String),
+});
+export type Stargazers = typeof Stargazers.Type;
+
+// The viewer's starred repositories, newest first; `next` pages back.
+export const Starred = Schema.Struct({
+  repos: Schema.Array(
+    Schema.Struct({
+      owner: Schema.String,
+      name: Schema.String,
+      fullName: Schema.String,
+      description: Schema.String,
+      visibility: Schema.String,
+      starredAt: Schema.String,
+    }),
+  ),
+  next: Schema.NullOr(Schema.Number),
+});

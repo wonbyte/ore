@@ -30,6 +30,8 @@ import {
   History,
   CommitDetail,
   Comparison,
+  Stargazers,
+  Starred,
   CommitChecks,
   Check,
   Feed,
@@ -891,6 +893,48 @@ export class IssueComments extends Query.Service<IssueComments>()(
           }
           return { comments, next };
         });
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A repository's stargazers. Never cached: a star from the page reloads
+// it, and the count must show the change.
+export class GetStargazers extends Query.Service<GetStargazers>()(
+  "ore/GetStargazers",
+  {
+    args: RepoArgs,
+    success: Stargazers,
+    error: ApiError,
+    staleTime: "0 millis",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name }) =>
+        ore.get(`${repoPath(owner, name)}/stargazers`, Stargazers);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// The signed-in viewer's starred repositories.
+export class ListStarred extends Query.Service<ListStarred>()(
+  "ore/ListStarred",
+  {
+    args: { before: Schema.optional(Schema.Number) },
+    success: Starred,
+    error: ApiError,
+    staleTime: "0 millis",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ before }) =>
+        ore.get(
+          `/user/starred${query({ before: before?.toString() })}`,
+          Starred,
+        );
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

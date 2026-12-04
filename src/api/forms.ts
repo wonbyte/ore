@@ -31,6 +31,7 @@ import * as issues from "./issues";
 import * as pulls from "./pulls";
 import * as refs from "./refs";
 import * as reviews from "./reviews";
+import * as stars from "./stars";
 import * as suggestions from "./suggestions";
 import type { RouteParams } from "./router";
 import { readForm, redirect, sameOrigin } from "./session";
@@ -1014,6 +1015,20 @@ export const forkRepo = formRoute({
           ? "fork-private"
           : undefined,
 });
+
+// POST /:owner/:name/star and /unstar: from the repository's page, back
+// to it.
+function starForm(handler: ApiHandler) {
+  return formRoute({
+    handler,
+    body: () => ({}),
+    back: repoPath,
+    done: repoPath,
+  });
+}
+
+export const starRepo = starForm(stars.starRepo);
+export const unstarRepo = starForm(stars.unstarRepo);
 
 function escapeHtml(text: string): string {
   return text.replace(
