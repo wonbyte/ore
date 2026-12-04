@@ -605,12 +605,18 @@ export const PullPage = Html.component({
                     .attr("value", "fast-forward")
                     .children("Fast-forward"),
                 ),
-              h.label
-                .class("check")
-                .children(
-                  h.input.attrs({ type: "checkbox", name: "deleteHeadBranch" }),
-                  " Delete the branch",
-                ),
+              // A fork's branch is not ore's to delete.
+              ...(pull.headRepo === undefined
+                ? [
+                    h.label.class("check").children(
+                      h.input.attrs({
+                        type: "checkbox",
+                        name: "deleteHeadBranch",
+                      }),
+                      " Delete the branch",
+                    ),
+                  ]
+                : []),
               h.button.attr("type", "submit").children("Merge"),
             );
 
@@ -800,9 +806,11 @@ export const PullPage = Html.component({
                   h.h3.attr("id", "threads").children("Threads"),
                   // Writers commit suggestions to the head branch while
                   // the pull request is open, as the API allows.
+                  // Not on a fork's branch, which ore does not write.
                   csrf !== null &&
                   writer &&
                   pull?.state === "open" &&
+                  pull.headRepo === undefined &&
                   typeof pull.headSha === "string" &&
                   value.threads.some(applicable)
                     ? h.form
@@ -852,6 +860,7 @@ export const PullPage = Html.component({
                           csrf !== null &&
                             writer &&
                             pull?.state === "open" &&
+                            pull.headRepo === undefined &&
                             typeof pull.headSha === "string"
                             ? pull.headSha
                             : null,

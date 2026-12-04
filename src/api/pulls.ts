@@ -29,7 +29,7 @@ import {
   type RepoRecord,
   type ReviewIndex,
 } from "../catalog/model";
-import { HttpError } from "../errors";
+import { HttpError, unauthorized } from "../errors";
 import {
   diffTrees,
   MAX_PATCH_FILE_BYTES,
@@ -595,6 +595,9 @@ export async function emit(
     at: new Date().toISOString(),
     base: pull.base,
     head: pull.head,
+    ...(pull.headRepo !== undefined
+      ? { headRepo: `${pull.headRepo.owner}/${pull.headRepo.name}` }
+      : {}),
     requestId: context.logger.requestId,
   };
   context.logger.info(`pull.${action}`, {
@@ -674,6 +677,7 @@ async function checkProposal(
 export const createPull: ApiHandler = async (context) => {
   const access = await loadRepo(context, "read");
   const { repo, principal } = access;
+  if (principal === null) throw unauthorized();
   const body = await readJson<Record<string, unknown>>(context.request);
   const title = parseTitle(body["title"]);
   const text = parseBody(body["body"]);
@@ -791,6 +795,9 @@ async function proposingFork(
       "unprocessable",
       "headRepo is this repository; leave it out",
     );
+  // forkedFrom keeps the name the source had then, which a rename may
+  // since have given to another repository; the source's forks list
+  // records each fork by generation.
   const source =
     fork.forkedFrom === undefined
       ? null
@@ -798,7 +805,12 @@ async function proposingFork(
           fork.forkedFrom.owner,
           fork.forkedFrom.name,
         );
-  if (source === null || source.generation !== repo.generation)
+  const inList =
+    fork.forkedFrom !== undefined &&
+    (await context.catalog.getForks(repo)).some(
+      (entry) => entry.generation === fork.generation,
+    );
+  if (!inList && (source === null || source.generation !== repo.generation))
     throw new HttpError(
       "unprocessable",
       `${fork.owner}/${fork.name} is not a fork of this repository`,
@@ -1476,7 +1488,7 @@ export const mergePull: ApiHandler = async (context) => {
     }
   }
   return json({
-    ...merged,
+    ...listed(merged),
     ...(headBranchDeleted !== undefined ? { headBranchDeleted } : {}),
     ...(headBranchError !== undefined ? { headBranchError } : {}),
   });

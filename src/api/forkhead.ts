@@ -6,6 +6,7 @@
 // branch shows on the next view.
 
 import type { PullRequestRecord, RepoRecord } from "../catalog/model";
+import { roleAtLeast } from "../git/policy";
 import { HttpError } from "../errors";
 import {
   applyRefCommand,
@@ -145,11 +146,57 @@ export async function dropRef(
     });
 }
 
+// Fork tips whose copy failed lately (too large, storage trouble), so
+// that reads do not fetch them again and again: per isolate, best effort.
+const FAILED_TTL_MS = 10 * 60 * 1000;
+const MAX_FAILED = 500;
+const failed = new Map<string, { tip: string; until: number }>();
+// Copies already made while answering a request: one page reads a pull
+// request's head several times.
+const copies = new WeakMap<Request, Map<string, Promise<string | null>>>();
+
+// Whether pushes to the fork may still be copied in: its author can still
+// push to it, and it is no less visible than this repository (a private
+// fork's later commits must not land in a public repository on someone
+// else's read).
+async function mayRefresh(
+  context: ApiContext,
+  repo: RepoRecord,
+  fork: RepoRecord,
+  author: string,
+): Promise<boolean> {
+  if (repo.visibility === "public" && fork.visibility !== "public")
+    return false;
+  const user = await context.catalog.getUser(author);
+  return (
+    user !== null &&
+    roleAtLeast(await context.catalog.resolveRole(fork, user), "write")
+  );
+}
+
 // The head commit of a pull request from a fork, as this repository has
-// it. An open one is copied up to date from the fork first; a closed or
-// merged one, or one whose fork or branch is gone, keeps what was last
-// copied (null if nothing was).
-export async function forkHead(
+// it. An open one is copied up to date from the fork first, while its
+// author may still push there; a closed or merged one, or one whose fork
+// or branch is gone, keeps what was last copied (null if nothing was).
+export function forkHead(
+  context: ApiContext,
+  repo: RepoRecord,
+  pull: PullRequestRecord,
+): Promise<string | null> {
+  const key = `${repo.generation}/${pull.number}/${pull.state}`;
+  let made = copies.get(context.request);
+  if (made === undefined) {
+    made = new Map();
+    copies.set(context.request, made);
+  }
+  const known = made.get(key);
+  if (known !== undefined) return known;
+  const result = refreshedHead(context, repo, pull);
+  made.set(key, result);
+  return result;
+}
+
+async function refreshedHead(
   context: ApiContext,
   repo: RepoRecord,
   pull: PullRequestRecord,
@@ -159,14 +206,31 @@ export async function forkHead(
     (await exactRefs(context, repo, [ref])).get(ref)?.oid ?? null;
   if (pull.state !== "open") return copied();
   const fork = await headRepoOf(context, pull);
-  // The fork or its branch is gone: the head is gone, as for a deleted
-  // branch.
-  if (fork === null) return null;
+  if (fork === null || !(await mayRefresh(context, repo, fork, pull.author)))
+    return copied();
+  const key = `${repo.generation}/${pull.number}`;
+  const last = failed.get(key);
   try {
-    return await copyBranch(context, repo, fork, pull.head, ref);
+    if (last !== undefined && last.until > Date.now()) {
+      const branchRef = `refs/heads/${pull.head}`;
+      const tip = (await exactRefs(context, fork, [branchRef])).get(
+        branchRef,
+      )?.oid;
+      if (tip === last.tip) return copied();
+    }
+    return (await copyBranch(context, repo, fork, pull.head, ref)) ?? copied();
   } catch (error) {
-    // A copy that fails (too large, storage trouble) leaves the pull
-    // request on what was copied before, rather than unreadable.
+    // A copy that fails leaves the pull request on what was copied
+    // before, rather than unreadable; the same tip is not tried again for
+    // a while.
+    const branchRef = `refs/heads/${pull.head}`;
+    const tip = await exactRefs(context, fork, [branchRef])
+      .then((refs) => refs.get(branchRef)?.oid)
+      .catch(() => undefined);
+    if (tip !== undefined) {
+      if (failed.size >= MAX_FAILED) failed.delete(failed.keys().next().value!);
+      failed.set(key, { tip, until: Date.now() + FAILED_TTL_MS });
+    }
     context.logger.warn("pulls.fork_head_copy_failed", {
       owner: repo.owner,
       repo: repo.name,

@@ -24,7 +24,7 @@ import { startRun } from "../ci/trigger";
 import { HttpError } from "../errors";
 import { json, noContent, readJson } from "../http";
 import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
-import { resolveRefName } from "./refs";
+import { exactRefs, resolveRefName } from "./refs";
 
 function client(context: ApiContext): CiClient {
   return new CiClient(context.env.CI);
@@ -112,7 +112,19 @@ export const getStepLog: ApiHandler = async (context) => {
   });
 };
 
-// Starts the pipeline at the tip of a branch or tag, whatever its "on"
+const PULL_HEAD = /^refs\/pull\/[1-9][0-9]{0,9}\/head$/;
+
+async function pullHeadTip(
+  context: ApiContext,
+  repo: RepoRecord,
+  ref: string,
+): Promise<{ ref: string; oid: string } | null> {
+  const found = (await exactRefs(context, repo, [ref])).get(ref);
+  return found === undefined ? null : { ref, oid: found.oid };
+}
+
+// Starts the pipeline at the tip of a branch, tag or fork pull request's
+// copied head (refs/pull/<n>/head), whatever its "on"
 // says. One run per commit: if the commit already ran, that run is
 // returned (200) instead of a new one (202).
 export const startRunForRef: ApiHandler = async (context) => {
@@ -120,9 +132,17 @@ export const startRunForRef: ApiHandler = async (context) => {
   const { ref } = await readJson<{ ref?: unknown }>(context.request);
   if (typeof ref !== "string" || ref === "")
     throw new HttpError("unprocessable", "ref must be a branch or tag name");
-  const resolved = await resolveRefName(context, repo, ref);
+  // refs/pull/<n>/head: the copy of a fork pull request's branch, which
+  // no push to this repository runs CI for. A writer starting it is the
+  // approval to run the fork's code; it gets no secrets (secretsAllowedFor).
+  const resolved = PULL_HEAD.test(ref)
+    ? await pullHeadTip(context, repo, ref)
+    : await resolveRefName(context, repo, ref);
   if (resolved === null)
-    throw new HttpError("unprocessable", "ref names no branch or tag");
+    throw new HttpError(
+      "unprocessable",
+      "ref names no branch, tag or pull request head",
+    );
   const outcome = await startRun(
     context.env,
     context.catalog,
