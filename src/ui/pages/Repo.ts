@@ -78,8 +78,6 @@ function importState<Msg>(h: Html.H<Msg>, repo: Repo) {
       );
 }
 
-// The star count, linked to the stargazers, and a form to star or unstar
-// for a session that may write.
 // On a fork's branch: propose it to the repository it was forked from,
 // for whoever may push to the fork (POST /<source>/pulls with headRepo).
 function proposeToSource<Msg>(
@@ -139,6 +137,8 @@ function proposeToSource<Msg>(
   );
 }
 
+// The star count, linked to the stargazers, and a form to star or unstar
+// for a session that may write.
 function stars<Msg>(
   h: Html.H<Msg>,
   owner: string,

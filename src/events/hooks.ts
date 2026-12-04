@@ -133,6 +133,12 @@ async function payload(
           author: pull?.author ?? null,
           base: e.base,
           head: e.head,
+          // The ref the head commit is read from in this repository.
+          headRef:
+            e.headRepo === undefined
+              ? `refs/heads/${e.head}`
+              : `refs/pull/${e.number}/head`,
+          ...(e.headRepo !== undefined ? { headRepo: e.headRepo } : {}),
           url: `${repository.url}/pulls/${e.number}`,
         },
         ...(e.reviewId !== undefined ? { reviewId: e.reviewId } : {}),

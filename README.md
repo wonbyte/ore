@@ -360,13 +360,23 @@ it. Opening one takes write access to the fork, not to the base, and
 read access to the base. ore copies the fork's commits into the base
 over git (a protocol v2 fetch of only the objects the base lacks, at
 most 50 MiB, then a push of `refs/pull/<number>/head` with the base's
-own write token), so comparing, reviewing, CI and merging work as for a
+own write token), so comparing, reviewing and merging work as for a
 branch of the base. While the pull request is open, each read copies the
-fork branch's tip again, so pushes to the fork show up; once it is
-closed or merged, or the fork is deleted, it keeps the last copied
-commit. Merging cannot delete the head branch (it is in the fork), and
-suggestions cannot be applied to it. A fork's page shows, to its
-writers, a form to propose its branch to the source.
+fork branch's tip again, so pushes to the fork show up, as long as the
+pull request's author can still push to the fork and the fork is not
+private while the base is public (a private fork's later commits are
+not copied into a public repository). Once it is closed or merged, or
+the fork or its branch is gone, it keeps the last copied commit. A copy
+that fails (too large, storage trouble) leaves the last one in place and
+is not retried for that tip for 10 minutes. CI does not start on its
+own for the fork's code: a writer starts it with `POST
+/api/repos/:owner/:name/ci/runs` and `ref` `refs/pull/<number>/head`,
+and such a run gets no secrets. Merging cannot delete the head branch
+(it is in the fork), and suggestions cannot be applied to it. Events and
+webhook deliveries for a fork's pull request carry `headRepo`, and
+webhooks give every pull request's `headRef` (the ref its head is read
+from here). A fork's page shows, to its writers, a form to propose its
+branch to the source.
 
 ### Reviews
 
@@ -940,7 +950,7 @@ route means an admin-scoped token is required.
 | `PATCH /api/repos/:owner/:name/pulls/:number/threads/:id/comments/:cid` | author           | `{ body }`                                                                                                                                                                                                                                                                                                                  |
 | `GET /api/repos/:owner/:name/pushes`                                    | read             | the most recent accepted ref updates (up to 50)                                                                                                                                                                                                                                                                             |
 | `GET /api/repos/:owner/:name/ci/runs`                                   | read             | the most recent CI runs (up to 50), each with `status`: `queued`, `running`, `passed`, `failed`, `cancelled`, `not_started` or `unknown`                                                                                                                                                                                    |
-| `POST /api/repos/:owner/:name/ci/runs`                                  | write            | `{ ref }`: run the pipeline at the tip of a branch or tag, whatever its `on` says; 202, or 200 with the existing run if the commit already ran                                                                                                                                                                              |
+| `POST /api/repos/:owner/:name/ci/runs`                                  | write            | `{ ref }`: run the pipeline at the tip of a branch, tag or fork pull request's `refs/pull/<n>/head`, whatever its `on` says; 202, or 200 with the existing run if the commit already ran                                                                                                                                    |
 | `GET /api/repos/:owner/:name/ci/runs/:id`                               | read             | one run with its steps (`status`, `durationMs`, `cacheHit`, `error`)                                                                                                                                                                                                                                                        |
 | `GET /api/repos/:owner/:name/ci/runs/:id/steps/:step/log`               | read             | the tail of a step's output, as a download                                                                                                                                                                                                                                                                                  |
 | `POST /api/repos/:owner/:name/ci/runs/:id/rerun`                        | write            | run the same commit again from the first step; 409 while the run is queued or running                                                                                                                                                                                                                                       |

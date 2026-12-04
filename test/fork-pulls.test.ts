@@ -171,4 +171,105 @@ describe("pull requests from forks", () => {
     expect(JSON.stringify(main)).toContain(third);
     expect((await read()).state).toBe("merged");
   });
+
+  it("keep the last copy when the fork goes private or away, and survive a rename", async () => {
+    const [owner, contributor] = await Promise.all([
+      createUser(),
+      createUser(),
+    ]);
+    const name = await createRepo(owner, unique("r"), { visibility: "public" });
+    let repo = `${owner.login}/${name}`;
+    const first = await push(owner, repo, "refs/heads/main", ZERO, "one");
+    const forked = await call("POST", `/api/repos/${repo}/forks`, {
+      token: contributor.token,
+      body: {},
+    });
+    expect([201, 202]).toContain(forked.status);
+    const fork = `${contributor.login}/${name}`;
+    await ready(fork, contributor);
+    const second = await push(
+      contributor,
+      fork,
+      "refs/heads/feature",
+      ZERO,
+      "two",
+      first,
+    );
+
+    // Signing in comes first.
+    expect(
+      (
+        await call("POST", `/api/repos/${repo}/pulls`, {
+          body: { title: "x", head: "feature", headRepo: fork },
+        })
+      ).status,
+    ).toBe(401);
+
+    // The base is renamed: the fork is still recognised as its fork.
+    const renamed = await call("POST", `/api/repos/${repo}/rename`, {
+      token: owner.token,
+      body: { name: `${name}-2` },
+    });
+    expect(renamed.status).toBe(200);
+    repo = `${owner.login}/${name}-2`;
+    const opened = await call("POST", `/api/repos/${repo}/pulls`, {
+      token: contributor.token,
+      body: { title: "Add two", head: "feature", headRepo: fork },
+    });
+    expect(opened.status).toBe(201);
+    const pull = (await opened.json()) as PullView;
+    expect(pull.headSha).toBe(second);
+    const read = async () =>
+      (await (
+        await call("GET", `/api/repos/${repo}/pulls/${pull.number}`, {
+          token: owner.token,
+        })
+      ).json()) as PullView;
+
+    // A writer may start CI on the copied head (here it has no pipeline).
+    const run = await call("POST", `/api/repos/${repo}/ci/runs`, {
+      token: owner.token,
+      body: { ref: `refs/pull/${pull.number}/head` },
+    });
+    expect(run.status).toBe(422);
+    expect(await run.text()).toContain(
+      `no .ore/ci.json at refs/pull/${pull.number}/head`,
+    );
+
+    // A private fork's later commits are not copied into the public base.
+    expect(
+      (
+        await call("PATCH", `/api/repos/${fork}`, {
+          token: contributor.token,
+          body: { visibility: "private" },
+        })
+      ).status,
+    ).toBe(200);
+    await push(
+      contributor,
+      fork,
+      "refs/heads/feature",
+      second,
+      "three",
+      second,
+    );
+    expect((await read()).headSha).toBe(second);
+
+    // A deleted fork leaves the last copy in place.
+    expect(
+      (await call("DELETE", `/api/repos/${fork}`, { token: contributor.token }))
+        .status,
+    ).toBe(204);
+    expect(await read()).toMatchObject({ state: "open", headSha: second });
+    const merged = await call(
+      "PUT",
+      `/api/repos/${repo}/pulls/${pull.number}/merge`,
+      { token: owner.token, body: { method: "fast-forward" } },
+    );
+    expect(merged.status).toBe(200);
+    expect(await merged.json()).toMatchObject({
+      state: "merged",
+      headRepo: fork,
+    });
+  });
 });
