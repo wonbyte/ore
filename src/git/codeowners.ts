@@ -15,16 +15,20 @@
 // a trailing one matches at any depth; one with a leading or middle slash
 // is anchored at the root; a trailing slash matches only a directory's
 // contents; `*` matches within one path segment, `**` across segments and
-// `?` one character. A pattern also matches everything under a directory
-// it names. The last matching line wins. Owners are `@login` of a user or
+// `?` one character; a backslash makes the next character literal (`\ `
+// for a space, `\#` for a leading "#"). A pattern whose last segment has
+// no wildcard also matches everything under a directory it names; as on
+// GitHub, `docs/*` matches docs/a.md but not docs/a/b.md. The last
+// matching line wins. Owners are `@login` of a user or
 // `@name` of an organisation (any of its members); GitHub's teams, e-mail
 // owners, `!` negation and `[...]` ranges are reported as errors and the
 // line is skipped.
 
+// GitHub's order (.github/, the root, docs/), after ore's own place.
 export const CODEOWNERS_PATHS = [
   ".ore/CODEOWNERS",
-  "CODEOWNERS",
   ".github/CODEOWNERS",
+  "CODEOWNERS",
   "docs/CODEOWNERS",
 ] as const;
 
@@ -65,21 +69,33 @@ export function patternRegExp(raw: string): RegExp | string {
   if (raw.length > MAX_PATTERN_LENGTH)
     return `pattern longer than ${MAX_PATTERN_LENGTH} characters`;
   if (raw.startsWith("!")) return "negated patterns (!) are not supported";
-  if (raw.includes("[") || raw.includes("]"))
+  if (/(?:^|[^\\])[[\]]/.test(raw))
     return "character ranges ([...]) are not supported";
-  let pattern = raw.startsWith("\\#") ? raw.slice(1) : raw;
+  let pattern = raw;
   const directory = pattern.endsWith("/");
   if (directory) pattern = pattern.replace(/\/+$/, "");
   const anchored = pattern.includes("/");
   pattern = pattern.replace(/^\/+/, "");
-  if (pattern === "") return directory ? "^.+$" : "pattern is empty";
+  // "/" alone is the root directory: everything.
+  if (pattern === "") return directory ? /^.+$/s : "pattern is empty";
   let body = "";
+  // Whether the last segment has a wildcard: then the pattern names files
+  // in its directory, not a directory to match beneath.
+  let wild = false;
   for (let i = 0; i < pattern.length; i++) {
     const char = pattern[i] as string;
+    if (char === "\\" && i + 1 < pattern.length) {
+      i++;
+      body += escape(pattern[i] as string);
+      continue;
+    }
+    if (char === "/") wild = false;
+    else if (char === "*" || char === "?") wild = true;
     if (char === "*" && pattern[i + 1] === "*") {
       while (pattern[i + 1] === "*") i++;
       if (pattern[i + 1] === "/") {
         i++;
+        wild = false;
         body += "(?:.*/)?";
       } else body += ".*";
     } else if (char === "*") body += "[^/]*";
@@ -88,8 +104,9 @@ export function patternRegExp(raw: string): RegExp | string {
   }
   const prefix = anchored ? "^" : "^(?:.*/)?";
   // A directory pattern covers what is under it; any other pattern the
-  // path itself, or what is under it when the path names a directory.
-  const suffix = directory ? "/.*$" : "(?:/.*)?$";
+  // path itself, and what is under it when the path names a directory
+  // (unless its last segment has a wildcard).
+  const suffix = directory ? "/.*$" : wild ? "$" : "(?:/.*)?$";
   return new RegExp(prefix + body + suffix, "s");
 }
 
@@ -111,7 +128,11 @@ export function parseCodeOwners(text: string): CodeOwners {
       });
       break;
     }
-    const [pattern, ...rest] = content.split(/\s+/) as [string, ...string[]];
+    // Fields split on whitespace a backslash does not escape.
+    const [pattern, ...rest] = content.match(/(?:\\.|\S)+/g) as [
+      string,
+      ...string[],
+    ];
     const match = patternRegExp(pattern);
     if (typeof match === "string") {
       errors.push({ line, message: match });

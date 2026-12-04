@@ -4,6 +4,7 @@
 // owners, and a branch rule with requireCodeOwnerReview blocks the merge
 // until every owned file has an approval from one of its owners.
 
+import { artifactsErrorCode } from "../artifacts/errors";
 import type { Catalog } from "../catalog/catalog";
 import { diffTrees, type FileChange } from "../git/diff";
 import {
@@ -32,7 +33,15 @@ export async function readCodeOwners(
   commit: string,
 ): Promise<OwnersFile> {
   for (const path of CODEOWNERS_PATHS) {
-    const file = await artifacts.readFile({ ref: commit, path });
+    let file: Awaited<ReturnType<ArtifactsRepo["readFile"]>>;
+    try {
+      file = await artifacts.readFile({ ref: commit, path });
+    } catch (error) {
+      // A file too large for storage to hand over is over our limit too.
+      if (artifactsErrorCode(error) === "MEMORY_LIMIT")
+        return { kind: "too_large", path };
+      throw error;
+    }
     if (file === null) continue;
     if (file.size > MAX_CODEOWNERS_BYTES) return { kind: "too_large", path };
     return {
@@ -123,11 +132,13 @@ export async function codeOwnerGaps(
       unchecked: `the changed files have more than ${MAX_OWNER_LOOKUPS} owners`,
     };
   const members = new Map<string, ReadonlySet<string>>();
-  await Promise.all(
-    candidates.map(async (owner) => {
-      const found = Object.keys(await catalog.getMembers(owner));
-      if (found.length > 0) members.set(owner, new Set(found));
-    }),
-  );
+  // A few lookups at a time, as for other catalog reads per request.
+  for (let at = 0; at < candidates.length; at += 8)
+    await Promise.all(
+      candidates.slice(at, at + 8).map(async (owner) => {
+        const found = Object.keys(await catalog.getMembers(owner));
+        if (found.length > 0) members.set(owner, new Set(found));
+      }),
+    );
   return { unapproved: unapprovedFiles(changes, approved, members) };
 }

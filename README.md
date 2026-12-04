@@ -455,7 +455,7 @@ dismissals, comments and resolving or reopening a thread are
 
 A `CODEOWNERS` file names who owns which files, as on GitHub. ore reads
 it from the pull request's base branch, at the first of
-`.ore/CODEOWNERS`, `CODEOWNERS`, `.github/CODEOWNERS` and
+`.ore/CODEOWNERS`, `.github/CODEOWNERS`, `CODEOWNERS` and
 `docs/CODEOWNERS` that exists (up to 128 KiB and 1000 rules):
 
 ```
@@ -469,7 +469,10 @@ src/**/db/     @carol
 Patterns follow gitignore: without a slash they match at any depth, a
 leading or middle slash anchors them at the root, a trailing slash
 matches a directory's contents, `*` stays within a path segment, `**`
-crosses segments and `?` is one character. The last matching line wins,
+crosses segments, `?` is one character and a backslash makes the next
+character literal (`\ ` for a space). A pattern also matches what is
+under a directory it names, unless its last segment has a wildcard:
+`docs/*` matches `docs/a.md`, not `docs/a/b.md`. The last matching line wins,
 and a line with no owners leaves its files unowned. Owners are `@login`
 of a user or `@name` of an organisation, any of whose members may
 approve for it. GitHub's teams and e-mail owners, `!` negation and
@@ -484,7 +487,8 @@ someone who can still write) from one of its owners: the
 `code_owners_missing` blocker names the first 20 files still waiting.
 When ore cannot tell (more than 300 files changed, a CODEOWNERS file
 over the limit, or more than 100 owners to look up) the merge is held
-with `code_owners_unchecked`. As on GitHub, the author's own ownership
+with `code_owners_unchecked`; either way `reviewDecision` stays
+`review_required`. As on GitHub, the author's own ownership
 does not count: an author cannot approve their pull request, so a file
 only they own needs another owner named.
 
