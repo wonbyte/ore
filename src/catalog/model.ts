@@ -276,6 +276,10 @@ export interface PullRequestRecord {
   // Merge on its own once nothing blocks it, as `by` with `method`
   // (src/api/automerge.ts). Dropped when the pull request closes.
   readonly autoMerge?: AutoMerge;
+  // The merge commits "update branch" made on the head, each with the
+  // head it merged the base into (the last MAX_BASE_MERGES): an approval
+  // of that head still counts for them, as only the base came in.
+  readonly baseMerges?: readonly BaseMerge[];
   readonly createdAt: string;
   readonly updatedAt: string;
   // Set when the state is closed.
@@ -357,6 +361,12 @@ export interface MilestoneIssue {
 }
 
 export const MAX_MILESTONES_PER_REPO = 100;
+export const MAX_BASE_MERGES = 20;
+
+export interface BaseMerge {
+  readonly commit: string;
+  readonly parent: string;
+}
 export const MAX_ISSUES_PER_MILESTONE = 1500;
 
 export interface IssueCommentRecord {

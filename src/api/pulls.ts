@@ -22,6 +22,7 @@ import { mentionField, mentions, newMentions } from "../mentions";
 import type { Principal } from "../auth/principal";
 import { artifactsErrorCode, httpErrorForArtifacts } from "../artifacts/errors";
 import {
+  MAX_BASE_MERGES,
   MAX_PULL_BODY_BYTES,
   MAX_PULL_TITLE,
   type MergeMethod,
@@ -459,6 +460,23 @@ interface Decision {
   })[];
 }
 
+// The earlier heads `head` only merged the base into, through a chain of
+// "update branch" merges: approvals of them still count.
+function baseMergedFrom(
+  pull: PullRequestRecord,
+  head: string,
+): ReadonlySet<string> {
+  const parents = new Map(
+    (pull.baseMerges ?? []).map((entry) => [entry.commit, entry.parent]),
+  );
+  const found = new Set<string>();
+  for (let at = parents.get(head); at !== undefined; at = parents.get(at)) {
+    if (found.has(at)) break;
+    found.add(at);
+  }
+  return found;
+}
+
 // What the rules of the base branch demand of the pull request and what
 // of it is still missing; `ci` is the head commit's run status.
 async function decide(
@@ -515,7 +533,8 @@ async function decide(
       .map((check) => [check.id, check.state]),
   );
   const counted = await withoutLostAccess(context, repo, reviews);
-  const state = reviewState(counted, head, requirements.dismissStale);
+  const sameAs = baseMergedFrom(pull, head);
+  const state = reviewState(counted, head, requirements.dismissStale, sameAs);
   const codeOwners = requirements.codeOwners
     ? await codeOwnerReview(
         context,
@@ -543,6 +562,7 @@ async function decide(
       ...(extra.conflicts !== undefined ? { conflicts: extra.conflicts } : {}),
       ...(codeOwners !== undefined ? { codeOwners } : {}),
       ...(behindBy !== undefined ? { behindBy } : {}),
+      sameAs,
       draft: pull.draft === true,
     }),
     reviewDecision:
@@ -1532,6 +1552,14 @@ export const updateBranch: ApiHandler = async (context) => {
       },
       409,
     );
+  // Closed or merged while the merge was planned: the record is read
+  // again just before the head moves.
+  const fresh = await context.catalog.getPull(repo, pull.number);
+  if (fresh === null || fresh.state !== "open")
+    throw new HttpError(
+      "conflict",
+      "the pull request changed while the update was prepared; reload it and try again",
+    );
   await applyAsPush(
     context,
     repo,
@@ -1540,6 +1568,38 @@ export const updateBranch: ApiHandler = async (context) => {
     { ref: headRef, oldOid: headOid, newOid: planned.newOid, kind: "update" },
     planned.pack,
   );
+  // Only the base came in: approvals of the old head, and an auto-merge
+  // agreed to it, carry over to the merge commit.
+  if (planned.newOid !== baseOid)
+    try {
+      await context.catalog.updatePull(
+        repo,
+        pull.number,
+        (current) =>
+          current.state !== "open"
+            ? current
+            : {
+                ...current,
+                baseMerges: [
+                  ...(current.baseMerges ?? []),
+                  { commit: planned.newOid, parent: headOid },
+                ].slice(-MAX_BASE_MERGES),
+                ...(current.autoMerge?.head === headOid
+                  ? {
+                      autoMerge: { ...current.autoMerge, head: planned.newOid },
+                    }
+                  : {}),
+              },
+        { touch: false },
+      );
+    } catch (error) {
+      context.logger.error("pull.base_merge_record_failed", {
+        owner: repo.owner,
+        repo: repo.name,
+        number: pull.number,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
   return json({ head: planned.newOid, base: baseOid });
 };
 
@@ -1596,6 +1656,10 @@ export const mergePull: ApiHandler = async (context) => {
   const run = (
     await tipRuns(context, repo, [{ name: headRef, oid: headOid }])
   ).get(headRef);
+  // Compared once, for the decision and the plan.
+  const comparison = await withArtifacts(context, repo, (artifacts) =>
+    compare(artifacts, baseOid, headOid),
+  );
   const decision = await decide(
     context,
     repo,
@@ -1603,16 +1667,12 @@ export const mergePull: ApiHandler = async (context) => {
     baseOid,
     headOid,
     run?.status,
+    { mergeBase: comparison.mergeBase, behindBy: comparison.behindBy },
   );
   // A pull request already in its base (merged outside ore) is reconciled
   // below rather than refused for its blockers.
   const addsCommits =
-    decision.blockers.length > 0 &&
-    (
-      await withArtifacts(context, repo, (artifacts) =>
-        compare(artifacts, baseOid, headOid),
-      )
-    ).ahead.length > 0;
+    decision.blockers.length > 0 && comparison.ahead.length > 0;
   if (addsCommits)
     return json(
       {
@@ -1626,7 +1686,6 @@ export const mergePull: ApiHandler = async (context) => {
 
   const now = Math.floor(Date.now() / 1000);
   const planned = await withArtifacts(context, repo, async (artifacts) => {
-    const comparison = await compare(artifacts, baseOid, headOid);
     if (comparison.mergeBase === null)
       throw new HttpError("unprocessable", "the branches share no history");
     if (comparison.ahead.length === 0) return { kind: "already" as const };

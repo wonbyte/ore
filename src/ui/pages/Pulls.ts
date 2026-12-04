@@ -640,7 +640,10 @@ export const PullPage = Html.component({
         pull.state !== "open" ||
         pull.headRepo !== undefined ||
         typeof pull.headSha !== "string" ||
-        (pull.behindBy ?? 0) === 0
+        (pull.behindBy ?? 0) === 0 ||
+        // It could only be refused: files clash, or no shared history.
+        pull.mergeable?.state === "conflict" ||
+        pull.mergeBase === null
           ? null
           : writeForm(
               h,

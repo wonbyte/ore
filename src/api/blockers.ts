@@ -42,6 +42,9 @@ export function reviewState(
   reviews: ReviewIndex,
   head: string,
   dismissStale: boolean,
+  // Earlier heads whose approvals still count for `head`: those it only
+  // merged the base into (PullRequestRecord.baseMerges).
+  sameAs: ReadonlySet<string> = new Set(),
 ): ReviewState {
   // A dismissed review stays its author's latest verdict, standing for
   // nothing: dismissing a request for changes does not bring back an
@@ -61,7 +64,7 @@ export function reviewState(
       changesRequested.push(review.author);
       continue;
     }
-    if (dismissStale && review.commit !== head) {
+    if (dismissStale && review.commit !== head && !sameAs.has(review.commit)) {
       staleApprovals++;
       continue;
     }
@@ -96,6 +99,8 @@ export interface BlockerInput {
         }[];
       }
     | { readonly unchecked: string };
+  // Earlier heads whose approvals count for `head` (see reviewState).
+  readonly sameAs?: ReadonlySet<string>;
   // Under requirements.upToDate: how many base commits the head lacks.
   readonly behindBy?: number;
 }
@@ -116,6 +121,7 @@ export function blockers(input: BlockerInput): Blocker[] {
     input.reviews,
     input.head,
     requirements.dismissStale,
+    input.sameAs,
   );
   if (state.changesRequested.length > 0)
     found.push({ kind: "changes_requested", by: state.changesRequested });

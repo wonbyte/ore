@@ -267,3 +267,22 @@ describe("ore/ci as a check", () => {
       });
   });
 });
+
+describe("reviewState after a base merge", () => {
+  it("counts approvals of a head the base was merged into", () => {
+    const reviews = [
+      {
+        id: "r1",
+        author: "ann",
+        authorKind: "human",
+        verdict: "approve",
+        commit: "old",
+        at: "2026-01-01T00:00:00Z",
+      },
+    ] as unknown as Parameters<typeof reviewState>[0];
+    expect(reviewState(reviews, "new", true).staleApprovals).toBe(1);
+    const state = reviewState(reviews, "new", true, new Set(["old"]));
+    expect(state.approvals.humans).toBe(1);
+    expect(state.approvers).toEqual(["ann"]);
+  });
+});
