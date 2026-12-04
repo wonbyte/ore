@@ -638,11 +638,14 @@ export const createPull = formRoute({
   handler: pulls.createPull,
   body: (form) => {
     const base = form.get("base") ?? "";
+    const headRepo = (form.get("headRepo") ?? "").trim();
     return {
       title: field(form, "title"),
       body: field(form, "body"),
       head: form.get("head") ?? "",
       ...(base !== "" ? { base } : {}),
+      // A branch of a fork, proposed from the fork's page.
+      ...(headRepo !== "" ? { headRepo } : {}),
     };
   },
   // Back to the comparison it was opened from, or the list.

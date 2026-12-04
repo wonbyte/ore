@@ -102,6 +102,11 @@ export const applySuggestions: ApiHandler = async (context) => {
       `message must be non-empty text of at most ${MAX_PULL_BODY_BYTES} bytes`,
     );
 
+  if (pull.headRepo !== undefined)
+    throw new HttpError(
+      "unprocessable",
+      "suggestions cannot be applied to a head branch in a fork",
+    );
   const threads: Suggestion[] = [];
   for (const id of ids) {
     const thread = await context.catalog.getThread(repo, pull.number, id);

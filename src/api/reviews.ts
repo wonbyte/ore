@@ -41,7 +41,7 @@ import { roleAtLeast } from "../git/policy";
 import { json, readJson } from "../http";
 import type { Principal } from "../auth/principal";
 import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
-import { branchTips, compare, emit, loadPull, withArtifacts } from "./pulls";
+import { compare, emit, loadPull, pullTips, withArtifacts } from "./pulls";
 
 const VERDICTS: ReadonlySet<ReviewVerdict> = new Set([
   "approve",
@@ -224,7 +224,7 @@ async function checkLocations(
       if (side === "new") return head;
       if (mergeBase === undefined) {
         // Only the old side needs the base branch.
-        const tips = await branchTips(context, repo, pull.base, pull.head);
+        const tips = await pullTips(context, repo, pull);
         if (tips.base === null)
           throw new HttpError(
             "unprocessable",
@@ -317,7 +317,7 @@ async function currentHead(
   repo: RepoRecord,
   pull: PullRequestRecord,
 ): Promise<string> {
-  const tips = await branchTips(context, repo, pull.base, pull.head);
+  const tips = await pullTips(context, repo, pull);
   if (tips.head === null)
     throw new HttpError(
       "unprocessable",
