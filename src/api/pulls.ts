@@ -426,6 +426,7 @@ async function liveView(
             conflicts:
               result.merge?.state === "conflict" ? result.merge.conflicts : [],
             mergeBase: result.comparison.mergeBase,
+            behindBy: result.comparison.behindBy,
           },
         )
       : // A closed pull request still shows its head's checks.
@@ -468,7 +469,11 @@ async function decide(
   head: string,
   ci: string | undefined,
   // The merge base, when the caller has compared the branches already.
-  extra: { conflicts?: readonly string[]; mergeBase?: string | null } = {},
+  extra: {
+    conflicts?: readonly string[];
+    mergeBase?: string | null;
+    behindBy?: number;
+  } = {},
 ): Promise<Decision> {
   const [rules, reviews, threads, checks] = await Promise.all([
     context.catalog.getBranchRules(repo),
@@ -478,6 +483,15 @@ async function decide(
   ]);
 
   const requirements = mergeRequirements(rules, `refs/heads/${pull.base}`);
+  // Up to date: compared here unless the caller has.
+  const behindBy = !requirements.upToDate
+    ? undefined
+    : (extra.behindBy ??
+      (
+        await withArtifacts(context, repo, (artifacts) =>
+          compare(artifacts, base, head),
+        )
+      ).behindBy);
   // A required check counts only while its poster can still write.
   const posters = [
     ...new Set(
@@ -528,6 +542,7 @@ async function decide(
       checks: states,
       ...(extra.conflicts !== undefined ? { conflicts: extra.conflicts } : {}),
       ...(codeOwners !== undefined ? { codeOwners } : {}),
+      ...(behindBy !== undefined ? { behindBy } : {}),
       draft: pull.draft === true,
     }),
     reviewDecision:
@@ -648,7 +663,11 @@ async function reviewSummary(
   base: string,
   head: string,
   ci: string | undefined,
-  extra: { conflicts?: readonly string[]; mergeBase?: string | null },
+  extra: {
+    conflicts?: readonly string[];
+    mergeBase?: string | null;
+    behindBy?: number;
+  },
 ) {
   const decision = await decide(context, repo, pull, base, head, ci, extra);
   return {
@@ -1422,6 +1441,107 @@ function optionalText(
     );
   return value;
 }
+
+// POST /api/repos/:owner/:name/pulls/:number/update-branch: `{ sha? }`.
+// Merges the base branch into the head branch of an open pull request
+// whose head lacks some of the base's commits, as a merge commit on the
+// head, pushed under the head branch's rules. Not for a fork's branch,
+// which ore does not write. `sha`, when given, is the head the caller saw.
+export const updateBranch: ApiHandler = async (context) => {
+  const { repo, role, principal } = await loadRepo(context, "write");
+  const pull = await loadPull(context, repo);
+  const by = login(principal);
+  const body = await readJson<Record<string, unknown>>(context.request);
+  const expected = body["sha"];
+  if (
+    expected !== undefined &&
+    (typeof expected !== "string" || !isValidOid(expected))
+  )
+    throw new HttpError("unprocessable", "sha must be a commit id");
+  if (pull.state !== "open")
+    throw new HttpError("unprocessable", `the pull request is ${pull.state}`);
+  if (pull.headRepo !== undefined)
+    throw new HttpError(
+      "unprocessable",
+      "the head branch is in a fork; update it there",
+    );
+  const headRef = headRefOf(pull);
+  const tips = await pullTips(context, repo, pull);
+  if (tips.base === null || tips.head === null)
+    throw new HttpError(
+      "unprocessable",
+      `branch ${tips.base === null ? pull.base : pull.head} no longer exists`,
+    );
+  const baseOid = tips.base;
+  const headOid = tips.head;
+  if (expected !== undefined && expected !== headOid)
+    throw new HttpError(
+      "conflict",
+      `the head branch is at ${headOid}, not ${expected}`,
+    );
+  const now = Math.floor(Date.now() / 1000);
+  const planned = await withArtifacts(context, repo, async (artifacts) => {
+    const comparison = await compare(artifacts, baseOid, headOid);
+    if (comparison.mergeBase === null)
+      throw new HttpError("unprocessable", "the branches share no history");
+    if (comparison.behindBy === 0) return { kind: "current" as const };
+    const [mergeBase, base, head] = await Promise.all([
+      readCommitOrFail(artifacts, comparison.mergeBase),
+      readCommitOrFail(artifacts, baseOid),
+      readCommitOrFail(artifacts, headOid),
+    ]);
+    // Nothing of its own yet: the head simply moves to the base.
+    if (comparison.ahead.length === 0)
+      return { kind: "planned" as const, newOid: baseOid, pack: undefined };
+    const merged = await mergeTrees(
+      artifacts,
+      mergeBase.treeHash,
+      head.treeHash,
+      base.treeHash,
+    );
+    if (merged.kind === "conflict")
+      return { kind: "conflict" as const, paths: merged.paths };
+    if (merged.kind === "limit")
+      throw new HttpError("unprocessable", "the trees are too large to merge");
+    const committer = await identityOf(context, by, now);
+    const object = await commitObject({
+      tree: merged.tree,
+      parents: [headOid, baseOid],
+      author: committer,
+      committer,
+      message: `Merge branch '${pull.base}' into ${pull.head}`,
+    });
+    return {
+      kind: "planned" as const,
+      newOid: object.oid,
+      pack: await packfile([...merged.objects, object]),
+    };
+  });
+  if (planned.kind === "current")
+    throw new HttpError(
+      "unprocessable",
+      `${pull.head} already has every commit of ${pull.base}`,
+    );
+  if (planned.kind === "conflict")
+    return json(
+      {
+        error: "conflict",
+        reason: `${planned.paths.length} file(s) changed on both branches; merge them locally`,
+        conflicts: planned.paths,
+        requestId: context.logger.requestId,
+      },
+      409,
+    );
+  await applyAsPush(
+    context,
+    repo,
+    role,
+    by,
+    { ref: headRef, oldOid: headOid, newOid: planned.newOid, kind: "update" },
+    planned.pack,
+  );
+  return json({ head: planned.newOid, base: baseOid });
+};
 
 export const mergePull: ApiHandler = async (context) => {
   const { repo, role, principal } = await loadRepo(context, "write");

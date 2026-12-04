@@ -96,6 +96,8 @@ export interface BlockerInput {
         }[];
       }
     | { readonly unchecked: string };
+  // Under requirements.upToDate: how many base commits the head lacks.
+  readonly behindBy?: number;
 }
 
 // The files a code_owners_missing blocker names.
@@ -158,6 +160,8 @@ export function blockers(input: BlockerInput): Blocker[] {
         count: owners.unapproved.length,
       });
   }
+  if (requirements.upToDate && (input.behindBy ?? 0) > 0)
+    found.push({ kind: "behind", by: input.behindBy ?? 0 });
   return found;
 }
 

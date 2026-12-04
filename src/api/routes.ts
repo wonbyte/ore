@@ -284,6 +284,11 @@ export function buildRouter(): Router<h.ApiHandler> {
     )
     .add("PUT", "/api/repos/:owner/:name/pulls/:number/merge", pulls.mergePull)
     .add(
+      "POST",
+      "/api/repos/:owner/:name/pulls/:number/update-branch",
+      pulls.updateBranch,
+    )
+    .add(
       "PUT",
       "/api/repos/:owner/:name/pulls/:number/auto-merge",
       automerge.enableAutoMerge,
@@ -487,6 +492,11 @@ export function buildFormRouter(): Router<h.ApiHandler> {
       forms.dismissReview,
     )
     .add("POST", "/:owner/:name/pulls/:number/merge", forms.mergePull)
+    .add(
+      "POST",
+      "/:owner/:name/pulls/:number/update-branch",
+      forms.updateBranch,
+    )
     .add(
       "POST",
       "/:owner/:name/pulls/:number/auto-merge",

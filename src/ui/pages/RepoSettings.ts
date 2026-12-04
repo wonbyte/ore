@@ -84,6 +84,7 @@ function ruleSummary(rule: BranchRule): string {
     checks.length > 0 ? `checks ${checks.join(", ")}` : null,
     rule.requireResolvedThreads === true ? "resolved threads" : null,
     rule.requireCodeOwnerReview === true ? "code owner approval" : null,
+    rule.requireUpToDate === true ? "an up-to-date head" : null,
   ].filter((part) => part !== null);
   return [
     `${rule.requiredRole === "admin" ? "Admins" : "Writers"} push`,
@@ -523,6 +524,11 @@ export const RepoSettingsPage = Html.component({
                               "requireCodeOwnerReview",
                               "Require an approval from a code owner of each owned file (CODEOWNERS)",
                               rule?.requireCodeOwnerReview === true,
+                            ),
+                            box(
+                              "requireUpToDate",
+                              "Require the head branch to be up to date with this branch",
+                              rule?.requireUpToDate === true,
                             ),
                             box(
                               "keepStaleApprovals",

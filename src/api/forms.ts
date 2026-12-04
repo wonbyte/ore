@@ -59,6 +59,7 @@ export type FormError =
   | "conflict"
   | "too-large"
   | "cannot-merge"
+  | "update-conflict"
   | "branch-kept"
   | "pull-exists"
   | "key-invalid"
@@ -1031,6 +1032,16 @@ export const mergePull = formRoute({
       : / is now merged$/.test(message)
         ? "done"
         : "cannot-merge",
+});
+
+// POST /<owner>/<name>/pulls/<number>/update-branch: merge the base into
+// the head the page showed.
+export const updateBranch = formRoute({
+  handler: pulls.updateBranch,
+  body: (form) => ({ ...(form.get("sha") ? { sha: form.get("sha") } : {}) }),
+  back: pullPath,
+  done: pullPath,
+  refusal: (status) => (status === 409 ? "update-conflict" : undefined),
 });
 
 // POST /<owner>/<name>/pulls/<number>/auto-merge: merge on its own once
@@ -2082,6 +2093,7 @@ export const saveBranchRule = formRoute({
         ...(checked("requireCodeOwnerReview")
           ? { requireCodeOwnerReview: true }
           : {}),
+        ...(checked("requireUpToDate") ? { requireUpToDate: true } : {}),
       },
     };
   },

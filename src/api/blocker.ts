@@ -32,7 +32,8 @@ export type Blocker =
       }[];
       readonly count: number;
     }
-  | { readonly kind: "code_owners_unchecked"; readonly reason: string };
+  | { readonly kind: "code_owners_unchecked"; readonly reason: string }
+  | { readonly kind: "behind"; readonly by: number };
 
 export function describeBlocker(blocker: Blocker): string {
   switch (blocker.kind) {
@@ -62,5 +63,7 @@ export function describeBlocker(blocker: Blocker): string {
     }
     case "code_owners_unchecked":
       return `code owner review cannot be checked: ${blocker.reason}`;
+    case "behind":
+      return `the base branch has ${blocker.by} commit(s) the head lacks; update the branch`;
   }
 }

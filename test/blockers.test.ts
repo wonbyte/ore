@@ -50,6 +50,7 @@ describe("merge requirements", () => {
       // The "*" rule leaves dismissStaleApprovals at its default.
       dismissStale: true,
       codeOwners: false,
+      upToDate: false,
     });
   });
 
@@ -67,6 +68,7 @@ describe("merge requirements", () => {
       resolvedThreads: false,
       dismissStale: true,
       codeOwners: false,
+      upToDate: false,
     });
   });
 });
@@ -139,6 +141,7 @@ describe("blockers", () => {
     resolvedThreads: true,
     dismissStale: true,
     codeOwners: false,
+    upToDate: false,
   };
 
   it("list everything missing", () => {
@@ -226,6 +229,7 @@ describe("required checks", () => {
     resolvedThreads: false,
     dismissStale: true,
     codeOwners: false,
+    upToDate: false,
   };
   it("pass on success, neutral and skipped", () => {
     expect(

@@ -445,6 +445,8 @@ of every rule matching the base:
 - `requireResolvedThreads`: every thread resolved.
 - `requireCodeOwnerReview`: every changed file with code owners needs an
   approval from one of them (see Code owners).
+- `requireUpToDate`: the head must have every commit of the base (the
+  `behind` blocker says how many it lacks; see Updating a branch).
 - `dismissStaleApprovals` (default true): an approval stops counting once
   the head moves past the commit it approved. A request for changes stands
   until its author reviews again or it is dismissed.
@@ -504,6 +506,18 @@ with `code_owners_unchecked`; either way `reviewDecision` stays
 `review_required`. As on GitHub, the author's own ownership
 does not count: an author cannot approve their pull request, so a file
 only they own needs another owner named.
+
+### Updating a branch
+
+An open pull request reports `behindBy`, the base commits its head
+lacks. A writer brings the head up to date with
+`POST …/pulls/:number/update-branch` (or the "Update branch" button in
+the merge box): ore merges the base into the head as a merge commit
+`Merge branch '<base>' into <head>` (the head first among its parents),
+or simply moves a head with no commits of its own to the base, and
+pushes it under the head branch's rules. Files changed on both sides
+are refused with `409` and the `conflicts` to merge locally; a fork's
+head is updated in the fork.
 
 ### Auto-merge
 
@@ -1029,7 +1043,7 @@ route means an admin-scoped token is required.
 | `POST /:owner/:name/milestones/state`                                   | session + CSRF   | form `csrf`, `id`, `state`: close or reopen it                                                                                                                                                                                                                                                                              |
 | `POST /:owner/:name/milestones/delete`                                  | session + CSRF   | form `csrf`, `id`: delete it (already gone counts as done)                                                                                                                                                                                                                                                                  |
 | `POST /:owner/:name/branch-rules`                                       | session + CSRF   | form `csrf`, `rules` (the `PUT .../branch-rules` JSON): replace the branch and tag rules (admins)                                                                                                                                                                                                                           |
-| `POST /:owner/:name/branch-rules/rule`                                  | session + CSRF   | form `csrf`, `shown` (the rules' digest), `pattern`, `requiredRole`, `allowForcePush`, `allowDelete`, `humans`, `agents`, `requiredChecks`, `requireResolvedThreads`, `requireCodeOwnerReview`, `keepStaleApprovals`: add the branch rule, or replace the one with that pattern (admins)                                    |
+| `POST /:owner/:name/branch-rules/rule`                                  | session + CSRF   | form `csrf`, `shown` (the rules' digest), `pattern`, `requiredRole`, `allowForcePush`, `allowDelete`, `humans`, `agents`, `requiredChecks`, `requireResolvedThreads`, `requireCodeOwnerReview`, `requireUpToDate`, `keepStaleApprovals`: add the branch rule, or replace the one with that pattern (admins)                 |
 | `POST /:owner/:name/branch-rules/remove`                                | session + CSRF   | form `csrf`, `shown`, `pattern`: remove the branch rule with that pattern (admins)                                                                                                                                                                                                                                          |
 | `POST /:owner/:name/secrets`                                            | session + CSRF   | form `csrf`, `name`, `value`: set or replace a CI secret (admins); the value is never shown again                                                                                                                                                                                                                           |
 | `POST /:owner/:name/hooks`                                              | session + CSRF   | form `csrf`, `url`, `secret?`, `events` (repeated): add a webhook (admins); 303 to settings                                                                                                                                                                                                                                 |
@@ -1065,6 +1079,7 @@ route means an admin-scoped token is required.
 | `POST /:owner/:name/pulls/:number/suggestions`                          | session + CSRF   | form `csrf`, `threads` (repeated), `message?`: commit the checked suggestions to the head branch (writers); a refusal comes back as its own `?error=` code                                                                                                                                                                  |
 | `POST /:owner/:name/pulls/:number/reviews/:review/dismiss`              | session + CSRF   | form `csrf`, `reason`: dismiss an approval or a request for changes (admins); 303 to the review                                                                                                                                                                                                                             |
 | `POST /:owner/:name/pulls/:number/merge`                                | session + CSRF   | form `csrf`, `method`, `sha`, `deleteHeadBranch?` (`on`): merge; a blocked merge or a moved head comes back as `cannot-merge`                                                                                                                                                                                               |
+| `POST /:owner/:name/pulls/:number/update-branch`                        | session + CSRF   | form `csrf`, `sha?`: merge the base into the head; a conflict or a moved head comes back as `update-conflict`                                                                                                                                                                                                               |
 | `POST /:owner/:name/pulls/:number/auto-merge`                           | session + CSRF   | form `csrf`, `method`, `sha`, `deleteHeadBranch?` (`on`): merge on its own once nothing blocks it ("Merge when ready")                                                                                                                                                                                                      |
 | `POST /:owner/:name/pulls/:number/auto-merge/disable`                   | session + CSRF   | form `csrf`: turn auto-merge off                                                                                                                                                                                                                                                                                            |
 | `POST /:owner/:name/pulls/:number/state`                                | session + CSRF   | form `csrf`, `state`: close or reopen; 303 to the pull request                                                                                                                                                                                                                                                              |
@@ -1124,6 +1139,7 @@ route means an admin-scoped token is required.
 | `GET /api/repos/:owner/:name/pulls/:number/commits`                     | read             | the head's commits, oldest first (up to 250)                                                                                                                                                                                                                                                                                |
 | `GET /api/repos/:owner/:name/pulls/:number/files?patch=`                | read             | changed files with unified diffs (`patch=false` for the list alone) and each file's code `owners`; up to 300 files and 1 MiB of patches                                                                                                                                                                                     |
 | `PUT /api/repos/:owner/:name/pulls/:number/merge`                       | write            | `{ method?: "merge" \| "squash" \| "fast-forward", sha?, title?, message?, deleteHeadBranch? }`; 409 with `conflicts` when files clash, `blockers` when rules are unmet                                                                                                                                                     |
+| `POST /api/repos/:owner/:name/pulls/:number/update-branch`              | write            | `{ sha? }`: merge the base into a head that is behind; `{ head, base }`; 409 with `conflicts` when files clash                                                                                                                                                                                                              |
 | `PUT /api/repos/:owner/:name/pulls/:number/auto-merge`                  | write            | `{ method?, sha?, deleteHeadBranch? }`: merge on its own once nothing blocks it, as the caller; merges at once if it can (`merged: true`)                                                                                                                                                                                   |
 | `DELETE /api/repos/:owner/:name/pulls/:number/auto-merge`               | write            | turn auto-merge off                                                                                                                                                                                                                                                                                                         |
 | `GET`/`POST /api/repos/:owner/:name/pulls/:number/reviews`              | read / read      | list reviews; post `{ verdict?: "approve" \| "request_changes" \| "comment", body?, commit?, findings?: [{ path?, line?, side?, severity?, category?, suggestion?, body }] }` (verdicts need write and not the author)                                                                                                      |
@@ -1585,6 +1601,7 @@ read for the ore-ci deploy.
 | 6aw  | Reactions on issues, pull requests and comments                                                                   | done     |
 | 6ax  | Explore public repositories; topics                                                                               | done     |
 | 6ay  | Lock conversations                                                                                                | done     |
+| 6az  | Update a pull request's branch; require up-to-date heads                                                          | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

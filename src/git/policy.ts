@@ -71,6 +71,9 @@ export interface BranchRule {
   // Whether each changed file with owners in the base branch's CODEOWNERS
   // needs an approval from one of them (src/git/codeowners.ts).
   readonly requireCodeOwnerReview?: boolean;
+  // Whether the head branch must have every commit of the base branch
+  // (be up to date) before a pull request merges.
+  readonly requireUpToDate?: boolean;
 }
 
 // What the rules matching one branch demand of a pull request into it,
@@ -84,6 +87,7 @@ export interface MergeRequirements {
   readonly resolvedThreads: boolean;
   readonly dismissStale: boolean;
   readonly codeOwners: boolean;
+  readonly upToDate: boolean;
 }
 
 export function mergeRequirements(
@@ -98,6 +102,7 @@ export function mergeRequirements(
   let agents = 0;
   let resolvedThreads = false;
   let codeOwners = false;
+  let upToDate = false;
   let keepStale = matching.length > 0;
   for (const rule of matching) {
     if (rule.requireCiPass === true) checks.add("ore/ci");
@@ -106,6 +111,7 @@ export function mergeRequirements(
     agents = Math.max(agents, rule.requiredApprovals?.agents ?? 0);
     if (rule.requireResolvedThreads === true) resolvedThreads = true;
     if (rule.requireCodeOwnerReview === true) codeOwners = true;
+    if (rule.requireUpToDate === true) upToDate = true;
     if (rule.dismissStaleApprovals !== false) keepStale = false;
   }
   return {
@@ -115,6 +121,7 @@ export function mergeRequirements(
     resolvedThreads,
     dismissStale: !keepStale,
     codeOwners,
+    upToDate,
   };
 }
 
