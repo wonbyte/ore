@@ -359,6 +359,16 @@ export const TreePage = Html.component({
                     }),
                   )
                   .children("Forks"),
+                " · ",
+                h.a
+                  .attr(
+                    "href",
+                    AppRoute.Search.href({
+                      params: { owner, name },
+                      search: {},
+                    }),
+                  )
+                  .children("Search"),
                 ...((value.state ?? "active") === "active" &&
                 AsyncResult.isSuccess(h.queries.session) &&
                 h.queries.session.value !== null

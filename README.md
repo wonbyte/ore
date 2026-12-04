@@ -494,6 +494,21 @@ false. The answer holds the file's `lines`, `ranges` of consecutive
 lines from one commit (`start` counts from 1) and those `commits`
 (author, date, first line of the message).
 
+### Code search
+
+`GET /api/repos/:owner/:name/search?q=&ref=&path=&case=` finds a literal
+text (2 to 200 characters; no regular expressions) in the file paths
+and in the lines of the text files under `path` (the whole tree by
+default) at `ref` (the default branch by default), ignoring case unless
+`case=sensitive`. ore keeps no search index: each search walks the tree
+and reads the files from Artifacts, so one answer reads at most 500
+trees and 1,000 files (16 MiB in all, each at most 256 KiB; a larger
+file is matched by its path only and counted in `skipped`) and lists at
+most 100 matching files, in tree order, with up to 5 matching lines
+each (`count` says how many there were). When a bound stops it before
+the end of the tree, `truncated` is true. Search covers one repository;
+searching across repositories would need an index and is not offered.
+
 ### Web UI
 
 The Worker serves the web UI itself, built with [Effect
@@ -509,8 +524,8 @@ navigation in the page. Pages: home (your repositories), sign-in, an
 owner's repositories, a repository's tree and README (Markdown, without
 raw HTML), its history (first-parent, from any ref, or of one file or
 directory; each commit has a page with its message, parents, checks and
-diff), a file's blame (`/<owner>/<name>/blame?ref=&path=`) and its
-branches and tags, a comparison of two refs
+diff), a file's blame (`/<owner>/<name>/blame?ref=&path=`), a search
+of its files (`/<owner>/<name>/search`) and its branches and tags, a comparison of two refs
 (`/<owner>/<name>/compare?base=&head=`: the head's commits and three-dot
 diff, with a form to open a pull request between two branches), its CI
 runs (each with its steps and their logs as downloads), its activity
@@ -988,6 +1003,7 @@ route means an admin-scoped token is required.
 | `GET /api/repos/:owner/:name/tree?ref=&path=`                           | read             | a directory's entries (`tree`, `blob`, `symlink`, `submodule`), directories first, at a branch, tag or commit id; the root of a repository with no default branch yet is empty, with `commit: null`                                                                                                                         |
 | `GET /api/repos/:owner/:name/blob?ref=&path=`                           | read             | a file's `size`, `binary` and, for text up to 1 MiB, its `text`                                                                                                                                                                                                                                                             |
 | `GET /api/repos/:owner/:name/blame?ref=&path=`                          | read             | who last changed each line of a text file (first-parent; see Blame)                                                                                                                                                                                                                                                         |
+| `GET /api/repos/:owner/:name/search?q=&ref=&path=&case=`                | read             | a literal text in the paths and lines of the files at a ref (see Code search)                                                                                                                                                                                                                                               |
 | `GET /api/repos/:owner/:name/contents/<path>?ref=`                      | read             | file bytes, always as a download (see below)                                                                                                                                                                                                                                                                                |
 | `PUT /api/repos/:owner/:name/contents/<path>`                           | write            | `{ content, message?, branch?, sha? }`: commit one text file (up to 1 MiB) to a branch through its rules; `sha` is the blob changed (absent for a new file), else 409                                                                                                                                                       |
 | `DELETE /api/repos/:owner/:name/contents/<path>`                        | write            | `{ sha, message?, branch? }`: delete the file at version `sha` (a directory left empty goes too) as a commit through the branch's rules (409 if it changed); answers `dir`, the nearest directory left                                                                                                                      |
@@ -1307,6 +1323,7 @@ read for the ore-ci deploy.
 | 6am  | Forks list per repository                                                                                         | done     |
 | 6an  | Pull requests from forks                                                                                          | done     |
 | 6ao  | Blame                                                                                                             | done     |
+| 6ap  | Code search within a repository                                                                                   | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

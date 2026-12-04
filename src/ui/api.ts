@@ -10,6 +10,7 @@ import {
   ApiError,
   AuthProviders,
   Blame,
+  SearchResults,
   Blob,
   GithubLink,
   SessionInfo,
@@ -310,6 +311,30 @@ export class GetBlame extends Query.Service<GetBlame>()("ore/GetBlame", {
       const ore = yield* Ore;
       return ({ owner, name, ref, path }) =>
         ore.get(`${repoPath(owner, name)}/blame${query({ ref, path })}`, Blame);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+export class SearchCode extends Query.Service<SearchCode>()("ore/SearchCode", {
+  args: {
+    ...RepoArgs,
+    q: Schema.String,
+    ref: Schema.optional(Schema.String),
+    path: Schema.optional(Schema.String),
+    case: Schema.optional(Schema.String),
+  },
+  success: SearchResults,
+  error: ApiError,
+  staleTime: "30 seconds",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, q, ref, path, case: mode }) =>
+        ore.get(
+          `${repoPath(owner, name)}/search${query({ q, ref, path, case: mode })}`,
+          SearchResults,
+        );
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

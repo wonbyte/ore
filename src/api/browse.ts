@@ -30,7 +30,7 @@ const SUBMODULE_MODE = "160000";
 
 type EntryType = "tree" | "blob" | "symlink" | "submodule";
 
-function entryType(mode: string): EntryType {
+export function entryType(mode: string): EntryType {
   if (mode === TREE_MODE || mode === "040000") return "tree";
   if (mode === SYMLINK_MODE) return "symlink";
   if (mode === SUBMODULE_MODE) return "submodule";
@@ -49,7 +49,7 @@ export function parsePath(raw: string | null): string {
   return path;
 }
 
-interface Resolved {
+export interface Resolved {
   readonly ref: string;
   readonly commit: string;
   readonly tree: string;
@@ -58,7 +58,7 @@ interface Resolved {
 }
 
 // The commit and root tree a ref names.
-async function resolve(
+export async function resolve(
   context: ApiContext,
   repo: RepoRecord,
   raw: string | null,
@@ -94,7 +94,7 @@ interface Found {
 }
 
 // The entry at `path` under `root` ("" is the root itself), or null.
-async function walk(
+export async function walk(
   artifacts: ArtifactsRepo,
   root: string,
   path: string,

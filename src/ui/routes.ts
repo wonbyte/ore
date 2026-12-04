@@ -92,6 +92,16 @@ export const AppRoute = Route.union({
       error: Schema.optional(Schema.String),
     },
   }),
+  // Searching a repository's files.
+  Search: Route.make("/:owner/:name/search", {
+    params: repo,
+    search: {
+      q: Schema.optional(Schema.String),
+      ref: Schema.optional(Schema.String),
+      path: Schema.optional(Schema.String),
+      case: Schema.optional(Schema.String),
+    },
+  }),
   // Who last changed each line of a file.
   Blame: Route.make("/:owner/:name/blame", {
     params: repo,
