@@ -35,6 +35,7 @@ import * as milestones from "./milestones";
 import * as stars from "./stars";
 import * as notifications from "./notifications";
 import * as hooks from "./hooks";
+import * as releases from "./releases";
 import * as suggestions from "./suggestions";
 import type { RouteParams } from "./router";
 import { readForm, redirect, sameOrigin } from "./session";
@@ -79,7 +80,8 @@ export type FormError =
   | "repo-exists"
   | "fork-private"
   | "fork-busy"
-  | "milestone-exists";
+  | "milestone-exists"
+  | "release-exists";
 
 function errorCode(status: number): FormError | null {
   switch (status) {
@@ -154,11 +156,13 @@ function formRoute(spec: FormSpec): ApiHandler {
     const org = context.params["org"];
     const review = context.params["review"];
     const hook = context.params["hook"];
+    const release = context.params["release"];
     if (
       RESERVED_OWNER_NAMES.has(context.params["owner"] ?? "") ||
       (org !== undefined && !/^[a-z0-9][a-z0-9._-]{0,62}$/.test(org)) ||
       (review !== undefined && !/^[0-9a-f]{12}$/.test(review)) ||
       (hook !== undefined && !/^[0-9a-f]{12}$/.test(hook)) ||
+      (release !== undefined && !/^[0-9a-f]{12}$/.test(release)) ||
       (number !== undefined && !/^[1-9][0-9]{0,8}$/.test(number)) ||
       (thread !== undefined && !/^[0-9a-f]{12}$/.test(thread)) ||
       (token !== undefined && !/^[a-z0-9]{16}$/.test(token)) ||
@@ -1594,6 +1598,131 @@ export const deleteHook = formRoute({
   back: settingsPath,
   done: (params) => `${settingsPath(params)}?done=hooks`,
 });
+
+function releasesPath(params: RouteParams): string {
+  return `${repoPath(params)}/releases`;
+}
+
+function releasePath(params: RouteParams, id?: unknown): string {
+  return `${releasesPath(params)}/${String(id ?? params["release"] ?? "")}`;
+}
+
+// POST /<owner>/<name>/releases: make a release (and its tag, at
+// `target`, if the tag is new).
+export const createRelease = formRoute({
+  handler: releases.createRelease,
+  body: (form) => ({
+    tag: (form.get("tag") ?? "").trim(),
+    ...((form.get("target") ?? "").trim() === ""
+      ? {}
+      : { target: (form.get("target") ?? "").trim() }),
+    name: field(form, "name"),
+    body: field(form, "body"),
+    draft: form.get("draft") === "on",
+    prerelease: form.get("prerelease") === "on",
+  }),
+  back: (params) => `${releasesPath(params)}/new`,
+  done: (params, answer) =>
+    releasePath(params, (answer as { id?: unknown } | null)?.id),
+  refusal: (status) => (status === 409 ? "release-exists" : undefined),
+});
+
+// POST /<owner>/<name>/releases/<id>/edit: name, notes, flags.
+export const updateRelease = formRoute({
+  handler: releases.updateRelease,
+  body: (form) => ({
+    name: field(form, "name"),
+    body: field(form, "body"),
+    draft: form.get("draft") === "on",
+    prerelease: form.get("prerelease") === "on",
+  }),
+  back: (params) => releasePath(params),
+  done: (params) => `${releasePath(params)}?done=saved`,
+});
+
+// POST /<owner>/<name>/releases/<id>/delete
+export const deleteRelease = formRoute({
+  handler: releases.deleteRelease,
+  body: () => ({}),
+  back: (params) => releasePath(params),
+  done: (params) => `${releasesPath(params)}?done=deleted`,
+});
+
+// POST /<owner>/<name>/releases/<id>/assets/<asset>/delete
+export const deleteReleaseAsset = formRoute({
+  handler: releases.deleteAsset,
+  body: () => ({}),
+  back: (params) => releasePath(params),
+  done: (params) => `${releasePath(params)}?done=asset-deleted`,
+});
+
+// The largest file the upload form takes; bigger ones go through the API,
+// which streams up to MAX_RELEASE_ASSET_BYTES.
+export const MAX_FORM_UPLOAD_BYTES = 25 * 1024 * 1024;
+
+// POST /<owner>/<name>/releases/<id>/assets: a multipart form with `csrf`
+// and `file`. The checks are formRoute's; the body is multipart, so it is
+// read here, within MAX_FORM_UPLOAD_BYTES.
+export const uploadReleaseAsset: ApiHandler = async (context) => {
+  if (
+    RESERVED_OWNER_NAMES.has(context.params["owner"] ?? "") ||
+    !/^[0-9a-f]{12}$/.test(context.params["release"] ?? "")
+  )
+    throw new HttpError("not_found", "no such route");
+  if (!sameOrigin(context))
+    throw new HttpError("forbidden", "send the form from ore's own page");
+  const back = releasePath(context.params);
+  const found = await sessionAndOwner(
+    context.request,
+    context.catalog,
+    context.env.PAT_PEPPER,
+  );
+  if (found === null)
+    return redirect(`/login?next=${encodeURIComponent(back)}`);
+  // Browsers send a length; a body without one is checked once read.
+  const declared = Number(context.request.headers.get("content-length") ?? "0");
+  if (!Number.isSafeInteger(declared) || declared < 0)
+    return redirect(withError(back, "invalid"));
+  if (declared > MAX_FORM_UPLOAD_BYTES + 64 * 1024) {
+    await context.request.body?.cancel();
+    return redirect(withError(back, "too-large"));
+  }
+  let form: FormData;
+  try {
+    form = await context.request.formData();
+  } catch {
+    return redirect(withError(back, "invalid"));
+  }
+  const csrf = form.get("csrf");
+  const expected = await csrfToken(context.env.PAT_PEPPER, found.sessionId);
+  if (typeof csrf !== "string" || !safeEqual(csrf, expected))
+    return redirect(withError(back, "expired"));
+  const file = form.get("file");
+  if (file === null || typeof file === "string" || file.name === "")
+    return redirect(withError(back, "invalid"));
+  if (file.size > MAX_FORM_UPLOAD_BYTES)
+    return redirect(withError(back, "too-large"));
+  try {
+    await releases.uploadAsset({
+      ...context,
+      principal: found.principal,
+      params: { ...context.params, asset: file.name },
+      request: new Request(context.url.toString(), {
+        method: "PUT",
+        headers: {
+          "content-type": file.type || "application/octet-stream",
+          "content-length": String(file.size),
+        },
+        body: await file.arrayBuffer(),
+      }),
+    });
+  } catch (error) {
+    const code = isHttpError(error) ? errorCode(error.status) : null;
+    if (code === null) throw error;
+    return redirect(withError(back, code));
+  }
+  return redirect(`${back}?done=uploaded`);
+};
 
 // POST /<owner>/<name>/secrets/<secret>/delete.
 export const deleteSecret = formRoute({

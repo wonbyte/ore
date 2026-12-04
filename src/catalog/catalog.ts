@@ -71,6 +71,8 @@ import {
   type HookDelivery,
   type HookRecord,
   MAX_HOOK_DELIVERIES,
+  type ReleaseRecord,
+  type ReleaseSummary,
 } from "./model";
 import {
   byteLength,
@@ -1643,6 +1645,83 @@ export class Catalog {
       }
       if (text === JSON.stringify(before)) return next;
       await this.#db.put(key, text, writeOptions(current));
+      return next;
+    });
+  }
+
+  // ---- releases --------------------------------------------------------------
+
+  // Summaries, newest first.
+  async getReleases(repo: RepoRef): Promise<ReleaseSummary[]> {
+    return (
+      parse<ReleaseSummary[]>(await this.#db.get(keys.repoReleases(repo)))
+        ?.value ?? []
+    );
+  }
+
+  async getRelease(repo: RepoRef, id: string): Promise<ReleaseRecord | null> {
+    return (
+      parse<ReleaseRecord>(await this.#db.get(keys.repoRelease(repo, id)))
+        ?.value ?? null
+    );
+  }
+
+  // Creates, changes or deletes one release and its index entry in one
+  // transaction. `change` sees the release (null for a new id) and the
+  // index on every attempt, and answers the release to keep, or null to
+  // delete it; it may throw an HttpError to refuse.
+  async updateRelease(
+    repo: RepoRef,
+    id: string,
+    change: (
+      current: ReleaseRecord | null,
+      index: readonly ReleaseSummary[],
+    ) => ReleaseRecord | null,
+  ): Promise<ReleaseRecord | null> {
+    return withRetry(RETRIES, async () => {
+      const indexKey = keys.repoReleases(repo);
+      const recordKey = keys.repoRelease(repo, id);
+      const [index, record] = await Promise.all([
+        this.#db.get(indexKey).then((v) => parse<ReleaseSummary[]>(v)),
+        this.#db.get(recordKey).then((v) => parse<ReleaseRecord>(v)),
+      ]);
+      const summaries = index?.value ?? [];
+      const next = change(record?.value ?? null, summaries);
+      const others = summaries.filter((entry) => entry.id !== id);
+      const nextIndex =
+        next === null
+          ? others
+          : [
+              ...others,
+              {
+                id: next.id,
+                tag: next.tag,
+                name: next.name,
+                draft: next.draft,
+                prerelease: next.prerelease,
+                author: next.author,
+                createdAt: next.createdAt,
+                publishedAt: next.publishedAt,
+              } satisfies ReleaseSummary,
+            ].sort((a, b) =>
+              a.createdAt < b.createdAt
+                ? 1
+                : a.createdAt > b.createdAt
+                  ? -1
+                  : 0,
+            );
+      await this.#db.commit(
+        [
+          { key: indexKey, version: index?.version ?? null },
+          { key: recordKey, version: record?.version ?? null },
+        ],
+        [
+          { key: indexKey, value: JSON.stringify(nextIndex) },
+          next === null
+            ? { key: recordKey, delete: true }
+            : { key: recordKey, value: JSON.stringify(next) },
+        ],
+      );
       return next;
     });
   }

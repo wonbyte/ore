@@ -368,6 +368,16 @@ export const TreePage = Html.component({
                                 }),
                               )
                               .children("Branches"),
+                            " · ",
+                            h.a
+                              .attr(
+                                "href",
+                                AppRoute.Releases.href({
+                                  params: { owner, name },
+                                  search: {},
+                                }),
+                              )
+                              .children("Releases"),
                             ...(tree.branch &&
                             AsyncResult.isSuccess(h.queries.session) &&
                             AsyncResult.isSuccess(h.queries.repo) &&

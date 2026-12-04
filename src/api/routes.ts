@@ -16,6 +16,7 @@ import * as milestones from "./milestones";
 import * as stars from "./stars";
 import * as notifications from "./notifications";
 import * as hooks from "./hooks";
+import * as releases from "./releases";
 import * as forms from "./forms";
 import * as oauth from "./oauth";
 import * as session from "./session";
@@ -59,6 +60,43 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("PUT", "/api/repos/:owner/:name/star", stars.starRepo)
     .add("DELETE", "/api/repos/:owner/:name/star", stars.unstarRepo)
     .add("GET", "/api/repos/:owner/:name/stargazers", stars.listStargazers)
+    .add("GET", "/api/repos/:owner/:name/releases", releases.listReleases)
+    .add("POST", "/api/repos/:owner/:name/releases", releases.createRelease)
+    .add(
+      "GET",
+      "/api/repos/:owner/:name/releases/latest",
+      releases.latestRelease,
+    )
+    .add(
+      "GET",
+      "/api/repos/:owner/:name/releases/:release",
+      releases.getRelease,
+    )
+    .add(
+      "PATCH",
+      "/api/repos/:owner/:name/releases/:release",
+      releases.updateRelease,
+    )
+    .add(
+      "DELETE",
+      "/api/repos/:owner/:name/releases/:release",
+      releases.deleteRelease,
+    )
+    .add(
+      "GET",
+      "/api/repos/:owner/:name/releases/:release/assets/:asset",
+      releases.downloadAsset,
+    )
+    .add(
+      "PUT",
+      "/api/repos/:owner/:name/releases/:release/assets/:asset",
+      releases.uploadAsset,
+    )
+    .add(
+      "DELETE",
+      "/api/repos/:owner/:name/releases/:release/assets/:asset",
+      releases.deleteAsset,
+    )
     .add("GET", "/api/repos/:owner/:name/hooks", hooks.listHooks)
     .add("POST", "/api/repos/:owner/:name/hooks", hooks.createHook)
     .add("PATCH", "/api/repos/:owner/:name/hooks/:hook", hooks.updateHook)
@@ -317,6 +355,19 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/:owner/:name/branch-rules/remove", forms.removeBranchRule)
     .add("POST", "/:owner/:name/secrets", forms.setSecret)
     .add("POST", "/:owner/:name/hooks", forms.createHook)
+    .add("POST", "/:owner/:name/releases", forms.createRelease)
+    .add("POST", "/:owner/:name/releases/:release/edit", forms.updateRelease)
+    .add("POST", "/:owner/:name/releases/:release/delete", forms.deleteRelease)
+    .add(
+      "POST",
+      "/:owner/:name/releases/:release/assets",
+      forms.uploadReleaseAsset,
+    )
+    .add(
+      "POST",
+      "/:owner/:name/releases/:release/assets/:asset/delete",
+      forms.deleteReleaseAsset,
+    )
     .add("POST", "/:owner/:name/hooks/:hook/ping", forms.pingHook)
     .add("POST", "/:owner/:name/hooks/:hook/enable", forms.enableHook)
     .add("POST", "/:owner/:name/hooks/:hook/disable", forms.disableHook)

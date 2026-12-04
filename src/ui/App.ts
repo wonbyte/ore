@@ -25,6 +25,7 @@ import { ForkPage } from "./pages/Fork";
 import { MilestonesPage } from "./pages/Milestones";
 import { StargazersPage, StarsPage } from "./pages/Stars";
 import { NotificationsPage } from "./pages/Notifications";
+import { NewReleasePage, ReleasePage, ReleasesPage } from "./pages/Releases";
 import { CiRunPage, CiRunsPage } from "./pages/Ci";
 import { EditPage } from "./pages/Edit";
 import { PullCommitsPage, PullFilesPage } from "./pages/PullChanges";
@@ -121,6 +122,29 @@ export const App = Html.component({
               StarsPage(h, {
                 key: AppRoute.print(r),
                 props: { before: r.search.before },
+              }),
+            Releases: (r) =>
+              ReleasesPage(h, {
+                key: AppRoute.print(r),
+                props: {
+                  ...r.params,
+                  error: r.search.error,
+                  done: r.search.done,
+                },
+              }),
+            NewRelease: (r) =>
+              NewReleasePage(h, {
+                key: AppRoute.print(r),
+                props: { ...r.params, error: r.search.error },
+              }),
+            Release: (r) =>
+              ReleasePage(h, {
+                key: AppRoute.print(r),
+                props: {
+                  ...r.params,
+                  error: r.search.error,
+                  done: r.search.done,
+                },
               }),
             Milestones: (r) =>
               MilestonesPage(h, {

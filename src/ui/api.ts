@@ -25,6 +25,8 @@ import {
   Branches,
   CiSecrets,
   Hooks,
+  Releases,
+  Release,
   Mirror,
   CiRunDetail,
   CiRuns,
@@ -807,6 +809,39 @@ export class RepoCiSecrets extends Query.Service<RepoCiSecrets>()(
       const ore = yield* Ore;
       return ({ owner, name }) =>
         ore.get(`${repoPath(owner, name)}/ci/secrets`, CiSecrets);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A repository's releases.
+export class RepoReleases extends Query.Service<RepoReleases>()(
+  "ore/RepoReleases",
+  { args: RepoArgs, success: Releases, error: ApiError, staleTime: "0 millis" },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name }) =>
+        ore.get(`${repoPath(owner, name)}/releases`, Releases);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// One release.
+export class GetRelease extends Query.Service<GetRelease>()("ore/GetRelease", {
+  args: { ...RepoArgs, id: Schema.String },
+  success: Release,
+  error: ApiError,
+  staleTime: "0 millis",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, id }) =>
+        ore.get(
+          `${repoPath(owner, name)}/releases/${encodeURIComponent(id)}`,
+          Release,
+        );
     }),
   ).pipe(Layer.provide(Ore.layer));
 }
