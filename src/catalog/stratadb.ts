@@ -300,6 +300,12 @@ export async function withRetry<T>(
       if (!(error instanceof StrataConflict)) throw error;
       lastError = error;
     }
+    // A short, growing, random pause, so writers racing for one record
+    // (a site-wide list) do not collide again on every attempt.
+    if (attempt < attempts - 1)
+      await new Promise((resolve) =>
+        setTimeout(resolve, Math.random() * 15 * 2 ** attempt),
+      );
   }
   throw new HttpError(
     "conflict",

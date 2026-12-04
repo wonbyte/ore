@@ -146,7 +146,7 @@ describe("update branch", () => {
       token: owner.token,
       body: { sha: topic },
     });
-    expect(auto.status).toBe(200);
+    expect(auto.status, await auto.clone().text()).toBe(200);
     let seen = await view();
     expect(seen.behindBy).toBe(1);
     expect(seen.blockers).toEqual([{ kind: "behind", by: 1 }]);
