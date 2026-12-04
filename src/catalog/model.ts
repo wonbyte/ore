@@ -238,6 +238,9 @@ export interface PullRequestRecord {
   // outside ore; a head branch reset to a commit the base already had is
   // not taken for a merge.
   readonly trackedHead: string;
+  // A draft: open for review and comment, but not to be merged until it
+  // is marked ready.
+  readonly draft?: true;
   readonly createdAt: string;
   readonly updatedAt: string;
   // Set when the state is closed.

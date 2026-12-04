@@ -80,6 +80,7 @@ export interface BlockerInput {
   // The checks on the head commit by id, ore/ci included when it ran.
   readonly checks: ReadonlyMap<string, CheckState>;
   readonly conflicts?: readonly string[];
+  readonly draft?: boolean;
 }
 
 // Conclusions that let a required check pass, as on GitHub.
@@ -88,6 +89,7 @@ const PASSING: ReadonlySet<string> = new Set(["success", "neutral", "skipped"]);
 export function blockers(input: BlockerInput): Blocker[] {
   const { requirements } = input;
   const found: Blocker[] = [];
+  if (input.draft === true) found.push({ kind: "draft" });
   if (input.conflicts !== undefined && input.conflicts.length > 0)
     found.push({ kind: "conflict", paths: input.conflicts });
   const state = reviewState(

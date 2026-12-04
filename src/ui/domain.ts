@@ -449,6 +449,8 @@ export const Pull = Schema.Struct({
   head: Schema.String,
   // "owner/name" of the fork the head branch is in, if it is in one.
   headRepo: Schema.optional(Schema.String),
+  // Not ready for review: it cannot merge until it is marked ready.
+  draft: Schema.optional(Schema.Boolean),
   createdAt: Schema.String,
   commits: Schema.optional(Schema.Number),
   // The head branch's commit now, which a merge form names so a push

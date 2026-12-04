@@ -3,6 +3,7 @@
 // can describe the blockers the API returns.
 
 export type Blocker =
+  | { readonly kind: "draft" }
   | { readonly kind: "conflict"; readonly paths: readonly string[] }
   | {
       readonly kind: "approvals_missing";
@@ -25,6 +26,8 @@ export type Blocker =
 
 export function describeBlocker(blocker: Blocker): string {
   switch (blocker.kind) {
+    case "draft":
+      return "it is a draft; mark it ready for review first";
     case "conflict":
       return `${blocker.paths.length} file(s) changed on both branches`;
     case "approvals_missing":

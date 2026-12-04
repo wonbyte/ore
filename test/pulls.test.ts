@@ -665,6 +665,64 @@ describe("pull requests", () => {
     });
   });
 
+  it("open as a draft, refuse its merge, and mark it ready", async () => {
+    const repo = await fixture();
+    const head = await commitOn(repo, "topic", { "b.txt": "b\n" }, "b");
+    expect(
+      (
+        await api("POST", repo, "/pulls", repo.writer, {
+          title: "D",
+          head: "topic",
+          draft: "yes",
+        })
+      ).status,
+    ).toBe(422);
+    const opened = await api("POST", repo, "/pulls", repo.writer, {
+      title: "D",
+      head: "topic",
+      draft: true,
+    });
+    expect(opened.status).toBe(201);
+    expect(opened.body).toMatchObject({ draft: true, state: "open" });
+    expect(opened.body["blockers"]).toContainEqual({ kind: "draft" });
+    expect((await api("GET", repo, "/pulls", repo.reader)).body).toMatchObject({
+      pulls: [{ number: 1, draft: true }],
+    });
+
+    const refused = await api("PUT", repo, "/pulls/1/merge", repo.writer, {});
+    expect(refused.status).toBe(409);
+    expect(refused.body["reason"]).toContain("draft");
+    expect(
+      (await api("PATCH", repo, "/pulls/1", repo.reader, { draft: false }))
+        .status,
+    ).toBe(403);
+    expect(
+      (await api("PATCH", repo, "/pulls/1", repo.writer, { draft: 1 })).status,
+    ).toBe(422);
+
+    const ready = await api("PATCH", repo, "/pulls/1", repo.writer, {
+      draft: false,
+    });
+    expect(ready.status).toBe(200);
+    expect(ready.body["draft"]).toBeUndefined();
+    expect(ready.body["blockers"]).toEqual([]);
+    const again = await api("PATCH", repo, "/pulls/1", repo.writer, {
+      draft: true,
+    });
+    expect(again.body).toMatchObject({ draft: true });
+    await api("PATCH", repo, "/pulls/1", repo.writer, { draft: false });
+
+    const merged = await api("PUT", repo, "/pulls/1/merge", repo.writer, {
+      method: "fast-forward",
+    });
+    expect(merged.body).toMatchObject({ state: "merged" });
+    expect(await mainTip(repo)).toBe(head);
+    expect(
+      (await api("PATCH", repo, "/pulls/1", repo.writer, { draft: true }))
+        .status,
+    ).toBe(422);
+  });
+
   it("hold a merge until CI passes when a rule demands it", async () => {
     const repo = await fixture();
     await commitOn(repo, "topic", { "b.txt": "b\n" }, "b");

@@ -22,6 +22,7 @@ const ACTIONS: Record<string, string> = {
   commented: "commented on",
   reviewed: "reviewed",
   review_dismissed: "dismissed a review on",
+  ready_for_review: "marked ready for review",
 };
 
 export const NotificationsPage = Html.component({
