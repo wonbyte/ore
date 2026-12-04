@@ -15,9 +15,7 @@ import {
   formError,
   loading,
   repoHeader,
-  startText,
-  templateKey,
-  templateOf,
+  descriptionField,
   writeForm,
   writes,
   draftCheckbox,
@@ -50,9 +48,18 @@ export const ComparePage = Html.component({
       query: GetRepo,
       args: ({ props }) => ({ owner: props.owner, name: props.name }),
     },
+    // Only for a viewer the form is for: finding them costs storage reads.
     templates: {
       query: RepoTemplates,
-      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+      args: ({ props, queries }) =>
+        writes(
+          AsyncResult.isSuccess(queries.session) ? queries.session.value : null,
+          AsyncResult.isSuccess(queries.repo)
+            ? queries.repo.value.yourRole
+            : undefined,
+        )
+          ? { owner: props.owner, name: props.name }
+          : undefined,
     },
     // Only once both sides are named.
     comparison: {
@@ -193,21 +200,12 @@ export const ComparePage = Html.component({
                                       ?.trim() ?? "")
                                   : "",
                             }),
-                            h.label
-                              .attr("for", "compare-body")
-                              .children("Description (Markdown)"),
-                            h.textarea
-                              .attrs({
-                                id: "compare-body",
-                                name: "body",
-                                rows: "6",
-                              })
-                              .key(templateKey(h.queries.templates))
-                              .onMount(
-                                startText(
-                                  templateOf(h.queries.templates, "pull"),
-                                ),
-                              ),
+                            ...descriptionField(
+                              h,
+                              "compare-body",
+                              h.queries.templates,
+                              "pull",
+                            ),
                             draftCheckbox(h),
                             h.button
                               .class("primary")

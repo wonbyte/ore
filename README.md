@@ -591,7 +591,8 @@ A new issue's or pull request's description starts from the repository's
 template on its default branch: `ISSUE_TEMPLATE.md` or
 `PULL_REQUEST_TEMPLATE.md` (or the same name in lower case), looked for
 in `.ore/`, `.github/`, the root, then `docs/`, as CODEOWNERS is. A
-template larger than the description it would fill (32 KiB) is skipped.
+template larger than the description it would fill (32 KiB), or a
+symbolic link, is skipped.
 
 ### Blame
 

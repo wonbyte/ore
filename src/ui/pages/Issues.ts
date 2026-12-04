@@ -28,9 +28,7 @@ import {
   writesLocked,
   repoHeader,
   stateBadge,
-  startText,
-  templateKey,
-  templateOf,
+  descriptionField,
   writeForm,
   writes,
 } from "../views";
@@ -93,9 +91,16 @@ export const IssuesPage = Html.component({
       query: GetRepo,
       args: ({ props }) => ({ owner: props.owner, name: props.name }),
     },
+    // Only for a viewer the form is for: finding them costs storage reads.
     templates: {
       query: RepoTemplates,
-      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+      args: ({ props, queries }) =>
+        AsyncResult.isSuccess(queries.session) &&
+        queries.session.value !== null &&
+        queries.session.value.scope !== "read" &&
+        !writesLocked(queries.repo)
+          ? { owner: props.owner, name: props.name }
+          : undefined,
     },
     issues: {
       query: ListIssues,
@@ -181,15 +186,7 @@ export const IssuesPage = Html.component({
                     required: "",
                     maxlength: String(MAX_TITLE),
                   }),
-                  h.label
-                    .attr("for", "body")
-                    .children("Description (Markdown)"),
-                  h.textarea
-                    .attrs({ id: "body", name: "body", rows: "6" })
-                    .key(templateKey(h.queries.templates))
-                    .onMount(
-                      startText(templateOf(h.queries.templates, "issue")),
-                    ),
+                  ...descriptionField(h, "body", h.queries.templates, "issue"),
                   h.button
                     .class("primary")
                     .attr("type", "submit")

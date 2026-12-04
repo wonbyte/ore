@@ -145,8 +145,7 @@ export function templateOf(
 }
 
 // A textarea's starting text, set once when it mounts (a textarea's
-// value is not an attribute); typing is never overwritten. Key the
-// textarea by `templateKey` so it mounts again once the template loads.
+// value is not an attribute).
 const StartText = Mount.make(
   "StartText",
   { args: { text: Schema.String } },
@@ -156,14 +155,27 @@ const StartText = Mount.make(
     }),
 );
 
-export function startText(text: string) {
-  return StartText({ text }).pipe(Mount.map(() => Component.noop));
-}
-
-export function templateKey(
-  templates: AsyncResult.AsyncResult<unknown, unknown>,
-): string {
-  return AsyncResult.isSuccess(templates) ? "template" : "blank";
+// A new issue's or pull request's description field. It waits for the
+// templates query to settle, then mounts once with the template as its
+// text, so nothing typed is ever replaced.
+export function descriptionField<Msg>(
+  h: Html.H<Msg>,
+  id: string,
+  templates: AsyncResult.AsyncResult<typeof Templates.Type, ApiError>,
+  kind: "issue" | "pull",
+) {
+  return [
+    h.label.attr("for", id).children("Description (Markdown)"),
+    AsyncResult.isInitial(templates)
+      ? h.p.class("muted").children("Loading…")
+      : h.textarea
+          .attrs({ id, name: "body", rows: "6" })
+          .onMount(
+            StartText({ text: templateOf(templates, kind) }).pipe(
+              Mount.map(() => Component.noop),
+            ),
+          ),
+  ];
 }
 
 // User-written Markdown, rendered without raw HTML and with only safe
