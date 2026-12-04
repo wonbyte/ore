@@ -706,7 +706,7 @@ export const IssuePage = Html.component({
                 : h.p
                     .class("muted")
                     .children(`Assigned to ${issue.assignees.join(", ")}`),
-              markdown(h, issue.body),
+              markdown(h, issue.body, { owner, name }),
               mayChange && session !== null && session.scope !== "read"
                 ? h.p(
                     h.a
@@ -765,7 +765,7 @@ export const IssuePage = Html.component({
                           ]
                         : null,
                     ),
-                    markdown(h, comment.body),
+                    markdown(h, comment.body, { owner, name }),
                   ),
               ),
             ),

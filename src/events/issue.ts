@@ -27,6 +27,8 @@ export interface IssueEvent {
   readonly requestId: string;
   // For "commented": the comment.
   readonly commentId?: string;
+  // Logins the text this event wrote mentions (an edit: those it added).
+  readonly mentions?: readonly string[];
   // For "closed" by a merged pull request: its number.
   readonly pull?: number;
 }

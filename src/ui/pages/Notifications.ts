@@ -23,6 +23,13 @@ const ACTIONS: Record<string, string> = {
   reviewed: "reviewed",
   review_dismissed: "dismissed a review on",
   ready_for_review: "marked ready for review",
+  edited: "edited",
+};
+
+const REASONS: Record<string, string> = {
+  mention: "mentioned you",
+  participating: "participating",
+  watching: "watching",
 };
 
 export const NotificationsPage = Html.component({
@@ -104,7 +111,7 @@ export const NotificationsPage = Html.component({
                           h.time
                             .attr("datetime", entry.at)
                             .children(date(entry.at)),
-                          ` · ${entry.reason === "participating" ? "participating" : "watching"}`,
+                          ` · ${REASONS[entry.reason] ?? "watching"}`,
                         ),
                         ...(csrf !== null && entry.unread
                           ? [

@@ -44,6 +44,8 @@ export interface PullRequestEvent {
   readonly requestId: string;
   // For review activity: the review or thread concerned.
   readonly reviewId?: string;
+  // Logins the text this event wrote mentions (an edit: those it added).
+  readonly mentions?: readonly string[];
   readonly threadId?: string;
 }
 
