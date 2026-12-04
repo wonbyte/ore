@@ -329,7 +329,9 @@ export const TreePage = Html.component({
           onFailure: () => null,
           onSuccess: ({ value }) =>
             h.div.class("repo-meta").children(
-              value.description === "" ? null : h.p(value.description),
+              value.description === ""
+                ? null
+                : h.p.class("description").children(value.description),
               value.forkedFrom === undefined
                 ? null
                 : h.p
