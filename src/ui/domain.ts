@@ -742,7 +742,6 @@ export const Notifications = Schema.Struct({
 });
 export type Notifications = typeof Notifications.Type;
 
-// The viewer's starred repositories, newest first; `next` pages back.
 // The explore page's repositories (src/api/explore.ts).
 export const Explored = Schema.Struct({
   topic: Schema.NullOr(Schema.String),
@@ -760,6 +759,7 @@ export const Explored = Schema.Struct({
   next: Schema.NullOr(Schema.Number),
 });
 
+// The viewer's starred repositories, newest first; `next` pages back.
 export const Starred = Schema.Struct({
   repos: Schema.Array(
     Schema.Struct({

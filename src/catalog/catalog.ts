@@ -111,6 +111,22 @@ function writeOptions(
 
 export type PushRecordOutcome = "recorded" | "stale";
 
+// Whether the explore lists show a repository.
+function exploreListed(repo: RepoRecord | null): boolean {
+  return (
+    repo !== null && repo.visibility === "public" && repo.state === "active"
+  );
+}
+
+function exploreEntry(repo: RepoRecord, now: Date): ExploreEntry {
+  return {
+    owner: repo.owner,
+    name: repo.name,
+    generation: repo.generation,
+    at: now.toISOString(),
+  };
+}
+
 export class Catalog {
   readonly #db: StrataClient;
 
@@ -1158,6 +1174,14 @@ export class Catalog {
           },
         ],
       );
+      return meta.value;
+    }).then(async (result) => {
+      if (result === "stale") return result;
+      try {
+        await this.touchExplore(result);
+      } catch {
+        // Best effort, as for the other explore writes.
+      }
       return "recorded";
     });
   }
@@ -2048,39 +2072,65 @@ export class Catalog {
 
   // Keeps the explore lists in step with a repository changing from
   // `before` (null when new) to `after`: a public, active repository is in
-  // the recent list (moved to the front by activity, at most hourly) and in
-  // each of its topics' lists. Callers treat this as best effort; readers
-  // drop entries that no longer hold.
+  // the recent list and in each of its topics' lists. Only a change of
+  // what the lists hold (listed or not, name, topics) touches them; each
+  // such change also puts back an entry an earlier failure left out.
+  // Callers treat this as best effort; readers drop what no longer holds.
   async indexExplore(
     before: RepoRecord | null,
     after: RepoRecord,
     now = new Date(),
   ): Promise<void> {
-    const listed = (repo: RepoRecord | null): boolean =>
-      repo !== null && repo.visibility === "public" && repo.state === "active";
-    const was = listed(before);
-    const is = listed(after);
-    const entry: ExploreEntry = {
-      owner: after.owner,
-      name: after.name,
-      generation: after.generation,
-      at: now.toISOString(),
-    };
+    const was = exploreListed(before);
+    const is = exploreListed(after);
     const oldTopics = was ? (before?.topics ?? []) : [];
     const newTopics = is ? (after.topics ?? []) : [];
-    const work: Promise<void>[] = [];
-    if (is) work.push(this.#exploreAdd(keys.exploreRecent(), entry, now));
-    else if (was)
-      work.push(this.#exploreDrop(keys.exploreRecent(), [after.generation]));
-    for (const topic of newTopics)
-      if (!oldTopics.includes(topic))
-        work.push(this.#exploreAdd(keys.topicRepos(topic), entry, null));
+    if (
+      was === is &&
+      before?.owner === after.owner &&
+      before.name === after.name &&
+      oldTopics.length === newTopics.length &&
+      oldTopics.every((topic, i) => newTopics[i] === topic)
+    )
+      return;
+    const work: Promise<unknown>[] = [];
+    const gone = [{ generation: after.generation }];
+    if (!is) {
+      if (was) work.push(this.#exploreDrop(keys.exploreRecent(), gone));
+    } else {
+      // Newly listed: a fresh entry, so a reader's prune of the old one
+      // (made while it was private) cannot take it out.
+      const entry = exploreEntry(after, now);
+      const mode = was ? "ensure" : "force";
+      work.push(this.#exploreAdd(keys.exploreRecent(), entry, mode, now));
+      for (const topic of newTopics)
+        work.push(this.#exploreAdd(keys.topicRepos(topic), entry, mode, now));
+    }
     for (const topic of oldTopics)
       if (!newTopics.includes(topic))
-        work.push(
-          this.#exploreDrop(keys.topicRepos(topic), [after.generation]),
-        );
+        work.push(this.#exploreDrop(keys.topicRepos(topic), gone));
     await Promise.all(work);
+  }
+
+  // Activity (a push): moves a listed repository to the front of the
+  // recent list, at most once per EXPLORE_REFRESH_MS, and then puts back
+  // any topic entry missing. This is also how repositories from before
+  // the lists existed join them.
+  async touchExplore(repo: RepoRecord, now = new Date()): Promise<void> {
+    if (!exploreListed(repo)) return;
+    const entry = exploreEntry(repo, now);
+    const moved = await this.#exploreAdd(
+      keys.exploreRecent(),
+      entry,
+      "refresh",
+      now,
+    );
+    if (moved)
+      await Promise.all(
+        (repo.topics ?? []).map((topic) =>
+          this.#exploreAdd(keys.topicRepos(topic), entry, "ensure", now),
+        ),
+      );
   }
 
   // The recent list, or a topic's.
@@ -2089,54 +2139,66 @@ export class Catalog {
     return parse<ExploreEntry[]>(await this.#db.get(key))?.value ?? [];
   }
 
-  // Drops entries readers found stale.
+  // Drops entries a reader found stale, each only if it is still the
+  // entry the reader saw (a re-added one is newer).
   async pruneExplore(
     topic: string | null,
-    generations: readonly string[],
+    seen: readonly ExploreEntry[],
   ): Promise<void> {
-    if (generations.length === 0) return;
+    if (seen.length === 0) return;
     await this.#exploreDrop(
       topic === null ? keys.exploreRecent() : keys.topicRepos(topic),
-      generations,
+      seen,
     );
   }
 
-  // Puts the entry first. With `refreshAt`, an entry already there under
-  // the same name stays put unless it is older than EXPLORE_REFRESH_MS.
+  // Puts the entry first and answers whether it wrote. "force" always
+  // does; "ensure" leaves an entry already there under the same name;
+  // "refresh" also leaves one younger than EXPLORE_REFRESH_MS.
   async #exploreAdd(
     key: string,
     entry: ExploreEntry,
-    refreshAt: Date | null,
-  ): Promise<void> {
-    await withRetry(RETRIES, async () => {
+    mode: "force" | "ensure" | "refresh",
+    now: Date,
+  ): Promise<boolean> {
+    return withRetry(RETRIES, async () => {
       const current = parse<ExploreEntry[]>(await this.#db.get(key));
       const entries = current?.value ?? [];
       const held = entries.find((e) => e.generation === entry.generation);
       if (
+        mode !== "force" &&
         held !== undefined &&
         held.owner === entry.owner &&
         held.name === entry.name &&
-        (refreshAt === null ||
-          refreshAt.getTime() - Date.parse(held.at) < EXPLORE_REFRESH_MS)
+        (mode === "ensure" ||
+          now.getTime() - Date.parse(held.at) < EXPLORE_REFRESH_MS)
       )
-        return;
+        return false;
       const next = [
         entry,
         ...entries.filter((e) => e.generation !== entry.generation),
       ].slice(0, MAX_EXPLORE_ENTRIES);
       await this.#db.put(key, JSON.stringify(next), writeOptions(current));
+      return true;
     });
   }
 
+  // Drops the entries of these generations (only those with the same
+  // `at`, when one is given).
   async #exploreDrop(
     key: string,
-    generations: readonly string[],
+    drop: readonly { readonly generation: string; readonly at?: string }[],
   ): Promise<void> {
     await withRetry(RETRIES, async () => {
       const current = parse<ExploreEntry[]>(await this.#db.get(key));
       if (current === null) return;
       const next = current.value.filter(
-        (e) => !generations.includes(e.generation),
+        (e) =>
+          !drop.some(
+            (d) =>
+              d.generation === e.generation &&
+              (d.at === undefined || d.at === e.at),
+          ),
       );
       if (next.length === current.value.length) return;
       await this.#db.put(key, JSON.stringify(next), writeOptions(current));
