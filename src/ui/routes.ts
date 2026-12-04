@@ -221,7 +221,6 @@ export const AppRoute = Route.union({
     params: repo,
     search: { ...issueState, ...formResult },
   }),
-  // Milestones, open or closed; `error` and `done` are from its forms.
   Releases: Route.make("/:owner/:name/releases", {
     params: repo,
     search: { ...formResult, done: Schema.optional(Schema.String) },
@@ -235,6 +234,7 @@ export const AppRoute = Route.union({
     params: { ...repo, id: Schema.String },
     search: { ...formResult, done: Schema.optional(Schema.String) },
   }),
+  // Milestones, open or closed; `error` and `done` are from its forms.
   Milestones: Route.make("/:owner/:name/milestones", {
     params: repo,
     search: {

@@ -1624,7 +1624,10 @@ export const createRelease = formRoute({
   back: (params) => `${releasesPath(params)}/new`,
   done: (params, answer) =>
     releasePath(params, (answer as { id?: unknown } | null)?.id),
-  refusal: (status) => (status === 409 ? "release-exists" : undefined),
+  refusal: (status, message) =>
+    status === 409 && message.includes("already has a release")
+      ? "release-exists"
+      : undefined,
 });
 
 // POST /<owner>/<name>/releases/<id>/edit: name, notes, flags.
@@ -1680,9 +1683,15 @@ export const uploadReleaseAsset: ApiHandler = async (context) => {
   if (found === null)
     return redirect(`/login?next=${encodeURIComponent(back)}`);
   // Browsers send a length; a body without one is checked once read.
-  const declared = Number(context.request.headers.get("content-length") ?? "0");
-  if (!Number.isSafeInteger(declared) || declared < 0)
+  // A length up front, so an oversized upload is refused before it is
+  // read.
+  const declared = Number(
+    context.request.headers.get("content-length") ?? "NaN",
+  );
+  if (!Number.isSafeInteger(declared) || declared < 0) {
+    await context.request.body?.cancel();
     return redirect(withError(back, "invalid"));
+  }
   if (declared > MAX_FORM_UPLOAD_BYTES + 64 * 1024) {
     await context.request.body?.cancel();
     return redirect(withError(back, "too-large"));

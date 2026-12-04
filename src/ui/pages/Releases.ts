@@ -195,7 +195,6 @@ export const ReleasePage = Html.component({
         params: { owner, name, id },
         search: {},
       });
-      const base = `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/releases/${encodeURIComponent(id)}`;
       const session = AsyncResult.isSuccess(h.queries.session)
         ? h.queries.session.value
         : null;
@@ -221,8 +220,10 @@ export const ReleasePage = Html.component({
         AsyncResult.match(h.queries.release, {
           onInitial: () => loading(h, "release"),
           onFailure: (result) => failed(h, result, "release", here),
-          onSuccess: ({ value: release }) =>
-            h.div(
+          onSuccess: ({ value: release }) => {
+            // The release's own id: the page may be /releases/latest.
+            const base = `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/releases/${encodeURIComponent(release.id)}`;
+            return h.div(
               h.h2(release.name, " ", ...badges(h, release)),
               h.p.class("muted").children(
                 h.span.class("badge").children(release.tag),
@@ -233,15 +234,19 @@ export const ReleasePage = Html.component({
                       .attr("datetime", release.publishedAt)
                       .children(date(release.publishedAt)),
                 " · ",
-                h.a
-                  .attr(
-                    "href",
-                    AppRoute.Tree.href({
-                      params: { owner, name },
-                      search: { ref: release.tag },
-                    }),
-                  )
-                  .children("Browse files"),
+                release.target !== null
+                  ? h.span
+                      .class("muted")
+                      .children(`tag made at ${release.target} when published`)
+                  : h.a
+                      .attr(
+                        "href",
+                        AppRoute.Tree.href({
+                          params: { owner, name },
+                          search: { ref: release.tag },
+                        }),
+                      )
+                      .children("Browse files"),
               ),
               markdown(h, release.body),
               h.h3("Files"),
@@ -252,7 +257,7 @@ export const ReleasePage = Html.component({
                       h.li.key(asset.name).children(
                         h.a
                           .attrs({
-                            href: `/api/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/releases/${encodeURIComponent(id)}/assets/${encodeURIComponent(asset.name)}`,
+                            href: `/api/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/releases/${encodeURIComponent(release.id)}/assets/${encodeURIComponent(asset.name)}`,
                             download: asset.name,
                           })
                           .children(asset.name),
@@ -354,7 +359,8 @@ export const ReleasePage = Html.component({
                         .children("Delete release"),
                     ),
                   ]),
-            ),
+            );
+          },
         }),
       );
     },

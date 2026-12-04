@@ -645,14 +645,20 @@ starts GitHub's own workflows there.
 A release names a tag, with notes (Markdown) and attached files. Writers
 make one from the Releases page (linked from the repository's page) or
 the API. If the tag does not exist yet, the release creates it at a
-target branch or commit, through the same push rules as any tag. A
-release saved as a draft is shown only to writers until it is
-published. Files are uploaded through the API (raw bytes, up to 100 MB,
-streamed into the R2 bucket that holds Git LFS objects) or from the
-release page (up to 25 MiB). They download from
+target branch or commit, through the same push rules as any tag, once
+the release is recorded; if the tag is refused, so is the release. A
+release saved as a draft is shown only to writers until it is published,
+and a draft's new tag is created only when it is published (the draft
+shows its `target` until then). Files are uploaded through the API (raw
+bytes with a Content-Length, up to 100 MB, streamed into the R2 bucket
+that holds Git LFS objects) or from the release page (up to 25 MiB).
+Uploading a file under a name already used replaces it once the new one
+is stored. They download from
 `/api/repos/<owner>/<name>/releases/<id>/assets/<file>` for anyone who
-can read the repository. Deleting a release deletes its files but keeps
-its tag. Deleting the repository purges every file with its LFS objects.
+can read the repository; only a published release's files in a public
+repository may be kept by shared caches, for a minute. Deleting a
+release deletes its files but keeps its tag. Deleting the repository
+purges every file with its LFS objects.
 
 ### Webhooks
 
