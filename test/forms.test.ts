@@ -1663,7 +1663,12 @@ describe("web UI forms", () => {
     const read = async (sha: string) =>
       call("GET", `/api/repos/${repo}/commits/${sha}`, { token: owner.token });
     const head = (await (await read(headSha)).json()) as {
-      commit: { hash: string; parents: string[]; message: string };
+      commit: {
+        hash: string;
+        parents: string[];
+        message: string;
+        treeHash: string;
+      };
       files: { path: string; status: string; patch?: string }[];
       truncated: boolean;
     };
@@ -1679,6 +1684,8 @@ describe("web UI forms", () => {
     expect(root.files.map((file) => file.status)).toEqual(["added"]);
     expect((await read("not-a-sha")).status).toBe(404);
     expect((await read("1".repeat(40))).status).toBe(404);
+    // A tree's id is no commit.
+    expect((await read(head.commit.treeHash)).status).toBe(404);
     await call("PUT", `/api/repos/${repo}/commits/${headSha}/checks/lint`, {
       token: writer.token,
       body: { conclusion: "success" },

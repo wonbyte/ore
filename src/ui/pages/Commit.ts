@@ -10,46 +10,20 @@ import type { PullFile } from "../domain";
 import { AppRoute } from "../routes";
 import { administers, failed, isoTime, loading, repoHeader } from "../views";
 import { checkList } from "./Checks";
-import { numberLines, OMITTED } from "./PullChanges";
+import { diffFile } from "./PullChanges";
 
 function fileView<Msg>(h: Html.H<Msg>, file: PullFile, index: number) {
-  const counts =
-    file.additions === undefined
-      ? ""
-      : ` +${file.additions} −${file.deletions ?? 0}`;
-  return h.li
-    .key(file.path)
-    .attr("id", `file-${index}`)
-    .children(
-      h.p(
-        h.span.class("badge", `file-${file.status}`).children(file.status),
-        " ",
-        h.code(file.path),
-        h.span.class("muted").children(counts),
+  return diffFile(h, file, index, (line, i) =>
+    h.div
+      .key(String(i))
+      .class("line", line.kind)
+      .children(
+        h.span
+          .class("ln")
+          .children(line.line === undefined ? "" : String(line.line)),
+        h.span.class("code").children(line.text),
       ),
-      file.patch === undefined || file.patch === ""
-        ? h.p
-            .class("muted")
-            .children(
-              (file.patchOmitted !== undefined && OMITTED[file.patchOmitted]) ||
-                (file.patch === ""
-                  ? "No lines changed."
-                  : "This diff was not loaded."),
-            )
-        : h.div.class("diff").children(
-            ...numberLines(file.patch).map((line, i) =>
-              h.div
-                .key(String(i))
-                .class("line", line.kind)
-                .children(
-                  h.span
-                    .class("ln")
-                    .children(line.line === undefined ? "" : String(line.line)),
-                  h.span.class("code").children(line.text),
-                ),
-            ),
-          ),
-    );
+  );
 }
 
 export const CommitPage = Html.component({
@@ -94,7 +68,9 @@ export const CommitPage = Html.component({
         AsyncResult.match(h.queries.commit, {
           onInitial: () => loading(h, "commit"),
           onFailure: (result) => failed(h, result, "commit", here),
-          onSuccess: ({ value: { commit, files, truncated } }) => {
+          onSuccess: ({
+            value: { commit, files, truncated, parentMissing, ci },
+          }) => {
             const [subject = "", ...rest] = commit.message.split("\n");
             const body = rest.join("\n").trim();
             return h.article(
@@ -141,12 +117,27 @@ export const CommitPage = Html.component({
                 onInitial: () => null,
                 onFailure: () => null,
                 onSuccess: ({ value }) =>
-                  checkList(h, owner, name, sha, value.checks, [], null),
+                  checkList(
+                    h,
+                    owner,
+                    name,
+                    sha,
+                    value.checks,
+                    [],
+                    ci?.id ?? null,
+                  ),
               }),
               commit.parents.length > 1
                 ? h.p
                     .class("muted")
                     .children("A merge: the changes against its first parent.")
+                : null,
+              parentMissing === true
+                ? h.p
+                    .class("muted")
+                    .children(
+                      "Its parent is not stored here, so every file is shown as added.",
+                    )
                 : null,
               files.length === 0
                 ? h.p.class("muted").children("No files changed.")

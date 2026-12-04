@@ -343,6 +343,12 @@ export const CommitDetail = Schema.Struct({
   }),
   files: Schema.Array(PullFile),
   truncated: Schema.Boolean,
+  // Its first parent is not stored (a shallow history's oldest commit).
+  parentMissing: Schema.optional(Schema.Boolean),
+  // Its ore/ci run (no id for one that never started).
+  ci: Schema.optional(
+    Schema.Struct({ id: Schema.NullOr(Schema.String), status: Schema.String }),
+  ),
 });
 export const CommitChecks = Schema.Struct({
   sha: Schema.String,

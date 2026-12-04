@@ -7,7 +7,7 @@
 
 import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { Component, Head } from "effect/ui";
+import { Component, Head, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
   CurrentSession,
@@ -49,7 +49,7 @@ const FilesProps = Schema.Struct({
   error: Schema.optional(Schema.String),
 });
 
-export const OMITTED: Record<string, string> = {
+const OMITTED: Record<string, string> = {
   too_large: "This diff is too large to show.",
   binary: "Binary file.",
   submodule: "A submodule.",
@@ -59,7 +59,7 @@ export const OMITTED: Record<string, string> = {
 // One line of a patch, numbered as the API places a thread: an added or
 // unchanged line by its number in the head's file ("new"), a removed
 // line by its number in the base's ("old").
-interface DiffLine {
+export interface DiffLine {
   readonly text: string;
   readonly kind: "hunk" | "add" | "del" | "note" | "context";
   readonly side?: "new" | "old";
@@ -272,11 +272,16 @@ function lineView<Msg>(
   ];
 }
 
-function fileView<Msg>(
+// One changed file: its status, path and counts, then its diff, each line
+// drawn by `line` (or why there is no diff).
+export function diffFile<Msg>(
   h: Html.H<Msg>,
   file: PullFile,
   index: number,
-  notes: Annotations,
+  line: (
+    line: DiffLine,
+    index: number,
+  ) => View.Content<Msg> | ReadonlyArray<View.Content<Msg>>,
 ) {
   const counts =
     file.additions === undefined
@@ -305,12 +310,19 @@ function fileView<Msg>(
             )
         : h.div
             .class("diff")
-            .children(
-              ...numberLines(file.patch).flatMap((line, i) =>
-                lineView(h, file, notes, line, i),
-              ),
-            ),
+            .children(...numberLines(file.patch).flatMap(line)),
     );
+}
+
+function fileView<Msg>(
+  h: Html.H<Msg>,
+  file: PullFile,
+  index: number,
+  notes: Annotations,
+) {
+  return diffFile(h, file, index, (line, i) =>
+    lineView(h, file, notes, line, i).filter((part) => part !== null),
+  );
 }
 
 export const PullFilesPage = Html.component({
