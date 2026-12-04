@@ -594,6 +594,17 @@ in `.ore/`, `.github/`, the root, then `docs/`, as CODEOWNERS is. A
 template larger than the description it would fill (32 KiB), or a
 symbolic link, is skipped.
 
+### Reactions
+
+Anyone who can read a repository and is signed in with a token that is
+not read-only puts reactions (`+1`, `-1`, `laugh`, `hooray`, `confused`,
+`heart`, `rocket`, `eyes`) on an issue, a pull request or an issue
+comment: one of each per person, at most 200 people per reaction. The
+record's `reactions` names who reacted with each. A reaction is not
+activity: it leaves `updatedAt`, notifications and the event feed alone.
+Pages show the reactions under each text, with buttons to add or take
+yours away.
+
 ### Blame
 
 `GET /api/repos/:owner/:name/blame?ref=&path=` says which commit last
@@ -1102,6 +1113,9 @@ route means an admin-scoped token is required.
 | `GET /api/repos/:owner/:name/issues/:number/comments/:id`               | read             | one comment                                                                                                                                                                                                                                                                                                                 |
 | `PATCH /api/repos/:owner/:name/issues/:number/comments/:id`             | author           | `{ body }`                                                                                                                                                                                                                                                                                                                  |
 | `GET /api/repos/:owner/:name/templates`                                 | read             | `{ issue, pull }`: each `{ path, body }` or null, from the default branch                                                                                                                                                                                                                                                   |
+| `PUT`/`DELETE /api/repos/:o/:n/issues/:number/reactions/:r`             | PAT(write)       | add or take away your reaction `:r` on an issue; `{ reactions }`                                                                                                                                                                                                                                                            |
+| `PUT`/`DELETE …/issues/:number/comments/:comment/reactions/:r`          | PAT(write)       | the same on an issue comment                                                                                                                                                                                                                                                                                                |
+| `PUT`/`DELETE /api/repos/:o/:n/pulls/:number/reactions/:r`              | PAT(write)       | the same on a pull request                                                                                                                                                                                                                                                                                                  |
 | `GET`/`POST /api/repos/:owner/:name/labels`                             | read / write     | list the labels; create `{ name, color, description? }`                                                                                                                                                                                                                                                                     |
 | `PATCH`/`DELETE /api/repos/:owner/:name/labels/:name`                   | write            | change `{ color?, description? }`; delete                                                                                                                                                                                                                                                                                   |
 | `GET`/`POST /api/repos/:owner/:name/milestones`                         | read / write     | list (`state`: open (default), closed or all; by due date) with `open` and `closed` issue counts; create `{ title, description?, dueOn? }` (YYYY-MM-DD)                                                                                                                                                                     |
@@ -1542,6 +1556,7 @@ read for the ore-ci deploy.
 | 6at  | Auto-merge: merge a pull request on its own once nothing blocks it                                                | done     |
 | 6au  | Mentions: notify `@login`, and link `@login` and `#N` in Markdown                                                 | done     |
 | 6av  | Issue and pull request templates                                                                                  | done     |
+| 6aw  | Reactions on issues, pull requests and comments                                                                   | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

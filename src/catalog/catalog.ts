@@ -1432,6 +1432,8 @@ export class Catalog {
     repo: RepoRef,
     number: number,
     change: (current: PullRequestRecord) => PullRequestRecord,
+    // Whether the change counts as activity (reactions do not).
+    { touch = true }: { readonly touch?: boolean } = {},
   ): Promise<PullRequestRecord> {
     return withRetry(RETRIES, async () => {
       const pullKey = keys.repoPull(repo, number);
@@ -1453,7 +1455,7 @@ export class Catalog {
           ? changed
           : without),
         number,
-        updatedAt: new Date().toISOString(),
+        updatedAt: touch ? new Date().toISOString() : current.value.updatedAt,
       };
       const open = parse<OpenPull[]>(rawOpen);
       const others = (open?.value ?? []).filter(
@@ -1647,6 +1649,8 @@ export class Catalog {
     repo: RepoRef,
     number: number,
     change: (current: IssueRecord) => IssueRecord,
+    // Whether the change counts as activity (reactions do not).
+    { touch = true }: { readonly touch?: boolean } = {},
   ): Promise<IssueRecord> {
     return withRetry(RETRIES, async () => {
       const key = keys.repoIssue(repo, number);
@@ -1657,7 +1661,7 @@ export class Catalog {
       const next: IssueRecord = {
         ...changed,
         number,
-        updatedAt: new Date().toISOString(),
+        updatedAt: touch ? new Date().toISOString() : current.value.updatedAt,
       };
       await this.#db.put(key, JSON.stringify(next), {
         ifMatch: current.version,

@@ -54,6 +54,7 @@
 // Values are JSON and must stay below stratadb's 65,536-byte cap. Each list
 // and map has a bound sized to stay below it with the longest names allowed.
 
+import type { Reactions } from "../reactions";
 import type { Sealed } from "../ci/sealed";
 import type { BranchRules, Role } from "../git/policy";
 import type { PatRecord } from "../auth/pat";
@@ -288,6 +289,7 @@ export interface PullRequestRecord {
     readonly head: string;
     readonly base: string | null;
   };
+  readonly reactions?: Reactions;
 }
 
 export type IssueState = "open" | "closed";
@@ -318,6 +320,7 @@ export interface IssueRecord {
   // The id of its milestone, if any. A milestone deleted since is no
   // longer shown.
   readonly milestone?: string;
+  readonly reactions?: Reactions;
 }
 
 // A milestone: a set of issues working towards a date. `dueOn` is a
@@ -350,6 +353,7 @@ export interface IssueCommentRecord {
   readonly body: string;
   readonly createdAt: string;
   readonly updatedAt?: string;
+  readonly reactions?: Reactions;
 }
 
 // A label a repository's issues can carry. Names are unique ignoring

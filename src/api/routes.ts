@@ -19,6 +19,7 @@ import * as forks from "./forks";
 import * as stars from "./stars";
 import * as notifications from "./notifications";
 import * as templates from "./templates";
+import * as reactions from "./reactions";
 import * as hooks from "./hooks";
 import * as releases from "./releases";
 import * as forms from "./forms";
@@ -219,6 +220,36 @@ export function buildRouter(): Router<h.ApiHandler> {
     )
     .add("GET", "/api/repos/:owner/:name/labels", issues.listLabels)
     .add("GET", "/api/repos/:owner/:name/templates", templates.getTemplates)
+    .add(
+      "PUT",
+      "/api/repos/:owner/:name/issues/:number/reactions/:reaction",
+      reactions.reactToIssue,
+    )
+    .add(
+      "DELETE",
+      "/api/repos/:owner/:name/issues/:number/reactions/:reaction",
+      reactions.unreactToIssue,
+    )
+    .add(
+      "PUT",
+      "/api/repos/:owner/:name/issues/:number/comments/:comment/reactions/:reaction",
+      reactions.reactToComment,
+    )
+    .add(
+      "DELETE",
+      "/api/repos/:owner/:name/issues/:number/comments/:comment/reactions/:reaction",
+      reactions.unreactToComment,
+    )
+    .add(
+      "PUT",
+      "/api/repos/:owner/:name/pulls/:number/reactions/:reaction",
+      reactions.reactToPull,
+    )
+    .add(
+      "DELETE",
+      "/api/repos/:owner/:name/pulls/:number/reactions/:reaction",
+      reactions.unreactToPull,
+    )
     .add("POST", "/api/repos/:owner/:name/labels", issues.createLabel)
     .add("PATCH", "/api/repos/:owner/:name/labels/:label", issues.updateLabel)
     .add("DELETE", "/api/repos/:owner/:name/labels/:label", issues.deleteLabel)
@@ -350,6 +381,8 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/settings/keys/:key/delete", forms.deleteSshKey)
     .add("POST", "/:owner/:name/issues", forms.createIssue)
     .add("POST", "/:owner/:name/issues/:number/comments", forms.addIssueComment)
+    .add("POST", "/:owner/:name/issues/:number/reactions", forms.reactToIssue)
+    .add("POST", "/:owner/:name/pulls/:number/reactions", forms.reactToPull)
     .add("POST", "/:owner/:name/issues/:number/state", forms.setIssueState)
     .add("POST", "/:owner/:name/issues/:number/edit", forms.editIssue)
     .add(
