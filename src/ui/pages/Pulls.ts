@@ -642,6 +642,45 @@ export const PullPage = Html.component({
               ),
             );
 
+      // Who is asked to review it, and for the author or a writer, a form
+      // to change that.
+      const reviewersView =
+        pull === null || pull.state !== "open"
+          ? null
+          : h.div.class("reviewers").children(
+              h.p.children(
+                h.strong("Reviewers: "),
+                (pull.reviewers ?? []).length === 0
+                  ? h.span.class("muted").children("none requested")
+                  : (pull.reviewers ?? []).join(", "),
+              ),
+              !mayChangeState || csrf === null
+                ? null
+                : h.details.class("reviewers-form").children(
+                    h.summary("Request reviewers"),
+                    writeForm(
+                      h,
+                      `${base}/reviewers`,
+                      csrf,
+                      h.label
+                        .attr("for", "reviewers")
+                        .children(
+                          "Logins, separated by spaces or commas (empty to ask no one)",
+                        ),
+                      h.input.attrs({
+                        id: "reviewers",
+                        name: "reviewers",
+                        autocomplete: "off",
+                        value: (pull.reviewers ?? []).join(", "),
+                      }),
+                      h.button
+                        .class("primary")
+                        .attr("type", "submit")
+                        .children("Save reviewers"),
+                    ),
+                  ),
+            );
+
       // Behind its base: writers merge the base in, on a branch of this
       // repository (ore does not write a fork's).
       const updateForm =
@@ -840,6 +879,7 @@ export const PullPage = Html.component({
                       .children("Edit"),
                   )
                 : null,
+              reviewersView,
               pull.state !== "open"
                 ? null
                 : h.aside

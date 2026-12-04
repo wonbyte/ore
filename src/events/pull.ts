@@ -27,7 +27,8 @@ export type PullRequestAction =
   | "auto_merge_enabled"
   | "auto_merge_disabled"
   | "locked"
-  | "unlocked";
+  | "unlocked"
+  | "review_requested";
 
 export interface PullRequestEvent {
   readonly type: "pull_request";
@@ -51,6 +52,8 @@ export interface PullRequestEvent {
   // Logins the text this event wrote mentions (an edit: those it added).
   readonly mentions?: readonly string[];
   readonly threadId?: string;
+  // For "review_requested": the users newly asked to review.
+  readonly reviewers?: readonly string[];
   // For "edited": a renamed title.
   readonly title?: { readonly from: string; readonly to: string };
 }

@@ -433,6 +433,30 @@ export const createReview: ApiHandler = async (context) => {
       refuseIfLocked(current, writer);
     },
   );
+  // A requested reviewer who reviewed is no longer waited on.
+  if ((pull.reviewers ?? []).includes(by))
+    try {
+      await context.catalog.updatePull(
+        repo,
+        pull.number,
+        (current) => {
+          const left = (current.reviewers ?? []).filter(
+            (login) => login !== by,
+          );
+          if (left.length === (current.reviewers ?? []).length) return current;
+          const { reviewers: _all, ...rest } = current;
+          return left.length === 0 ? rest : { ...rest, reviewers: left };
+        },
+        { touch: false },
+      );
+    } catch (error) {
+      context.logger.error("pull.reviewer_clear_failed", {
+        owner: repo.owner,
+        repo: repo.name,
+        number: pull.number,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
   await emit(context, repo, pull, "reviewed", by, {
     reviewId: review.id,
     ...mentionField(

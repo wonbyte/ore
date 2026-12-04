@@ -1074,6 +1074,20 @@ export const setPullState = formRoute({
   done: pullPath,
 });
 
+// POST /<owner>/<name>/pulls/<number>/reviewers: the users asked to
+// review it, separated by spaces or commas (an empty field asks no one).
+export const setPullReviewers = formRoute({
+  handler: pulls.updatePull,
+  body: (form) => ({
+    reviewers: (form.get("reviewers") ?? "")
+      .split(/[\s,]+/)
+      .map((login) => login.replace(/^@/, ""))
+      .filter((login) => login !== ""),
+  }),
+  back: pullPath,
+  done: pullPath,
+});
+
 // POST /<owner>/<name>/pulls/<number>/draft: mark it ready for review
 // (draft=false) or turn it back into a draft (draft=true).
 export const setPullDraft = formRoute({

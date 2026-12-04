@@ -518,6 +518,11 @@ export function buildFormRouter(): Router<h.ApiHandler> {
       forms.disableAutoMerge,
     )
     .add("POST", "/:owner/:name/pulls/:number/state", forms.setPullState)
+    .add(
+      "POST",
+      "/:owner/:name/pulls/:number/reviewers",
+      forms.setPullReviewers,
+    )
     .add("POST", "/:owner/:name/pulls/:number/draft", forms.setPullDraft)
     .add(
       "POST",

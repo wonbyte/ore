@@ -29,6 +29,7 @@ const ACTIONS: Record<string, string> = {
 
 const REASONS: Record<string, string> = {
   mention: "mentioned you",
+  review_requested: "review requested",
   participating: "participating",
   watching: "watching",
 };

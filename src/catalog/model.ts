@@ -280,6 +280,9 @@ export interface PullRequestRecord {
   // head it merged the base into (the last MAX_BASE_MERGES): an approval
   // of that head still counts for them, as only the base came in.
   readonly baseMerges?: readonly BaseMerge[];
+  // Users asked to review it who have not reviewed since (at most
+  // MAX_REVIEWERS); a review by one takes them off.
+  readonly reviewers?: readonly string[];
   readonly createdAt: string;
   readonly updatedAt: string;
   // Set when the state is closed.
@@ -362,6 +365,7 @@ export interface MilestoneIssue {
 
 export const MAX_MILESTONES_PER_REPO = 100;
 export const MAX_BASE_MERGES = 20;
+export const MAX_REVIEWERS = 15;
 
 // What happened to an issue or pull request besides its comments and
 // reviews, newest last, at most MAX_TIMELINE (src/events/timeline.ts).
@@ -378,6 +382,8 @@ export interface TimelineEntry {
   readonly milestone?: string | null;
   // A renamed title.
   readonly title?: { readonly from: string; readonly to: string };
+  // Users newly asked to review.
+  readonly reviewers?: readonly string[];
   // Closed by this pull request's merge.
   readonly pull?: number;
 }
@@ -734,7 +740,8 @@ export interface NotificationEntry {
   // "mention": the event's text @mentioned the user; "participating": the
   // user is the author, an assignee, or commented or reviewed;
   // "watching": only through watching the repository.
-  readonly reason: "mention" | "participating" | "watching";
+  readonly reason:
+    "mention" | "review_requested" | "participating" | "watching";
   readonly unread: boolean;
 }
 
