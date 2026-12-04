@@ -273,7 +273,11 @@ by default). Like an import, the copy may still be running when the call
 returns: the fork is `importing` with the source as its import source
 and answers 202, then moves to `active` or `import_failed` the same way.
 A fork records its source as `forkedFrom` (`owner/name`), shown on its
-page; it shares nothing with the source afterwards.
+page; it shares nothing with the source afterwards. The source lists its
+forks (up to 250; when the list is full, forks since deleted make room,
+else a new fork goes unlisted) at `/:owner/:name/forks` and `GET
+/api/repos/:owner/:name/forks`, each as it is named now and only to
+callers who can read it.
 
 ### Creating, moving and deleting
 
@@ -879,6 +883,7 @@ route means an admin-scoped token is required.
 | `POST /api/repos/:owner/:name/forks`                                    | read, PAT(admin) | fork it: `{ owner?, name?, description?, visibility?, defaultBranchOnly? }`; 202 while the copy runs                                                                                                                                                                                                                        |
 | `PUT`/`DELETE /api/repos/:owner/:name/star`                             | read, PAT(write) | star or unstar it for the caller (unstar also after losing access); 204                                                                                                                                                                                                                                                     |
 | `GET /api/repos/:owner/:name/stargazers?before=`                        | read             | `{ count, starred, stargazers, next }`: logins newest first, 100 a page, and whether the caller starred it                                                                                                                                                                                                                  |
+| `GET /api/repos/:owner/:name/forks?before=`                             | read             | `{ count, forks, next }`: its forks the caller can read, newest first, 30 list entries a page, as named now; `count` is the list's length                                                                                                                                                                                   |
 | `GET /api/repos/:owner/:name/subscription`                              | read             | `{ watching, watchers }`                                                                                                                                                                                                                                                                                                    |
 | `PUT`/`DELETE /api/repos/:owner/:name/subscription`                     | read, PAT(write) | watch it or stop for the caller (stop also after losing access, or before an import finishes; at most 250 watchers); 204                                                                                                                                                                                                    |
 | `GET`/`PUT /api/repos/:owner/:name/branch-rules`                        | read / admin     | `{ rules: [{ pattern, requiredRole?, allowDelete?, allowForcePush?, requireCiPass?, requiredChecks?, requiredApprovals?: { humans?, agents? }, requireResolvedThreads?, dismissStaleApprovals? }], tagRules?: [{ pattern, requiredRole?, allowUpdate?, allowDelete? }] }`; one per pattern; `shown?` digest: 409 if changed |
@@ -1257,6 +1262,7 @@ read for the ore-ci deploy.
 | 6aj  | Outgoing webhooks: signed JSON deliveries of a repository's events                                                | done     |
 | 6ak  | Releases: tags with notes and downloadable files                                                                  | done     |
 | 6al  | Rename and transfer repositories; earlier names keep answering                                                    | done     |
+| 6am  | Forks list per repository                                                                                         | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

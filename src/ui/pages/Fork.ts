@@ -7,13 +7,15 @@ import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { CurrentSession, GetRepo } from "../api";
+import { CurrentSession, GetForks, GetRepo } from "../api";
 import { AppRoute } from "../routes";
 import {
   administers,
+  date,
   failed,
   formError,
   loading,
+  pager,
   repoHeader,
   writeForm,
 } from "../views";
@@ -146,3 +148,91 @@ export const ForkPage = Html.component({
     },
   })
   .pipe(Component.provide([CurrentSession.layer, GetRepo.layer]));
+
+// A repository's forks (/:owner/:name/forks), as they are named now; the
+// ones the viewer cannot read are left out.
+export const ForksPage = Html.component({
+  name: "ForksPage",
+  props: Schema.Struct({
+    owner: Schema.String,
+    name: Schema.String,
+    before: Schema.optional(Schema.Number),
+  }),
+  model: Schema.Null,
+  message: Schema.Never,
+  queries: {
+    repo: {
+      query: GetRepo,
+      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+    },
+    forks: {
+      query: GetForks,
+      args: ({ props }) => ({
+        owner: props.owner,
+        name: props.name,
+        before: props.before,
+      }),
+    },
+  },
+})
+  .make({
+    init: () => null,
+    update: () => null,
+    head: ({ props }) => [Head.title(`Forks · ${props.owner}/${props.name}`)],
+    view: (h) => {
+      const { owner, name, before } = h.props;
+      const href = (at: number | undefined) =>
+        AppRoute.Forks.href({
+          params: { owner, name },
+          search: { before: at },
+        });
+      return h.section(
+        repoHeader(h, owner, name, "code", administers(h.queries.repo)),
+        AsyncResult.match(h.queries.forks, {
+          onInitial: () => loading(h, "forks"),
+          onFailure: (result) => failed(h, result, "repository", href(before)),
+          onSuccess: ({ value }) =>
+            h.div(
+              h.h2("Forks"),
+              value.forks.length === 0
+                ? h.p
+                    .class("muted")
+                    .children(
+                      before === undefined
+                        ? "No forks you can see."
+                        : "No more forks you can see.",
+                    )
+                : h.ul.class("list").children(
+                    value.forks.map((fork) =>
+                      h.li.key(fork.fullName).children(
+                        h.a
+                          .attr(
+                            "href",
+                            AppRoute.Repo.href({
+                              params: { owner: fork.owner, name: fork.name },
+                            }),
+                          )
+                          .children(fork.fullName),
+                        " ",
+                        h.span.class("badge").children(fork.visibility),
+                        h.span
+                          .class("muted")
+                          .children(
+                            " · forked ",
+                            h.time
+                              .attr("datetime", fork.forkedAt)
+                              .children(date(fork.forkedAt)),
+                          ),
+                        ...(fork.description === ""
+                          ? []
+                          : [h.p.class("muted").children(fork.description)]),
+                      ),
+                    ),
+                  ),
+              pager(h, before, value.next, href),
+            ),
+        }),
+      );
+    },
+  })
+  .pipe(Component.provide([GetRepo.layer, GetForks.layer]));

@@ -1158,6 +1158,20 @@ export const forkRepo: ApiHandler = async (context) => {
   };
   await context.catalog.createRepoRecord(repo);
   await watchByCreator(context, repo, principal.user.login);
+  // Listed under its source; the fork stands even if that write fails.
+  try {
+    if (!(await context.catalog.addFork(source.repo, repo)))
+      context.logger.warn("repo.fork_unlisted", {
+        source: `${source.repo.owner}/${source.repo.name}`,
+        fork: `${owner}/${name}`,
+      });
+  } catch (error) {
+    context.logger.error("repo.fork_list_failed", {
+      source: `${source.repo.owner}/${source.repo.name}`,
+      fork: `${owner}/${name}`,
+      message: errorMessage(error),
+    });
+  }
   context.logger.info("repo.fork_started", {
     owner,
     repo: name,

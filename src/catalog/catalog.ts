@@ -64,6 +64,8 @@ import {
   type MilestoneIssue,
   type MilestoneRecord,
   type StarEntry,
+  type ForkEntry,
+  MAX_FORKS_LISTED,
   type UserRecord,
   MAX_STARS_PER_USER,
   MAX_NOTIFICATIONS,
@@ -1630,6 +1632,65 @@ export class Catalog {
     );
   }
 
+  // ---- forks ---------------------------------------------------------------
+
+  async getForks(repo: RepoRef): Promise<ForkEntry[]> {
+    return (
+      parse<ForkEntry[]>(await this.#db.get(keys.repoForks(repo)))?.value ?? []
+    );
+  }
+
+  // Lists a fork under its source. When the list is full, entries for
+  // forks that are gone make room; if none are, the fork goes unlisted.
+  // Answers whether it was listed.
+  async addFork(
+    source: RepoRef,
+    fork: RepoRef,
+    now = new Date(),
+  ): Promise<boolean> {
+    return withRetry(RETRIES, async () => {
+      const key = keys.repoForks(source);
+      const current = parse<ForkEntry[]>(await this.#db.get(key));
+      const entries = current?.value ?? [];
+      if (entries.some((entry) => entry.generation === fork.generation))
+        return true;
+      const live =
+        entries.length < MAX_FORKS_LISTED
+          ? entries
+          : await this.#liveEntries(entries);
+      const next = [
+        ...live,
+        {
+          owner: fork.owner,
+          name: fork.name,
+          generation: fork.generation,
+          at: now.toISOString(),
+        },
+      ];
+      const text = JSON.stringify(next);
+      if (next.length > MAX_FORKS_LISTED || byteLength(text) > MAX_VALUE_BYTES)
+        return false;
+      await this.#db.put(key, text, writeOptions(current));
+      return true;
+    });
+  }
+
+  // Drops these entries (by generation) from a repository's fork list.
+  async pruneForks(repo: RepoRef, stale: readonly ForkEntry[]): Promise<void> {
+    if (stale.length === 0) return;
+    const gone = new Set(stale.map((entry) => entry.generation));
+    await withRetry(RETRIES, async () => {
+      const key = keys.repoForks(repo);
+      const current = parse<ForkEntry[]>(await this.#db.get(key));
+      if (current === null) return;
+      const next = current.value.filter((entry) => !gone.has(entry.generation));
+      if (next.length === current.value.length) return;
+      await this.#db.put(key, JSON.stringify(next), {
+        ifMatch: current.version,
+      });
+    });
+  }
+
   async getUserStars(login: string): Promise<StarEntry[]> {
     return (
       parse<StarEntry[]>(await this.#db.get(keys.userStars(login)))?.value ?? []
@@ -1705,7 +1766,7 @@ export class Catalog {
       const live =
         entries.length < MAX_STARS_PER_USER
           ? entries
-          : await this.#liveStars(entries);
+          : await this.#liveEntries(entries);
       const next = [
         ...live,
         {
@@ -1728,9 +1789,13 @@ export class Catalog {
     });
   }
 
-  async #liveStars(entries: readonly StarEntry[]): Promise<StarEntry[]> {
+  // Entries whose repository still exists (found by generation, so one
+  // that moved counts).
+  async #liveEntries(entries: readonly StarEntry[]): Promise<StarEntry[]> {
     const repos = await Promise.all(
-      entries.map((entry) => this.getRepo(entry.owner, entry.name)),
+      entries.map((entry) =>
+        this.findRepo(entry.owner, entry.name, entry.generation),
+      ),
     );
     return entries.filter((entry, at) => {
       const repo = repos[at];

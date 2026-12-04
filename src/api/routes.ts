@@ -13,6 +13,7 @@ import * as refs from "./refs";
 import * as browse from "./browse";
 import * as contents from "./contents";
 import * as milestones from "./milestones";
+import * as forks from "./forks";
 import * as stars from "./stars";
 import * as notifications from "./notifications";
 import * as hooks from "./hooks";
@@ -56,6 +57,7 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("GET", "/api/repos/:owner/:name", h.getRepo)
     .add("PATCH", "/api/repos/:owner/:name", h.updateRepo)
     .add("DELETE", "/api/repos/:owner/:name", h.deleteRepo)
+    .add("GET", "/api/repos/:owner/:name/forks", forks.listForks)
     .add("POST", "/api/repos/:owner/:name/rename", h.renameRepo)
     .add("POST", "/api/repos/:owner/:name/transfer", h.transferRepo)
     .add("POST", "/api/repos/:owner/:name/forks", h.forkRepo)
