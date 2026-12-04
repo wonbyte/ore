@@ -1782,6 +1782,8 @@ export class Catalog {
     repo: RepoRef,
     number: number,
     comment: IssueCommentRecord,
+    // Refuses the issue as it is in the transaction (a lock).
+    check: (issue: IssueRecord) => void = () => {},
   ): Promise<IssueRecord> {
     return withRetry(RETRIES, async () => {
       const issueKey = keys.repoIssue(repo, number);
@@ -1792,6 +1794,7 @@ export class Catalog {
       ]);
       const issue = parse<IssueRecord>(rawIssue);
       if (issue === null) throw new HttpError("not_found", "issue not found");
+      check(issue.value);
       const index = parse<string[]>(rawIndex);
       const ids = index?.value ?? [];
       if (ids.length >= MAX_COMMENTS_PER_ISSUE)
@@ -2958,11 +2961,21 @@ export class Catalog {
     number: number,
     threadId: string,
     comment: CommentRecord,
+    // Refuses the pull request as it is in the transaction (a lock).
+    check: (pull: PullRequestRecord) => void = () => {},
   ): Promise<ThreadRecord> {
     return withRetry(RETRIES, async () => {
       const threadKey = keys.pullThread(repo, number, threadId);
-      const thread = parse<ThreadRecord>(await this.#db.get(threadKey));
-      if (thread === null) throw new HttpError("not_found", "thread not found");
+      const pullKey = keys.repoPull(repo, number);
+      const [rawThread, rawPull] = await Promise.all([
+        this.#db.get(threadKey),
+        this.#db.get(pullKey),
+      ]);
+      const thread = parse<ThreadRecord>(rawThread);
+      const pull = parse<PullRequestRecord>(rawPull);
+      if (thread === null || pull === null)
+        throw new HttpError("not_found", "thread not found");
+      check(pull.value);
       if (thread.value.replies.length >= MAX_REPLIES_PER_THREAD)
         throw new HttpError(
           "unprocessable",
@@ -2973,7 +2986,10 @@ export class Catalog {
         replies: [...thread.value.replies, comment.id],
       };
       await this.#db.commit(
-        [{ key: threadKey, version: thread.version }],
+        [
+          { key: threadKey, version: thread.version },
+          { key: pullKey, version: pull.version },
+        ],
         [
           { key: threadKey, value: JSON.stringify(next) },
           {

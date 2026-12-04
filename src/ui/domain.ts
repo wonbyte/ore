@@ -346,6 +346,9 @@ const ReactionsField = Schema.Record(
 );
 
 export const Issue = Schema.Struct({
+  locked: Schema.optional(
+    Schema.Struct({ at: Schema.String, by: Schema.String }),
+  ),
   reactions: Schema.optional(ReactionsField),
   number: Schema.Number,
   title: Schema.String,
@@ -476,6 +479,9 @@ export const Check = Schema.Struct({
 export type Check = typeof Check.Type;
 
 export const Pull = Schema.Struct({
+  locked: Schema.optional(
+    Schema.Struct({ at: Schema.String, by: Schema.String }),
+  ),
   reactions: Schema.optional(ReactionsField),
   number: Schema.Number,
   title: Schema.String,

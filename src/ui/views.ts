@@ -257,6 +257,8 @@ const FORM_ERRORS: Record<string, string> = {
   invalid: "That was not accepted: check the fields and try again.",
   forbidden: "You are not allowed to do that here.",
   archived: "This repository is archived, so it is read-only.",
+  locked:
+    "This conversation is locked: only collaborators with write access can comment.",
   missing: "That no longer exists.",
   conflict: "Someone changed this meanwhile. Reload the page and try again.",
   "too-large": "That is too long or too big.",
@@ -353,6 +355,50 @@ export function writeForm<Msg>(
       h.input.attrs({ type: "hidden", name: "csrf", value: csrf }),
       ...fields,
     );
+}
+
+// Says that a conversation is locked, and by whom.
+export function lockBanner<Msg>(
+  h: Html.H<Msg>,
+  record: {
+    readonly locked?: { readonly at: string; readonly by: string } | undefined;
+  },
+): View.Content<Msg> | null {
+  return record.locked === undefined
+    ? null
+    : h.p
+        .class("locked-banner")
+        .attr("role", "status")
+        .children(
+          `Locked by ${record.locked.by} on ${date(record.locked.at)}: only collaborators with write access can comment.`,
+        );
+}
+
+// A writer's button to lock or unlock a conversation.
+export function lockForm<Msg>(
+  h: Html.H<Msg>,
+  action: string,
+  csrf: string,
+  writer: boolean,
+  record: {
+    readonly locked?: { readonly at: string; readonly by: string } | undefined;
+  } | null,
+): View.Content<Msg> | null {
+  if (!writer || record === null) return null;
+  const locked = record.locked !== undefined;
+  return writeForm(
+    h,
+    action,
+    csrf,
+    h.input.attrs({
+      type: "hidden",
+      name: "locked",
+      value: locked ? "0" : "1",
+    }),
+    h.button
+      .attr("type", "submit")
+      .children(locked ? "Unlock conversation" : "Lock conversation"),
+  );
 }
 
 // A repository's topics, each linking to the explore page's list of it.

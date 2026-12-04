@@ -1557,3 +1557,13 @@ progress {
   font-weight: 600;
   margin-right: 0.4rem;
 }
+
+/* A locked conversation's notice. */
+.locked-banner {
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--muted, var(--line));
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+}
