@@ -3674,4 +3674,90 @@ describe("web UI forms", () => {
     expect(page).toContain(c3!.slice(0, 7));
     expect(page).not.toContain(`/commit/${c2}"`);
   });
+
+  it("pages a long path history across scan and read limits", async () => {
+    const { owner, name, repo } = await fixture();
+    const objects: GitObject[] = [];
+    const keep = async (object: Promise<GitObject>) => {
+      const made = await object;
+      objects.push(made);
+      return made;
+    };
+    const shas: string[] = [];
+    let a = "";
+    for (let i = 0; i < 230; i++) {
+      if (i === 0 || i === 100 || i === 210)
+        a = (await keep(blob(`a${i}`))).oid;
+      const root = await keep(
+        tree([
+          { mode: "100644", name: "a.txt", oid: a },
+          {
+            mode: "100644",
+            name: "b.txt",
+            oid: (await keep(blob(`b${i}`))).oid,
+          },
+        ]),
+      );
+      const made = await keep(
+        commit({
+          tree: root.oid,
+          parents: i === 0 ? [] : [shas[i - 1]!],
+          message: `c${i}`,
+          timestamp: 1_700_000_000 + i,
+        }),
+      );
+      shas.push(made.oid);
+    }
+    const pushed = await call(
+      "POST",
+      `/${owner.login}/${name}.git/git-receive-pack`,
+      {
+        headers: {
+          authorization: basic(owner.token),
+          "content-type": "application/x-git-receive-pack-request",
+        },
+        rawBody: await pushBody(
+          [{ ref: "refs/heads/main", oldOid: ZERO, newOid: shas[229]! }],
+          objects,
+          "report-status",
+        ),
+      },
+    );
+    await pushed.arrayBuffer();
+    expect(pushed.status).toBe(200);
+    const found: string[] = [];
+    let ref: string | null = "main";
+    let pages = 0;
+    while (ref !== null && pages < 20) {
+      const page = (await (
+        await call(
+          "GET",
+          `/api/repos/${repo}/commits?ref=${ref}&path=a.txt&limit=100`,
+          { token: owner.token },
+        )
+      ).json()) as { commits: { hash: string }[]; next: string | null };
+      found.push(...page.commits.map((c) => c.hash));
+      ref = page.next;
+      pages += 1;
+    }
+    expect(found).toEqual([shas[210], shas[100], shas[0]]);
+    expect(pages).toBeGreaterThan(2);
+    // Too deep a path, and a path that is only slashes.
+    const deep = Array.from({ length: 33 }, () => "d").join("/");
+    expect(
+      (
+        await call("GET", `/api/repos/${repo}/commits?path=${deep}`, {
+          token: owner.token,
+        })
+      ).status,
+    ).toBe(422);
+    const browser = await signIn(owner);
+    const page = await (
+      await call("GET", `/${repo}/commits?path=%2F`, {
+        headers: { cookie: browser.cookie },
+      })
+    ).text();
+    expect(page).toContain('History of <span class="badge">');
+    expect(page).toContain("Older");
+  });
 });

@@ -263,14 +263,17 @@ export const getBlob: ApiHandler = async (context) => {
 // Commits read per request, and trees read for them (each distinct tree
 // once): what bounds one page's work.
 const HISTORY_SCAN = 200;
-const HISTORY_TREE_READS = 400;
+const HISTORY_TREE_READS = 100;
+// The deepest path a history is kept for: one commit's comparison reads
+// at most twice this many trees, so a page always gets past one commit.
+export const MAX_HISTORY_DEPTH = 32;
 
 // The commits on the first-parent line from `ref` that changed what is at
 // `path` (a file or a directory: its mode or object changed, it appeared
 // or it went), newest first, as `git log --first-parent -- <path>` lists
-// them. A page reads at most HISTORY_SCAN commits and HISTORY_TREE_READS
-// trees; `next` is the commit to go on from (the first one not looked
-// at), or null at the root commit.
+// them. A page reads at most HISTORY_SCAN commits and about
+// HISTORY_TREE_READS trees; `next` is the commit to go on from (the first
+// one not compared with its parent), or null at the root commit.
 export async function pathHistory(
   context: ApiContext,
   repo: RepoRecord,
@@ -278,33 +281,42 @@ export async function pathHistory(
   path: string,
   limit: number,
 ): Promise<Response> {
+  const parts = path.split("/");
+  if (parts.length > MAX_HISTORY_DEPTH)
+    throw new HttpError(
+      "unprocessable",
+      `history is kept for paths up to ${MAX_HISTORY_DEPTH} levels deep`,
+    );
   return withArtifacts(context, repo, async (artifacts) => {
     const log = await artifacts.log({ ref, limit: HISTORY_SCAN });
     const byHash = new Map(log.map((commit) => [commit.hash, commit]));
-    const trees = new Map<string, ArtifactsTreeEntry[]>();
+    // Only the one entry looked up in each tree is kept, not the tree:
+    // a tree that did not change between commits is read once.
+    const lookups = new Map<string, ArtifactsTreeEntry | null>();
     let reads = 0;
-    const readTree = async (hash: string) => {
-      const known = trees.get(hash);
+    const lookup = async (tree: string, name: string) => {
+      const key = `${tree} ${name}`;
+      const known = lookups.get(key);
       if (known !== undefined) return known;
       reads += 1;
-      const entries = await artifacts.readTree(hash);
+      const entries = await artifacts.readTree(tree);
       if (entries === null)
         throw new HttpError(
           "upstream_error",
           "repository storage could not read a tree",
           {},
-          hash,
+          tree,
         );
-      trees.set(hash, entries);
-      return entries;
+      const entry = entries.find((e) => e.name === name) ?? null;
+      lookups.set(key, entry);
+      return entry;
     };
     // What is at `path` under a root tree, as "mode oid", or null.
     const at = async (root: string): Promise<string | null> => {
       let current = root;
-      const parts = path.split("/");
       for (const [index, part] of parts.entries()) {
-        const entry = (await readTree(current)).find((e) => e.name === part);
-        if (entry === undefined) return null;
+        const entry = await lookup(current, part);
+        if (entry === null) return null;
         if (index === parts.length - 1) return `${entry.mode} ${entry.hash}`;
         if (entryType(entry.mode) !== "tree") return null;
         current = entry.hash;
@@ -332,6 +344,15 @@ export async function pathHistory(
         next = commit.hash;
         break;
       }
+      if (
+        parent !== undefined &&
+        commit !== log[0] &&
+        reads + parts.length > HISTORY_TREE_READS
+      ) {
+        // Comparing it could pass the page's reads: the next page does.
+        next = commit.hash;
+        break;
+      }
       // A parent the log does not hold otherwise is missing (a shallow
       // import): the commit is compared with nothing, as a root is.
       const there = parent === undefined ? null : await at(parent.treeHash);
@@ -341,10 +362,6 @@ export async function pathHistory(
           next = parent?.hash ?? null;
           break;
         }
-      }
-      if (parent !== undefined && reads >= HISTORY_TREE_READS) {
-        next = parent.hash;
-        break;
       }
       commit = parent;
       here = there;
