@@ -194,6 +194,8 @@ const FORM_ERRORS: Record<string, string> = {
     "That could not be imported: it must be a public https git remote that ore can reach, within the repository limits.",
   "import-branch": "That is not a valid branch name.",
   "repo-exists": "A repository with that name already exists there.",
+  "name-taken": "That name is taken by another repository.",
+  "same-name": "The repository already has that name.",
   "fork-private": "A fork of a private repository must be private.",
   "milestone-exists": "A milestone with that title already exists.",
   "release-exists": "That tag already has a release.",

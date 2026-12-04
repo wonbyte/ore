@@ -12,7 +12,10 @@ import { isValidBranchPattern } from "../git/refs";
 import type { PatRecord } from "../auth/pat";
 import type { Sealed } from "../ci/sealed";
 import {
+  isRepoAlias,
   keys,
+  repoHome,
+  type RepoAlias,
   MAX_COLLABORATORS,
   MAX_ORG_MEMBERS,
   MAX_PATS_PER_USER,
@@ -521,11 +524,27 @@ export class Catalog {
 
   // ---- repositories ----------------------------------------------------
 
+  // The repository a name answers for: its own, or the one it was renamed
+  // or transferred away from or to. The record's owner and name are the
+  // current ones, so a caller that asked by an earlier name can tell.
   async getRepo(owner: string, name: string): Promise<RepoRecord | null> {
-    return (
-      parse<RepoRecord>(await this.#db.get(keys.repoMeta(owner, name)))
-        ?.value ?? null
-    );
+    const held = parse<RepoRecord | RepoAlias>(
+      await this.#db.get(keys.repoMeta(owner, name)),
+    )?.value;
+    if (held === undefined) return null;
+    return isRepoAlias(held) ? this.#followAlias(held) : held;
+  }
+
+  async #followAlias(alias: RepoAlias): Promise<RepoRecord | null> {
+    const record = parse<RepoRecord | RepoAlias>(
+      await this.#db.get(`{ore:repo:${alias.alias}}:meta`),
+    )?.value;
+    // A repository created at that home since is not the one aliased.
+    return record === undefined ||
+      isRepoAlias(record) ||
+      record.generation !== alias.generation
+      ? null
+      : record;
   }
 
   // Step one of a create: puts the name on the owner's list, checking the
@@ -533,13 +552,14 @@ export class Catalog {
   // crashed after this step, or a repository whose listing was lost, is
   // repaired by the next create of the same name. A name on the list with
   // no metadata is ignored by every reader.
-  async reserveRepoName(owner: string, name: string): Promise<void> {
-    await withRetry(RETRIES, async () => {
+  // Answers whether this call added the name.
+  async reserveRepoName(owner: string, name: string): Promise<boolean> {
+    return withRetry(RETRIES, async () => {
       const current = parse<string[]>(
         await this.#db.get(keys.ownerRepos(owner)),
       );
       const names = current?.value ?? [];
-      if (names.includes(name)) return;
+      if (names.includes(name)) return false;
       if (names.length >= MAX_REPOS_PER_OWNER) {
         throw new HttpError(
           "unprocessable",
@@ -554,6 +574,7 @@ export class Catalog {
         );
       }
       await this.#db.put(keys.ownerRepos(owner), next, writeOptions(current));
+      return true;
     });
   }
 
@@ -574,11 +595,19 @@ export class Catalog {
   // Final step of a create, written create-only: of two concurrent creates
   // of one name, exactly one wins.
   async createRepoRecord(repo: RepoRecord): Promise<void> {
+    const key = keys.repoMeta(repo.owner, repo.name);
     try {
+      // A name a repository moved to and then away from holds an alias
+      // that answers for nothing any more; a new repository takes it.
+      const held = parse<RepoRecord | RepoAlias>(await this.#db.get(key));
+      const stale =
+        held !== null &&
+        isRepoAlias(held.value) &&
+        !(await this.#answersFor(held.value, repo.owner, repo.name));
       await this.#db.put(
-        keys.repoMeta(repo.owner, repo.name),
+        key,
         JSON.stringify(repo),
-        { create: true },
+        stale ? { ifMatch: held.version } : { create: true },
       );
     } catch (error) {
       if (error instanceof StrataConflict)
@@ -591,24 +620,156 @@ export class Catalog {
   }
 
   async updateRepo(
-    owner: string,
-    name: string,
+    repo: RepoRef,
     change: (current: RepoRecord) => RepoRecord,
   ): Promise<RepoRecord> {
     return withRetry(RETRIES, async () => {
-      const current = parse<RepoRecord>(
-        await this.#db.get(keys.repoMeta(owner, name)),
-      );
+      const key = keys.repoHomeMeta(repo);
+      const current = parse<RepoRecord>(await this.#db.get(key));
       if (current === null)
         throw new HttpError("not_found", "repository not found");
       const next = {
         ...change(current.value),
         updatedAt: new Date().toISOString(),
       };
-      await this.#db.put(keys.repoMeta(owner, name), JSON.stringify(next), {
+      await this.#db.put(key, JSON.stringify(next), {
         ifMatch: current.version,
       });
       return next;
+    });
+  }
+
+  // Whether an alias still answers for a repository that is now called
+  // owner/name (that is, the alias at that name is live).
+  async #answersFor(
+    alias: RepoAlias,
+    owner: string,
+    name: string,
+  ): Promise<boolean> {
+    const record = await this.#followAlias(alias);
+    return record !== null && record.owner === owner && record.name === name;
+  }
+
+  // Renames or transfers a repository to owner/name. Its records stay at
+  // its home; the new name gets an alias (unless it is the home itself),
+  // claimed before the record is renamed, and checked again after, so of
+  // two moves to one name only one keeps it. The new owner's list gains
+  // the name first (its limit is checked there) and the old owner's
+  // loses it last; earlier names keep answering for the repository.
+  async moveRepo(
+    repo: RepoRecord,
+    owner: string,
+    name: string,
+  ): Promise<RepoRecord> {
+    const home = repoHome(repo);
+    const target = keys.repoMeta(owner, name);
+    const atHome = `${owner}/${name}` === home;
+    const added = await this.reserveRepoName(owner, name);
+    const alias: RepoAlias = { alias: home, generation: repo.generation };
+    const claim = async () => {
+      if (atHome) return;
+      await withRetry(RETRIES, async () => {
+        const held = parse<RepoRecord | RepoAlias>(await this.#db.get(target));
+        if (held !== null) {
+          const ours =
+            isRepoAlias(held.value) &&
+            held.value.alias === home &&
+            held.value.generation === repo.generation;
+          // Another repository's earlier name may be taken; its current
+          // name, or the home of its records, may not.
+          if (
+            !ours &&
+            (!isRepoAlias(held.value) ||
+              (await this.#answersFor(held.value, owner, name)))
+          )
+            throw new HttpError(
+              "conflict",
+              `${owner}/${name} is taken by another repository`,
+            );
+        }
+        await this.#db.put(
+          target,
+          JSON.stringify(alias),
+          held === null ? { create: true } : { ifMatch: held.version },
+        );
+      });
+    };
+    // Only a name this move put on the list comes off it again: the name
+    // may be another repository's.
+    const unlist = async () => {
+      if (added) await this.releaseRepoName(owner, name).catch(() => undefined);
+    };
+    try {
+      await claim();
+    } catch (error) {
+      await unlist();
+      throw error;
+    }
+    const before = { owner: repo.owner, name: repo.name };
+    let moved: RepoRecord;
+    try {
+      moved = await this.#renameRecord(repo, owner, name, atHome);
+    } catch (error) {
+      if (!atHome) {
+        const held = parse<RepoRecord | RepoAlias>(await this.#db.get(target));
+        if (
+          held !== null &&
+          isRepoAlias(held.value) &&
+          held.value.alias === home &&
+          held.value.generation === repo.generation
+        )
+          await this.#db
+            .delete(target, { ifMatch: held.version })
+            .catch(() => undefined);
+      }
+      await unlist();
+      throw error;
+    }
+    // A concurrent move to the same name may have overwritten the alias
+    // between the claim and the rename: then this move is undone.
+    if (!atHome) {
+      const now = parse<RepoRecord | RepoAlias>(await this.#db.get(target));
+      const kept =
+        now !== null &&
+        isRepoAlias(now.value) &&
+        now.value.alias === home &&
+        now.value.generation === repo.generation;
+      if (!kept) {
+        await this.updateRepo(repo, (current) => {
+          const { home: _home, ...rest } = current;
+          const back = `${before.owner}/${before.name}` === home;
+          return {
+            ...rest,
+            ...before,
+            ...(back ? {} : { home }),
+          };
+        });
+        await unlist();
+        throw new HttpError(
+          "conflict",
+          `${owner}/${name} is taken by another repository`,
+        );
+      }
+    }
+    await this.releaseRepoName(before.owner, before.name);
+    return moved;
+  }
+
+  async #renameRecord(
+    repo: RepoRecord,
+    owner: string,
+    name: string,
+    atHome: boolean,
+  ): Promise<RepoRecord> {
+    const home = repoHome(repo);
+    return this.updateRepo(repo, (current) => {
+      if (current.state !== "active")
+        throw new HttpError(
+          "conflict",
+          "only an active repository can be moved",
+        );
+      const { home: _home, ...rest } = current;
+      return { ...rest, owner, name, ...(atHome ? {} : { home }) };
     });
   }
 
@@ -617,7 +778,19 @@ export class Catalog {
   // are then removed (a crash leaves them orphaned but unreachable, since
   // a new repository gets a new generation), and the listing last.
   async removeRepo(repo: RepoRecord): Promise<void> {
-    await this.#db.delete(keys.repoMeta(repo.owner, repo.name));
+    await this.#db.delete(keys.repoHomeMeta(repo));
+    // The alias at its current name, if it moved; earlier aliases answer
+    // for nothing once the record is gone.
+    if (repoHome(repo) !== `${repo.owner}/${repo.name}`) {
+      const key = keys.repoMeta(repo.owner, repo.name);
+      const held = parse<RepoRecord | RepoAlias>(await this.#db.get(key));
+      if (
+        held !== null &&
+        isRepoAlias(held.value) &&
+        held.value.generation === repo.generation
+      )
+        await this.#db.delete(key, { ifMatch: held.version });
+    }
     await Promise.all([
       this.#db.delete(keys.repoRules(repo)),
       this.#db.delete(keys.repoCollaborators(repo)),
@@ -753,7 +926,7 @@ export class Catalog {
   ): Promise<PushRecordOutcome> {
     if (pushes.length === 0) return "recorded";
     return withRetry(RETRIES, async () => {
-      const metaKey = keys.repoMeta(repo.owner, repo.name);
+      const metaKey = keys.repoHomeMeta(repo);
       const pushesKey = keys.repoPushes(repo);
       const [rawMeta, rawHistory] = await Promise.all([
         this.#db.get(metaKey),
@@ -800,7 +973,7 @@ export class Catalog {
     run: CiRunRecord,
   ): Promise<PushRecordOutcome> {
     return withRetry(RETRIES, async () => {
-      const metaKey = keys.repoMeta(repo.owner, repo.name);
+      const metaKey = keys.repoHomeMeta(repo);
       const runsKey = keys.repoCiRuns(repo);
       const [rawMeta, rawRuns] = await Promise.all([
         this.#db.get(metaKey),
@@ -874,7 +1047,7 @@ export class Catalog {
     by: string,
   ): Promise<void> {
     await withRetry(RETRIES, async () => {
-      const metaKey = keys.repoMeta(repo.owner, repo.name);
+      const metaKey = keys.repoHomeMeta(repo);
       const indexKey = keys.repoCiSecrets(repo);
       const [rawMeta, rawIndex] = await Promise.all([
         this.#db.get(metaKey),
@@ -939,7 +1112,7 @@ export class Catalog {
 
   async setMirror(repo: RepoRef, mirror: MirrorConfig): Promise<void> {
     await withRetry(RETRIES, async () => {
-      const metaKey = keys.repoMeta(repo.owner, repo.name);
+      const metaKey = keys.repoHomeMeta(repo);
       const mirrorKey = keys.repoMirror(repo);
       const [rawMeta, rawMirror] = await Promise.all([
         this.#db.get(metaKey),
@@ -985,7 +1158,7 @@ export class Catalog {
     draft: Omit<PullRequestRecord, "number">,
   ): Promise<PullRequestRecord> {
     return withRetry(RETRIES, async () => {
-      const metaKey = keys.repoMeta(repo.owner, repo.name);
+      const metaKey = keys.repoHomeMeta(repo);
       const numbersKey = keys.repoNumbers(repo);
       const openKey = keys.repoOpenPulls(repo);
       const [rawMeta, rawNumbers, rawOpen] = await Promise.all([
@@ -1187,7 +1360,7 @@ export class Catalog {
     draft: Omit<IssueRecord, "number">,
   ): Promise<IssueRecord> {
     return withRetry(RETRIES, async () => {
-      const metaKey = keys.repoMeta(repo.owner, repo.name);
+      const metaKey = keys.repoHomeMeta(repo);
       const numbersKey = keys.repoNumbers(repo);
       const [rawMeta, rawNumbers] = await Promise.all([
         this.#db.get(metaKey),
@@ -1482,12 +1655,15 @@ export class Catalog {
       const key = keys.userStars(login);
       const current = parse<StarEntry[]>(await this.#db.get(key));
       const entries = current?.value ?? [];
-      const has = entries.some((entry) => sameRepo(entry, repo));
+      // By generation: an entry made before a rename is the same star.
+      const has = entries.some((entry) => entry.generation === repo.generation);
       if (has === starred) return;
       if (!starred) {
         await this.#db.put(
           key,
-          JSON.stringify(entries.filter((entry) => !sameRepo(entry, repo))),
+          JSON.stringify(
+            entries.filter((entry) => entry.generation !== repo.generation),
+          ),
           writeOptions(current),
         );
         return;

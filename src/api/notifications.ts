@@ -84,7 +84,15 @@ export const listNotifications: ApiHandler = async (context) => {
   const principal = await requirePrincipal(context);
   const login = principal.user.login;
   const entries = await context.catalog.getNotifications(login);
-  const repos = new Map<string, Promise<"gone" | "hidden" | "shown">>();
+  // The repository's current name too: it may have moved since.
+  type Verdict =
+    | { readonly state: "gone" | "hidden" }
+    | {
+        readonly state: "shown";
+        readonly owner: string;
+        readonly name: string;
+      };
+  const repos = new Map<string, Promise<Verdict>>();
   const verdict = (entry: NotificationEntry) => {
     const key = `${entry.owner}/${entry.name}/${entry.generation}`;
     let known = repos.get(key);
@@ -96,11 +104,11 @@ export const listNotifications: ApiHandler = async (context) => {
           repo.generation !== entry.generation ||
           repo.state === "deleting"
         )
-          return "gone";
+          return { state: "gone" } as const;
         const role = await context.catalog.resolveRole(repo, principal.user);
         return roleAtLeast(effectiveRole(principal, role), "read")
-          ? "shown"
-          : "hidden";
+          ? ({ state: "shown", owner: repo.owner, name: repo.name } as const)
+          : ({ state: "hidden" } as const);
       })();
       repos.set(key, known);
     }
@@ -108,7 +116,12 @@ export const listNotifications: ApiHandler = async (context) => {
   };
   const verdicts = await Promise.all(entries.map(verdict));
   const shown = entries
-    .filter((_, i) => verdicts[i] === "shown")
+    .flatMap((entry, i) => {
+      const verdict = verdicts[i]!;
+      return verdict.state === "shown"
+        ? [{ ...entry, owner: verdict.owner, name: verdict.name }]
+        : [];
+    })
     .reverse()
     .map((entry) => ({
       id: entry.id,

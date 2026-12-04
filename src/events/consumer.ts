@@ -127,10 +127,13 @@ export async function consumePushEvents(
       const records = [...group.records].sort((a, b) =>
         a.at < b.at ? 1 : a.at > b.at ? -1 : 0,
       );
-      const outcome = await catalog.recordPushes(
-        { owner: group.owner, name: group.name, generation: group.generation },
-        records,
-      );
+      // By the name the push was made under: the repository may have been
+      // renamed or transferred since, and its records live at its home.
+      const repo = await catalog.getRepo(group.owner, group.name);
+      const outcome =
+        repo === null || repo.generation !== group.generation
+          ? "stale"
+          : await catalog.recordPushes(repo, records);
       if (outcome === "stale") {
         log("info", "events.stale", {
           owner: group.owner,

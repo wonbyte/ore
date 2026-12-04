@@ -36,6 +36,11 @@
 //   {ore:repo:<owner>/<name>}:<generation>:pull:<n>:thread:<id>    ThreadRecord (with its opening comment)
 //   {ore:repo:<owner>/<name>}:<generation>:pull:<n>:thread:<id>:<cid>  CommentRecord (a reply)
 //
+// A renamed or transferred repository keeps its records, its own record
+// included, under the name it was created under (its home, RepoRecord
+// .home); the name it moved to holds a RepoAlias pointing there, and each
+// earlier name keeps answering for it until another repository takes it.
+//
 // The generation is a random id minted when a repository is created. Every
 // per-repository record other than the metadata lives under it, so a
 // repository that is deleted and created again under the same name starts
@@ -134,6 +139,9 @@ export interface RepoRecord {
     readonly name: string;
     readonly private?: true;
   };
+  // Present once renamed or transferred: "<owner>/<name>" it was created
+  // under, whose slot still holds its records (repoHome).
+  readonly home?: string;
 }
 
 export type CollaboratorRole = Exclude<Role, "none">;
@@ -669,69 +677,73 @@ export const keys = {
   ownerRepos: (name: string) => `{ore:owner:${name}}:repos`,
   orgProfile: (name: string) => `{ore:org:${name}}:profile`,
   orgMembers: (name: string) => `{ore:org:${name}}:members`,
+  // The record a name holds: a repository's own record at its home, or a
+  // RepoAlias at a name it was renamed or transferred to.
   repoMeta: (owner: string, name: string) => `{ore:repo:${owner}/${name}}:meta`,
+  // A repository's own record, in the slot that holds all its records.
+  repoHomeMeta: (repo: RepoRef) => `{ore:repo:${repoHome(repo)}}:meta`,
   repoRules: (repo: RepoRef) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:rules`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:rules`,
   repoCollaborators: (repo: RepoRef) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:collaborators`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:collaborators`,
   repoPushes: (repo: RepoRef) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:pushes`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:pushes`,
   repoCiRuns: (repo: RepoRef) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:ci-runs`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:ci-runs`,
   repoCiSecrets: (repo: RepoRef) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:ci-secrets`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:ci-secrets`,
   repoCiSecret: (repo: RepoRef, secret: string) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:ci-secret:${secret}`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:ci-secret:${secret}`,
   repoMirror: (repo: RepoRef) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:mirror`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:mirror`,
   repoNumbers: (repo: RepoRef) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:numbers`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:numbers`,
   repoPull: (repo: RepoRef, number: number) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:pull:${number}`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:pull:${number}`,
   repoOpenPulls: (repo: RepoRef) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:pulls-open`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:pulls-open`,
   repoIssue: (repo: RepoRef, number: number) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:issue:${number}`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:issue:${number}`,
   issueComments: (repo: RepoRef, number: number) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:issue:${number}:comments`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:issue:${number}:comments`,
   issueComment: (repo: RepoRef, number: number, id: string) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:issue:${number}:comment:${id}`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:issue:${number}:comment:${id}`,
   repoStars: (repo: RepoRef) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:stars`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:stars`,
   userStars: (login: string) => `{ore:user:${login}}:stars`,
   repoWatchers: (repo: RepoRef) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:watchers`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:watchers`,
   threadSubscribers: (repo: RepoRef, kind: string, number: number) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:${kind}:${number}:subscribers`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:${kind}:${number}:subscribers`,
   userNotifications: (login: string) => `{ore:user:${login}}:notifications`,
   repoReleases: (repo: RepoRef) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:releases`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:releases`,
   repoRelease: (repo: RepoRef, id: string) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:release:${id}`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:release:${id}`,
   repoHooks: (repo: RepoRef) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:hooks`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:hooks`,
   hookDeliveries: (repo: RepoRef, id: string) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:hook:${id}:deliveries`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:hook:${id}:deliveries`,
   repoMilestones: (repo: RepoRef) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:milestones`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:milestones`,
   milestoneIssues: (repo: RepoRef, id: string) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:milestone:${id}:issues`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:milestone:${id}:issues`,
   repoLabels: (repo: RepoRef) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:labels`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:labels`,
   commitChecks: (repo: RepoRef, sha: string) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:checks:${sha}`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:checks:${sha}`,
   commitCheck: (repo: RepoRef, sha: string, id: string) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:check:${sha}:${id}`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:check:${sha}:${id}`,
   pullReviews: (repo: RepoRef, number: number) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:pull:${number}:reviews`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:pull:${number}:reviews`,
   pullReview: (repo: RepoRef, number: number, id: string) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:pull:${number}:review:${id}`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:pull:${number}:review:${id}`,
   pullThreads: (repo: RepoRef, number: number) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:pull:${number}:threads`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:pull:${number}:threads`,
   pullThread: (repo: RepoRef, number: number, id: string) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:pull:${number}:thread:${id}`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:pull:${number}:thread:${id}`,
   pullComment: (repo: RepoRef, number: number, thread: string, id: string) =>
-    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:pull:${number}:thread:${thread}:${id}`,
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:pull:${number}:thread:${thread}:${id}`,
 } as const;
 
 // The three fields that address one incarnation of a repository.
@@ -739,6 +751,34 @@ export interface RepoRef {
   readonly owner: string;
   readonly name: string;
   readonly generation: string;
+  // Where its records live, when it has been renamed or transferred.
+  readonly home?: string;
+}
+
+// "<owner>/<name>" of the slot that holds a repository's records: the
+// name it was created under, which a rename or transfer does not change.
+export function repoHome(repo: {
+  readonly owner: string;
+  readonly name: string;
+  readonly home?: string;
+}): string {
+  return repo.home ?? `${repo.owner}/${repo.name}`;
+}
+
+// What a name a repository was moved to holds: where its record is, and
+// which repository it is, so a later repository at that home is not
+// mistaken for it.
+export interface RepoAlias {
+  readonly alias: string;
+  readonly generation: string;
+}
+
+export function isRepoAlias(value: unknown): value is RepoAlias {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { alias?: unknown }).alias === "string"
+  );
 }
 
 // Owner and repository names: letters, digits, dots, hyphens and

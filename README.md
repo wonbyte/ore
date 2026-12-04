@@ -275,7 +275,7 @@ and answers 202, then moves to `active` or `import_failed` the same way.
 A fork records its source as `forkedFrom` (`owner/name`), shown on its
 page; it shares nothing with the source afterwards.
 
-### Creating and deleting
+### Creating, moving and deleting
 
 A create reserves the name on the owner's list (checking the owner's
 limit before anything exists), creates the Artifacts repository, then
@@ -288,6 +288,16 @@ A delete marks the record `deleting` (the repository disappears and its
 name stays taken), deletes the Artifacts repository, then removes the
 catalog records. If the Artifacts delete fails, the client gets the error
 and repeating the delete resumes.
+
+Admins rename a repository, or transfer it to themselves or an
+organisation they administer, from its settings page or the API (with an
+admin-scoped token). Its records do not move: they stay under the name
+it was created under (its home), the new name holds an alias to it, and
+each earlier name keeps answering for it, so clones, pushes, links and
+API calls by an old name keep working, and the web pages redirect to the
+new name. Another repository may take an earlier name, which ends that
+redirect, but not the home, which holds the records until the repository
+is deleted.
 
 ### Pull requests
 
@@ -819,6 +829,8 @@ route means an admin-scoped token is required.
 | `POST /:owner/:name/tags`                                               | session + CSRF   | form `csrf`, `name`, `target`: create a lightweight tag (writers); `?done=tag-created`, or `?error=tag-exists`                                                                                                                                                                                                              |
 | `POST /:owner/:name/tags/delete`                                        | session + CSRF   | form `csrf`, `name`: delete a tag (writers); `?done=tag-deleted` (also when already gone), `?error=ref-refused` for a tag rule, `?error=invalid` for a name no tag could have                                                                                                                                               |
 | `POST /:owner/:name/delete`                                             | session + CSRF   | form `csrf`, `confirm` (the full name `owner/name`): delete the repository (admins), from its page `GET /:owner/:name/delete`, which also finishes a deletion that failed; 303 to `/?done=repo-deleted`, or `?error=not-confirmed` / `delete-failed`                                                                        |
+| `POST /:owner/:name/rename`                                             | session + CSRF   | form `csrf`, `name`: rename it (admins); 303 to its new settings page with `?done=moved`, or `?error=name-taken` / `same-name`                                                                                                                                                                                              |
+| `POST /:owner/:name/transfer`                                           | session + CSRF   | form `csrf`, `owner`, `name` (optional): transfer it (admins), answered like a rename                                                                                                                                                                                                                                       |
 | `POST /new/import`                                                      | session + CSRF   | form `csrf`, `url`, `branch?`, `owner?`, `name`, `description`, `visibility`: import a public https repository (admin-scoped sessions); 303 to it (also when the import failed, where its page says why), or `?error=import-refused` / `import-branch`                                                                      |
 | `POST /settings/orgs`                                                   | session + CSRF   | form `csrf`, `name`: create an organisation (admin-scoped sessions); 303 to its members page, or `?error=org-exists`                                                                                                                                                                                                        |
 | `POST /settings/orgs/:org/members`                                      | session + CSRF   | form `csrf`, `login`, `role` (`member`, `admin`): add a member or change their role (organisation admins); `add=1` refuses someone who already belongs (`member-exists`); `?error=last-admin` keeps the last admin                                                                                                          |
@@ -860,6 +872,8 @@ route means an admin-scoped token is required.
 | `GET /api/repos/:owner/:name`                                           | read             | metadata, clone URL and the caller's role                                                                                                                                                                                                                                                                                   |
 | `PATCH /api/repos/:owner/:name`                                         | admin            | change description, visibility or default branch                                                                                                                                                                                                                                                                            |
 | `DELETE /api/repos/:owner/:name`                                        | admin            | delete the repository and its objects                                                                                                                                                                                                                                                                                       |
+| `POST /api/repos/:owner/:name/rename`                                   | admin            | `{ name }`, with an admin-scoped token: rename it; earlier names keep answering until another repository takes them                                                                                                                                                                                                         |
+| `POST /api/repos/:owner/:name/transfer`                                 | admin            | `{ owner, name? }`, with an admin-scoped token: move it to the caller or an organisation they administer                                                                                                                                                                                                                    |
 | `POST /api/repos/:owner/:name/forks`                                    | read, PAT(admin) | fork it: `{ owner?, name?, description?, visibility?, defaultBranchOnly? }`; 202 while the copy runs                                                                                                                                                                                                                        |
 | `PUT`/`DELETE /api/repos/:owner/:name/star`                             | read, PAT(write) | star or unstar it for the caller (unstar also after losing access); 204                                                                                                                                                                                                                                                     |
 | `GET /api/repos/:owner/:name/stargazers?before=`                        | read             | `{ count, starred, stargazers, next }`: logins newest first, 100 a page, and whether the caller starred it                                                                                                                                                                                                                  |
@@ -1240,6 +1254,7 @@ read for the ore-ci deploy.
 | 6ai  | Watch repositories; notifications of issue and pull request activity                                              | done     |
 | 6aj  | Outgoing webhooks: signed JSON deliveries of a repository's events                                                | done     |
 | 6ak  | Releases: tags with notes and downloadable files                                                                  | done     |
+| 6al  | Rename and transfer repositories; earlier names keep answering                                                    | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

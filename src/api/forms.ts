@@ -81,7 +81,9 @@ export type FormError =
   | "fork-private"
   | "fork-busy"
   | "milestone-exists"
-  | "release-exists";
+  | "release-exists"
+  | "name-taken"
+  | "same-name";
 
 function errorCode(status: number): FormError | null {
   switch (status) {
@@ -1417,6 +1419,48 @@ export const deleteRepo = formRoute({
       : status >= 500
         ? "delete-failed"
         : undefined,
+});
+
+// Where a moved repository's settings are now, from the API's answer.
+function movedSettings(answer: unknown): string {
+  const { owner, name } = (answer ?? {}) as { owner?: unknown; name?: unknown };
+  return typeof owner === "string" && typeof name === "string"
+    ? `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/settings?done=moved`
+    : "/";
+}
+
+function moveRefusal(status: number, message: string): FormError | undefined {
+  return status === 409 && message.endsWith("is taken by another repository")
+    ? "name-taken"
+    : status === 409 && message.includes("still holds the records")
+      ? "name-taken"
+      : status === 422 && message.startsWith("the repository is already")
+        ? "same-name"
+        : undefined;
+}
+
+// POST /<owner>/<name>/rename: a new name, on the settings page.
+export const renameRepo = formRoute({
+  handler: handlers.renameRepo,
+  body: (form) => ({ name: (form.get("name") ?? "").trim() }),
+  back: settingsPath,
+  done: (_params, answer) => movedSettings(answer),
+  refusal: moveRefusal,
+});
+
+// POST /<owner>/<name>/transfer: a new owner (and optionally name).
+export const transferRepo = formRoute({
+  handler: handlers.transferRepo,
+  body: (form) => {
+    const name = (form.get("name") ?? "").trim();
+    return {
+      owner: (form.get("owner") ?? "").trim(),
+      ...(name === "" ? {} : { name }),
+    };
+  },
+  back: settingsPath,
+  done: (_params, answer) => movedSettings(answer),
+  refusal: moveRefusal,
 });
 
 function orgPath(params: RouteParams): string {

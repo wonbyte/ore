@@ -42,6 +42,8 @@ const DONE: Record<string, string> = {
   mirror: "Mirror updated.",
   hooks: "Webhooks updated.",
   pinged: "Ping sent; its delivery shows below.",
+  moved:
+    "Moved. Links, clones and API calls by its earlier name keep working until another repository takes that name.",
 };
 
 // The events a webhook can ask for, as the API names them.
@@ -800,6 +802,54 @@ export const RepoSettingsPage = Html.component({
                       ),
                     ),
                     h.button.attr("type", "submit").children("Add webhook"),
+                  ),
+                  h.h2("Rename"),
+                  writeForm(
+                    h,
+                    `${base}/rename`,
+                    session.csrf,
+                    h.label.attr("for", "repo-rename").children("New name"),
+                    h.input.attrs({
+                      id: "repo-rename",
+                      name: "name",
+                      value: name,
+                      required: "",
+                      maxlength: "100",
+                    }),
+                    h.button.attr("type", "submit").children("Rename"),
+                  ),
+                  h.h2("Transfer"),
+                  h.p
+                    .class("muted")
+                    .children(
+                      "Move it to your own account or an organisation you administer. Its issues, pull requests, collaborators, rules, CI, webhooks and releases go with it.",
+                    ),
+                  writeForm(
+                    h,
+                    `${base}/transfer`,
+                    session.csrf,
+                    h.label
+                      .attr("for", "repo-transfer-owner")
+                      .children("New owner"),
+                    h.input.attrs({
+                      id: "repo-transfer-owner",
+                      name: "owner",
+                      required: "",
+                      maxlength: "100",
+                    }),
+                    h.label
+                      .attr("for", "repo-transfer-name")
+                      .children("New name (optional)"),
+                    h.input.attrs({
+                      id: "repo-transfer-name",
+                      name: "name",
+                      placeholder: name,
+                      maxlength: "100",
+                    }),
+                    h.button
+                      .attr("type", "submit")
+                      .class("danger")
+                      .children("Transfer"),
                   ),
                   h.h2("Delete this repository"),
                   h.p
