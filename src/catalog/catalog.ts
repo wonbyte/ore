@@ -48,7 +48,6 @@ import {
   MAX_REVIEWS_PER_PULL,
   MAX_THREADS_PER_PULL,
   type PullRequestRecord,
-  type PullRequestState,
   type SessionEntry,
   type SessionRecord,
   MAX_SESSIONS_PER_USER,
@@ -1109,12 +1108,12 @@ export class Catalog {
   }
 
   // Pull requests numbered below `before` (all when null), newest first,
-  // keeping those in `states`, until `limit` are found or `scan` numbers
-  // were read. `next` is the cursor for the following page, null at the
+  // that `keep` accepts, until `limit` are found or `scan` numbers were
+  // read. `next` is the cursor for the following page, null at the
   // end.
   async listPulls(
     repo: RepoRef,
-    states: ReadonlySet<PullRequestState>,
+    keep: (pull: PullRequestRecord) => boolean,
     before: number | null,
     limit: number,
     scan = 200,
@@ -1133,7 +1132,7 @@ export class Catalog {
       );
       for (const [index, record] of records.entries()) {
         number = (chunk[index] as number) - 1;
-        if (record !== null && states.has(record.state)) {
+        if (record !== null && keep(record)) {
           pulls.push(record);
           if (pulls.length >= limit) break;
         }

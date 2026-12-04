@@ -145,6 +145,9 @@ export const App = Html.component({
                   state: r.search.state ?? "open",
                   before: r.search.before,
                   error: r.search.error,
+                  // An empty filter field is no filter.
+                  author: r.search.author?.trim() || undefined,
+                  base: r.search.base?.trim() || undefined,
                 },
               }),
             Pull: (r) =>

@@ -29,6 +29,9 @@ const before = {
 const pullState = {
   state: Schema.optional(Schema.Literals(["open", "closed", "merged", "all"])),
   ...before,
+  // Filters, as the API takes them: an author's login and a base branch.
+  author: Schema.optional(Schema.String),
+  base: Schema.optional(Schema.String),
 };
 const issueState = {
   state: Schema.optional(Schema.Literals(["open", "closed", "all"])),

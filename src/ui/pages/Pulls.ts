@@ -47,6 +47,8 @@ export const PullsPage = Html.component({
     state: Schema.Literals(STATES),
     before: Schema.optional(Schema.Number),
     error: Schema.optional(Schema.String),
+    author: Schema.optional(Schema.String),
+    base: Schema.optional(Schema.String),
   }),
   model: Schema.Null,
   message: Schema.Never,
@@ -81,6 +83,8 @@ export const PullsPage = Html.component({
         name: props.name,
         state: props.state,
         before: props.before,
+        author: props.author,
+        base: props.base,
       }),
       dropPrevious: true,
     },
@@ -93,11 +97,31 @@ export const PullsPage = Html.component({
       Head.title(`Pull requests · ${props.owner}/${props.name}`),
     ],
     view: (h) => {
-      const { owner, name, state, before } = h.props;
+      const { owner, name, state, before, author, base: wantedBase } = h.props;
+      const filters = { author, base: wantedBase };
+      const filtered = author !== undefined || wantedBase !== undefined;
+      // The list with some filters changed, from its first page.
+      const listHref = (
+        change: Partial<typeof filters> & { state?: (typeof STATES)[number] },
+      ) => {
+        const next = { state, ...filters, ...change };
+        return AppRoute.Pulls.href({
+          params: { owner, name },
+          search: {
+            state: next.state === "open" ? undefined : next.state,
+            author: next.author,
+            base: next.base,
+          },
+        });
+      };
       const here = (at: number | undefined) =>
         AppRoute.Pulls.href({
           params: { owner, name },
-          search: { state: state === "open" ? undefined : state, before: at },
+          search: {
+            state: state === "open" ? undefined : state,
+            before: at,
+            ...filters,
+          },
         });
       const session = AsyncResult.isSuccess(h.queries.session)
         ? h.queries.session.value
@@ -174,17 +198,54 @@ export const PullsPage = Html.component({
             STATES.map((s) =>
               h.a
                 .key(s)
-                .attr(
-                  "href",
-                  AppRoute.Pulls.href({
-                    params: { owner, name },
-                    search: { state: s === "open" ? undefined : s },
-                  }),
-                )
+                .attr("href", listHref({ state: s }))
                 .class("filter", s === state && "active")
                 .attr("aria-current", s === state ? "page" : "false")
                 .children(s),
             ),
+          ),
+        // A plain GET form: it works before the script loads.
+        h.form
+          .attrs({
+            method: "get",
+            action: AppRoute.Pulls.href({
+              params: { owner, name },
+              search: {},
+            }),
+          })
+          .class("filter-form")
+          .children(
+            state === "open"
+              ? null
+              : h.input.attrs({ type: "hidden", name: "state", value: state }),
+            h.div(
+              h.label.attr("for", "filter-author").children("Author"),
+              h.input.attrs({
+                id: "filter-author",
+                name: "author",
+                value: author ?? "",
+              }),
+            ),
+            h.div(
+              h.label.attr("for", "filter-base").children("Base branch"),
+              h.input.attrs({
+                id: "filter-base",
+                name: "base",
+                value: wantedBase ?? "",
+              }),
+            ),
+            h.button.attr("type", "submit").children("Filter"),
+            filtered
+              ? [
+                  " ",
+                  h.a
+                    .attr(
+                      "href",
+                      listHref({ author: undefined, base: undefined }),
+                    )
+                    .children("Clear filters"),
+                ]
+              : null,
           ),
         AsyncResult.match(h.queries.pulls, {
           onInitial: () => loading(h, "pull requests"),
@@ -194,7 +255,7 @@ export const PullsPage = Html.component({
               ? h.p
                   .class("muted")
                   .children(
-                    `No ${state === "all" ? "" : `${state} `}pull requests.`,
+                    `No ${state === "all" ? "" : `${state} `}pull requests${filtered ? " match these filters" : ""}.`,
                   )
               : h.ul.class("list").children(
                   value.pulls.map((pull) =>
@@ -212,7 +273,14 @@ export const PullsPage = Html.component({
                       h.p
                         .class("muted")
                         .children(
-                          `#${pull.number} · ${pull.head} → ${pull.base} · opened ${date(pull.createdAt)} by ${pull.author}`,
+                          `#${pull.number} · ${pull.head} → `,
+                          h.a
+                            .attr("href", listHref({ base: pull.base }))
+                            .children(pull.base),
+                          ` · opened ${date(pull.createdAt)} by `,
+                          h.a
+                            .attr("href", listHref({ author: pull.author }))
+                            .children(pull.author),
                         ),
                     ),
                   ),

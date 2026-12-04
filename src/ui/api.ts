@@ -411,6 +411,8 @@ export class ListPulls extends Query.Service<ListPulls>()("ore/ListPulls", {
     ...RepoArgs,
     state: Schema.String,
     before: Schema.optional(Schema.Number),
+    author: Schema.optional(Schema.String),
+    base: Schema.optional(Schema.String),
   },
   success: Pulls,
   error: ApiError,
@@ -419,9 +421,14 @@ export class ListPulls extends Query.Service<ListPulls>()("ore/ListPulls", {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const ore = yield* Ore;
-      return ({ owner, name, state, before }) =>
+      return ({ owner, name, state, before, author, base }) =>
         ore.get(
-          `${repoPath(owner, name)}/pulls${query({ state, before: before?.toString() })}`,
+          `${repoPath(owner, name)}/pulls${query({
+            state,
+            before: before?.toString(),
+            author,
+            base,
+          })}`,
           Pulls,
         );
     }),

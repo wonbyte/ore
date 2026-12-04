@@ -444,22 +444,23 @@ activity (the event feed, newest first, narrowed by type), a file, pull
 requests (with their merge blockers, the head commit's checks (each
 posted check has a page with its summary and annotations), commits and
 changed files as unified diffs; commits show author names, not email
-addresses) and issues (with comments; the list filters by label,
-assignee and author), and settings. Signed in, issues and pull requests
-can be edited (title and description: the author or a writer; a comment,
-on an issue or in a review thread: its author), the issue pages have
-forms to open an issue, comment, and close (as completed or not planned)
-or reopen one; writers also create labels (and change or delete them on
-the labels page, `/<owner>/<name>/labels`) and set an issue's labels and
-assignees; the pull request list has a form to open one from two of the
-repository's branches (writers); the pull request page has forms to
-comment on it, approve it or request changes (writers other than its
-author), merge it at the head commit the page showed (writers), close or
-reopen it (its author or a writer), reply to or resolve its threads,
-commit the suggestions checked in them to the head branch (writers), and
-dismiss an approval or a request for changes with a reason (admins). Its
-Files changed tab numbers each line; selecting a number opens a form to
-start a review thread on that line (a removed line on the old side), and
+addresses; the list filters by author and base branch) and issues (with
+comments; the list filters by label, assignee and author), and settings.
+Signed in, issues and pull requests can be edited (title and
+description: the author or a writer; a comment, on an issue or in a
+review thread: its author), the issue pages have forms to open an issue,
+comment, and close (as completed or not planned) or reopen one; writers
+also create labels (and change or delete them on the labels page,
+`/<owner>/<name>/labels`) and set an issue's labels and assignees; the
+pull request list has a form to open one from two of the repository's
+branches (writers); the pull request page has forms to comment on it,
+approve it or request changes (writers other than its author), merge it
+at the head commit the page showed (writers), close or reopen it (its
+author or a writer), reply to or resolve its threads, commit the
+suggestions checked in them to the head branch (writers), and dismiss an
+approval or a request for changes with a reason (admins). Its Files
+changed tab numbers each line; selecting a number opens a form to start
+a review thread on that line (a removed line on the old side), and
 threads written against the head show beneath their lines. Writers start
 a CI run at a branch's tip and re-run a finished one. Writers also
 create and delete branches and tags from the branches page. A
@@ -766,7 +767,7 @@ route means an admin-scoped token is required.
 | `GET /api/repos/:owner/:name/tags`                                      | read             | `{ tags: [{ name, oid, target, annotated }] }`; `target` is the commit an annotated tag points at                                                                                                                                                                                                                           |
 | `GET /api/repos/:owner/:name/tags/<tag>`                                | read             | one tag with its commit                                                                                                                                                                                                                                                                                                     |
 | `PUT`/`DELETE /api/repos/:owner/:name/tags/<tag>`                       | write            | `{ target }`: create a lightweight tag at a commit; delete a tag                                                                                                                                                                                                                                                            |
-| `GET /api/repos/:owner/:name/pulls?state=&before=&limit=`               | read             | pull requests, newest first: `state` is `open` (default), `closed`, `merged` or `all`; `next` is the `before` cursor of the following page                                                                                                                                                                                  |
+| `GET /api/repos/:owner/:name/pulls?state=&before=&limit=`               | read             | pull requests, newest first: `state` is `open` (default), `closed`, `merged` or `all`; `author` and `base` (a branch) filter; `next` is the `before` cursor of the following page                                                                                                                                           |
 | `POST /api/repos/:owner/:name/pulls`                                    | write            | `{ title, body?, head, base? }` (base defaults to the default branch); 409 if an open pull request already proposes that head into that base                                                                                                                                                                                |
 | `GET /api/repos/:owner/:name/pulls/:number`                             | read             | one pull request with `baseSha`, `headSha`, `mergeBase`, `commits`, `behindBy`, `mergeable`, the head's `ci` and, while open, `reviewDecision` and `blockers`                                                                                                                                                               |
 | `PATCH /api/repos/:owner/:name/pulls/:number`                           | author/write     | `{ title?, body?, base?, state?: "open" \| "closed" }`                                                                                                                                                                                                                                                                      |
@@ -1103,6 +1104,7 @@ read for the ore-ci deploy.
 | 6w   | Edit review thread comments and replies from the web UI                                                           | done     |
 | 6x   | Filter the issue list by label, assignee and author                                                               | done     |
 | 6y   | Commit page with message, parents, checks and diff                                                                | done     |
+| 6z   | Filter the pull request list by author and base branch                                                            | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be
