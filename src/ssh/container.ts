@@ -48,6 +48,10 @@ export async function handleConnect(socket: Socket, env: Env): Promise<void> {
 }
 
 export class SshGateway extends DurableObject<Env> {
+  // A start under way, so connections that arrive together while the
+  // container is cold start it once.
+  #starting: Promise<void> | null = null;
+
   override async connect(socket: Socket): Promise<void> {
     const container = this.ctx.container;
     const config = sshGatewayConfig(this.env);
@@ -55,16 +59,14 @@ export class SshGateway extends DurableObject<Env> {
       await socket.close();
       return;
     }
-    if (!container.running) {
-      const env = this.env as Partial<Record<"SSH_HOST_KEY", string>>;
-      container.start({
-        enableInternet: true,
-        env: {
-          ORE_URL: this.env.PUBLIC_URL,
-          SSH_GATEWAY_SECRET: config.secret,
-          SSH_HOST_KEY: env.SSH_HOST_KEY ?? "",
-        },
-      });
+    try {
+      this.#starting ??= this.#ensureStarted(container, config.secret);
+      await this.#starting;
+    } catch {
+      await socket.close();
+      return;
+    } finally {
+      this.#starting = null;
     }
     const upstream = await this.#open(container);
     if (upstream === null) {
@@ -72,6 +74,25 @@ export class SshGateway extends DurableObject<Env> {
       return;
     }
     await splice(socket, upstream);
+  }
+
+  // Starts the container with the current configuration. One running
+  // with another (a rotated secret or host key) is restarted, since its
+  // environment is fixed at start: its connections end.
+  async #ensureStarted(container: Container, secret: string): Promise<void> {
+    const env = this.env as Partial<Record<"SSH_HOST_KEY", string>>;
+    const vars = {
+      ORE_URL: this.env.PUBLIC_URL,
+      SSH_GATEWAY_SECRET: secret,
+      SSH_HOST_KEY: env.SSH_HOST_KEY ?? "",
+    };
+    const digest = await configDigest(vars);
+    if (container.running) {
+      if ((await this.ctx.storage.get<string>("config")) === digest) return;
+      await container.destroy();
+    }
+    await this.ctx.storage.put("config", digest);
+    container.start({ enableInternet: true, env: vars });
   }
 
   async #open(container: Container): Promise<Socket | null> {
@@ -88,4 +109,11 @@ export class SshGateway extends DurableObject<Env> {
     }
     return null;
   }
+}
+
+// A digest of the container's environment, stored instead of the secrets.
+async function configDigest(vars: Record<string, string>): Promise<string> {
+  const bytes = new TextEncoder().encode(JSON.stringify(vars));
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return [...hash].map((b) => b.toString(16).padStart(2, "0")).join("");
 }

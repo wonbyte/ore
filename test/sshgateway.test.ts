@@ -73,7 +73,8 @@ async function gateway(
     options.secret ?? SECRET,
     digest,
     method,
-    options.signedPath ?? new URL(path, BASE).pathname,
+    options.signedPath ??
+      new URL(path, BASE).pathname + new URL(path, BASE).search,
     options.now,
   );
   const ctx = createExecutionContext();
@@ -92,7 +93,7 @@ async function gateway(
 
 describe("SSH gateway", () => {
   it("signs as the Go server does", async () => {
-    // The same vector is checked in ssh/ore_test.go.
+    // The same vector is checked in ssh/gateway_test.go.
     expect(
       await gatewayAuthorization(
         "s".repeat(32),
@@ -177,6 +178,19 @@ describe("SSH gateway", () => {
         )
       ).status,
     ).toBe(404);
+  });
+
+  it("signs the query: a fetch's signature does not open a push", async () => {
+    const user = await userWithKey();
+    const repo = await createRepo(user, undefined, { visibility: "private" });
+    const base = `/${user.login}/${repo}.git/info/refs`;
+    expect(
+      (
+        await gateway(`${base}?service=git-receive-pack`, user.digest, {
+          signedPath: `${base}?service=git-upload-pack`,
+        })
+      ).status,
+    ).toBe(401);
   });
 
   it("acts with write scope, not admin", async () => {

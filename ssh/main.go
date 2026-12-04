@@ -25,16 +25,47 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 )
 
-const (
-	handshakeTimeout = 30 * time.Second
-	maxConnections   = 256
-	minSecretLength  = 32
+// A client has handshakeTimeout to authenticate, and a connection may
+// sit idle (no bytes either way) for idleTimeout, so silent connections
+// cannot hold the server's slots. Variables so tests can shorten them.
+var (
+	handshakeTimeout = 10 * time.Second
+	idleTimeout      = 5 * time.Minute
 )
+
+const (
+	maxConnections  = 1024
+	minSecretLength = 32
+)
+
+// idleConn ends a connection after idleTimeout without traffic, once
+// armed (after the handshake, which has its own fixed deadline).
+type idleConn struct {
+	net.Conn
+	armed atomic.Bool
+}
+
+func (c *idleConn) touch() {
+	if c.armed.Load() {
+		_ = c.Conn.SetDeadline(time.Now().Add(idleTimeout))
+	}
+}
+
+func (c *idleConn) Read(b []byte) (int, error) {
+	c.touch()
+	return c.Conn.Read(b)
+}
+
+func (c *idleConn) Write(b []byte) (int, error) {
+	c.touch()
+	return c.Conn.Write(b)
+}
 
 func main() {
 	listen := os.Getenv("LISTEN")
@@ -73,8 +104,16 @@ func newServer(base, secret, hostKey string) (*server, error) {
 	ore := &oreClient{
 		base:   strings.TrimRight(base, "/"),
 		secret: []byte(secret),
-		http:   &http.Client{Timeout: 0},
-		now:    time.Now,
+		// No overall timeout: a clone may stream for minutes. ore must
+		// start answering within ResponseHeaderTimeout, and the request is
+		// cancelled when the SSH connection ends.
+		http: &http.Client{Transport: &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			ResponseHeaderTimeout: 5 * time.Minute,
+			IdleConnTimeout:       90 * time.Second,
+			MaxIdleConnsPerHost:   16,
+		}},
+		now: time.Now,
 	}
 	s := &server{ore: ore, slots: make(chan struct{}, maxConnections)}
 	s.config = &ssh.ServerConfig{
@@ -123,15 +162,24 @@ func (s *server) serve(listener net.Listener) error {
 	}
 }
 
-func (s *server) handle(conn net.Conn) {
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(handshakeTimeout))
+func (s *server) handle(raw net.Conn) {
+	defer raw.Close()
+	conn := &idleConn{Conn: raw}
+	_ = raw.SetDeadline(time.Now().Add(handshakeTimeout))
 	sconn, channels, requests, err := ssh.NewServerConn(conn, s.config)
 	if err != nil {
 		return
 	}
 	defer sconn.Close()
-	_ = conn.SetDeadline(time.Time{})
+	// From here on every read and write pushes the idle deadline on.
+	conn.armed.Store(true)
+	conn.touch()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		_ = sconn.Wait()
+		cancel()
+	}()
 	go ssh.DiscardRequests(requests)
 	var wg sync.WaitGroup
 	for incoming := range channels {
@@ -146,9 +194,10 @@ func (s *server) handle(conn net.Conn) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			s.session(sconn.Permissions, channel, chanRequests)
+			s.session(ctx, sconn.Permissions, channel, chanRequests)
 		}()
 	}
+	cancel()
 	wg.Wait()
 }
 
@@ -157,7 +206,7 @@ func exit(channel ssh.Channel, code uint32) {
 	_ = channel.Close()
 }
 
-func (s *server) session(perms *ssh.Permissions, channel ssh.Channel, requests <-chan *ssh.Request) {
+func (s *server) session(ctx context.Context, perms *ssh.Permissions, channel ssh.Channel, requests <-chan *ssh.Request) {
 	login := perms.Extensions["login"]
 	protocol := ""
 	for req := range requests {
@@ -186,7 +235,7 @@ func (s *server) session(perms *ssh.Permissions, channel ssh.Channel, requests <
 			}
 			_ = req.Reply(true, nil)
 			go ssh.DiscardRequests(requests)
-			code := s.exec(perms, protocol, payload.Command, channel)
+			code := s.exec(ctx, perms, protocol, payload.Command, channel)
 			exit(channel, code)
 			return
 		default:
@@ -195,7 +244,7 @@ func (s *server) session(perms *ssh.Permissions, channel ssh.Channel, requests <
 	}
 }
 
-func (s *server) exec(perms *ssh.Permissions, protocol, command string, channel ssh.Channel) uint32 {
+func (s *server) exec(ctx context.Context, perms *ssh.Permissions, protocol, command string, channel ssh.Channel) uint32 {
 	login := perms.Extensions["login"]
 	cmd, err := parseCommand(command)
 	if err != nil {
@@ -210,7 +259,7 @@ func (s *server) exec(perms *ssh.Permissions, protocol, command string, channel 
 		stdout:   channel,
 	}
 	started := time.Now()
-	err = sess.run(context.Background(), cmd)
+	err = sess.run(ctx, cmd)
 	// The access line names the user and the service, never the
 	// repository, as ore's own access lines do.
 	outcome := "ok"
