@@ -70,3 +70,21 @@ jobs:
       # `wrangler dev`, with the stratadb Worker beside it as the catalog,
       # pinned to the commit in scripts/e2e.sh (STRATADB_REF).
       - run: scripts/e2e.sh
+
+  # ore-ssh, the SSH gateway's server (ssh/): vet and the Go tests, with
+  # the race detector. GitHub-hosted runners ship Go; the module's go
+  # line fetches a newer toolchain if theirs is older.
+  ssh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ssh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: go version
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...

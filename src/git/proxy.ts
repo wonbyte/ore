@@ -31,6 +31,7 @@ import {
   sidebandFrames,
 } from "../pktline";
 import { authenticate, effectiveRole, type Principal } from "../auth/principal";
+import { gatewayPrincipal, isGatewayRequest } from "../ssh/gateway";
 import type { RequestLogger } from "../log";
 import { isAncestor, MAX_ANCESTRY_COMMITS, type Ancestry } from "./ancestry";
 import {
@@ -104,11 +105,11 @@ export async function authorizeRepo(
   required: Role,
   deps: ProxyDeps,
 ): Promise<{ repo: RepoRecord; principal: Principal | null; role: Role }> {
-  const principal = await authenticate(
-    request,
-    deps.catalog,
-    deps.env.PAT_PEPPER,
-  );
+  // The SSH gateway speaks for a key (src/ssh/gateway.ts); anyone else
+  // brings a token, or nothing.
+  const principal = isGatewayRequest(request)
+    ? await gatewayPrincipal(request, deps.env, deps.catalog)
+    : await authenticate(request, deps.catalog, deps.env.PAT_PEPPER);
   let found = await deps.catalog.getRepo(owner, name);
   if (found?.state === "importing") {
     found = await reconcileImport(deps.env, deps.catalog, found, deps.logger);

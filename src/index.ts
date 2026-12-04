@@ -2,7 +2,9 @@
 //   fetch   git smart HTTP and Git LFS (matched first), the web UI's
 //           pages and the JSON API
 //   queue   push events recorded into the catalog
-// plus the RepoObject Durable Object class, exported for the runtime.
+//   connect raw TCP for the SSH gateway, off unless configured
+// plus the RepoObject and SshGateway Durable Object classes, exported for
+// the runtime.
 
 import { buildFormRouter, buildRouter } from "./api/routes";
 import { Catalog } from "./catalog/catalog";
@@ -16,8 +18,10 @@ import { handleGit, matchGitRoute } from "./git/proxy";
 import { errorResponse, requestIdFrom, withHeader } from "./http";
 import { requestLogger, type RequestLogger } from "./log";
 import { isPagePath, renderPage } from "./ui/render";
+import { handleConnect } from "./ssh/container";
 
 export { RepoObject } from "./artifacts/repo-object";
+export { SshGateway } from "./ssh/container";
 
 const router = buildRouter();
 const formRouter = buildFormRouter();
@@ -126,6 +130,12 @@ export default {
     return response.headers.has("x-request-id")
       ? response
       : withHeader(response, "x-request-id", requestId);
+  },
+
+  // Raw TCP from Spectrum: git over SSH, when the gateway is on
+  // (src/ssh/container.ts); closed at once otherwise.
+  async connect(socket, env, _ctx): Promise<void> {
+    await handleConnect(socket, env);
   },
 
   async queue(batch, env, _ctx): Promise<void> {
