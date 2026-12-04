@@ -217,6 +217,8 @@ export const Blob = Schema.Struct({
   path: Schema.String,
   // The blob's id: what an edit says it changed.
   oid: Schema.String,
+  // Its git mode: only regular files (100644, 100755) are written.
+  mode: Schema.String,
   type: Schema.String,
   size: Schema.NullOr(Schema.Number),
   binary: Schema.NullOr(Schema.Boolean),
