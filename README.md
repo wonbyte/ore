@@ -577,10 +577,11 @@ notifies that user (reason `mention`, ranked above `participating` and
 `watching` while unread) if they can read the repository, and makes them
 follow the thread from then on; a draft pull request, which notifies
 nobody else when opened, still tells the people it mentions. Mentions
-count only in prose (not in code, links or autolinks, and only after a
-space, an opening bracket or the start of a line, so e-mail addresses are
-left alone), at most 20 per text, and an edit notifies only the people it
-adds. Rendered Markdown links `@login` to the user's page and `#N` to
+count only in prose (not in code blocks, indented or fenced, code spans,
+links or autolinks, and never right after a word character, code or a
+link, so e-mail addresses are left alone), at most 20 per text, and an
+edit, of a comment or review thread too, notifies only the people it adds
+(a comment's edit as `comment_edited`). Rendered Markdown links `@login` to the user's page and `#N` to
 `/<owner>/<name>/number/N`, which redirects to the pull request with that
 number or else to the issue.
 

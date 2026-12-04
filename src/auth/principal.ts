@@ -59,9 +59,13 @@ export async function authenticate(
 }
 
 // A browser session's principal, for reads of the JSON API only (the web
-// UI reads through it too): never git, never a write. A cookie that no
+// UI reads through it too) and the "#N" redirect, which must see private
+// pull requests: never git, never a write. A cookie that no
 // longer names a live session reads as signed out, since a browser keeps
 // sending a stale cookie on its own.
+// `/<owner>/<name>/number/<n>` (issues.numberPage).
+const NUMBER_REDIRECT = /^\/[^/]+\/[^/]+\/number\/[^/]+$/;
+
 async function sessionPrincipal(
   request: Request,
   catalog: Catalog,
@@ -70,7 +74,8 @@ async function sessionPrincipal(
 ): Promise<Principal | null> {
   if (request.method !== "GET" && request.method !== "HEAD") return null;
   const url = new URL(request.url);
-  if (!url.pathname.startsWith("/api/")) return null;
+  if (!url.pathname.startsWith("/api/") && !NUMBER_REDIRECT.test(url.pathname))
+    return null;
   const value = readCookie(request, cookieName(url));
   if (value === null) return null;
   const session = await findSession(catalog, pepper, value, now);

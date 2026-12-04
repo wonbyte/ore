@@ -795,6 +795,7 @@ export const updateComment: ApiHandler = async (context) => {
     throw new HttpError("not_found", "comment not found");
   const body = await readObject(context.request);
   const text = parseText(body["body"], "body", MAX_COMMENT_BYTES, true);
+  let before = "";
   const updated = await context.catalog.updateIssueComment(
     repo,
     issue.number,
@@ -802,9 +803,22 @@ export const updateComment: ApiHandler = async (context) => {
     (current) => {
       if (current.author !== principal.user.login)
         throw new HttpError("forbidden", "only its author may edit a comment");
+      before = current.body;
       return { ...current, body: text, updatedAt: new Date().toISOString() };
     },
   );
+  // An edit tells only the people it newly mentions.
+  const added = newMentions(before, updated.body);
+  if (added.length > 0)
+    await emitIssue(
+      context.env,
+      context.logger,
+      repo,
+      issue,
+      "comment_edited",
+      principal.user.login,
+      { commentId: id, mentions: added },
+    );
   return json(updated);
 };
 

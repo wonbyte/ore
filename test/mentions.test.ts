@@ -37,6 +37,47 @@ describe("mentions", () => {
     ).toHaveLength(20);
   });
 
+  it("reads code as CommonMark does", () => {
+    // Indented code, and fences indented inside list items.
+    expect(mentions("text\n\n    @Override\n\tvoid @x")).toEqual([]);
+    expect(
+      mentions("- step\n\n    ```java\n    @Autowired\n    ```\n@after"),
+    ).toEqual(["after"]);
+    // A paragraph's indented line continues it.
+    expect(mentions("text\n    @cont")).toEqual(["cont"]);
+    // A line of backticks with more backticks is no fence.
+    expect(mentions("```npm install```\nthanks @bob, fixes #3")).toEqual([
+      "bob",
+    ]);
+    // A lone backtick is no span, and a span stays in its paragraph.
+    expect(mentions("Press the ` key.\n\nThanks @bob!\n\nRun `make`.")).toEqual(
+      ["bob"],
+    );
+    expect(mentions("``a`@in`b`` @out")).toEqual(["out"]);
+    // Nothing right after code or a link counts.
+    expect(mentions("`npm`@latest [d](u)@x")).toEqual([]);
+    expect(linkMentions("[d](u)#2", { owner: "o", name: "n" })).toBe(
+      "[d](u)#2",
+    );
+  });
+
+  it("finds mentions in emphasis and quotes, and whole logins", () => {
+    expect(mentions('**@bob** *@al* "@cy" >@di ~@ed')).toEqual([
+      "bob",
+      "al",
+      "cy",
+      "di",
+      "ed",
+    ]);
+    expect(mentions("@john..doe please, @end... and @x.")).toEqual([
+      "john..doe",
+      "end",
+      "x",
+    ]);
+    expect(mentions(`@${"a".repeat(64)}`)).toEqual([]);
+    expect(linkMentions("hi @al.", null)).toBe("hi [@al](/al).");
+  });
+
   it("counts only added mentions on an edit", () => {
     expect(newMentions("@a @b", "@b @c @a @d")).toEqual(["c", "d"]);
   });

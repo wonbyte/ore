@@ -1,5 +1,6 @@
 // Pull request events: opened, edited, closed, reopened and merged, and
 // the review activity on one (reviewed, review_dismissed, commented,
+// comment_edited when an edit adds mentions,
 // thread_resolved, thread_reopened) and auto-merge being turned on or off
 // (auto_merge_enabled, auto_merge_disabled; `by` is empty when ore ended
 // it). They
@@ -20,6 +21,7 @@ export type PullRequestAction =
   | "reviewed"
   | "review_dismissed"
   | "commented"
+  | "comment_edited"
   | "thread_resolved"
   | "thread_reopened"
   | "auto_merge_enabled"

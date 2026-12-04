@@ -24,6 +24,7 @@ const ACTIONS: Record<string, string> = {
   review_dismissed: "dismissed a review on",
   ready_for_review: "marked ready for review",
   edited: "edited",
+  comment_edited: "edited a comment on",
 };
 
 const REASONS: Record<string, string> = {
