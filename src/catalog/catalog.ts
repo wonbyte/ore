@@ -829,6 +829,9 @@ export class Catalog {
       this.#db.delete(keys.repoRules(repo)),
       this.#db.delete(keys.repoCollaborators(repo)),
       this.#db.delete(keys.repoPushes(repo)),
+      this.#db.delete(keys.repoForks(repo)),
+      this.#db.delete(keys.repoStars(repo)),
+      this.#db.delete(keys.repoWatchers(repo)),
     ]);
     await this.releaseRepoName(repo.owner, repo.name);
   }
@@ -1657,7 +1660,7 @@ export class Catalog {
       const live =
         entries.length < MAX_FORKS_LISTED
           ? entries
-          : await this.#liveEntries(entries);
+          : await this.#liveEntries(entries, ["import_failed"]);
       const next = [
         ...live,
         {
@@ -1791,7 +1794,11 @@ export class Catalog {
 
   // Entries whose repository still exists (found by generation, so one
   // that moved counts).
-  async #liveEntries(entries: readonly StarEntry[]): Promise<StarEntry[]> {
+  async #liveEntries(
+    entries: readonly StarEntry[],
+    // States that count as gone besides deleting.
+    gone: readonly RepoRecord["state"][] = [],
+  ): Promise<StarEntry[]> {
     const repos = await Promise.all(
       entries.map((entry) =>
         this.findRepo(entry.owner, entry.name, entry.generation),
@@ -1802,7 +1809,8 @@ export class Catalog {
       return (
         repo != null &&
         repo.generation === entry.generation &&
-        repo.state !== "deleting"
+        repo.state !== "deleting" &&
+        !gone.includes(repo.state)
       );
     });
   }

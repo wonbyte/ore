@@ -590,10 +590,8 @@ export const Stargazers = Schema.Struct({
 });
 export type Stargazers = typeof Stargazers.Type;
 
-// A repository's forks the viewer can read, newest first; `count` is how
-// many its list holds, readable or not.
+// A page of a repository's forks the viewer can read, newest first.
 export const Forks = Schema.Struct({
-  count: Schema.Number,
   forks: Schema.Array(
     Schema.Struct({
       owner: Schema.String,

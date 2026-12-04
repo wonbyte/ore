@@ -14,7 +14,6 @@ import { simpleCommit } from "./helpers/git-objects";
 import { pushBody, ZERO } from "./helpers/push";
 
 interface ForksView {
-  count: number;
   forks: { fullName: string; visibility: string }[];
   next: number | null;
 }
@@ -71,11 +70,15 @@ describe("a repository's forks", () => {
         body: { visibility },
       });
       expect([201, 202]).toContain(fork.status);
-      await ready(`${user.login}/${name}`, user);
+      // b's fork is never opened: the list itself brings it up to date.
+      if (user === a) await ready(`${user.login}/${name}`, user);
+    }
+    for (let i = 0; i < 100; i++) {
+      if ((await list(repo, b)).forks.length === 2) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
     }
     // a sees its own fork and not b's private one; b sees both.
     const seenByA = await list(repo, a);
-    expect(seenByA.count).toBe(2);
     expect(seenByA.forks.map((f) => f.fullName)).toEqual([
       `${a.login}/${name}`,
     ]);
@@ -106,8 +109,7 @@ describe("a repository's forks", () => {
         })
       ).status,
     ).toBe(204);
-    await list(repo, owner);
-    expect((await list(repo, owner)).count).toBe(1);
+    expect((await list(repo, owner)).forks).toHaveLength(1);
 
     // The page lists them too.
     const page = await (await call("GET", `/${repo}/forks`)).text();
