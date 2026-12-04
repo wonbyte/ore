@@ -973,7 +973,7 @@ async function parseReviewers(
   repo: RepoRecord,
   pull: PullRequestRecord,
   value: unknown,
-): Promise<string[]> {
+): Promise<{ logins: string[]; writers: ReadonlySet<string> }> {
   if (!Array.isArray(value) || !value.every((item) => typeof item === "string"))
     throw new HttpError("unprocessable", "reviewers must be a list of logins");
   const logins = [
@@ -990,13 +990,12 @@ async function parseReviewers(
         "unprocessable",
         "the author cannot be asked to review their own pull request",
       );
-  // Only those newly asked are checked: one who lost access since can
-  // still be taken off.
-  const added = logins.filter(
-    (login) => !(pull.reviewers ?? []).includes(login),
-  );
+  // Everyone on the list is checked, as the list replaces the old one
+  // whole: an agent and its owner are one party, as for reviews.
+  const author = await context.catalog.getUser(pull.author);
+  const writers = new Set<string>();
   await Promise.all(
-    added.map(async (login) => {
+    logins.map(async (login) => {
       const user = /^[a-z0-9][a-z0-9._-]{0,62}$/.test(login)
         ? await context.catalog.getUser(login)
         : null;
@@ -1007,9 +1006,18 @@ async function parseReviewers(
           "unprocessable",
           `${login} cannot review: no such user with access to this repository`,
         );
+      if (
+        (author?.kind === "agent" && author.owner === login) ||
+        (user?.kind === "agent" && user.owner === pull.author)
+      )
+        throw new HttpError(
+          "unprocessable",
+          `${login} cannot review: an agent and its owner cannot review each other's pull requests`,
+        );
+      if (roleAtLeast(role, "write")) writers.add(login);
     }),
   );
-  return logins;
+  return { logins, writers };
 }
 
 export const listPulls: ApiHandler = async (context) => {
@@ -1114,6 +1122,11 @@ export const updatePull: ApiHandler = async (context) => {
   const state = body["state"];
   if (state !== undefined && state !== "open" && state !== "closed")
     throw new HttpError("unprocessable", "state must be open or closed");
+  if (reviewers !== undefined && (state ?? pull.state) !== "open")
+    throw new HttpError(
+      "unprocessable",
+      "reviewers are asked only while the pull request is open",
+    );
   const draft = optionalBoolean(body["draft"], "draft");
   if (draft !== undefined && (state ?? pull.state) !== "open")
     throw new HttpError(
@@ -1169,8 +1182,25 @@ export const updatePull: ApiHandler = async (context) => {
         ...(trackedHead !== undefined ? { trackedHead } : {}),
       };
       if (reviewers !== undefined) {
+        if (current.state !== "open")
+          throw new HttpError(
+            "conflict",
+            "the pull request was merged or closed meanwhile",
+          );
+        // A locked conversation takes reviews from writers only.
+        if (
+          current.locked !== undefined &&
+          reviewers.logins.some((login) => !reviewers.writers.has(login))
+        )
+          throw new HttpError(
+            "unprocessable",
+            "the conversation is locked: only collaborators with write access can be asked to review",
+          );
         const { reviewers: _old, ...rest } = next;
-        next = reviewers.length === 0 ? rest : { ...rest, reviewers };
+        next =
+          reviewers.logins.length === 0
+            ? rest
+            : { ...rest, reviewers: reviewers.logins };
       }
       // Worked out again on each attempt, from the record as it is.
       actions =

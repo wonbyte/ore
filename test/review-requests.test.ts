@@ -152,4 +152,57 @@ describe("review requests", () => {
     ).json()) as { reviewers?: string[] };
     expect(again.reviewers).toEqual([reviewer.login]);
   });
+
+  it("refuse closed, locked and same-party requests", async () => {
+    const [owner, reader] = await Promise.all([createUser(), createUser()]);
+    const name = await createRepo(owner, undefined, { visibility: "public" });
+    const repo = `${owner.login}/${name}`;
+    const api = `/api/repos/${repo}`;
+    const main = await push(owner, repo, "refs/heads/main");
+    await push(owner, repo, "refs/heads/topic", main);
+    // An agent of the owner's, a writer here.
+    const bot = `bot-${Math.random().toString(36).slice(2, 10)}`;
+    expect(
+      (
+        await call("POST", "/admin/users", {
+          admin: true,
+          body: { login: bot, kind: "agent", owner: owner.login },
+        })
+      ).status,
+    ).toBe(201);
+    await call("PUT", `${api}/collaborators/${bot}`, {
+      token: owner.token,
+      body: { role: "write" },
+    });
+    const pull = (await (
+      await call("POST", `${api}/pulls`, {
+        token: owner.token,
+        body: { title: "P", head: "topic" },
+      })
+    ).json()) as { number: number };
+    const path = `${api}/pulls/${pull.number}`;
+    const ask = (reviewers: string[]) =>
+      call("PATCH", path, { token: owner.token, body: { reviewers } });
+    // The author's own agent is the same party.
+    expect((await ask([bot])).status).toBe(422);
+    // Locked: only writers may be asked.
+    await call("PUT", `${path}/lock`, { token: owner.token });
+    expect((await ask([reader.login])).status).toBe(422);
+    await call("DELETE", `${path}/lock`, { token: owner.token });
+    expect((await ask([reader.login])).status).toBe(200);
+    // Closed: no more requests; closing and asking at once neither.
+    expect(
+      (
+        await call("PATCH", path, {
+          token: owner.token,
+          body: { state: "closed", reviewers: [] },
+        })
+      ).status,
+    ).toBe(422);
+    await call("PATCH", path, {
+      token: owner.token,
+      body: { state: "closed" },
+    });
+    expect((await ask([])).status).toBe(422);
+  });
 });
