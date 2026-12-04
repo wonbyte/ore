@@ -301,6 +301,7 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("GET", "/api/repos/:owner/:name/pushes", h.listPushes)
     .add("GET", "/api/repos/:owner/:name/tree", browse.getTree)
     .add("GET", "/api/repos/:owner/:name/blob", browse.getBlob)
+    .add("GET", "/api/repos/:owner/:name/blame", browse.getBlame)
     .add("GET", "/api/repos/:owner/:name/commits", h.listCommits)
     .add("GET", "/api/repos/:owner/:name/contents/*path", h.getContents)
     .add("PUT", "/api/repos/:owner/:name/contents/*path", contents.putContents)

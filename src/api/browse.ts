@@ -9,6 +9,7 @@
 import { artifactsErrorCode } from "../artifacts/errors";
 import type { RepoRecord } from "../catalog/model";
 import { HttpError } from "../errors";
+import { lineOrigins, textLines, type Lines } from "../git/diff";
 import { TREE_MODE } from "../git/objects";
 import { json } from "../http";
 import { loadRepo, type ApiContext, type ApiHandler } from "./handlers";
@@ -369,3 +370,207 @@ export async function pathHistory(
     return json({ ref, path, commits, next });
   });
 }
+
+// ---- blame ------------------------------------------------------------------
+
+// The largest file blamed, and what one answer may spend: commits read on
+// the first-parent line, versions of the file read and compared, and
+// tree entries looked up. Lines not traced back within them are given to
+// the oldest commit reached, and the answer says it is not complete.
+export const MAX_BLAME_BYTES = 512 * 1024;
+const BLAME_SCAN = 1000;
+const BLAME_VERSIONS = 60;
+const BLAME_TREE_READS = 400;
+
+interface BlameRange {
+  // 1-based first line, as editors count.
+  readonly start: number;
+  readonly count: number;
+  readonly commit: string;
+}
+
+// GET /api/repos/:owner/:name/blame?ref=&path=: who last changed each
+// line of a text file, following the first-parent line from `ref` as
+// `git blame --first-parent` does (renames are not followed). The answer
+// holds the file's lines, ranges of consecutive lines from one commit,
+// and those commits; `complete` is false when a bound stopped the walk.
+export const getBlame: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "read");
+  const search = context.url.searchParams;
+  const path = parsePath(search.get("path"));
+  if (path === "") throw new HttpError("unprocessable", "path is required");
+  const parts = path.split("/");
+  if (parts.length > MAX_HISTORY_DEPTH)
+    throw new HttpError(
+      "unprocessable",
+      `blame is kept for paths up to ${MAX_HISTORY_DEPTH} levels deep`,
+    );
+  return withArtifacts(context, repo, async (artifacts) => {
+    const at = await resolve(context, repo, search.get("ref"));
+    const found = await walk(artifacts, at.tree, path);
+    if (found === null)
+      throw new HttpError("not_found", `no file ${path} at ${at.ref}`);
+    if (entryType(found.mode) !== "blob")
+      throw new HttpError("unprocessable", `${path} is not a file`);
+
+    let versions = 0;
+    const readLines = async (oid: string): Promise<Lines | null> => {
+      versions += 1;
+      let blob: Blob | null;
+      try {
+        blob = await artifacts.readBlob(oid);
+      } catch (error) {
+        if (artifactsErrorCode(error) === "MEMORY_LIMIT") return null;
+        throw error;
+      }
+      if (blob === null)
+        throw new HttpError(
+          "upstream_error",
+          "repository storage could not read a file",
+          {},
+          oid,
+        );
+      if (blob.size > MAX_BLAME_BYTES) return null;
+      return textLines(new Uint8Array(await blob.arrayBuffer()));
+    };
+    const text = await readLines(found.oid);
+    if (text === null)
+      throw new HttpError(
+        "unprocessable",
+        `only text files of at most ${MAX_BLAME_BYTES / 1024} KiB are blamed`,
+      );
+
+    const log = await artifacts.log({ ref: at.commit, limit: BLAME_SCAN });
+    const byHash = new Map(log.map((commit) => [commit.hash, commit]));
+    const lookups = new Map<string, ArtifactsTreeEntry | null>();
+    let reads = 0;
+    const lookup = async (tree: string, name: string) => {
+      const key = `${tree} ${name}`;
+      const known = lookups.get(key);
+      if (known !== undefined) return known;
+      reads += 1;
+      const entries = await artifacts.readTree(tree);
+      if (entries === null)
+        throw new HttpError(
+          "upstream_error",
+          "repository storage could not read a tree",
+          {},
+          tree,
+        );
+      const entry = entries.find((e) => e.name === name) ?? null;
+      lookups.set(key, entry);
+      return entry;
+    };
+    // The file's blob under a root tree, or null where it is not a file.
+    const blobAt = async (root: string): Promise<string | null> => {
+      let current = root;
+      for (const [index, part] of parts.entries()) {
+        const entry = await lookup(current, part);
+        if (entry === null) return null;
+        if (index === parts.length - 1)
+          return entryType(entry.mode) === "blob" ? entry.hash : null;
+        if (entryType(entry.mode) !== "tree") return null;
+        current = entry.hash;
+      }
+      return null;
+    };
+
+    const count = text.lines.length;
+    // owner[i]: the commit line i (of the file at `ref`) came from;
+    // position[i]: where that line is in the version being looked at.
+    const owner: (string | null)[] = new Array<string | null>(count).fill(null);
+    const position = Array.from({ length: count }, (_, i) => i);
+    let open = count;
+    let complete = true;
+    let commit = log[0];
+    let here: { oid: string; lines: Lines } = { oid: found.oid, lines: text };
+    const claim = (hash: string, keep: (line: number) => number) => {
+      for (let i = 0; i < count; i++) {
+        if (owner[i] !== null) continue;
+        const from = keep(position[i]!);
+        if (from === -1) {
+          owner[i] = hash;
+          open -= 1;
+        } else position[i] = from;
+      }
+    };
+    while (commit !== undefined && open > 0) {
+      const parentHash = commit.parents[0];
+      const parent =
+        parentHash === undefined ? undefined : byHash.get(parentHash);
+      if (parent === undefined) {
+        // A root commit, or a parent a shallow import lacks, added what is
+        // left; a parent past what was read leaves the walk unfinished.
+        if (parentHash !== undefined && log.length >= BLAME_SCAN)
+          complete = false;
+        claim(commit.hash, () => -1);
+        break;
+      }
+      if (
+        versions >= BLAME_VERSIONS ||
+        reads + parts.length > BLAME_TREE_READS
+      ) {
+        complete = false;
+        claim(commit.hash, () => -1);
+        break;
+      }
+      const there = await blobAt(parent.treeHash);
+      if (there === null) {
+        // The file did not exist before this commit.
+        claim(commit.hash, () => -1);
+        break;
+      }
+      if (there !== here.oid) {
+        const before = await readLines(there);
+        const origins =
+          before === null ? null : lineOrigins(before, here.lines);
+        if (before === null || origins === null) {
+          // Too large or too different to follow: the rest stays here.
+          complete = false;
+          claim(commit.hash, () => -1);
+          break;
+        }
+        claim(commit.hash, (line) => origins[line] ?? -1);
+        here = { oid: there, lines: before };
+      }
+      commit = parent;
+    }
+
+    const ranges: BlameRange[] = [];
+    for (let i = 0; i < count; i++) {
+      const hash = owner[i] ?? at.commit;
+      const last = ranges[ranges.length - 1];
+      if (last !== undefined && last.commit === hash)
+        ranges[ranges.length - 1] = { ...last, count: last.count + 1 };
+      else ranges.push({ start: i + 1, count: 1, commit: hash });
+    }
+    const commits: Record<
+      string,
+      {
+        readonly hash: string;
+        readonly author: { readonly name: string; readonly email: string };
+        readonly authoredAt: number;
+        readonly summary: string;
+      }
+    > = {};
+    for (const { commit: hash } of ranges) {
+      if (commits[hash] !== undefined) continue;
+      const meta = byHash.get(hash);
+      commits[hash] = {
+        hash,
+        author: meta?.author ?? { name: "", email: "" },
+        authoredAt: meta?.authoredAt ?? 0,
+        summary: (meta?.message ?? "").split("\n")[0] ?? "",
+      };
+    }
+    return json({
+      ref: at.ref,
+      commit: at.commit,
+      path,
+      complete,
+      lines: text.lines,
+      ranges,
+      commits,
+    });
+  });
+};

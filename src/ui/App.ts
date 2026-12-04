@@ -8,6 +8,7 @@ import { Component, Head, Router, UiSchema } from "effect/ui";
 import { Html, HtmlHead } from "effect/ui/html";
 import { CurrentUser } from "./api";
 import { ActivityPage } from "./pages/Activity";
+import { BlamePage } from "./pages/Blame";
 import { BlobPage } from "./pages/Blob";
 import { HomePage } from "./pages/Home";
 import { IssuePage, IssuesPage } from "./pages/Issues";
@@ -183,6 +184,15 @@ export const App = Html.component({
                   ref: r.search.ref,
                   path: r.search.path ?? "",
                   error: r.search.error,
+                },
+              }),
+            Blame: (r) =>
+              BlamePage(h, {
+                key: AppRoute.print(r),
+                props: {
+                  ...r.params,
+                  ref: r.search.ref,
+                  path: r.search.path ?? "",
                 },
               }),
             Pulls: (r) =>

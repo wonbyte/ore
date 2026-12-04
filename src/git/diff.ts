@@ -184,7 +184,7 @@ export type PatchResult =
   | { readonly kind: "binary" }
   | { readonly kind: "too_large" };
 
-interface Lines {
+export interface Lines {
   readonly lines: readonly string[];
   // False when the text does not end with a newline.
   readonly endsWithNewline: boolean;
@@ -243,6 +243,22 @@ export function unifiedDiff(
     else if (edit.op === "-") deletions++;
   }
   return { kind: "patch", patch: hunks(edits), additions, deletions };
+}
+
+// For each line of `after`, the index of the line of `before` it is kept
+// from, or -1 for a line the change added; null past MAX_DIFF_EDITS. What
+// blame follows from one version of a file to the one before.
+export function lineOrigins(before: Lines, after: Lines): number[] | null {
+  const edits = diffLines(before, after);
+  if (edits === null) return null;
+  const origins: number[] = [];
+  let from = 0;
+  for (const edit of edits) {
+    if (edit.op === " ") origins.push(from++);
+    else if (edit.op === "-") from++;
+    else origins.push(-1);
+  }
+  return origins;
 }
 
 // Myers' O((N+M)D) diff on the lines between the common prefix and

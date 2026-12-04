@@ -9,6 +9,7 @@ import { Query } from "effect/ui";
 import {
   ApiError,
   AuthProviders,
+  Blame,
   Blob,
   GithubLink,
   SessionInfo,
@@ -290,6 +291,25 @@ export class GetBlob extends Query.Service<GetBlob>()("ore/GetBlob", {
       const ore = yield* Ore;
       return ({ owner, name, ref, path }) =>
         ore.get(`${repoPath(owner, name)}/blob${query({ ref, path })}`, Blob);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+export class GetBlame extends Query.Service<GetBlame>()("ore/GetBlame", {
+  args: {
+    ...RepoArgs,
+    ref: Schema.optional(Schema.String),
+    path: Schema.String,
+  },
+  success: Blame,
+  error: ApiError,
+  staleTime: "30 seconds",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, ref, path }) =>
+        ore.get(`${repoPath(owner, name)}/blame${query({ ref, path })}`, Blame);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

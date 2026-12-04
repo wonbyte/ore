@@ -1,0 +1,142 @@
+// Who last changed each line of a file: consecutive lines from one commit
+// share a row heading with the commit, its author and date.
+
+import { Schema } from "effect";
+import { AsyncResult } from "effect/reactivity";
+import { Component, Head } from "effect/ui";
+import { Html } from "effect/ui/html";
+import { GetBlame, GetRepo } from "../api";
+import { AppRoute } from "../routes";
+import { administers, failed, isoTime, loading, repoHeader } from "../views";
+
+export const BlamePage = Html.component({
+  name: "BlamePage",
+  props: Schema.Struct({
+    owner: Schema.String,
+    name: Schema.String,
+    ref: Schema.optional(Schema.String),
+    path: Schema.String,
+  }),
+  model: Schema.Null,
+  message: Schema.Never,
+  queries: {
+    repo: {
+      query: GetRepo,
+      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+    },
+    blame: {
+      query: GetBlame,
+      args: ({ props }) => ({
+        owner: props.owner,
+        name: props.name,
+        ref: props.ref,
+        path: props.path,
+      }),
+    },
+  },
+})
+  .make({
+    init: () => null,
+    update: () => null,
+    head: ({ props }) => [
+      Head.title(`Blame · ${props.path} · ${props.owner}/${props.name}`),
+    ],
+    view: (h) => {
+      const { owner, name, ref, path } = h.props;
+      const here = AppRoute.Blame.href({
+        params: { owner, name },
+        search: { ref, path },
+      });
+      return h.section(
+        repoHeader(h, owner, name, "code", administers(h.queries.repo)),
+        h.p.class("crumbs").children(
+          "Blame of ",
+          h.a
+            .attr(
+              "href",
+              AppRoute.Blob.href({
+                params: { owner, name },
+                search: { ref, path },
+              }),
+            )
+            .children(h.code(path)),
+          " · ",
+          h.a
+            .attr(
+              "href",
+              AppRoute.Commits.href({
+                params: { owner, name },
+                search: { ref, path },
+              }),
+            )
+            .children("History"),
+        ),
+        AsyncResult.match(h.queries.blame, {
+          onInitial: () => loading(h, "blame"),
+          onFailure: (result) => failed(h, result, "blame", here),
+          onSuccess: ({ value }) => [
+            value.complete
+              ? null
+              : h.p
+                  .class("muted")
+                  .children(
+                    "Older history was not followed all the way: the earliest lines shown may be older than their commit.",
+                  ),
+            value.lines.length === 0
+              ? h.p.class("muted").children("This file is empty.")
+              : h.table.class("blame").children(
+                  h.tbody(
+                    value.ranges.map((range) => {
+                      const commit = value.commits[range.commit];
+                      const text = value.lines
+                        .slice(range.start - 1, range.start - 1 + range.count)
+                        .join("\n");
+                      return h.tr(
+                        h.td.class("who").children(
+                          h.a
+                            .attr(
+                              "href",
+                              AppRoute.Commit.href({
+                                params: { owner, name, sha: range.commit },
+                              }),
+                            )
+                            .attr("title", commit?.summary ?? "")
+                            .children(h.code(range.commit.slice(0, 7))),
+                          " ",
+                          commit?.author.name ?? "",
+                          commit === undefined || commit.authoredAt === 0
+                            ? null
+                            : [
+                                " ",
+                                h.time
+                                  .attr("datetime", isoTime(commit.authoredAt))
+                                  .children(
+                                    isoTime(commit.authoredAt).slice(0, 10),
+                                  ),
+                              ],
+                        ),
+                        h.td
+                          .class("lines")
+                          .children(
+                            h.pre.children(
+                              h.code(
+                                Array.from(
+                                  { length: range.count },
+                                  (_, i) => `${range.start + i}`,
+                                ).join("\n"),
+                              ),
+                            ),
+                          ),
+                        h.td
+                          .class("text")
+                          .children(h.pre.children(h.code(text))),
+                      );
+                    }),
+                  ),
+                ),
+          ],
+        }),
+      );
+    },
+  })
+  .pipe(Component.provide([GetRepo.layer, GetBlame.layer]));

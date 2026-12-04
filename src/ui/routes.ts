@@ -92,6 +92,14 @@ export const AppRoute = Route.union({
       error: Schema.optional(Schema.String),
     },
   }),
+  // Who last changed each line of a file.
+  Blame: Route.make("/:owner/:name/blame", {
+    params: repo,
+    search: {
+      ref: Schema.optional(Schema.String),
+      path: Schema.optional(Schema.String),
+    },
+  }),
   // Editing a file on a branch (`ref`, the default branch when absent),
   // or writing a new one under `dir`; `error` is a refused save.
   FileEdit: Route.make("/:owner/:name/edit", {

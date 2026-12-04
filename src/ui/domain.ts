@@ -252,6 +252,32 @@ export const Blob = Schema.Struct({
 });
 export type Blob = typeof Blob.Type;
 
+// Who last changed each line of a file (GET .../blame).
+export const Blame = Schema.Struct({
+  ref: Schema.String,
+  commit: Schema.String,
+  path: Schema.String,
+  complete: Schema.Boolean,
+  lines: Schema.Array(Schema.String),
+  ranges: Schema.Array(
+    Schema.Struct({
+      start: Schema.Number,
+      count: Schema.Number,
+      commit: Schema.String,
+    }),
+  ),
+  commits: Schema.Record(
+    Schema.String,
+    Schema.Struct({
+      hash: Schema.String,
+      author: Schema.Struct({ name: Schema.String, email: Schema.String }),
+      authoredAt: Schema.Number,
+      summary: Schema.String,
+    }),
+  ),
+});
+export type Blame = typeof Blame.Type;
+
 export const Label = Schema.Struct({
   name: Schema.String,
   color: Schema.String,

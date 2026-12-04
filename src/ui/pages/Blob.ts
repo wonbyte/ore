@@ -89,6 +89,16 @@ export const BlobPage = Html.component({
               }),
             )
             .children("History"),
+          " · ",
+          h.a
+            .attr(
+              "href",
+              AppRoute.Blame.href({
+                params: { owner, name },
+                search: { ref, path },
+              }),
+            )
+            .children("Blame"),
           editable
             ? [
                 " · ",
