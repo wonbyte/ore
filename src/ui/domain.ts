@@ -278,6 +278,29 @@ export const Blame = Schema.Struct({
 });
 export type Blame = typeof Blame.Type;
 
+// A search of a repository's files (GET .../search).
+export const SearchResults = Schema.Struct({
+  ref: Schema.String,
+  commit: Schema.String,
+  query: Schema.String,
+  path: Schema.String,
+  caseSensitive: Schema.Boolean,
+  results: Schema.Array(
+    Schema.Struct({
+      path: Schema.String,
+      pathMatch: Schema.Boolean,
+      lines: Schema.Array(
+        Schema.Struct({ line: Schema.Number, text: Schema.String }),
+      ),
+      count: Schema.Number,
+    }),
+  ),
+  truncated: Schema.Boolean,
+  skipped: Schema.Number,
+  read: Schema.Number,
+});
+export type SearchResults = typeof SearchResults.Type;
+
 export const Label = Schema.Struct({
   name: Schema.String,
   color: Schema.String,

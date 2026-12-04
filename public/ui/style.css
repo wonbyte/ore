@@ -229,6 +229,15 @@ form.write textarea {
   background: var(--bg);
   color: var(--fg);
 }
+.filter-form label.check {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.4rem 0;
+}
+.filter-form label.check input {
+  width: auto;
+}
 a.label {
   color: inherit;
   text-decoration: none;
@@ -242,6 +251,17 @@ pre.text {
   border-radius: 6px;
   background: var(--panel);
   overflow-x: auto;
+}
+ol.search-results {
+  padding: 0;
+  list-style: none;
+}
+ol.search-results > li + li {
+  margin-top: 1rem;
+}
+ol.search-results p {
+  margin: 0 0 0.25rem;
+  overflow-wrap: anywhere;
 }
 table.blame {
   display: block;

@@ -9,6 +9,7 @@ import { Html, HtmlHead } from "effect/ui/html";
 import { CurrentUser } from "./api";
 import { ActivityPage } from "./pages/Activity";
 import { BlamePage } from "./pages/Blame";
+import { SearchPage } from "./pages/Search";
 import { BlobPage } from "./pages/Blob";
 import { HomePage } from "./pages/Home";
 import { IssuePage, IssuesPage } from "./pages/Issues";
@@ -184,6 +185,18 @@ export const App = Html.component({
                   ref: r.search.ref,
                   path: r.search.path ?? "",
                   error: r.search.error,
+                },
+              }),
+            Search: (r) =>
+              SearchPage(h, {
+                key: AppRoute.print(r),
+                props: {
+                  ...r.params,
+                  // An empty field is no query.
+                  q: r.search.q?.trim() || undefined,
+                  ref: r.search.ref?.trim() || undefined,
+                  path: r.search.path?.trim() || undefined,
+                  sensitive: r.search.case === "sensitive",
                 },
               }),
             Blame: (r) =>
