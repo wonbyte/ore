@@ -28,6 +28,7 @@ import * as contents from "./contents";
 import * as handlers from "./handlers";
 import type { ApiContext, ApiHandler } from "./handlers";
 import * as locks from "./locks";
+import * as pins from "./pins";
 import { LOCKED_REASON } from "./locks";
 import * as reactions from "./reactions";
 import * as issues from "./issues";
@@ -94,7 +95,8 @@ export type FormError =
   | "milestone-exists"
   | "release-exists"
   | "name-taken"
-  | "same-name";
+  | "same-name"
+  | "too-many-pins";
 
 function errorCode(status: number): FormError | null {
   switch (status) {
@@ -301,6 +303,19 @@ export const lockIssue = formRoute({
   body: (form) => ({ locked: form.get("locked") === "1" }),
   back: (params) => issuePath(params),
   done: (params) => issuePath(params),
+});
+
+// POST /<owner>/<name>/issues/<number>/pin: pin it (`pinned=1`) above
+// the issues list, or unpin it.
+export const pinIssue = formRoute({
+  handler: pins.togglePin,
+  body: (form) => ({ pinned: form.get("pinned") === "1" }),
+  back: (params) => issuePath(params),
+  done: (params) => issuePath(params),
+  refusal: (status, message) =>
+    status === 422 && message.startsWith("at most")
+      ? "too-many-pins"
+      : undefined,
 });
 
 // POST /<owner>/<name>/pulls/<number>/lock: the same on a pull request.

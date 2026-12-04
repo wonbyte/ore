@@ -18,6 +18,7 @@ import {
   Comments,
   Issue,
   Issues,
+  PinnedIssues,
   Me,
   Pull,
   PullCommits,
@@ -742,6 +743,25 @@ export class ListIssues extends Query.Service<ListIssues>()("ore/ListIssues", {
           })}`,
           Issues,
         );
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// The issues pinned above a repository's list.
+export class ListPinnedIssues extends Query.Service<ListPinnedIssues>()(
+  "ore/ListPinnedIssues",
+  {
+    args: RepoArgs,
+    success: PinnedIssues,
+    error: ApiError,
+    staleTime: "15 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name }) =>
+        ore.get(`${repoPath(owner, name)}/pinned-issues`, PinnedIssues);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

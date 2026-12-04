@@ -4,7 +4,7 @@
 
 import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { Component, Head } from "effect/ui";
+import { Component, Head, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
   CurrentSession,
@@ -13,6 +13,7 @@ import {
   IssueComments,
   ItemTimeline,
   ListIssues,
+  ListPinnedIssues,
   RepoLabels,
   RepoMilestones,
   RepoTemplates,
@@ -76,6 +77,70 @@ function labels<Msg>(
   );
 }
 
+// The pinned issues as cards above the list; nothing while loading, when
+// none is pinned, or when they cannot be read (the list says why).
+function pinnedList<Msg>(
+  h: Html.H<Msg>,
+  owner: string,
+  name: string,
+  pinned: AsyncResult.AsyncResult<
+    { readonly issues: readonly Issue[] },
+    unknown
+  >,
+): View.Content<Msg> | null {
+  if (!AsyncResult.isSuccess(pinned) || pinned.value.issues.length === 0)
+    return null;
+  return h.section
+    .class("pinned")
+    .attr("aria-label", "Pinned issues")
+    .children(
+      h.h2("Pinned"),
+      h.ul.children(
+        pinned.value.issues.map((issue) =>
+          h.li.key(String(issue.number)).children(
+            stateBadge(h, issue.state),
+            " ",
+            h.a
+              .attr(
+                "href",
+                AppRoute.Issue.href({
+                  params: { owner, name, number: issue.number },
+                }),
+              )
+              .children(issue.title),
+            h.p
+              .class("muted")
+              .children(`#${issue.number} · ${issue.comments} comment(s)`),
+          ),
+        ),
+      ),
+    );
+}
+
+// Pin or unpin an issue: writers only.
+function pinForm<Msg>(
+  h: Html.H<Msg>,
+  action: string,
+  csrf: string,
+  writer: boolean,
+  pinned: boolean | null,
+): View.Content<Msg> | null {
+  if (!writer || pinned === null) return null;
+  return writeForm(
+    h,
+    action,
+    csrf,
+    h.input.attrs({
+      type: "hidden",
+      name: "pinned",
+      value: pinned ? "0" : "1",
+    }),
+    h.button
+      .attr("type", "submit")
+      .children(pinned ? "Unpin issue" : "Pin issue"),
+  );
+}
+
 export const IssuesPage = Html.component({
   name: "IssuesPage",
   props: Schema.Struct({
@@ -107,6 +172,10 @@ export const IssuesPage = Html.component({
         !writesLocked(queries.repo)
           ? { owner: props.owner, name: props.name }
           : undefined,
+    },
+    pinned: {
+      query: ListPinnedIssues,
+      args: ({ props }) => ({ owner: props.owner, name: props.name }),
     },
     issues: {
       query: ListIssues,
@@ -340,6 +409,10 @@ export const IssuesPage = Html.component({
                 ]
               : null,
           ),
+        // Pinned issues head the first page of the unfiltered list.
+        before === undefined && !filtered && state !== "closed"
+          ? pinnedList(h, owner, name, h.queries.pinned)
+          : null,
         AsyncResult.match(h.queries.issues, {
           onInitial: () => loading(h, "issues"),
           onFailure: (result) => failed(h, result, "repository", here(before)),
@@ -416,6 +489,7 @@ export const IssuesPage = Html.component({
       CurrentSession.layer,
       GetRepo.layer,
       ListIssues.layer,
+      ListPinnedIssues.layer,
       RepoTemplates.layer,
     ]),
   );
@@ -526,6 +600,10 @@ export const IssuePage = Html.component({
           role === "write" ||
           role === "admin");
       const issueState = issue?.state ?? null;
+      // Whether this issue is pinned, once the repository is known.
+      const pinnedState = AsyncResult.isSuccess(h.queries.repo)
+        ? (h.queries.repo.value.pinnedIssues ?? []).includes(number)
+        : null;
       const forms =
         session === null ||
         session.scope === "read" ||
@@ -546,6 +624,7 @@ export const IssuePage = Html.component({
                       .children("Comment"),
                   ),
               lockForm(h, `${base}/lock`, session.csrf, writer, issue),
+              pinForm(h, `${base}/pin`, session.csrf, writer, pinnedState),
               !mayChange
                 ? null
                 : issueState === "open"

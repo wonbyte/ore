@@ -154,6 +154,9 @@ export interface RepoRecord {
   // Words that say what it is about (TOPIC_PATTERN), at most MAX_TOPICS;
   // a public repository is listed under each on the explore page.
   readonly topics?: readonly string[];
+  // Issues shown above the issues list, in the order pinned, at most
+  // MAX_PINNED_ISSUES (src/catalog/limits.ts).
+  readonly pinnedIssues?: readonly number[];
 }
 
 export type CollaboratorRole = Exclude<Role, "none">;

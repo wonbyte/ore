@@ -821,19 +821,26 @@ export class Catalog {
     }
   }
 
+  // `touch: false` keeps updatedAt (a change that is not to the
+  // repository itself, such as pinning an issue). A change that returns
+  // the current record unchanged writes nothing.
   async updateRepo(
     repo: RepoRef,
     change: (current: RepoRecord) => RepoRecord,
+    options: { readonly touch?: boolean } = {},
   ): Promise<RepoRecord> {
     return withRetry(RETRIES, async () => {
       const key = keys.repoHomeMeta(repo);
       const current = parse<RepoRecord>(await this.#db.get(key));
       if (current === null)
         throw new HttpError("not_found", "repository not found");
-      const next = {
-        ...change(current.value),
-        updatedAt: new Date().toISOString(),
-      };
+      const changed = change(current.value);
+      if (changed === current.value && options.touch === false)
+        return { before: current.value, next: current.value };
+      const next =
+        options.touch === false
+          ? changed
+          : { ...changed, updatedAt: new Date().toISOString() };
       await this.#db.put(key, JSON.stringify(next), {
         ifMatch: current.version,
       });

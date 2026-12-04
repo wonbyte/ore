@@ -1,0 +1,92 @@
+// Pinned issues: a writer pins up to MAX_PINNED_ISSUES issues, which the
+// issues list shows above the rest, in the order they were pinned. The
+// list lives on the repository record, so pins follow a rename or a
+// transfer; a closed issue stays pinned until a writer unpins it.
+
+import { MAX_PINNED_ISSUES } from "../catalog/limits";
+import type { IssueRecord, RepoRecord } from "../catalog/model";
+import { HttpError } from "../errors";
+import { roleAtLeast } from "../git/policy";
+import { json } from "../http";
+import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
+import { emitIssue, issueView } from "./issues";
+
+function issueNumber(context: ApiContext): number {
+  const raw = param(context, "number");
+  if (!/^[1-9][0-9]{0,8}$/.test(raw))
+    throw new HttpError("not_found", "issue not found");
+  return Number(raw);
+}
+
+async function setPin(context: ApiContext, pinned: boolean): Promise<Response> {
+  const { repo, role, principal } = await loadRepo(context, "read");
+  if (principal === null)
+    throw new HttpError("unauthorized", "sign in to pin an issue");
+  if (principal.pat.scope === "read" || !roleAtLeast(role, "write"))
+    throw new HttpError("forbidden", "only writers pin and unpin issues");
+  const number = issueNumber(context);
+  const issue = await context.catalog.getIssue(repo, number);
+  // Pull requests share numbers with issues but are never pinned.
+  if (issue === null) throw new HttpError("not_found", "issue not found");
+  let changed = false;
+  const updated = await context.catalog.updateRepo(
+    repo,
+    (current: RepoRecord) => {
+      const list = current.pinnedIssues ?? [];
+      changed = list.includes(number) !== pinned;
+      if (!changed) return current;
+      if (!pinned) {
+        const rest = list.filter((each) => each !== number);
+        if (rest.length > 0) return { ...current, pinnedIssues: rest };
+        const { pinnedIssues: _gone, ...without } = current;
+        return without;
+      }
+      if (list.length >= MAX_PINNED_ISSUES)
+        throw new HttpError(
+          "unprocessable",
+          `at most ${MAX_PINNED_ISSUES} issues are pinned: unpin one first`,
+        );
+      return { ...current, pinnedIssues: [...list, number] };
+    },
+    { touch: false },
+  );
+  if (changed)
+    await emitIssue(
+      context.env,
+      context.logger,
+      updated,
+      issue,
+      pinned ? "pinned" : "unpinned",
+      principal.user.login,
+    );
+  return json({ pinnedIssues: updated.pinnedIssues ?? [] });
+}
+
+// PUT and DELETE /api/repos/:owner/:name/issues/:number/pin.
+export const pinIssue: ApiHandler = (context) => setPin(context, true);
+export const unpinIssue: ApiHandler = (context) => setPin(context, false);
+
+// The web form: `{ pinned }`.
+export const togglePin: ApiHandler = async (context) => {
+  const body = (await context.request.json()) as { pinned?: unknown };
+  return setPin(context, body.pinned === true);
+};
+
+// GET /api/repos/:owner/:name/pinned-issues: the pinned issues, in order,
+// as the issues list shows them. One no longer found is left out.
+export const listPinnedIssues: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "read");
+  const numbers = (repo.pinnedIssues ?? []).slice(0, MAX_PINNED_ISSUES);
+  const [found, labels, milestones] = await Promise.all([
+    Promise.all(
+      numbers.map((number) => context.catalog.getIssue(repo, number)),
+    ),
+    context.catalog.getLabels(repo),
+    context.catalog.getMilestones(repo),
+  ]);
+  return json({
+    issues: found
+      .filter((issue): issue is IssueRecord => issue !== null)
+      .map((issue) => issueView(issue, labels, milestones)),
+  });
+};

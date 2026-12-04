@@ -244,6 +244,7 @@ function repoView(
     ...(forkedFrom !== null ? { forkedFrom } : {}),
     ...(repo.archived !== undefined ? { archived: repo.archived } : {}),
     topics: repo.topics ?? [],
+    pinnedIssues: repo.pinnedIssues ?? [],
     yourRole: role,
   };
 }
