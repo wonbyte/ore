@@ -28,7 +28,7 @@ import {
   markdown,
   pager,
   pullTabs,
-  isArchived,
+  writesLocked,
   repoHeader,
   stateBadge,
   draftBadge,
@@ -533,7 +533,7 @@ export const PullPage = Html.component({
       const csrf =
         session === null ||
         session.scope === "read" ||
-        isArchived(h.queries.repo)
+        writesLocked(h.queries.repo)
           ? null
           : session.csrf;
       const writer = role === "write" || role === "admin";

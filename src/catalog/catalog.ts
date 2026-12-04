@@ -6,7 +6,7 @@
 // that is harmless and that the next request repairs; each such method
 // says how.
 
-import { HttpError } from "../errors";
+import { archivedError, HttpError } from "../errors";
 import type { BranchRules, Role } from "../git/policy";
 import { isValidBranchPattern } from "../git/refs";
 import type { PatRecord } from "../auth/pat";
@@ -1234,6 +1234,9 @@ export class Catalog {
       const meta = parse<RepoRecord>(rawMeta);
       if (meta === null || meta.value.generation !== repo.generation)
         throw new HttpError("not_found", "repository not found");
+      // Archived since the caller checked: refused here, where the
+      // write commits.
+      if (meta.value.archived !== undefined) throw archivedError();
       const index = parse<CiSecretIndex>(rawIndex);
       const current = index?.value ?? {};
       if (
@@ -1299,6 +1302,9 @@ export class Catalog {
       const meta = parse<RepoRecord>(rawMeta);
       if (meta === null || meta.value.generation !== repo.generation)
         throw new HttpError("not_found", "repository not found");
+      // Archived since the caller checked: refused here, where the
+      // write commits.
+      if (meta.value.archived !== undefined) throw archivedError();
       const current = parse<MirrorConfig>(rawMirror);
       await this.#db.commit(
         [
@@ -1351,6 +1357,9 @@ export class Catalog {
         meta.value.generation !== repo.generation
       )
         throw new HttpError("not_found", "repository not found");
+      // Archived since the caller checked: refused here, where the
+      // write commits.
+      if (meta.value.archived !== undefined) throw archivedError();
       const numbers = parse<NumberCounter>(rawNumbers);
       const open = parse<OpenPull[]>(rawOpen);
       const entries = open?.value ?? [];
@@ -1580,6 +1589,9 @@ export class Catalog {
         meta.value.generation !== repo.generation
       )
         throw new HttpError("not_found", "repository not found");
+      // Archived since the caller checked: refused here, where the
+      // write commits.
+      if (meta.value.archived !== undefined) throw archivedError();
       const numbers = parse<NumberCounter>(rawNumbers);
       const number = numbers?.value.next ?? 1;
       const record: IssueRecord = { number, ...draft };

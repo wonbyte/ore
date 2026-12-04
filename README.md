@@ -311,7 +311,11 @@ forkable, starrable and watchable, with a banner on its pages, and
 refuses every write until an admin unarchives it (`DELETE` on the same
 path): pushes and LFS uploads, issues, pull requests, comments, reviews,
 labels, releases, refs, file edits, CI runs and settings. Deleting it is
-still allowed. Its fork pull requests stay on the head last copied.
+still allowed. Its fork pull requests stay on the head last copied, and
+pushes accepted just before it was archived start no CI runs. New issues
+and pull requests, CI secrets and the mirror are re-checked where they
+commit; a comment, push or other write already past its check when the
+archive lands may still finish.
 
 ### Pull requests
 

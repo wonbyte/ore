@@ -13,7 +13,7 @@
 // upload's SHA-256 against its oid, so an object is always the content
 // its name says.
 
-import { HttpError, isHttpError } from "../errors";
+import { archivedError, HttpError, isHttpError } from "../errors";
 import type { RepoRecord } from "../catalog/model";
 import type { RequestLogger } from "../log";
 import { authorizeRepo, type ProxyDeps } from "./proxy";
@@ -384,6 +384,9 @@ async function authorizeTransfer(
   try {
     if (repo === null || repo.state !== "active")
       throw new HttpError("not_found", "repository not found");
+    // A token issued before the repository was archived uploads nothing.
+    if (operation === "upload" && repo.archived !== undefined)
+      throw archivedError();
     return {
       repo,
       size: await checkTransfer(

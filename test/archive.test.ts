@@ -2,7 +2,10 @@
 // forkable, and refuses every write (API, forms, git pushes, LFS uploads)
 // until an admin unarchives it.
 
+import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { Catalog } from "../src/catalog/catalog";
+import { StrataClient } from "../src/catalog/stratadb";
 import {
   basic,
   BASE,
@@ -310,5 +313,70 @@ describe("archiving", () => {
       })
     ).text();
     expect(reopened).not.toContain("archived-banner");
+  });
+
+  it("refuses an LFS upload with a token issued before archiving", async () => {
+    const { owner, repo } = await fixture();
+    const content = new TextEncoder().encode("big\n".repeat(100));
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", content));
+    const oid = [...hash].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const batch = await call("POST", `/${repo}.git/info/lfs/objects/batch`, {
+      headers: {
+        accept: LFS_TYPE,
+        "content-type": LFS_TYPE,
+        authorization: basic(owner.token),
+      },
+      rawBody: JSON.stringify({
+        operation: "upload",
+        transfers: ["basic"],
+        objects: [{ oid, size: content.byteLength }],
+      }),
+    });
+    expect(batch.status).toBe(200);
+    const action = (
+      (await batch.json()) as {
+        objects: {
+          actions: {
+            upload: { href: string; header: Record<string, string> };
+          };
+        }[];
+      }
+    ).objects[0]!.actions.upload;
+    expect((await archive(owner, repo)).status).toBe(200);
+    const url = new URL(action.href);
+    const put = await call("PUT", url.pathname + url.search, {
+      headers: {
+        ...action.header,
+        "content-type": "application/octet-stream",
+        "content-length": String(content.byteLength),
+      },
+      rawBody: content,
+    });
+    expect(put.status).toBe(403);
+  });
+
+  it("refuses an issue or pull request whose check raced the archive", async () => {
+    const { owner, repo } = await fixture();
+    const catalog = new Catalog(
+      new StrataClient(env.STRATADB, env.STRATADB_TOKEN),
+    );
+    const [login, name] = repo.split("/") as [string, string];
+    // The record as a handler read it before the archive landed.
+    const stale = await catalog.getRepo(login, name);
+    expect((await archive(owner, repo)).status).toBe(200);
+    const now = new Date().toISOString();
+    await expect(
+      catalog.createIssue(stale!, {
+        title: "late",
+        body: "",
+        state: "open",
+        author: owner.login,
+        labels: [],
+        assignees: [],
+        comments: 0,
+        createdAt: now,
+        updatedAt: now,
+      }),
+    ).rejects.toMatchObject({ status: 403 });
   });
 });

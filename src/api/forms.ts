@@ -16,7 +16,7 @@
 import { sessionAndOwner } from "../auth/principal";
 import { RESERVED_OWNER_NAMES } from "../catalog/model";
 import { csrfToken, readCookie } from "../auth/session";
-import { HttpError, isHttpError } from "../errors";
+import { ARCHIVED_REASON, HttpError, isHttpError } from "../errors";
 import { json } from "../http";
 import { editedDigest, rulesDigest } from "../ui/digest";
 import { pageHeaders } from "../ui/render";
@@ -218,7 +218,7 @@ function formRoute(spec: FormSpec): ApiHandler {
     };
     // An archived repository refuses every form the same way.
     const refused = (status: number, message: string) =>
-      status === 403 && message === handlers.ARCHIVED_REASON
+      status === 403 && message === ARCHIVED_REASON
         ? "archived"
         : (spec.refusal?.(status, message) ?? errorCode(status));
     const after = (code: FormError | "done") =>
