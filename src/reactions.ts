@@ -20,25 +20,31 @@ export const REACTIONS = Object.keys(REACTION_EMOJI) as readonly Reaction[];
 // Who reacted with each, in the order they did.
 export type Reactions = { readonly [K in Reaction]?: readonly string[] };
 
-// People per reaction on one thing.
-export const MAX_REACTORS = 200;
+// Reactions on one thing, all kinds together. They live in its record,
+// which the catalog caps at 64 KiB: 240 of the longest logins (66 bytes
+// each in JSON) take under 16 KiB beside a 32 KiB body.
+export const MAX_REACTIONS = 240;
 
 export function isReaction(value: string): value is Reaction {
   return Object.hasOwn(REACTION_EMOJI, value);
 }
 
 // The reactions with `login`'s `reaction` added (`on`) or taken away;
-// the same object when nothing changes, "full" when no one more fits.
+// `reactions` itself when nothing changes, "full" when no more fit.
 export function react(
   reactions: Reactions | undefined,
   reaction: Reaction,
   login: string,
   on: boolean,
-): Reactions | "full" {
+): Reactions | undefined | "full" {
   const current = reactions ?? {};
   const people = current[reaction] ?? [];
-  if (people.includes(login) === on) return current;
-  if (on && people.length >= MAX_REACTORS) return "full";
+  if (people.includes(login) === on) return reactions;
+  const total = Object.values(current).reduce(
+    (sum, each) => sum + (each?.length ?? 0),
+    0,
+  );
+  if (on && total >= MAX_REACTIONS) return "full";
   const next = on ? [...people, login] : people.filter((p) => p !== login);
   const { [reaction]: _gone, ...rest } = current;
   return next.length === 0 ? rest : { ...rest, [reaction]: next };

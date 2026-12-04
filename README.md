@@ -599,7 +599,7 @@ symbolic link, is skipped.
 Anyone who can read a repository and is signed in with a token that is
 not read-only puts reactions (`+1`, `-1`, `laugh`, `hooray`, `confused`,
 `heart`, `rocket`, `eyes`) on an issue, a pull request or an issue
-comment: one of each per person, at most 200 people per reaction. The
+comment: one of each per person, at most 240 reactions on each. The
 record's `reactions` names who reacted with each. A reaction is not
 activity: it leaves `updatedAt`, notifications and the event feed alone.
 Pages show the reactions under each text, with buttons to add or take

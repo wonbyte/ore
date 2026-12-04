@@ -7,7 +7,7 @@ import { HttpError } from "../errors";
 import { json, readJson } from "../http";
 import {
   isReaction,
-  MAX_REACTORS,
+  MAX_REACTIONS,
   react,
   type Reaction,
   type Reactions,
@@ -50,12 +50,12 @@ async function setReaction(
     throw new HttpError("forbidden", "a read-only token cannot react");
   const login = principal.user.login;
   const number = numberOf(context, subject);
-  const apply = (current: Reactions | undefined): Reactions => {
+  const apply = (current: Reactions | undefined): Reactions | undefined => {
     const next = react(current, reaction, login, on);
     if (next === "full")
       throw new HttpError(
         "conflict",
-        `at most ${MAX_REACTORS} people may react with ${reaction}`,
+        `it already has ${MAX_REACTIONS} reactions`,
       );
     return next;
   };
@@ -70,7 +70,7 @@ async function setReaction(
       id,
       (current) => {
         const next = apply(current.reactions);
-        return next === current.reactions
+        return next === undefined || next === current.reactions
           ? current
           : { ...current, reactions: next };
       },
@@ -82,7 +82,7 @@ async function setReaction(
       number,
       (current) => {
         const next = apply(current.reactions);
-        return next === current.reactions
+        return next === undefined || next === current.reactions
           ? current
           : { ...current, reactions: next };
       },
@@ -95,7 +95,7 @@ async function setReaction(
       number,
       (current) => {
         const next = apply(current.reactions);
-        return next === current.reactions
+        return next === undefined || next === current.reactions
           ? current
           : { ...current, reactions: next };
       },
@@ -103,7 +103,10 @@ async function setReaction(
     );
     reactions = updated.reactions;
   }
-  return json({ reactions: reactions ?? {} });
+  return json({
+    reactions: reactions ?? {},
+    ...(subject === "comment" ? { comment: commentId } : {}),
+  });
 }
 
 function route(subject: Subject, on: boolean): ApiHandler {
