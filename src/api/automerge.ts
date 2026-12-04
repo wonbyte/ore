@@ -7,9 +7,11 @@
 // events (a review, a resolved thread, ready for review, an edit), and on
 // a sweep every minute (the scheduled handler), which is what notices a
 // CI run or a posted check finishing. Auto-merge ends when the pull
-// request closes or merges, when it is turned off, when the writer who
-// asked can no longer write (or revoked all their tokens since), and when
-// a merge fails for a reason waiting will not fix.
+// request closes or merges, when its base changes or new commits reach
+// its head (whoever pushed them: the writer meant the commits they saw),
+// when it is turned off, when the writer who asked can no longer write
+// (or revoked all their tokens since), and when a merge fails for a
+// reason waiting will not fix.
 
 import type { Principal } from "../auth/principal";
 import type { Catalog } from "../catalog/catalog";
@@ -27,7 +29,8 @@ import type { OreEvent } from "../events/hooks";
 import { json, readJson } from "../http";
 import type { RequestLogger } from "../log";
 import { loadRepo, type ApiContext, type ApiHandler } from "./handlers";
-import { emit, listed, loadPull, login, mergePull } from "./pulls";
+import { isValidOid } from "../git/refs";
+import { emit, listed, loadPull, login, mergePull, pullTips } from "./pulls";
 
 const METHODS: ReadonlySet<string> = new Set([
   "merge",
@@ -72,13 +75,33 @@ export const enableAutoMerge: ApiHandler = async (context) => {
   const deleteHead = body["deleteHeadBranch"];
   if (deleteHead !== undefined && typeof deleteHead !== "boolean")
     throw new HttpError("unprocessable", "deleteHeadBranch must be a boolean");
+  const expected = body["sha"];
+  if (
+    expected !== undefined &&
+    (typeof expected !== "string" || !isValidOid(expected))
+  )
+    throw new HttpError("unprocessable", "sha must be a commit id");
   if (pull.state !== "open")
     throw new HttpError("unprocessable", `the pull request is ${pull.state}`);
+  const tips = await pullTips(context, repo, pull);
+  if (tips.base === null || tips.head === null)
+    throw new HttpError(
+      "unprocessable",
+      `branch ${tips.base === null ? pull.base : pull.head} no longer exists`,
+    );
+  // What the writer looked at: a head that moved since is not agreed to.
+  if (expected !== undefined && expected !== tips.head)
+    throw new HttpError(
+      "conflict",
+      `the head branch is at ${tips.head}, not ${expected}`,
+    );
   const by = login(principal);
   const autoMerge: AutoMerge = {
     by,
     at: new Date().toISOString(),
     method: method as MergeMethod,
+    head: tips.head,
+    ...(principal?.pat.scope === "admin" ? { scope: "admin" as const } : {}),
     ...(deleteHead === true ? { deleteHeadBranch: true as const } : {}),
   };
   // The list first: an entry without a waiting pull request is pruned by
@@ -104,16 +127,39 @@ export const enableAutoMerge: ApiHandler = async (context) => {
     number: pull.number,
     by,
   });
-  const outcome = await attempt(
-    context.env,
-    context.catalog,
-    context.logger,
-    context.ctx,
-    repo,
-    updated,
-  );
+  let result: Attempt = { outcome: "waiting" };
+  try {
+    result = await attempt(
+      context.env,
+      context.catalog,
+      context.logger,
+      context.ctx,
+      repo,
+      updated,
+    );
+  } catch (error) {
+    // Auto-merge is on; the sweep tries again.
+    context.logger.error("pulls.auto_merge.failed", {
+      owner: repo.owner,
+      repo: repo.name,
+      number: pull.number,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+  // A first attempt refused for good ended auto-merge: say why.
+  if (result.outcome === "stopped")
+    throw new HttpError(
+      result.status === 403
+        ? "forbidden"
+        : result.status === 404
+          ? "not_found"
+          : result.status === 409
+            ? "conflict"
+            : "unprocessable",
+      `auto-merge was turned off: ${result.reason}`,
+    );
   const current = (await context.catalog.getPull(repo, pull.number)) ?? updated;
-  return json({ ...listed(current), merged: outcome === "merged" });
+  return json({ ...listed(current), merged: result.outcome === "merged" });
 };
 
 // DELETE /api/repos/:owner/:name/pulls/:number/auto-merge: turn it off
@@ -122,8 +168,13 @@ export const disableAutoMerge: ApiHandler = async (context) => {
   const { repo, principal } = await loadRepo(context, "write");
   const pull = await loadPull(context, repo);
   const by = login(principal);
+  // Nothing to turn off: the record is left as it is.
+  if (pull.autoMerge === undefined) {
+    await context.catalog.indexAutoMerge(entryOf(repo, pull.number), false);
+    return json(listed(pull));
+  }
   const updated = await stop(context.catalog, repo, pull.number);
-  if (pull.autoMerge !== undefined && updated !== null)
+  if (updated !== null)
     await emit(context, repo, updated, "auto_merge_disabled", by);
   return json(listed(updated ?? pull));
 };
@@ -155,7 +206,7 @@ function standIn(user: UserRecord, autoMerge: AutoMerge): PatRecord {
     id: `auto-merge-${autoMerge.at}`,
     login: user.login,
     label: "auto-merge",
-    scope: "write",
+    scope: autoMerge.scope ?? "write",
     hash: "",
     createdAt: autoMerge.at,
     expiresAt: null,
@@ -163,7 +214,18 @@ function standIn(user: UserRecord, autoMerge: AutoMerge): PatRecord {
   };
 }
 
-type Outcome = "merged" | "waiting" | "stopped";
+type Attempt =
+  | { readonly outcome: "merged" | "waiting" }
+  | {
+      readonly outcome: "stopped";
+      readonly status: number;
+      readonly reason: string;
+    };
+
+// 409s that waiting can fix: a race with another write, or a pull request
+// that changed while the merge was prepared. Blockers and conflicting
+// files come as a body naming them.
+const TRANSIENT = /retry|try again/;
 
 // One attempt to merge a pull request with auto-merge on, as the writer
 // who asked. Blockers leave it waiting; a lost writer or a refusal that
@@ -175,13 +237,17 @@ export async function attempt(
   ctx: ExecutionContext,
   repo: RepoRecord,
   pull: PullRequestRecord,
-): Promise<Outcome> {
+): Promise<Attempt> {
   const autoMerge = pull.autoMerge;
   if (pull.state !== "open" || autoMerge === undefined) {
     await catalog.indexAutoMerge(entryOf(repo, pull.number), false);
-    return "stopped";
+    return {
+      outcome: "stopped",
+      status: 422,
+      reason: "the pull request no longer waits",
+    };
   }
-  const end = async (reason: string): Promise<Outcome> => {
+  const end = async (reason: string, status = 422): Promise<Attempt> => {
     logger.info("pulls.auto_merge.stopped", {
       owner: repo.owner,
       repo: repo.name,
@@ -191,15 +257,15 @@ export async function attempt(
     const updated = await stop(catalog, repo, pull.number);
     if (updated !== null)
       await emit({ env, logger }, repo, updated, "auto_merge_disabled", "");
-    return "stopped";
+    return { outcome: "stopped", status, reason };
   };
   const user = await catalog.getUser(autoMerge.by);
-  if (user === null) return end("the writer who asked is gone");
+  if (user === null) return end("the writer who asked is gone", 403);
   if (
     user.tokensValidFrom !== undefined &&
     Date.parse(autoMerge.at) < Date.parse(user.tokensValidFrom)
   )
-    return end("the writer who asked revoked their tokens since");
+    return end("the writer who asked revoked their tokens since", 403);
   const principal: Principal = { user, pat: standIn(user, autoMerge) };
   const url = new URL(
     `https://ore.internal/api/repos/${repo.owner}/${repo.name}/pulls/${pull.number}/merge`,
@@ -221,20 +287,34 @@ export async function attempt(
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         method: autoMerge.method,
+        // Only the commits the writer saw: the merge route refuses a head
+        // that moved.
+        sha: autoMerge.head,
         ...(autoMerge.deleteHeadBranch === true
           ? { deleteHeadBranch: true }
           : {}),
       }),
     }),
   };
+  const tips = await pullTips(context, repo, pull);
+  if (tips.head !== null && tips.head !== autoMerge.head)
+    return end("new commits were pushed to the head branch", 409);
   let status: number;
   let reason = "";
+  // An answered 409 names what blocks the merge or the files in conflict.
+  let blocked = false;
   try {
     const response = await mergePull(context);
     status = response.status;
-    if (status !== 200)
-      reason =
-        ((await response.json()) as { reason?: string }).reason ?? "refused";
+    if (status !== 200) {
+      const answer = (await response.json()) as {
+        reason?: string;
+        blockers?: unknown;
+        conflicts?: unknown;
+      };
+      reason = answer.reason ?? "refused";
+      blocked = answer.blockers !== undefined || answer.conflicts !== undefined;
+    }
   } catch (error) {
     if (!isHttpError(error)) throw error;
     status = error.status;
@@ -248,15 +328,19 @@ export async function attempt(
       number: pull.number,
       by: autoMerge.by,
     });
-    return "merged";
+    return { outcome: "merged" };
   }
-  // Blockers, a moving head or a busy catalog: try again later. A
-  // conflict needs someone to update the branch, and auto-merge waits
-  // for that too, as on GitHub.
-  if (status === 409 || status === 429 || status >= 500) return "waiting";
-  // Lost access (403/404), a merge method the branches refuse, nothing
-  // left to merge (422): waiting will not help.
-  return end(reason);
+  // Blockers, conflicting files (someone may update the branch, as on
+  // GitHub), a race or a busy service: try again later.
+  if (
+    (status === 409 && (blocked || TRANSIENT.test(reason))) ||
+    status === 429 ||
+    status >= 500
+  )
+    return { outcome: "waiting" };
+  // Lost access (403/404), a head that moved, nothing left to merge, a
+  // fast-forward the base has moved past: waiting will not help.
+  return end(reason, status);
 }
 
 // The scheduled sweep: an attempt for each waiting pull request, up to
@@ -269,7 +353,8 @@ export async function sweepAutoMerges(
   ctx: ExecutionContext,
 ): Promise<void> {
   const entries = await catalog.listAutoMerges();
-  for (const entry of entries.slice(0, SWEEP_BATCH)) {
+  const tried = entries.slice(0, SWEEP_BATCH);
+  for (const entry of tried) {
     try {
       const repo = await catalog.findRepo(
         entry.owner,
@@ -295,7 +380,7 @@ export async function sweepAutoMerges(
     }
   }
   // Entries tried go to the back, so a long list is worked through.
-  if (entries.length > SWEEP_BATCH) await catalog.rotateAutoMerges(SWEEP_BATCH);
+  if (entries.length > SWEEP_BATCH) await catalog.rotateAutoMerges(tried);
 }
 
 // After the queue settles events: an attempt for each pull request whose

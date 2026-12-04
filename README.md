@@ -502,14 +502,20 @@ Otherwise the pull request shows `autoMerge: { by, at, method }` and ore
 tries again after each review, dismissal, resolved thread, edit or
 "ready for review", and on a sweep every minute (the Worker's scheduled
 trigger), which is what notices a CI run or a posted check finishing.
-The merge is ore's own merge route, run as the writer who asked, so it
-is refused for the same reasons and its commit names them. A conflict
-or a moved head waits, as on GitHub.
+The merge is ore's own merge route, run as the writer who asked (with
+the scope of the token they asked with, so an admin's request can merge
+into a branch only admins may push to), so it is refused for the same
+reasons and its commit names them. It merges only the head commit seen
+when it was asked (`sha`, which "Merge when ready" sends from the page):
+blockers and conflicting files wait, as on GitHub.
 
 Auto-merge ends when the pull request closes or merges (reopening does
-not bring it back), when a writer turns it off (`DELETE`, or "Turn off"),
-when the writer who asked can no longer write or has revoked all their
-tokens since, and when a merge fails for a reason waiting will not fix.
+not bring it back), when its base changes, when new commits reach its
+head (whoever pushed them; ask again for the new head), when a writer
+turns it off (`DELETE`, or "Turn off"), when the writer who asked can no
+longer write or has revoked all their tokens since, and when a merge
+fails for a reason waiting will not fix (a first attempt that ends it
+answers with that reason).
 Turning it on or off is an `auto_merge_enabled` or `auto_merge_disabled`
 event (`by` is empty when ore ended it), shown in the activity feed and
 sent to webhooks but not notified. At most 500 pull requests wait
@@ -1001,7 +1007,7 @@ route means an admin-scoped token is required.
 | `POST /:owner/:name/pulls/:number/suggestions`                          | session + CSRF   | form `csrf`, `threads` (repeated), `message?`: commit the checked suggestions to the head branch (writers); a refusal comes back as its own `?error=` code                                                                                                                                                                  |
 | `POST /:owner/:name/pulls/:number/reviews/:review/dismiss`              | session + CSRF   | form `csrf`, `reason`: dismiss an approval or a request for changes (admins); 303 to the review                                                                                                                                                                                                                             |
 | `POST /:owner/:name/pulls/:number/merge`                                | session + CSRF   | form `csrf`, `method`, `sha`, `deleteHeadBranch?` (`on`): merge; a blocked merge or a moved head comes back as `cannot-merge`                                                                                                                                                                                               |
-| `POST /:owner/:name/pulls/:number/auto-merge`                           | session + CSRF   | form `csrf`, `method`, `deleteHeadBranch?` (`on`): merge on its own once nothing blocks it ("Merge when ready")                                                                                                                                                                                                             |
+| `POST /:owner/:name/pulls/:number/auto-merge`                           | session + CSRF   | form `csrf`, `method`, `sha`, `deleteHeadBranch?` (`on`): merge on its own once nothing blocks it ("Merge when ready")                                                                                                                                                                                                      |
 | `POST /:owner/:name/pulls/:number/auto-merge/disable`                   | session + CSRF   | form `csrf`: turn auto-merge off                                                                                                                                                                                                                                                                                            |
 | `POST /:owner/:name/pulls/:number/state`                                | session + CSRF   | form `csrf`, `state`: close or reopen; 303 to the pull request                                                                                                                                                                                                                                                              |
 | `POST /:owner/:name/pulls/:number/threads/:id/comments`                 | session + CSRF   | form `csrf`, `body`: reply; 303 to the thread                                                                                                                                                                                                                                                                               |
@@ -1059,7 +1065,7 @@ route means an admin-scoped token is required.
 | `GET /api/repos/:owner/:name/pulls/:number/commits`                     | read             | the head's commits, oldest first (up to 250)                                                                                                                                                                                                                                                                                |
 | `GET /api/repos/:owner/:name/pulls/:number/files?patch=`                | read             | changed files with unified diffs (`patch=false` for the list alone) and each file's code `owners`; up to 300 files and 1 MiB of patches                                                                                                                                                                                     |
 | `PUT /api/repos/:owner/:name/pulls/:number/merge`                       | write            | `{ method?: "merge" \| "squash" \| "fast-forward", sha?, title?, message?, deleteHeadBranch? }`; 409 with `conflicts` when files clash, `blockers` when rules are unmet                                                                                                                                                     |
-| `PUT /api/repos/:owner/:name/pulls/:number/auto-merge`                  | write            | `{ method?, deleteHeadBranch? }`: merge on its own once nothing blocks it, as the caller; merges at once if it can (`merged: true`)                                                                                                                                                                                         |
+| `PUT /api/repos/:owner/:name/pulls/:number/auto-merge`                  | write            | `{ method?, sha?, deleteHeadBranch? }`: merge on its own once nothing blocks it, as the caller; merges at once if it can (`merged: true`)                                                                                                                                                                                   |
 | `DELETE /api/repos/:owner/:name/pulls/:number/auto-merge`               | write            | turn auto-merge off                                                                                                                                                                                                                                                                                                         |
 | `GET`/`POST /api/repos/:owner/:name/pulls/:number/reviews`              | read / read      | list reviews; post `{ verdict?: "approve" \| "request_changes" \| "comment", body?, commit?, findings?: [{ path?, line?, side?, severity?, category?, suggestion?, body }] }` (verdicts need write and not the author)                                                                                                      |
 | `PUT /api/repos/:owner/:name/pulls/:number/reviews/:id/dismiss`         | admin            | `{ reason }`                                                                                                                                                                                                                                                                                                                |
