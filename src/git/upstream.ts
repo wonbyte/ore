@@ -172,6 +172,89 @@ function parseLsRefsLine(text: string): UpstreamRef {
   return ref;
 }
 
+// Fetches the objects `want` needs that `haves` (commits the caller holds
+// elsewhere) do not, with protocol v2 fetch: one full (not thin) packfile,
+// returned whole. A repository that shares none of `haves` sends the
+// whole history, so `maxBytes` bounds what is buffered.
+export async function fetchPack(
+  repo: RepoRecord,
+  token: string,
+  want: string,
+  haves: readonly string[],
+  deps: UpstreamDeps,
+  maxBytes: number,
+): Promise<Uint8Array> {
+  const body = concatBytes([
+    encodePkt("command=fetch\n"),
+    encodePkt("agent=ore/0.1\n"),
+    new TextEncoder().encode("0001"),
+    encodePkt("no-progress\n"),
+    encodePkt("ofs-delta\n"),
+    encodePkt(`want ${want}\n`),
+    ...haves.map((have) => encodePkt(`have ${have}\n`)),
+    encodePkt("done\n"),
+    FLUSH_PKT,
+  ]);
+  const headers = ownHeaders(token, "git-upload-pack");
+  headers.set("git-protocol", "version=2");
+  const response = await upstreamFetch(
+    `${repo.artifactsRemote}/git-upload-pack`,
+    { method: "POST", headers, body },
+    repo,
+    deps,
+  );
+  const failed = (detail: string) =>
+    new HttpError(
+      "upstream_error",
+      "repository storage could not send the commits",
+      {},
+      detail,
+    );
+  if (response.status !== 200 || response.body === null) {
+    await response.body?.cancel();
+    throw failed(`fetch answered ${response.status}`);
+  }
+  const reader = new PktReader(response.body);
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    // Sections before the packfile (none are asked for) are skipped.
+    let inPack = false;
+    for (;;) {
+      const pkt = await reader.next();
+      if (pkt.kind === "eof" || pkt.kind === "response-end") break;
+      if (pkt.kind === "flush") {
+        if (inPack) break;
+        continue;
+      }
+      if (pkt.kind === "delim") continue;
+      if (!inPack) {
+        if (new TextDecoder().decode(pkt.payload) === "packfile\n")
+          inPack = true;
+        continue;
+      }
+      // Multiplexed: band 1 is pack data, 2 progress, 3 a fatal error.
+      const band = pkt.payload[0];
+      const data = pkt.payload.subarray(1);
+      if (band === 1) {
+        size += data.length;
+        if (size > maxBytes)
+          throw new HttpError(
+            "unprocessable",
+            `the commits to copy are larger than ${maxBytes} bytes`,
+          );
+        chunks.push(data);
+      } else if (band === 3) {
+        throw failed(new TextDecoder().decode(data));
+      }
+    }
+    if (!inPack || size === 0) throw failed("no packfile in the answer");
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  return concatBytes(chunks);
+}
+
 export type RefCommandResult =
   { readonly ok: true } | { readonly ok: false; readonly reason: string };
 

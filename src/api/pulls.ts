@@ -52,6 +52,15 @@ import {
 import { isValidBranchName, isValidOid } from "../git/refs";
 import type { PullRequestAction, PullRequestEvent } from "../events/pull";
 import { json, readJson } from "../http";
+import { effectiveRole } from "../auth/principal";
+import {
+  copyBranch,
+  dropRef,
+  forkHead,
+  headRefOf,
+  headRepoOf,
+  pullHeadRef,
+} from "./forkhead";
 import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
 import {
   applyAsPush,
@@ -160,6 +169,23 @@ export async function branchTips(
     base: refs.get(baseRef)?.oid ?? null,
     head: refs.get(headRef)?.oid ?? null,
   };
+}
+
+// A pull request's tips: the head from the fork for a pull request from
+// one (copied up to date while it is open), else the head branch.
+export async function pullTips(
+  context: ApiContext,
+  repo: RepoRecord,
+  pull: PullRequestRecord,
+): Promise<Tips> {
+  if (pull.headRepo === undefined)
+    return branchTips(context, repo, pull.base, pull.head);
+  const baseRef = `refs/heads/${pull.base}`;
+  const [refs, head] = await Promise.all([
+    exactRefs(context, repo, [baseRef]),
+    forkHead(context, repo, pull),
+  ]);
+  return { base: refs.get(baseRef)?.oid ?? null, head };
 }
 
 // Runs `work` with the repository's Artifacts stub, mapping storage
@@ -328,15 +354,35 @@ async function reconcile(
   return updated;
 }
 
+// A pull request from a fork names the fork as it is called now
+// ("owner/name"), or as it was when the fork is gone.
+async function headRepoName(
+  context: ApiContext,
+  pull: PullRequestRecord,
+): Promise<{ readonly headRepo?: string }> {
+  if (pull.headRepo === undefined) return {};
+  const fork = await headRepoOf(context, pull);
+  return {
+    headRepo:
+      fork === null
+        ? `${pull.headRepo.owner}/${pull.headRepo.name}`
+        : `${fork.owner}/${fork.name}`,
+  };
+}
+
 async function liveView(
   context: ApiContext,
   repo: RepoRecord,
   pull: PullRequestRecord,
 ) {
-  const tips = await branchTips(context, repo, pull.base, pull.head);
+  const [tips, named] = await Promise.all([
+    pullTips(context, repo, pull),
+    headRepoName(context, pull),
+  ]);
   if (pull.state === "merged" || tips.base === null || tips.head === null) {
     return {
       ...pull,
+      ...named,
       baseSha: tips.base,
       headSha: tips.head,
     };
@@ -356,10 +402,8 @@ async function liveView(
     return { comparison, current, merge };
   });
   const ci = (
-    await tipRuns(context, repo, [
-      { name: `refs/heads/${pull.head}`, oid: head },
-    ])
-  ).get(`refs/heads/${pull.head}`);
+    await tipRuns(context, repo, [{ name: headRefOf(pull), oid: head }])
+  ).get(headRefOf(pull));
   const review =
     result.current.state === "open"
       ? await reviewSummary(context, repo, result.current, head, ci?.status, {
@@ -370,6 +414,7 @@ async function liveView(
         { checks: await checksView(context, repo, head, ci?.status ?? null) };
   return {
     ...result.current,
+    ...named,
     baseSha: base,
     headSha: head,
     mergeBase: result.comparison.mergeBase,
@@ -583,13 +628,25 @@ async function checkProposal(
   repo: RepoRecord,
   base: string,
   head: string,
+  // The head commit, already in this repository, for a head branch in a
+  // fork (null when that branch is gone).
+  fromFork?: string | null,
 ): Promise<string> {
-  if (base === head)
+  if (base === head && fromFork === undefined)
     throw new HttpError(
       "unprocessable",
       "head and base must be different branches",
     );
-  const tips = await branchTips(context, repo, base, head);
+  const tips =
+    fromFork === undefined
+      ? await branchTips(context, repo, base, head)
+      : {
+          base:
+            (await exactRefs(context, repo, [`refs/heads/${base}`])).get(
+              `refs/heads/${base}`,
+            )?.oid ?? null,
+          head: fromFork,
+        };
   if (tips.base === null)
     throw new HttpError("unprocessable", `base branch ${base} does not exist`);
   if (tips.head === null)
@@ -609,8 +666,14 @@ async function checkProposal(
   return headOid;
 }
 
+// POST /api/repos/:owner/:name/pulls: `{ title, body?, head, base?,
+// headRepo? }`. Writers propose a branch of this repository; with
+// `headRepo` ("owner/name", a fork of this repository the caller can
+// push to), anyone who can read this repository proposes a branch of the
+// fork, whose commits are copied here (src/api/forkhead.ts).
 export const createPull: ApiHandler = async (context) => {
-  const { repo, principal } = await loadRepo(context, "write");
+  const access = await loadRepo(context, "read");
+  const { repo, principal } = access;
   const body = await readJson<Record<string, unknown>>(context.request);
   const title = parseTitle(body["title"]);
   const text = parseBody(body["body"]);
@@ -619,22 +682,129 @@ export const createPull: ApiHandler = async (context) => {
     body["base"] === undefined
       ? repo.defaultBranch
       : parseBranch(body["base"], "base");
-  const trackedHead = await checkProposal(context, repo, base, head);
-  const now = new Date().toISOString();
-  const pull = await context.catalog.createPull(repo, {
-    title,
-    body: text,
-    state: "open",
-    author: login(principal),
-    base,
-    head,
-    trackedHead,
-    createdAt: now,
-    updatedAt: now,
-  });
-  await emit(context, repo, pull, "opened", login(principal));
-  return json(await liveView(context, repo, pull), 201);
+  const fork =
+    body["headRepo"] === undefined
+      ? null
+      : await proposingFork(context, access, body["headRepo"]);
+  if (fork === null && !roleAtLeast(access.role, "write"))
+    throw new HttpError("forbidden", "write access required");
+  let trackedHead: string;
+  let staged: { ref: string; oid: string } | null = null;
+  if (fork === null) {
+    trackedHead = await checkProposal(context, repo, base, head);
+  } else {
+    // Copied under a ref of ore's own first, so the proposal can be
+    // checked before the pull request (and its number) exists.
+    const ref = `refs/ore/proposals/${crypto.randomUUID()}`;
+    const oid = await copyBranch(context, repo, fork, head, ref);
+    if (oid === null)
+      throw new HttpError(
+        "unprocessable",
+        `head branch ${head} does not exist in ${fork.owner}/${fork.name}`,
+      );
+    staged = { ref, oid };
+  }
+  try {
+    if (staged !== null)
+      trackedHead = await checkProposal(context, repo, base, head, staged.oid);
+    const now = new Date().toISOString();
+    const pull = await context.catalog.createPull(repo, {
+      title,
+      body: text,
+      state: "open",
+      author: login(principal),
+      base,
+      head,
+      ...(fork !== null
+        ? {
+            headRepo: {
+              owner: fork.owner,
+              name: fork.name,
+              generation: fork.generation,
+            },
+          }
+        : {}),
+      trackedHead: trackedHead!,
+      createdAt: now,
+      updatedAt: now,
+    });
+    if (fork !== null) {
+      // The objects are here already; a failure is mended on the next read.
+      await copyBranch(
+        context,
+        repo,
+        fork,
+        head,
+        pullHeadRef(pull.number),
+      ).catch((error: unknown) =>
+        context.logger.warn("pulls.fork_head_copy_failed", {
+          owner: repo.owner,
+          repo: repo.name,
+          number: pull.number,
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    }
+    await emit(context, repo, pull, "opened", login(principal));
+    return json(await liveView(context, repo, pull), 201);
+  } finally {
+    if (staged !== null)
+      await dropRef(context, repo, staged.ref, staged.oid).catch(
+        () => undefined,
+      );
+  }
 };
+
+// The fork a pull request proposes from: a fork of `repo` the caller can
+// push to (with a token that may write), active.
+async function proposingFork(
+  context: ApiContext,
+  access: { readonly repo: RepoRecord; readonly principal: Principal | null },
+  raw: unknown,
+): Promise<RepoRecord> {
+  const { repo, principal } = access;
+  if (principal === null || principal.pat.scope === "read")
+    throw new HttpError(
+      "forbidden",
+      "proposing from a fork needs a token that may write",
+    );
+  const [owner, name, extra] = typeof raw === "string" ? raw.split("/") : [];
+  if (owner === undefined || name === undefined || extra !== undefined)
+    throw new HttpError("unprocessable", "headRepo must be owner/name");
+  const fork = await context.catalog.getRepo(owner, name);
+  const role =
+    fork === null || fork.state !== "active"
+      ? "none"
+      : effectiveRole(
+          principal,
+          await context.catalog.resolveRole(fork, principal.user),
+        );
+  if (fork === null || role === "none")
+    throw new HttpError("unprocessable", `no repository ${owner}/${name}`);
+  if (!roleAtLeast(role, "write"))
+    throw new HttpError(
+      "forbidden",
+      `proposing from ${fork.owner}/${fork.name} needs write access to it`,
+    );
+  if (fork.generation === repo.generation)
+    throw new HttpError(
+      "unprocessable",
+      "headRepo is this repository; leave it out",
+    );
+  const source =
+    fork.forkedFrom === undefined
+      ? null
+      : await context.catalog.getRepo(
+          fork.forkedFrom.owner,
+          fork.forkedFrom.name,
+        );
+  if (source === null || source.generation !== repo.generation)
+    throw new HttpError(
+      "unprocessable",
+      `${fork.owner}/${fork.name} is not a fork of this repository`,
+    );
+  return fork;
+}
 
 export const listPulls: ApiHandler = async (context) => {
   const { repo } = await loadRepo(context, "read");
@@ -660,8 +830,10 @@ export const listPulls: ApiHandler = async (context) => {
   const author = search.get("author")?.trim().toLowerCase() || null;
   const base = search.get("base")?.trim() || null;
   // The open index lists only numbers: filters read the records.
-  if (state === "open" && author === null && base === null)
-    return json(await context.catalog.listOpenPulls(repo, before, limit));
+  if (state === "open" && author === null && base === null) {
+    const open = await context.catalog.listOpenPulls(repo, before, limit);
+    return json({ ...open, pulls: open.pulls.map(listed) });
+  }
   const { pulls, next } = await context.catalog.listPulls(
     repo,
     (pull) =>
@@ -671,8 +843,16 @@ export const listPulls: ApiHandler = async (context) => {
     before,
     limit,
   );
-  return json({ pulls, next });
+  return json({ pulls: pulls.map(listed), next });
 };
+
+// A pull request in a list: a fork's head named as it was when opened.
+function listed(pull: PullRequestRecord) {
+  const { headRepo, ...rest } = pull;
+  return headRepo === undefined
+    ? rest
+    : { ...rest, headRepo: `${headRepo.owner}/${headRepo.name}` };
+}
 
 export const getPull: ApiHandler = async (context) => {
   const { repo } = await loadRepo(context, "read");
@@ -727,7 +907,15 @@ export const updatePull: ApiHandler = async (context) => {
   // again; the catalog refuses a duplicate and the open limit.
   let trackedHead: string | undefined;
   if (reopening || (base !== undefined && stillOpen))
-    trackedHead = await checkProposal(context, repo, targetBase, pull.head);
+    trackedHead = await checkProposal(
+      context,
+      repo,
+      targetBase,
+      pull.head,
+      pull.headRepo === undefined
+        ? undefined
+        : await forkHead(context, repo, { ...pull, state: "open" }),
+    );
 
   const now = new Date().toISOString();
   let action: PullRequestAction | null = null;
@@ -784,7 +972,7 @@ async function comparedTips(
       );
     return { base: pull.merge.base, head: pull.merge.head };
   }
-  const tips = await branchTips(context, repo, pull.base, pull.head);
+  const tips = await pullTips(context, repo, pull);
   if (tips.base === null || tips.head === null)
     throw new HttpError(
       "unprocessable",
@@ -1096,8 +1284,8 @@ export const mergePull: ApiHandler = async (context) => {
     throw new HttpError("unprocessable", `the pull request is ${pull.state}`);
 
   const baseRef = `refs/heads/${pull.base}`;
-  const headRef = `refs/heads/${pull.head}`;
-  const tips = await branchTips(context, repo, pull.base, pull.head);
+  const headRef = headRefOf(pull);
+  const tips = await pullTips(context, repo, pull);
   if (tips.base === null || tips.head === null)
     throw new HttpError(
       "unprocessable",
@@ -1269,7 +1457,11 @@ export const mergePull: ApiHandler = async (context) => {
 
   let headBranchDeleted: boolean | undefined;
   let headBranchError: string | undefined;
-  if (deleteHead === true) {
+  if (deleteHead === true && pull.headRepo !== undefined) {
+    // The branch is the fork's to delete, not this repository's.
+    headBranchDeleted = false;
+    headBranchError = "the head branch is in a fork";
+  } else if (deleteHead === true) {
     try {
       await applyAsPush(context, repo, role, by, {
         ref: headRef,

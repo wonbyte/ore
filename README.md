@@ -308,7 +308,7 @@ events made under an earlier name find the repository by its generation.
 ### Pull requests
 
 A pull request asks to bring a head branch's commits into a base branch
-of the same repository (forks come later). The record (number, title,
+of the same repository, or of one of its forks (below). The record (number, title,
 body, state, author) lives in the catalog; the branches are read live
 from Artifacts, so pushing to the head branch updates the pull request.
 Numbers count up per repository and will be shared with issues.
@@ -353,6 +353,20 @@ merging are recorded as `pull_request` events in the repository's
 outbox, next to push events; nothing consumes them yet beyond a log
 line. A read-only token changes no pull request and takes no part in a
 review, as for issues, even its author's.
+
+A pull request can also come from a fork: the body's `headRepo`
+(`owner/name`) names a fork of the base repository, `head` a branch in
+it. Opening one takes write access to the fork, not to the base, and
+read access to the base. ore copies the fork's commits into the base
+over git (a protocol v2 fetch of only the objects the base lacks, at
+most 50 MiB, then a push of `refs/pull/<number>/head` with the base's
+own write token), so comparing, reviewing, CI and merging work as for a
+branch of the base. While the pull request is open, each read copies the
+fork branch's tip again, so pushes to the fork show up; once it is
+closed or merged, or the fork is deleted, it keeps the last copied
+commit. Merging cannot delete the head branch (it is in the fork), and
+suggestions cannot be applied to it. A fork's page shows, to its
+writers, a form to propose its branch to the source.
 
 ### Reviews
 
@@ -841,7 +855,7 @@ route means an admin-scoped token is required.
 | `POST /settings/orgs`                                                   | session + CSRF   | form `csrf`, `name`: create an organisation (admin-scoped sessions); 303 to its members page, or `?error=org-exists`                                                                                                                                                                                                        |
 | `POST /settings/orgs/:org/members`                                      | session + CSRF   | form `csrf`, `login`, `role` (`member`, `admin`): add a member or change their role (organisation admins); `add=1` refuses someone who already belongs (`member-exists`); `?error=last-admin` keeps the last admin                                                                                                          |
 | `POST /settings/orgs/:org/members/:login/remove`                        | session + CSRF   | form `csrf`: remove a member (organisation admins); leaving it yourself lands on `/`                                                                                                                                                                                                                                        |
-| `POST /:owner/:name/pulls`                                              | session + CSRF   | form `csrf`, `head`, `base?`, `title`, `body`: open a pull request; 303 to it                                                                                                                                                                                                                                               |
+| `POST /:owner/:name/pulls`                                              | session + CSRF   | form `csrf`, `head`, `headRepo?`, `base?`, `title`, `body`: open a pull request; 303 to it                                                                                                                                                                                                                                  |
 | `POST /:owner/:name/issues/:number/edit`                                | session + CSRF   | form `csrf`, `title`, `body`, `shown?`: change an issue (its author or a writer); 303 to it; 409 `conflict` if the text changed since `shown`                                                                                                                                                                               |
 | `POST /:owner/:name/issues/:number/comments/:id/edit`                   | session + CSRF   | form `csrf`, `body`, `shown?`: change a comment (its author); 303 to it; as above                                                                                                                                                                                                                                           |
 | `POST /:owner/:name/pulls/:number/edit`                                 | session + CSRF   | form `csrf`, `title`, `body`, `shown?`: change a pull request (its author or a writer); 303 to it; as above                                                                                                                                                                                                                 |
@@ -897,7 +911,7 @@ route means an admin-scoped token is required.
 | `GET /api/repos/:owner/:name/tags/<tag>`                                | read             | one tag with its commit                                                                                                                                                                                                                                                                                                     |
 | `PUT`/`DELETE /api/repos/:owner/:name/tags/<tag>`                       | write            | `{ target }`: create a lightweight tag at a commit; delete a tag                                                                                                                                                                                                                                                            |
 | `GET /api/repos/:owner/:name/pulls?state=&author=&base=&before=&limit=` | read             | pull requests, newest first: `state` is `open` (default), `closed`, `merged` or `all`; `author` and `base` (a branch) filter; `next` is the `before` cursor of the following page                                                                                                                                           |
-| `POST /api/repos/:owner/:name/pulls`                                    | write            | `{ title, body?, head, base? }` (base defaults to the default branch); 409 if an open pull request already proposes that head into that base                                                                                                                                                                                |
+| `POST /api/repos/:owner/:name/pulls`                                    | write            | `{ title, body?, head, base?, headRepo? }` (base defaults to the default branch; `headRepo`: a fork whose branch `head` is, then write on the fork suffices); 409 if an open pull request already proposes that head into that base                                                                                         |
 | `GET /api/repos/:owner/:name/pulls/:number`                             | read             | one pull request with `baseSha`, `headSha`, `mergeBase`, `commits`, `behindBy`, `mergeable`, the head's `ci` and, while open, `reviewDecision` and `blockers`                                                                                                                                                               |
 | `PATCH /api/repos/:owner/:name/pulls/:number`                           | author/write     | `{ title?, body?, base?, state?: "open" \| "closed" }`                                                                                                                                                                                                                                                                      |
 | `GET /api/repos/:owner/:name/pulls/:number/commits`                     | read             | the head's commits, oldest first (up to 250)                                                                                                                                                                                                                                                                                |
@@ -1263,6 +1277,7 @@ read for the ore-ci deploy.
 | 6ak  | Releases: tags with notes and downloadable files                                                                  | done     |
 | 6al  | Rename and transfer repositories; earlier names keep answering                                                    | done     |
 | 6am  | Forks list per repository                                                                                         | done     |
+| 6an  | Pull requests from forks                                                                                          | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

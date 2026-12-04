@@ -1213,7 +1213,13 @@ export class Catalog {
       const numbers = parse<NumberCounter>(rawNumbers);
       const open = parse<OpenPull[]>(rawOpen);
       const entries = open?.value ?? [];
-      refuseDuplicate(entries, draft.base, draft.head, null);
+      refuseDuplicate(
+        entries,
+        draft.base,
+        draft.head,
+        null,
+        draft.headRepo?.generation,
+      );
       if (entries.length >= MAX_OPEN_PULLS)
         throw new HttpError(
           "unprocessable",
@@ -1238,7 +1244,14 @@ export class Catalog {
             key: openKey,
             value: JSON.stringify([
               ...entries,
-              { number, base: draft.base, head: draft.head },
+              {
+                number,
+                base: draft.base,
+                head: draft.head,
+                ...(draft.headRepo !== undefined
+                  ? { headRepo: draft.headRepo.generation }
+                  : {}),
+              },
             ] satisfies OpenPull[]),
           },
           { key: pullKey, value: JSON.stringify(record) },
@@ -1299,7 +1312,13 @@ export class Catalog {
       ];
       if (indexChanged) {
         if (isOpen) {
-          refuseDuplicate(others, next.base, next.head, number);
+          refuseDuplicate(
+            others,
+            next.base,
+            next.head,
+            number,
+            next.headRepo?.generation,
+          );
           if (others.length >= MAX_OPEN_PULLS)
             throw new HttpError(
               "unprocessable",
@@ -1307,7 +1326,17 @@ export class Catalog {
             );
         }
         const entries: OpenPull[] = isOpen
-          ? [...others, { number, base: next.base, head: next.head }]
+          ? [
+              ...others,
+              {
+                number,
+                base: next.base,
+                head: next.head,
+                ...(next.headRepo !== undefined
+                  ? { headRepo: next.headRepo.generation }
+                  : {}),
+              },
+            ]
           : others;
         writes.push({ key: openKey, value: JSON.stringify(entries) });
       }
@@ -2555,10 +2584,14 @@ function refuseDuplicate(
   base: string,
   head: string,
   except: number | null,
+  headRepo?: string,
 ): void {
   const duplicate = open.find(
     (entry) =>
-      entry.base === base && entry.head === head && entry.number !== except,
+      entry.base === base &&
+      entry.head === head &&
+      entry.headRepo === headRepo &&
+      entry.number !== except,
   );
   if (duplicate !== undefined)
     throw new HttpError(

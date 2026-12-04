@@ -206,6 +206,9 @@ export interface OpenPull {
   readonly number: number;
   readonly base: string;
   readonly head: string;
+  // The generation of the fork the head branch is in, for a pull request
+  // from a fork.
+  readonly headRepo?: string;
 }
 
 export type MergeMethod = "merge" | "squash" | "fast-forward";
@@ -222,6 +225,14 @@ export interface PullRequestRecord {
   // Branch names, without refs/heads/.
   readonly base: string;
   readonly head: string;
+  // Present when the head branch is in a fork of this repository: the
+  // fork as it was named when the pull request was opened (found again by
+  // generation). Its commits are copied to refs/pull/<number>/head.
+  readonly headRepo?: {
+    readonly owner: string;
+    readonly name: string;
+    readonly generation: string;
+  };
   // The head commit when the pull request was opened, reopened or
   // retargeted. Once it is in the base, the pull request was merged
   // outside ore; a head branch reset to a commit the base already had is

@@ -396,6 +396,8 @@ export const Pull = Schema.Struct({
   author: Schema.String,
   base: Schema.String,
   head: Schema.String,
+  // "owner/name" of the fork the head branch is in, if it is in one.
+  headRepo: Schema.optional(Schema.String),
   createdAt: Schema.String,
   commits: Schema.optional(Schema.Number),
   // The head branch's commit now, which a merge form names so a push

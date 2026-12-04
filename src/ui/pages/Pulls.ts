@@ -275,7 +275,7 @@ export const PullsPage = Html.component({
                       h.p
                         .class("muted")
                         .children(
-                          `#${pull.number} · ${pull.head} → `,
+                          `#${pull.number} · ${pull.headRepo === undefined ? "" : `${pull.headRepo}:`}${pull.head} → `,
                           h.a
                             .attr("href", listHref({ base: pull.base }))
                             .children(pull.base),
@@ -655,7 +655,11 @@ export const PullPage = Html.component({
                 ` ${pull.author} wants to merge `,
                 pull.commits === undefined ? "" : `${pull.commits} commit(s) `,
                 "from ",
-                h.code(pull.head),
+                h.code(
+                  pull.headRepo === undefined
+                    ? pull.head
+                    : `${pull.headRepo}:${pull.head}`,
+                ),
                 " into ",
                 h.code(pull.base),
                 ` · opened ${date(pull.createdAt)}`,

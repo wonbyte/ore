@@ -13,7 +13,7 @@ import {
   GetSubscription,
   GetTree,
 } from "../api";
-import type { Repo, TreeEntry } from "../domain";
+import type { Repo, Tree, TreeEntry } from "../domain";
 import { AppRoute } from "../routes";
 import {
   administers,
@@ -80,6 +80,65 @@ function importState<Msg>(h: Html.H<Msg>, repo: Repo) {
 
 // The star count, linked to the stargazers, and a form to star or unstar
 // for a session that may write.
+// On a fork's branch: propose it to the repository it was forked from,
+// for whoever may push to the fork (POST /<source>/pulls with headRepo).
+function proposeToSource<Msg>(
+  h: Html.H<Msg>,
+  owner: string,
+  name: string,
+  tree: Tree,
+  queries: {
+    readonly session: AsyncResult.AsyncResult<
+      { readonly scope: string; readonly csrf: string } | null,
+      unknown
+    >;
+    readonly repo: AsyncResult.AsyncResult<Repo, unknown>;
+  },
+) {
+  if (
+    !tree.branch ||
+    tree.commit === null ||
+    !AsyncResult.isSuccess(queries.session) ||
+    !AsyncResult.isSuccess(queries.repo)
+  )
+    return null;
+  const session = queries.session.value;
+  const repo = queries.repo.value;
+  if (
+    repo.forkedFrom === undefined ||
+    session === null ||
+    !writes(session, repo.yourRole)
+  )
+    return null;
+  return h.details.class("propose").children(
+    h.summary(`Propose ${tree.ref} to ${repo.forkedFrom}`),
+    writeForm(
+      h,
+      `/${repo.forkedFrom}/pulls`,
+      session.csrf,
+      h.input.attrs({ type: "hidden", name: "head", value: tree.ref }),
+      h.input.attrs({
+        type: "hidden",
+        name: "headRepo",
+        value: `${owner}/${name}`,
+      }),
+      h.label.attr("for", "propose-title").children("Title"),
+      h.input.attrs({
+        id: "propose-title",
+        name: "title",
+        required: "",
+        maxlength: "200",
+        value: tree.ref,
+      }),
+      h.label
+        .attr("for", "propose-base")
+        .children("Into branch (its default if empty)"),
+      h.input.attrs({ id: "propose-base", name: "base", maxlength: "255" }),
+      h.button.attr("type", "submit").children("Open pull request"),
+    ),
+  );
+}
+
 function stars<Msg>(
   h: Html.H<Msg>,
   owner: string,
@@ -413,6 +472,10 @@ export const TreePage = Html.component({
                               : []),
                           ],
                     ),
+                    proposeToSource(h, owner, name, tree, {
+                      session: h.queries.session,
+                      repo: h.queries.repo,
+                    }),
                     tree.commit === null
                       ? h.div(
                           h.p(
