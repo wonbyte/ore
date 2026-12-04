@@ -656,11 +656,18 @@ hex HMAC-SHA-256 of the body under the secret. The secret is sealed at
 rest like a CI secret and never shown again.
 
 Delivery is at most once. A request that gets no answer in 10 seconds,
-or answers outside 2xx, is recorded as failed and not retried. Redirects
-are not followed. Each webhook keeps its latest 20 deliveries, and a
-Ping delivers a `ping` event at once to test the endpoint. URLs must
-name a public host by its DNS name: IP addresses, single-label names,
-local suffixes and ore's own host are refused.
+or answers outside 2xx, is recorded as failed and not retried; so is a
+signed one whose secret no longer opens (set it again after changing
+`CI_SECRETS_KEY`). Redirects are not followed. A queue batch spends at
+most about 30 seconds on deliveries, and records the ones it had no time
+to start as not sent, so a slow endpoint cannot hold up pushes, CI and
+notifications. An issue's or pull request's title, state and author are
+read at delivery, so they are the current ones. Each webhook keeps its
+latest 20 deliveries, and a Ping delivers a `ping` event at once to test
+the endpoint. URLs must name a host by its DNS name: IP addresses,
+single-label names, local suffixes and ore's own host are refused. The
+check is on the name; reaching private addresses is left to the Workers
+runtime, which sends requests to the public internet only.
 
 ### ore on ore
 
