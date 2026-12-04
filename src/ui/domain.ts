@@ -337,7 +337,14 @@ export const Templates = Schema.Struct({
   pull: Schema.NullOr(Template),
 });
 
+// Who reacted with each reaction (src/reactions.ts).
+const ReactionsField = Schema.Record(
+  Schema.String,
+  Schema.Array(Schema.String),
+);
+
 export const Issue = Schema.Struct({
+  reactions: Schema.optional(ReactionsField),
   number: Schema.Number,
   title: Schema.String,
   body: Schema.String,
@@ -417,6 +424,7 @@ export const Issues = Schema.Struct({
 });
 
 export const Comment = Schema.Struct({
+  reactions: Schema.optional(ReactionsField),
   id: Schema.String,
   author: Schema.String,
   body: Schema.String,
@@ -466,6 +474,7 @@ export const Check = Schema.Struct({
 export type Check = typeof Check.Type;
 
 export const Pull = Schema.Struct({
+  reactions: Schema.optional(ReactionsField),
   number: Schema.Number,
   title: Schema.String,
   body: Schema.String,

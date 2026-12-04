@@ -2,6 +2,7 @@
 // Markdown, and how a failed or loading query reads.
 
 import { linkMentions } from "../mentions";
+import { REACTION_EMOJI, REACTIONS } from "../reactions";
 import { Effect, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Mount, type View } from "effect/ui";
@@ -351,6 +352,77 @@ export function writeForm<Msg>(
     .children(
       h.input.attrs({ type: "hidden", name: "csrf", value: csrf }),
       ...fields,
+    );
+}
+
+// The reactions on an issue, pull request or comment: each with its
+// count, named in its title. With a session that may react they are
+// buttons that add or take away the viewer's reaction, and a picker adds
+// the others (one form, src/api/forms.ts, posted to `action`).
+export function reactionBar<Msg>(
+  h: Html.H<Msg>,
+  reactions: { readonly [reaction: string]: readonly string[] } | undefined,
+  viewer: { readonly login: string; readonly csrf: string } | null,
+  action: string,
+  comment?: string,
+): View.Content<Msg> | null {
+  const present = REACTIONS.filter(
+    (reaction) => (reactions?.[reaction]?.length ?? 0) > 0,
+  );
+  if (viewer === null && present.length === 0) return null;
+  const pill = (reaction: (typeof REACTIONS)[number]) => {
+    const people = reactions?.[reaction] ?? [];
+    const mine = viewer !== null && people.includes(viewer.login);
+    const label = `${REACTION_EMOJI[reaction]} ${people.length}`;
+    const title =
+      people.slice(0, 10).join(", ") + (people.length > 10 ? ", …" : "");
+    return viewer === null
+      ? h.span
+          .key(reaction)
+          .class("reaction")
+          .attr("title", title)
+          .children(label)
+      : h.button
+          .key(reaction)
+          .class(mine ? "reaction mine" : "reaction")
+          .attrs({
+            type: "submit",
+            name: "toggle",
+            value: `${reaction}:${mine ? "0" : "1"}`,
+            title,
+            "aria-pressed": mine ? "true" : "false",
+          })
+          .children(label);
+  };
+  if (viewer === null)
+    return h.div.class("reactions").children(...present.map(pill));
+  const others = REACTIONS.filter((reaction) => !present.includes(reaction));
+  return h.form
+    .attr("method", "post")
+    .attr("action", action)
+    .class("reactions")
+    .children(
+      h.input.attrs({ type: "hidden", name: "csrf", value: viewer.csrf }),
+      ...(comment === undefined
+        ? []
+        : [h.input.attrs({ type: "hidden", name: "comment", value: comment })]),
+      ...present.map(pill),
+      others.length === 0
+        ? null
+        : h.details.class("react").children(
+            h.summary.attr("title", "Add a reaction").children("+"),
+            ...others.map((reaction) =>
+              h.button
+                .key(reaction)
+                .attrs({
+                  type: "submit",
+                  name: "toggle",
+                  value: `${reaction}:1`,
+                  title: reaction,
+                })
+                .children(REACTION_EMOJI[reaction]),
+            ),
+          ),
     );
 }
 

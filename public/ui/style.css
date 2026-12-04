@@ -1465,3 +1465,57 @@ progress {
 .auto-merge p {
   margin: 0 0 0.5rem;
 }
+
+/* Reactions under an issue, pull request or comment. */
+.reactions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0.5rem 0;
+}
+.reactions .reaction,
+.reactions details.react > summary,
+.reactions details.react button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 1.75rem;
+  padding: 0 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.8rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.reactions span.reaction {
+  cursor: default;
+}
+.reactions button.reaction:hover,
+.reactions details.react > summary:hover,
+.reactions details.react button:hover {
+  background: var(--hover);
+}
+.reactions .reaction.mine {
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.reactions details.react {
+  position: relative;
+  display: inline-block;
+}
+.reactions details.react > summary {
+  list-style: none;
+  color: var(--muted);
+}
+.reactions details.react > summary::-webkit-details-marker {
+  display: none;
+}
+.reactions details.react[open] {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}

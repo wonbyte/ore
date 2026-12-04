@@ -27,6 +27,7 @@ import {
   pager,
   writesLocked,
   repoHeader,
+  reactionBar,
   stateBadge,
   descriptionField,
   writeForm,
@@ -495,6 +496,11 @@ export const IssuePage = Html.component({
       // Only what the API would accept: a read-scoped session writes
       // nothing, and only the author or a writer closes or reopens.
       const archived = writesLocked(h.queries.repo);
+      // Who may react: anyone signed in who may write anything.
+      const reactor =
+        session !== null && session.scope !== "read" && !archived
+          ? { login: session.login, csrf: session.csrf }
+          : null;
       const mayChange =
         session !== null &&
         !archived &&
@@ -725,6 +731,7 @@ export const IssuePage = Html.component({
                     .class("muted")
                     .children(`Assigned to ${issue.assignees.join(", ")}`),
               markdown(h, issue.body, { owner, name }),
+              reactionBar(h, issue.reactions, reactor, `${base}/reactions`),
               mayChange && session !== null && session.scope !== "read"
                 ? h.p(
                     h.a
@@ -784,6 +791,13 @@ export const IssuePage = Html.component({
                         : null,
                     ),
                     markdown(h, comment.body, { owner, name }),
+                    reactionBar(
+                      h,
+                      comment.reactions,
+                      reactor,
+                      `${base}/reactions`,
+                      comment.id,
+                    ),
                   ),
               ),
             ),

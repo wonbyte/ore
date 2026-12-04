@@ -31,6 +31,7 @@ import {
   pullTabs,
   writesLocked,
   repoHeader,
+  reactionBar,
   stateBadge,
   draftBadge,
   draftCheckbox,
@@ -553,6 +554,12 @@ export const PullPage = Html.component({
       const pull = AsyncResult.isSuccess(h.queries.pull)
         ? h.queries.pull.value
         : null;
+      const reactor =
+        session !== null &&
+        session.scope !== "read" &&
+        !writesLocked(h.queries.repo)
+          ? { login: session.login, csrf: session.csrf }
+          : null;
       // Only what the API would accept: a read-scoped session writes
       // nothing; approving, requesting changes and merging take a writer,
       // and nobody approves their own pull request.
@@ -769,6 +776,7 @@ export const PullPage = Html.component({
                 ` · opened ${date(pull.createdAt)}`,
               ),
               markdown(h, pull.body, { owner, name }),
+              reactionBar(h, pull.reactions, reactor, `${base}/reactions`),
               mayChangeState
                 ? h.p(
                     h.a

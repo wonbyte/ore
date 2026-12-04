@@ -27,6 +27,7 @@ import { MAX_BLOB_TEXT_BYTES } from "./browse";
 import * as contents from "./contents";
 import * as handlers from "./handlers";
 import type { ApiContext, ApiHandler } from "./handlers";
+import * as reactions from "./reactions";
 import * as issues from "./issues";
 import * as automerge from "./automerge";
 import * as pulls from "./pulls";
@@ -286,6 +287,30 @@ export const addIssueComment = formRoute({
     return `${issuePath(params)}${typeof id === "string" ? `#comment-${encodeURIComponent(id)}` : ""}`;
   },
 });
+
+// POST /<owner>/<name>/issues/<number>/reactions: add or take away a
+// reaction on it or one of its comments.
+export const reactToIssue = formRoute({
+  handler: reactions.toggleIssueReaction,
+  body: reactionBody,
+  back: (params) => issuePath(params),
+  done: (params) => issuePath(params),
+});
+
+// POST /<owner>/<name>/pulls/<number>/reactions: the same on a pull request.
+export const reactToPull = formRoute({
+  handler: reactions.togglePullReaction,
+  body: reactionBody,
+  back: (params) => `${repoPath(params)}/pulls/${params["number"] ?? ""}`,
+  done: (params) => `${repoPath(params)}/pulls/${params["number"] ?? ""}`,
+});
+
+// The pressed button's `toggle`: "<reaction>:1" adds it, ":0" takes it
+// away.
+function reactionBody(form: URLSearchParams) {
+  const [reaction = "", on = ""] = (form.get("toggle") ?? "").split(":");
+  return { reaction, on: on === "1", comment: form.get("comment") ?? "" };
+}
 
 // POST /<owner>/<name>/issues/<number>/state: close or reopen it.
 export const setIssueState = formRoute({
