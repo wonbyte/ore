@@ -1419,33 +1419,26 @@ export class Catalog {
     );
   }
 
-  // Stars or unstars a repository for a user: the repository's list first
-  // (the truth), then the user's index. A crash between them leaves an
-  // index that disagrees, which readers of the index check against the
-  // repository's list and the next star or unstar repairs. Answers the
-  // repository's stargazers after the change.
+  // Stars or unstars a repository for a user. The repository's list is
+  // the truth; the user's list is an index of it. A star writes the index
+  // first, where the user's limit is checked atomically, then the
+  // repository's list; an unstar the repository's list first, then the
+  // index. Either way a crash between the two leaves an index entry the
+  // repository does not list, which readers of the index skip and prune,
+  // and the next star or unstar repairs. Answers the repository's
+  // stargazers after the change.
   async setStar(
     repo: RepoRef,
     login: string,
     starred: boolean,
     now = new Date(),
   ): Promise<string[]> {
-    if (starred) {
-      // The index first, only to check its limit before anything changes.
-      const index = await this.getUserStars(login);
-      const already = index.some((entry) => sameRepo(entry, repo));
-      if (!already && index.length >= MAX_STARS_PER_USER)
-        throw new HttpError(
-          "unprocessable",
-          `a user may star at most ${MAX_STARS_PER_USER} repositories`,
-        );
-    }
+    if (starred) await this.#indexStar(repo, login, true, now);
     const gazers = await withRetry(RETRIES, async () => {
       const key = keys.repoStars(repo);
       const current = parse<string[]>(await this.#db.get(key));
       const names = current?.value ?? [];
-      const has = names.includes(login);
-      if (has === starred) return names;
+      if (names.includes(login) === starred) return names;
       const next = starred
         ? [...names, login]
         : names.filter((name) => name !== login);
@@ -1457,34 +1450,83 @@ export class Catalog {
         );
       await this.#db.put(key, text, writeOptions(current));
       return next;
+    }).catch(async (error: unknown) => {
+      // A star the repository refused leaves no index entry behind.
+      if (starred)
+        await this.#indexStar(repo, login, false, now).catch(() => undefined);
+      throw error;
     });
+    if (!starred) await this.#indexStar(repo, login, false, now);
+    return gazers;
+  }
+
+  async #indexStar(
+    repo: RepoRef,
+    login: string,
+    starred: boolean,
+    now: Date,
+  ): Promise<void> {
     await withRetry(RETRIES, async () => {
       const key = keys.userStars(login);
       const current = parse<StarEntry[]>(await this.#db.get(key));
       const entries = current?.value ?? [];
       const has = entries.some((entry) => sameRepo(entry, repo));
       if (has === starred) return;
-      const next = starred
-        ? [
-            ...entries,
-            {
-              owner: repo.owner,
-              name: repo.name,
-              generation: repo.generation,
-              at: now.toISOString(),
-            },
-          ].slice(-MAX_STARS_PER_USER)
-        : entries.filter((entry) => !sameRepo(entry, repo));
-      await this.#db.put(key, JSON.stringify(next), writeOptions(current));
+      if (!starred) {
+        await this.#db.put(
+          key,
+          JSON.stringify(entries.filter((entry) => !sameRepo(entry, repo))),
+          writeOptions(current),
+        );
+        return;
+      }
+      // Entries for repositories that are gone or replaced count for
+      // nothing: dropped here once the list is full.
+      const live =
+        entries.length < MAX_STARS_PER_USER
+          ? entries
+          : await this.#liveStars(entries);
+      const next = [
+        ...live,
+        {
+          owner: repo.owner,
+          name: repo.name,
+          generation: repo.generation,
+          at: now.toISOString(),
+        },
+      ];
+      const text = JSON.stringify(next);
+      if (
+        next.length > MAX_STARS_PER_USER ||
+        byteLength(text) > MAX_VALUE_BYTES
+      )
+        throw new HttpError(
+          "unprocessable",
+          `a user may star at most ${MAX_STARS_PER_USER} repositories`,
+        );
+      await this.#db.put(key, text, writeOptions(current));
     });
-    return gazers;
   }
 
-  // Drops entries from a user's index that no longer stand (the
-  // repository gone, replaced, or the star not on its list).
+  async #liveStars(entries: readonly StarEntry[]): Promise<StarEntry[]> {
+    const repos = await Promise.all(
+      entries.map((entry) => this.getRepo(entry.owner, entry.name)),
+    );
+    return entries.filter((entry, at) => {
+      const repo = repos[at];
+      return (
+        repo != null &&
+        repo.generation === entry.generation &&
+        repo.state !== "deleting"
+      );
+    });
+  }
+
+  // Drops exactly these entries from a user's index (an entry written
+  // again since, with a new time, stays).
   async pruneUserStars(
     login: string,
-    stale: readonly RepoRef[],
+    stale: readonly StarEntry[],
   ): Promise<void> {
     if (stale.length === 0) return;
     await withRetry(RETRIES, async () => {
@@ -1492,7 +1534,8 @@ export class Catalog {
       const current = parse<StarEntry[]>(await this.#db.get(key));
       if (current === null) return;
       const next = current.value.filter(
-        (entry) => !stale.some((ref) => sameRepo(entry, ref)),
+        (entry) =>
+          !stale.some((gone) => sameRepo(entry, gone) && gone.at === entry.at),
       );
       if (next.length === current.value.length) return;
       await this.#db.put(key, JSON.stringify(next), {

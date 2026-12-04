@@ -107,7 +107,10 @@ export const AppRoute = Route.union({
       error: Schema.optional(Schema.String),
     },
   }),
-  Stargazers: Route.make("/:owner/:name/stargazers", { params: repo }),
+  Stargazers: Route.make("/:owner/:name/stargazers", {
+    params: repo,
+    search: before,
+  }),
   // Forking the repository; `error` is a refused fork.
   RepoFork: Route.make("/:owner/:name/fork", {
     params: repo,

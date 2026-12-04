@@ -253,8 +253,8 @@ export const App = Html.component({
               }),
             Stargazers: (r) =>
               StargazersPage(h, {
-                key: AppRoute.printPath(r),
-                props: r.params,
+                key: AppRoute.print(r),
+                props: { ...r.params, before: r.search.before },
               }),
             RepoFork: (r) =>
               ForkPage(h, {
