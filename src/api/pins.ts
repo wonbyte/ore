@@ -32,6 +32,9 @@ async function setPin(context: ApiContext, pinned: boolean): Promise<Response> {
   const updated = await context.catalog.updateRepo(
     repo,
     (current: RepoRecord) => {
+      // The repository may have been deleted, or replaced under its name.
+      if (current.state !== "active" || current.generation !== repo.generation)
+        throw new HttpError("not_found", "repository not found");
       const list = current.pinnedIssues ?? [];
       changed = list.includes(number) !== pinned;
       if (!changed) return current;
