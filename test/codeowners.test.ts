@@ -3,13 +3,18 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  MAX_CODEOWNERS_BYTES,
   ownersOf,
   parseCodeOwners,
   patternRegExp,
   unapprovedFiles,
 } from "../src/git/codeowners";
 import { describeBlocker } from "../src/api/blocker";
-import { codeOwnerGaps, MAX_OWNER_LOOKUPS } from "../src/api/codeowners";
+import {
+  codeOwnerGaps,
+  MAX_OWNER_LOOKUPS,
+  readCodeOwners,
+} from "../src/api/codeowners";
 import type { Catalog } from "../src/catalog/catalog";
 import {
   basic,
@@ -59,6 +64,18 @@ describe("CODEOWNERS patterns", () => {
     expect(matches("a+b.(c)", "a+b.(c)")).toBe(true);
     expect(matches("a+b.(c)", "aab.xc")).toBe(false);
     expect(matches("\\#notes", "#notes")).toBe(true);
+    // A wildcard in the last segment names files there, not beneath.
+    expect(matches("docs/*", "docs/a.md")).toBe(true);
+    expect(matches("docs/*", "docs/build-app/x.md")).toBe(false);
+    expect(matches("/docs/*.md", "docs/a/b.md")).toBe(false);
+    expect(matches("*.js", "lib/a.js")).toBe(true);
+    // Backslash escapes: a space, a literal star; "/" alone is the root.
+    expect(matches("my\\ file.md", "docs/my file.md")).toBe(true);
+    expect(matches("a\\*b", "a*b")).toBe(true);
+    expect(matches("a\\*b", "axb")).toBe(false);
+    expect(matches("a\\*", "a*/b")).toBe(true);
+    expect(matches("/", "any/thing")).toBe(true);
+    expect(patternRegExp("\\[x\\]")).toBeInstanceOf(RegExp);
   });
 
   it("refuses what GitHub does not support", () => {
@@ -96,6 +113,10 @@ describe("parseCodeOwners", () => {
     // A later line with no owners leaves its files unowned.
     expect(ownersOf(parsed, "docs/drafts/x.md")).toEqual([]);
     expect(ownersOf(parseCodeOwners(""), "a")).toEqual([]);
+    // An escaped space stays in the pattern.
+    const spaced = parseCodeOwners("docs/my\\ file.md @alice\n");
+    expect(spaced.errors).toEqual([]);
+    expect(ownersOf(spaced, "docs/my file.md")).toEqual(["alice"]);
   });
 
   it("finds the files no owner approved", () => {
@@ -130,6 +151,53 @@ describe("parseCodeOwners", () => {
     expect(
       describeBlocker({ kind: "code_owners_unchecked", reason: "why" }),
     ).toBe("code owner review cannot be checked: why");
+  });
+});
+
+describe("readCodeOwners", () => {
+  function storage(files: Record<string, string | "huge">) {
+    return {
+      readFile: async ({ path }: { path: string }) => {
+        const text = files[path];
+        if (text === undefined) return null;
+        if (text === "huge")
+          throw Object.assign(new Error("too big"), {
+            name: "ArtifactsError",
+            code: "MEMORY_LIMIT",
+          });
+        return new Blob([text]);
+      },
+    } as unknown as ArtifactsRepo;
+  }
+
+  it("reads GitHub's places in GitHub's order", async () => {
+    const found = await readCodeOwners(
+      storage({
+        CODEOWNERS: "* @old\n",
+        ".github/CODEOWNERS": "* @new\n",
+        "docs/CODEOWNERS": "* @docs\n",
+      }),
+      "c",
+    );
+    expect(found.kind === "found" && found.path).toBe(".github/CODEOWNERS");
+    const own = await readCodeOwners(
+      storage({ ".ore/CODEOWNERS": "", ".github/CODEOWNERS": "" }),
+      "c",
+    );
+    expect(own.kind === "found" && own.path).toBe(".ore/CODEOWNERS");
+    expect(await readCodeOwners(storage({}), "c")).toEqual({ kind: "none" });
+  });
+
+  it("reports a file too large to read instead of failing", async () => {
+    expect(
+      await readCodeOwners(storage({ ".github/CODEOWNERS": "huge" }), "c"),
+    ).toEqual({ kind: "too_large", path: ".github/CODEOWNERS" });
+    expect(
+      await readCodeOwners(
+        storage({ CODEOWNERS: "#".repeat(MAX_CODEOWNERS_BYTES + 1) }),
+        "c",
+      ),
+    ).toEqual({ kind: "too_large", path: "CODEOWNERS" });
   });
 });
 
@@ -257,6 +325,7 @@ async function pushFiles(
 }
 
 interface PullView {
+  reviewDecision: string;
   blockers: { kind: string; files?: unknown; count?: number }[];
   requirements: { codeOwners: boolean };
 }
@@ -392,6 +461,8 @@ describe("code owner review", () => {
       ).toBe(201);
     await approve(alice);
     pull = await view();
+    // An approval leaves review required while owners are still waiting.
+    expect(pull.reviewDecision).toBe("review_required");
     expect(pull.blockers).toEqual([
       {
         kind: "code_owners_missing",
@@ -401,7 +472,9 @@ describe("code owner review", () => {
     ]);
     // An organisation's member approves for it.
     await approve(dave);
-    expect((await view()).blockers).toEqual([]);
+    pull = await view();
+    expect(pull.blockers).toEqual([]);
+    expect(pull.reviewDecision).toBe("approved");
     expect((await merge()).status).toBe(200);
   });
 });

@@ -423,6 +423,7 @@ async function liveView(
           {
             conflicts:
               result.merge?.state === "conflict" ? result.merge.conflicts : [],
+            mergeBase: result.comparison.mergeBase,
           },
         )
       : // A closed pull request still shows its head's checks.
@@ -464,7 +465,8 @@ async function decide(
   base: string,
   head: string,
   ci: string | undefined,
-  extra: { conflicts?: readonly string[] } = {},
+  // The merge base, when the caller has compared the branches already.
+  extra: { conflicts?: readonly string[]; mergeBase?: string | null } = {},
 ): Promise<Decision> {
   const [rules, reviews, threads, checks] = await Promise.all([
     context.catalog.getBranchRules(repo),
@@ -499,8 +501,21 @@ async function decide(
   const counted = await withoutLostAccess(context, repo, reviews);
   const state = reviewState(counted, head, requirements.dismissStale);
   const codeOwners = requirements.codeOwners
-    ? await codeOwnerReview(context, repo, base, head, state.approvers)
+    ? await codeOwnerReview(
+        context,
+        repo,
+        base,
+        head,
+        state.approvers,
+        extra.mergeBase,
+      )
     : undefined;
+  // Owned files still waiting on their owners leave review required, as
+  // on GitHub, whatever the counts say.
+  const decision = reviewDecision(state, requirements);
+  const ownersWaiting =
+    codeOwners !== undefined &&
+    ("unchecked" in codeOwners || codeOwners.unapproved.length > 0);
   return {
     requirements,
     blockers: blockers({
@@ -513,7 +528,10 @@ async function decide(
       ...(codeOwners !== undefined ? { codeOwners } : {}),
       draft: pull.draft === true,
     }),
-    reviewDecision: reviewDecision(state, requirements),
+    reviewDecision:
+      ownersWaiting && decision !== "changes_requested"
+        ? "review_required"
+        : decision,
     // A required check whose poster can no longer write does not count.
     checks: checks.map((check) => ({
       ...checkView(check),
@@ -535,6 +553,7 @@ async function codeOwnerReview(
   base: string,
   head: string,
   approvers: readonly string[],
+  known?: string | null,
 ) {
   const { file, changes } = await withArtifacts(
     context,
@@ -547,7 +566,11 @@ async function codeOwnerReview(
         changes: await ownedChanges(
           artifacts,
           file,
-          await mergeBaseTree(artifacts, base, head),
+          known === undefined
+            ? await mergeBaseTree(artifacts, base, head)
+            : known === null
+              ? null
+              : (await readCommitOrFail(artifacts, known)).treeHash,
           (await readCommitOrFail(artifacts, head)).treeHash,
         ),
       };
@@ -623,7 +646,7 @@ async function reviewSummary(
   base: string,
   head: string,
   ci: string | undefined,
-  extra: { conflicts?: readonly string[] },
+  extra: { conflicts?: readonly string[]; mergeBase?: string | null },
 ) {
   const decision = await decide(context, repo, pull, base, head, ci, extra);
   return {
