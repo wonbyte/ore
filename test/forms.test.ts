@@ -2432,6 +2432,52 @@ describe("web UI forms", () => {
     expect(await save({ pattern: "main", requiredChecks: "Not A Check" })).toBe(
       `${settings}?error=invalid`,
     );
+    // A count that is no count is refused, not dropped.
+    expect(await save({ pattern: "main", humans: "abc" })).toBe(
+      `${settings}?error=invalid`,
+    );
+    // A form that does not say what it showed is refused.
+    expect(
+      (
+        await post(browser, `/${repo}/branch-rules/rule`, {
+          csrf: browser.csrf,
+          pattern: "dev",
+        })
+      ).headers.get("location"),
+    ).toBe(`${settings}?error=invalid`);
+    // Only admins, whatever the rules.
+    const writer = await createUser();
+    await call("PUT", `/api/repos/${repo}/collaborators/${writer.login}`, {
+      token: owner.token,
+      body: { role: "write" },
+    });
+    const writerBrowser = await signIn(writer);
+    expect(
+      (
+        await post(writerBrowser, `/${repo}/branch-rules/remove`, {
+          csrf: writerBrowser.csrf,
+          shown: "0".repeat(16),
+          pattern: "gone",
+        })
+      ).headers.get("location"),
+    ).toBe(`${settings}?error=forbidden`);
+    // The API refuses two rules for one pattern, and a stale digest.
+    expect(
+      (
+        await call("PUT", `/api/repos/${repo}/branch-rules`, {
+          token: owner.token,
+          body: { rules: [{ pattern: "x" }, { pattern: "x" }] },
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (
+        await call("PUT", `/api/repos/${repo}/branch-rules`, {
+          token: owner.token,
+          body: { rules: [], shown: "0".repeat(16) },
+        })
+      ).status,
+    ).toBe(409);
     const remove = async (pattern: string) =>
       (
         await post(browser, `/${repo}/branch-rules/remove`, {

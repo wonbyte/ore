@@ -628,7 +628,14 @@ export class Catalog {
     );
   }
 
-  async setBranchRules(repo: RepoRef, rules: BranchRules): Promise<void> {
+  // Replaces the rules; with `expected`, only while it accepts the rules
+  // stored, checked in the same compare-and-set as the write (409 when
+  // it does not).
+  async setBranchRules(
+    repo: RepoRef,
+    rules: BranchRules,
+    expected?: (current: BranchRules) => boolean,
+  ): Promise<void> {
     for (const rule of [...rules.rules, ...(rules.tagRules ?? [])]) {
       if (!isValidBranchPattern(rule.pattern)) {
         throw new HttpError(
@@ -637,7 +644,22 @@ export class Catalog {
         );
       }
     }
-    await this.#db.put(keys.repoRules(repo), JSON.stringify(rules));
+    if (expected === undefined) {
+      await this.#db.put(keys.repoRules(repo), JSON.stringify(rules));
+      return;
+    }
+    await withRetry(RETRIES, async () => {
+      const current = parse<BranchRules>(
+        await this.#db.get(keys.repoRules(repo)),
+      );
+      if (!expected(current?.value ?? { rules: [] }))
+        throw new HttpError("conflict", "the rules were changed meanwhile");
+      await this.#db.put(
+        keys.repoRules(repo),
+        JSON.stringify(rules),
+        writeOptions(current),
+      );
+    });
   }
 
   async getCollaborators(repo: RepoRef): Promise<Collaborators> {

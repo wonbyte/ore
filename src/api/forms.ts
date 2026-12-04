@@ -1412,15 +1412,16 @@ interface RulesChange {
 // there is none), or removed when there is no `rule`. Tag rules are kept.
 function changeRule(context: ApiContext): Promise<Response> {
   return (async () => {
+    // Admins only, before anything is said about the rules.
+    await handlers.loadRepo(context, "admin");
     const change = (await context.request.json()) as RulesChange;
+    if (typeof change.shown !== "string")
+      throw new HttpError("unprocessable", "shown is required");
     const current = (await (await handlers.getBranchRules(context)).json()) as {
       rules: { pattern: string }[];
       tagRules?: unknown[];
     };
-    if (
-      typeof change.shown === "string" &&
-      change.shown !== rulesDigest(current)
-    )
+    if (change.shown !== rulesDigest(current))
       throw new HttpError("conflict", "the rules were changed meanwhile");
     const pattern = change.rule?.["pattern"] ?? change.pattern;
     const at = current.rules.findIndex((rule) => rule.pattern === pattern);
@@ -1436,7 +1437,10 @@ function changeRule(context: ApiContext): Promise<Response> {
       request: new Request(context.url.toString(), {
         method: "PUT",
         headers: { "content-type": "application/json" },
+        // The digest again, for the write to check atomically: another
+        // change between this read and that write is refused too.
         body: JSON.stringify({
+          shown: change.shown,
           rules,
           ...(current.tagRules !== undefined
             ? { tagRules: current.tagRules }
@@ -1467,8 +1471,9 @@ export const saveBranchRule = formRoute({
     const humans = count(form, "humans");
     const agents = count(form, "agents");
     const approvals = {
-      ...(humans ? { humans } : {}),
-      ...(agents ? { agents } : {}),
+      // None is 0; anything but a count goes on for the API to refuse.
+      ...(humans !== undefined && humans !== 0 ? { humans } : {}),
+      ...(agents !== undefined && agents !== 0 ? { agents } : {}),
     };
     return {
       shown: form.get("shown") ?? undefined,

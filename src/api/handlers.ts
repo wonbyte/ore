@@ -5,6 +5,7 @@
 //
 // Responses are JSON. Errors are HttpError, mapped by the entry point.
 
+import { rulesDigest } from "../ui/digest";
 import { purgeLfs } from "../git/lfs";
 import {
   artifactsErrorCode,
@@ -1243,9 +1244,13 @@ function parseRuleList(
 
 export const setBranchRules: ApiHandler = async (context) => {
   const access = await loadRepo(context, "admin");
-  const body = await readJson<{ rules?: unknown; tagRules?: unknown }>(
-    context.request,
-  );
+  const body = await readJson<{
+    rules?: unknown;
+    tagRules?: unknown;
+    shown?: unknown;
+  }>(context.request);
+  if (body.shown !== undefined && typeof body.shown !== "string")
+    throw new HttpError("unprocessable", "shown must be a string");
   if (body.rules === undefined)
     throw new HttpError(
       "unprocessable",
@@ -1309,9 +1314,31 @@ export const setBranchRules: ApiHandler = async (context) => {
       return out;
     },
   );
+  // One rule per pattern, so a rule can be named by its pattern.
+  for (const [field, list] of [
+    ["rules", rules],
+    ["tagRules", tagRules],
+  ] as const) {
+    const seen = new Set<string>();
+    for (const { pattern } of list) {
+      if (seen.has(pattern))
+        throw new HttpError(
+          "unprocessable",
+          `${field} has more than one entry for "${pattern}"`,
+        );
+      seen.add(pattern);
+    }
+  }
   const value: BranchRules =
     tagRules.length > 0 ? { rules, tagRules } : { rules };
-  await context.catalog.setBranchRules(access.repo, value);
+  const shown = body.shown;
+  await context.catalog.setBranchRules(
+    access.repo,
+    value,
+    shown === undefined
+      ? undefined
+      : (current) => rulesDigest(current) === shown,
+  );
   return json(value);
 };
 
