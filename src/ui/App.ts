@@ -22,6 +22,7 @@ import { CommitPage } from "./pages/Commit";
 import { FileEditPage } from "./pages/FileEdit";
 import { ComparePage } from "./pages/Compare";
 import { ForkPage } from "./pages/Fork";
+import { StargazersPage, StarsPage } from "./pages/Stars";
 import { CiRunPage, CiRunsPage } from "./pages/Ci";
 import { EditPage } from "./pages/Edit";
 import { PullCommitsPage, PullFilesPage } from "./pages/PullChanges";
@@ -111,6 +112,11 @@ export const App = Html.component({
               SettingsPage(h, {
                 key: AppRoute.printPath(r),
                 props: { error: r.search.error, done: r.search.done },
+              }),
+            Stars: (r) =>
+              StarsPage(h, {
+                key: AppRoute.print(r),
+                props: { before: r.search.before },
               }),
             Owner: (r) =>
               OwnerPage(h, {
@@ -244,6 +250,11 @@ export const App = Html.component({
                   head: r.search.head?.trim() || undefined,
                   error: r.search.error,
                 },
+              }),
+            Stargazers: (r) =>
+              StargazersPage(h, {
+                key: AppRoute.printPath(r),
+                props: r.params,
               }),
             RepoFork: (r) =>
               ForkPage(h, {

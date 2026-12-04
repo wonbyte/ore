@@ -487,6 +487,19 @@ export const MAX_CI_SECRET_BYTES = 16 * 1024;
 // JSON and a map entry at most 76: these bounds keep every record under
 // stratadb's value cap.
 export const MAX_REPOS_PER_OWNER = 900;
+// Repositories one user may star; a repository's stargazers are bounded
+// by what one catalog value holds.
+export const MAX_STARS_PER_USER = 1000;
+
+// One starred repository in its user's list, newest last. The repository
+// may since be gone or another of that name (another generation); readers
+// check.
+export interface StarEntry {
+  readonly owner: string;
+  readonly name: string;
+  readonly generation: string;
+  readonly at: string;
+}
 export const MAX_ORG_MEMBERS = 750;
 export const MAX_COLLABORATORS = 750;
 export const MAX_PATS_PER_USER = 100;
@@ -538,6 +551,9 @@ export const keys = {
     `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:issue:${number}:comments`,
   issueComment: (repo: RepoRef, number: number, id: string) =>
     `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:issue:${number}:comment:${id}`,
+  repoStars: (repo: RepoRef) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:stars`,
+  userStars: (login: string) => `{ore:user:${login}}:stars`,
   repoLabels: (repo: RepoRef) =>
     `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:labels`,
   commitChecks: (repo: RepoRef, sha: string) =>

@@ -407,3 +407,7 @@ button.danger {
   background: #cf222e;
   border-color: #cf222e;
 }
+.stars form.write {
+  align-items: center;
+  margin: 0.25rem 0;
+}

@@ -58,7 +58,9 @@ import {
   type PushRecord,
   type RepoRecord,
   type RepoRef,
+  type StarEntry,
   type UserRecord,
+  MAX_STARS_PER_USER,
 } from "./model";
 import {
   byteLength,
@@ -1401,6 +1403,104 @@ export class Catalog {
     });
   }
 
+  // ---- stars ---------------------------------------------------------------
+
+  // The logins that starred a repository, oldest first. This list decides
+  // whether a user starred it; each user's own list is an index of it.
+  async getStargazers(repo: RepoRef): Promise<string[]> {
+    return (
+      parse<string[]>(await this.#db.get(keys.repoStars(repo)))?.value ?? []
+    );
+  }
+
+  async getUserStars(login: string): Promise<StarEntry[]> {
+    return (
+      parse<StarEntry[]>(await this.#db.get(keys.userStars(login)))?.value ?? []
+    );
+  }
+
+  // Stars or unstars a repository for a user: the repository's list first
+  // (the truth), then the user's index. A crash between them leaves an
+  // index that disagrees, which readers of the index check against the
+  // repository's list and the next star or unstar repairs. Answers the
+  // repository's stargazers after the change.
+  async setStar(
+    repo: RepoRef,
+    login: string,
+    starred: boolean,
+    now = new Date(),
+  ): Promise<string[]> {
+    if (starred) {
+      // The index first, only to check its limit before anything changes.
+      const index = await this.getUserStars(login);
+      const already = index.some((entry) => sameRepo(entry, repo));
+      if (!already && index.length >= MAX_STARS_PER_USER)
+        throw new HttpError(
+          "unprocessable",
+          `a user may star at most ${MAX_STARS_PER_USER} repositories`,
+        );
+    }
+    const gazers = await withRetry(RETRIES, async () => {
+      const key = keys.repoStars(repo);
+      const current = parse<string[]>(await this.#db.get(key));
+      const names = current?.value ?? [];
+      const has = names.includes(login);
+      if (has === starred) return names;
+      const next = starred
+        ? [...names, login]
+        : names.filter((name) => name !== login);
+      const text = JSON.stringify(next);
+      if (byteLength(text) > MAX_VALUE_BYTES)
+        throw new HttpError(
+          "unprocessable",
+          "this repository has as many stars as it can hold",
+        );
+      await this.#db.put(key, text, writeOptions(current));
+      return next;
+    });
+    await withRetry(RETRIES, async () => {
+      const key = keys.userStars(login);
+      const current = parse<StarEntry[]>(await this.#db.get(key));
+      const entries = current?.value ?? [];
+      const has = entries.some((entry) => sameRepo(entry, repo));
+      if (has === starred) return;
+      const next = starred
+        ? [
+            ...entries,
+            {
+              owner: repo.owner,
+              name: repo.name,
+              generation: repo.generation,
+              at: now.toISOString(),
+            },
+          ].slice(-MAX_STARS_PER_USER)
+        : entries.filter((entry) => !sameRepo(entry, repo));
+      await this.#db.put(key, JSON.stringify(next), writeOptions(current));
+    });
+    return gazers;
+  }
+
+  // Drops entries from a user's index that no longer stand (the
+  // repository gone, replaced, or the star not on its list).
+  async pruneUserStars(
+    login: string,
+    stale: readonly RepoRef[],
+  ): Promise<void> {
+    if (stale.length === 0) return;
+    await withRetry(RETRIES, async () => {
+      const key = keys.userStars(login);
+      const current = parse<StarEntry[]>(await this.#db.get(key));
+      if (current === null) return;
+      const next = current.value.filter(
+        (entry) => !stale.some((ref) => sameRepo(entry, ref)),
+      );
+      if (next.length === current.value.length) return;
+      await this.#db.put(key, JSON.stringify(next), {
+        ifMatch: current.version,
+      });
+    });
+  }
+
   // ---- checks --------------------------------------------------------------
 
   async listChecks(
@@ -1820,6 +1920,12 @@ function refuseDuplicate(
       "conflict",
       `pull request #${duplicate.number} already proposes ${head} into ${base}`,
     );
+}
+
+function sameRepo(a: RepoRef, b: RepoRef): boolean {
+  return (
+    a.owner === b.owner && a.name === b.name && a.generation === b.generation
+  );
 }
 
 function trimRuns(records: readonly CiRunRecord[]): CiRunRecord[] {

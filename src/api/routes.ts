@@ -12,6 +12,7 @@ import * as suggestions from "./suggestions";
 import * as refs from "./refs";
 import * as browse from "./browse";
 import * as contents from "./contents";
+import * as stars from "./stars";
 import * as forms from "./forms";
 import * as oauth from "./oauth";
 import * as session from "./session";
@@ -32,6 +33,7 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("POST", "/admin/users", h.createUser)
     .add("POST", "/admin/users/:login/tokens", h.issueUserToken)
     .add("GET", "/api/user", h.whoami)
+    .add("GET", "/api/user/starred", stars.listStarred)
     .add("GET", "/api/user/tokens", h.listTokens)
     .add("POST", "/api/user/tokens", h.createToken)
     .add("DELETE", "/api/user/tokens/:id", h.deleteToken)
@@ -49,6 +51,9 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("PATCH", "/api/repos/:owner/:name", h.updateRepo)
     .add("DELETE", "/api/repos/:owner/:name", h.deleteRepo)
     .add("POST", "/api/repos/:owner/:name/forks", h.forkRepo)
+    .add("PUT", "/api/repos/:owner/:name/star", stars.starRepo)
+    .add("DELETE", "/api/repos/:owner/:name/star", stars.unstarRepo)
+    .add("GET", "/api/repos/:owner/:name/stargazers", stars.listStargazers)
     .add("GET", "/api/repos/:owner/:name/branch-rules", h.getBranchRules)
     .add("PUT", "/api/repos/:owner/:name/branch-rules", h.setBranchRules)
     .add("GET", "/api/repos/:owner/:name/collaborators", h.listCollaborators)
@@ -257,6 +262,8 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/:owner/:name/files", forms.writeFile)
     .add("POST", "/:owner/:name/files/delete", forms.deleteFile)
     .add("POST", "/:owner/:name/fork", forms.forkRepo)
+    .add("POST", "/:owner/:name/star", forms.starRepo)
+    .add("POST", "/:owner/:name/unstar", forms.unstarRepo)
     .add("POST", "/:owner/:name/branch-rules/rule", forms.saveBranchRule)
     .add("POST", "/:owner/:name/branch-rules/remove", forms.removeBranchRule)
     .add("POST", "/:owner/:name/secrets", forms.setSecret)
