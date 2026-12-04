@@ -55,6 +55,9 @@ const PULL_VERBS: Record<string, string> = {
   thread_reopened: "reopened a thread on",
   auto_merge_enabled: "turned on auto-merge for",
   auto_merge_disabled: "turned off auto-merge for",
+  review_requested: "asked for reviews on",
+  locked: "locked",
+  unlocked: "unlocked",
 };
 
 const ISSUE_VERBS: Record<string, string> = {
@@ -66,6 +69,8 @@ const ISSUE_VERBS: Record<string, string> = {
   assigned: "changed the assignees of",
   milestoned: "changed the milestone of",
   commented: "commented on",
+  locked: "locked",
+  unlocked: "unlocked",
 };
 
 function describe<Msg>(

@@ -25,6 +25,7 @@ const ACTIONS: Record<string, string> = {
   ready_for_review: "marked ready for review",
   edited: "edited",
   comment_edited: "edited a comment on",
+  review_requested: "asked for your review on",
 };
 
 const REASONS: Record<string, string> = {
