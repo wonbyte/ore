@@ -85,6 +85,24 @@ export const AppRoute = Route.union({
       path: Schema.optional(Schema.String),
     },
   }),
+  // Editing a file on a branch (`ref`, the default branch when absent),
+  // or writing a new one under `dir`; `error` is a refused save.
+  FileEdit: Route.make("/:owner/:name/edit", {
+    params: repo,
+    search: {
+      ref: Schema.optional(Schema.String),
+      path: Schema.optional(Schema.String),
+      error: Schema.optional(Schema.String),
+    },
+  }),
+  FileNew: Route.make("/:owner/:name/new", {
+    params: repo,
+    search: {
+      ref: Schema.optional(Schema.String),
+      dir: Schema.optional(Schema.String),
+      error: Schema.optional(Schema.String),
+    },
+  }),
   Commits: Route.make("/:owner/:name/commits", {
     params: repo,
     // `from` names the ref an older page started from.

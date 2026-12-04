@@ -11,6 +11,7 @@ import * as events from "./events";
 import * as suggestions from "./suggestions";
 import * as refs from "./refs";
 import * as browse from "./browse";
+import * as contents from "./contents";
 import * as forms from "./forms";
 import * as oauth from "./oauth";
 import * as session from "./session";
@@ -211,7 +212,8 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("GET", "/api/repos/:owner/:name/tree", browse.getTree)
     .add("GET", "/api/repos/:owner/:name/blob", browse.getBlob)
     .add("GET", "/api/repos/:owner/:name/commits", h.listCommits)
-    .add("GET", "/api/repos/:owner/:name/contents/*path", h.getContents);
+    .add("GET", "/api/repos/:owner/:name/contents/*path", h.getContents)
+    .add("PUT", "/api/repos/:owner/:name/contents/*path", contents.putContents);
 }
 
 // Web UI forms (src/api/forms.ts): POSTs beside the pages. A table of
@@ -246,6 +248,7 @@ export function buildFormRouter(): Router<h.ApiHandler> {
       forms.removeCollaborator,
     )
     .add("POST", "/:owner/:name/branch-rules", forms.setBranchRules)
+    .add("POST", "/:owner/:name/files", forms.writeFile)
     .add("POST", "/:owner/:name/branch-rules/rule", forms.saveBranchRule)
     .add("POST", "/:owner/:name/branch-rules/remove", forms.removeBranchRule)
     .add("POST", "/:owner/:name/secrets", forms.setSecret)

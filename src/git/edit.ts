@@ -49,15 +49,19 @@ export async function lookup(
 }
 
 // A new root tree with each path in `edits` pointing at its new blob.
-// Every path must name an existing regular file; its mode is kept.
+// Every path must name an existing regular file, whose mode is kept;
+// with `create`, a path that does not exist is added as a regular file
+// (with the directories it needs).
 export async function replaceFiles(
   reader: EditReader,
   root: string,
   edits: ReadonlyMap<string, string>,
+  create = false,
 ): Promise<{ tree: string; objects: GitObject[] }> {
   const objects: GitObject[] = [];
+  // A null hash is a directory that does not exist yet.
   const rewrite = async (
-    hash: string,
+    hash: string | null,
     changes: ReadonlyMap<string, string>,
     prefix: string,
   ): Promise<string> => {
@@ -73,7 +77,7 @@ export async function replaceFiles(
         below.set(dir, group);
       }
     }
-    const current = await entries(reader, hash);
+    const current = hash === null ? [] : await entries(reader, hash);
     const next = [];
     for (const entry of current) {
       const blob = here.get(entry.name);
@@ -94,9 +98,19 @@ export async function replaceFiles(
         below.delete(entry.name);
       } else next.push({ name: entry.name, mode: entry.mode, oid: entry.hash });
     }
-    const missing = [...here.keys(), ...below.keys()][0];
-    if (missing !== undefined)
-      throw new Error(`${prefix}${missing} does not exist`);
+    if (!create) {
+      const missing = [...here.keys(), ...below.keys()][0];
+      if (missing !== undefined)
+        throw new Error(`${prefix}${missing} does not exist`);
+    }
+    for (const [name, blob] of here)
+      next.push({ name, mode: "100644", oid: blob });
+    for (const [name, group] of below)
+      next.push({
+        name,
+        mode: TREE_MODE,
+        oid: await rewrite(null, group, `${prefix}${name}/`),
+      });
     const object = await tree(next);
     if (object.oid !== hash) objects.push(object);
     return object.oid;

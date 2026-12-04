@@ -19,6 +19,7 @@ import { PullPage, PullsPage } from "./pages/Pulls";
 import { BranchesPage, CommitsPage } from "./pages/History";
 import { CheckPage } from "./pages/Checks";
 import { CommitPage } from "./pages/Commit";
+import { FileEditPage } from "./pages/FileEdit";
 import { ComparePage } from "./pages/Compare";
 import { CiRunPage, CiRunsPage } from "./pages/Ci";
 import { EditPage } from "./pages/Edit";
@@ -239,6 +240,28 @@ export const App = Html.component({
                   // An empty field is no side.
                   base: r.search.base?.trim() || undefined,
                   head: r.search.head?.trim() || undefined,
+                  error: r.search.error,
+                },
+              }),
+            FileEdit: (r) =>
+              FileEditPage(h, {
+                key: AppRoute.print(r),
+                props: {
+                  ...r.params,
+                  ref: r.search.ref,
+                  path: r.search.path ?? "",
+                  editing: true,
+                  error: r.search.error,
+                },
+              }),
+            FileNew: (r) =>
+              FileEditPage(h, {
+                key: AppRoute.print(r),
+                props: {
+                  ...r.params,
+                  ref: r.search.ref,
+                  path: r.search.dir ?? "",
+                  editing: false,
                   error: r.search.error,
                 },
               }),

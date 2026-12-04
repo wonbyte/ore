@@ -1719,6 +1719,178 @@ describe("web UI forms", () => {
     ).toBe(404);
   });
 
+  it("edits and creates files on a branch from the API and the web", async () => {
+    const { owner, writer, repo } = await pullFixture();
+    const api = `/api/repos/${repo}/contents`;
+    const blob = async (path: string, ref = "feature") =>
+      (await (
+        await call(
+          "GET",
+          `/api/repos/${repo}/blob?ref=${ref}&path=${encodeURIComponent(path)}`,
+          { token: owner.token },
+        )
+      ).json()) as { oid: string; text?: string; commit: string };
+    const before = await blob("README.md");
+    // An edit names the version it changed.
+    const updated = await call("PUT", `${api}/README.md`, {
+      token: writer.token,
+      body: { branch: "feature", content: "edited\n", sha: before.oid },
+    });
+    expect(updated.status).toBe(200);
+    const done = (await updated.json()) as { commit: string; sha: string };
+    const after = await blob("README.md");
+    expect(after.text).toBe("edited\n");
+    expect(after.commit).toBe(done.commit);
+    // The same stale version is refused, and so is no version at all.
+    for (const sha of [before.oid, undefined])
+      expect(
+        (
+          await call("PUT", `${api}/README.md`, {
+            token: writer.token,
+            body: {
+              branch: "feature",
+              content: "again\n",
+              ...(sha === undefined ? {} : { sha }),
+            },
+          })
+        ).status,
+      ).toBe(409);
+    // A new file, in a new directory.
+    const created = await call("PUT", `${api}/docs/notes.md`, {
+      token: writer.token,
+      body: { branch: "feature", content: "# Notes\n", message: "Add notes" },
+    });
+    expect(created.status).toBe(201);
+    expect((await blob("docs/notes.md")).text).toBe("# Notes\n");
+    const history = (await (
+      await call("GET", `/api/repos/${repo}/commits?ref=feature`, {
+        token: owner.token,
+      })
+    ).json()) as { commits: { message: string }[] };
+    expect(history.commits[0]?.message.trim()).toBe("Add notes");
+    // Nothing changed, a path into git's own directory, a missing branch.
+    expect(
+      (
+        await call("PUT", `${api}/docs/notes.md`, {
+          token: writer.token,
+          body: {
+            branch: "feature",
+            content: "# Notes\n",
+            sha: (await blob("docs/notes.md")).oid,
+          },
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (
+        await call("PUT", `${api}/.git/config`, {
+          token: writer.token,
+          body: { branch: "feature", content: "x" },
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (
+        await call("PUT", `${api}/x.txt`, {
+          token: writer.token,
+          body: { branch: "nope", content: "x" },
+        })
+      ).status,
+    ).toBe(404);
+    // A file where a directory would go.
+    expect(
+      (
+        await call("PUT", `${api}/README.md/inner.txt`, {
+          token: writer.token,
+          body: { branch: "feature", content: "x" },
+        })
+      ).status,
+    ).toBe(422);
+    // Branch rules apply as to any push.
+    await call("PUT", `/api/repos/${repo}/branch-rules`, {
+      token: owner.token,
+      body: { rules: [{ pattern: "main", requiredRole: "admin" }] },
+    });
+    expect(
+      (
+        await call("PUT", `${api}/new.txt`, {
+          token: writer.token,
+          body: { branch: "main", content: "x" },
+        })
+      ).status,
+    ).toBe(403);
+
+    // The web editor: an Edit link for writers, the form, the commit.
+    const browser = await signIn(writer);
+    const page = async (path: string) =>
+      (await call("GET", path, { headers: { cookie: browser.cookie } })).text();
+    const blobPage = await page(`/${repo}/blob?ref=feature&path=README.md`);
+    expect(blobPage).toContain(
+      `href="/${repo}/edit?ref=feature&amp;path=README.md">Edit</a>`,
+    );
+    const editor = await page(`/${repo}/edit?ref=feature&path=README.md`);
+    expect(editor).toContain("Commit to feature");
+    const current = await blob("README.md");
+    expect(editor).toContain(`name="sha" value="${current.oid}"`);
+    expect(
+      (
+        await post(browser, `/${repo}/files`, {
+          csrf: browser.csrf,
+          branch: "feature",
+          path: "README.md",
+          sha: current.oid,
+          content: "from the web\r\nline two\r\n",
+          message: "",
+        })
+      ).headers.get("location"),
+    ).toBe(`/${repo}/blob?ref=feature&path=README.md`);
+    // Line breaks as the browser sent them become LF.
+    expect((await blob("README.md")).text).toBe("from the web\nline two\n");
+    // A stale form comes back to the editor.
+    expect(
+      (
+        await post(browser, `/${repo}/files`, {
+          csrf: browser.csrf,
+          branch: "feature",
+          path: "README.md",
+          sha: current.oid,
+          content: "late",
+        })
+      ).headers.get("location"),
+    ).toBe(`/${repo}/edit?ref=feature&path=README.md&error=conflict`);
+    // A new file from the tree's New file link.
+    const tree = await page(`/${repo}/tree?ref=feature&path=docs`);
+    expect(tree).toContain(
+      `href="/${repo}/new?ref=feature&amp;dir=docs">New file</a>`,
+    );
+    expect(await page(`/${repo}/new?ref=feature&dir=docs`)).toContain(
+      'value="docs/"',
+    );
+    expect(
+      (
+        await post(browser, `/${repo}/files`, {
+          csrf: browser.csrf,
+          branch: "feature",
+          path: "docs/more.md",
+          content: "more",
+        })
+      ).headers.get("location"),
+    ).toBe(`/${repo}/blob?ref=feature&path=docs%2Fmore.md`);
+    // A reader gets neither link.
+    const reader = await createUser();
+    await call("PUT", `/api/repos/${repo}/collaborators/${reader.login}`, {
+      token: owner.token,
+      body: { role: "read" },
+    });
+    const readerBrowser = await signIn(reader);
+    const readerBlob = await (
+      await call("GET", `/${repo}/blob?ref=feature&path=README.md`, {
+        headers: { cookie: readerBrowser.cookie },
+      })
+    ).text();
+    expect(readerBlob).not.toContain(">Edit</a>");
+  });
+
   it("compares two refs and opens a pull request from the comparison", async () => {
     const { owner, writer, repo, baseSha, headSha } = await pullFixture();
     const read = async (query: string) =>

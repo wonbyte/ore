@@ -35,7 +35,7 @@ function entryType(mode: string): EntryType {
   return "blob";
 }
 
-function parsePath(raw: string | null): string {
+export function parsePath(raw: string | null): string {
   if (raw === null || raw === "" || raw === "/") return "";
   const path = raw.replace(/^\/+|\/+$/g, "");
   if (
