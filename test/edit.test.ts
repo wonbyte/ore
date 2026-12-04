@@ -135,6 +135,26 @@ describe("replaceFiles", () => {
       mode: "100755",
       hash: b.oid,
     });
+    // A null edit deletes; a directory left empty goes with it.
+    const removed = await replaceFiles(
+      reader,
+      root.oid,
+      new Map([
+        ["lib/b.ts", null],
+        ["a.txt", null],
+      ]),
+    );
+    for (const object of removed.objects) objects.set(object.oid, object);
+    expect(await lookup(reader, removed.tree, "lib")).toBeNull();
+    expect(removed.dropped).toEqual(["lib"]);
+    expect(await lookup(reader, removed.tree, "a.txt")).toBeNull();
+    expect(await lookup(reader, removed.tree, "other/a.txt")).toEqual({
+      mode: "100644",
+      hash: a.oid,
+    });
+    await expect(
+      replaceFiles(reader, root.oid, new Map([["nope.txt", null]]), true),
+    ).rejects.toThrow(/does not exist/);
     // A file still cannot become a directory.
     await expect(
       replaceFiles(reader, root.oid, new Map([["a.txt/x", changed.oid]]), true),

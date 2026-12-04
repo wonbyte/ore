@@ -1953,6 +1953,88 @@ describe("web UI forms", () => {
     expect(readerBlob).not.toContain(">Edit</a>");
   });
 
+  it("deletes files on a branch from the API and the web", async () => {
+    const { owner, writer, repo } = await pullFixture();
+    const api = `/api/repos/${repo}/contents`;
+    const blob = async (path: string) =>
+      call(
+        "GET",
+        `/api/repos/${repo}/blob?ref=feature&path=${encodeURIComponent(path)}`,
+        { token: owner.token },
+      );
+    const oid = async (path: string) =>
+      ((await (await blob(path)).json()) as { oid: string }).oid;
+    for (const path of ["docs/a.md", "docs/b.md"])
+      await call("PUT", `${api}/${path}`, {
+        token: writer.token,
+        body: { branch: "feature", content: path },
+      });
+    const remove = (path: string, body: Record<string, unknown>) =>
+      call("DELETE", `${api}/${path}`, {
+        token: writer.token,
+        body: { branch: "feature", ...body },
+      });
+    // The version deleted must be named, and be the current one.
+    expect((await remove("docs/a.md", {})).status).toBe(422);
+    expect(
+      (await remove("docs/a.md", { sha: await oid("docs/b.md") })).status,
+    ).toBe(409);
+    const done = await remove("docs/a.md", { sha: await oid("docs/a.md") });
+    expect(done.status).toBe(200);
+    // docs/b.md is still there, so docs is too.
+    expect(await done.json()).toMatchObject({ sha: null, dir: "docs" });
+    expect((await blob("docs/a.md")).status).toBe(404);
+    const history = (await (
+      await call("GET", `/api/repos/${repo}/commits?ref=feature`, {
+        token: owner.token,
+      })
+    ).json()) as { commits: { message: string }[] };
+    expect(history.commits[0]?.message.trim()).toBe("Delete docs/a.md");
+    // Gone already: refused as changed.
+    expect(
+      (await remove("docs/a.md", { sha: await oid("docs/b.md") })).status,
+    ).toBe(409);
+
+    // From the file's page: the last file of a directory takes it along.
+    const browser = await signIn(writer);
+    const page = await (
+      await call("GET", `/${repo}/blob?ref=feature&path=docs/b.md`, {
+        headers: { cookie: browser.cookie },
+      })
+    ).text();
+    expect(page).toContain(`action="/${repo}/files/delete"`);
+    expect(page).toContain("Delete from feature");
+    expect(
+      (
+        await post(browser, `/${repo}/files/delete`, {
+          csrf: browser.csrf,
+          branch: "feature",
+          path: "docs/b.md",
+          sha: await oid("docs/b.md"),
+          message: "",
+        })
+      ).headers.get("location"),
+    ).toBe(`/${repo}/tree?ref=feature`);
+    expect(
+      (
+        await call("GET", `/api/repos/${repo}/tree?ref=feature&path=docs`, {
+          token: owner.token,
+        })
+      ).status,
+    ).toBe(404);
+    // A stale form comes back to the file with the error.
+    expect(
+      (
+        await post(browser, `/${repo}/files/delete`, {
+          csrf: browser.csrf,
+          branch: "feature",
+          path: "README.md",
+          sha: "0".repeat(40),
+        })
+      ).headers.get("location"),
+    ).toBe(`/${repo}/blob?ref=feature&path=README.md&error=conflict`);
+  });
+
   it("compares two refs and opens a pull request from the comparison", async () => {
     const { owner, writer, repo, baseSha, headSha } = await pullFixture();
     const read = async (query: string) =>

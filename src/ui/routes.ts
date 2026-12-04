@@ -80,9 +80,11 @@ export const AppRoute = Route.union({
   }),
   Blob: Route.make("/:owner/:name/blob", {
     params: repo,
+    // `error` is a refused delete.
     search: {
       ref: Schema.optional(Schema.String),
       path: Schema.optional(Schema.String),
+      error: Schema.optional(Schema.String),
     },
   }),
   // Editing a file on a branch (`ref`, the default branch when absent),

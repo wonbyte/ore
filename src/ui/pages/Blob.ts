@@ -7,7 +7,15 @@ import { Html } from "effect/ui/html";
 import { CurrentSession, GetBlob, GetRepo } from "../api";
 import { AppRoute } from "../routes";
 import { uneditable } from "./FileEdit";
-import { administers, failed, loading, repoHeader, writes } from "../views";
+import {
+  administers,
+  failed,
+  formError,
+  loading,
+  repoHeader,
+  writeForm,
+  writes,
+} from "../views";
 
 export const BlobPage = Html.component({
   name: "BlobPage",
@@ -16,6 +24,7 @@ export const BlobPage = Html.component({
     name: Schema.String,
     ref: Schema.optional(Schema.String),
     path: Schema.String,
+    error: Schema.optional(Schema.String),
   }),
   model: Schema.Null,
   message: Schema.Never,
@@ -58,6 +67,7 @@ export const BlobPage = Html.component({
         uneditable(h.queries.blob.value) === null;
       return h.section(
         repoHeader(h, owner, name, "code", administers(h.queries.repo)),
+        formError(h, h.props.error),
         h.p.class("crumbs").children(
           h.a
             .attr(
@@ -115,6 +125,45 @@ export const BlobPage = Html.component({
                         )
                     : h.pre.class("text").children(h.code(blob.text)),
         }),
+        // Writers delete a regular file from a branch, as one commit.
+        writer &&
+          AsyncResult.isSuccess(h.queries.session) &&
+          h.queries.session.value !== null &&
+          AsyncResult.isSuccess(h.queries.blob) &&
+          h.queries.blob.value.branch &&
+          h.queries.blob.value.type === "blob"
+          ? h.details.class("new").children(
+              h.summary("Delete this file"),
+              writeForm(
+                h,
+                `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/files/delete`,
+                h.queries.session.value.csrf,
+                h.input.attrs({
+                  type: "hidden",
+                  name: "branch",
+                  value: h.queries.blob.value.ref,
+                }),
+                h.input.attrs({ type: "hidden", name: "path", value: path }),
+                // The version deleted: a newer one is not.
+                h.input.attrs({
+                  type: "hidden",
+                  name: "sha",
+                  value: h.queries.blob.value.oid,
+                }),
+                h.label
+                  .attr("for", "delete-message")
+                  .children("Commit message (optional)"),
+                h.input.attrs({
+                  id: "delete-message",
+                  name: "message",
+                  placeholder: `Delete ${path}`,
+                }),
+                h.button
+                  .attr("type", "submit")
+                  .children(`Delete from ${h.queries.blob.value.ref}`),
+              ),
+            )
+          : null,
       );
     },
   })

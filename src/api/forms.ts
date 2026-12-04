@@ -1589,3 +1589,54 @@ export const writeFile = formRoute({
     }).toString()}`;
   },
 });
+
+// POST /<owner>/<name>/files/delete: delete one file from a branch
+// (writers), through the contents API; then to its directory.
+export const deleteFile = formRoute({
+  handler: async (context) => {
+    const { path, ...rest } = (await context.request.json()) as {
+      path?: unknown;
+    } & Record<string, unknown>;
+    return contents.deleteContents({
+      ...context,
+      params: {
+        ...context.params,
+        path: typeof path === "string" ? path : "",
+      },
+      request: new Request(context.url.toString(), {
+        method: "DELETE",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(rest),
+      }),
+    });
+  },
+  body: (form) => {
+    const message = (form.get("message") ?? "").trim();
+    return {
+      path: form.get("path") ?? "",
+      branch: form.get("branch") ?? "",
+      sha: form.get("sha") ?? "",
+      ...(message !== "" ? { message } : {}),
+    };
+  },
+  back: (params, form) =>
+    `${repoPath(params)}/blob?${new URLSearchParams({
+      ref: form?.get("branch") ?? "",
+      path: form?.get("path") ?? "",
+    }).toString()}`,
+  done: (params, answer) => {
+    // The nearest directory still there: one left empty went too.
+    const { branch, dir: left } = (answer ?? {}) as {
+      branch?: unknown;
+      dir?: unknown;
+    };
+    const dir = typeof left === "string" ? left : "";
+    const search = new URLSearchParams(
+      Object.entries({
+        ref: typeof branch === "string" ? branch : "",
+        path: dir,
+      }).filter(([, value]) => value !== ""),
+    ).toString();
+    return `${repoPath(params)}/tree${search === "" ? "" : `?${search}`}`;
+  },
+});

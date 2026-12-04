@@ -1,8 +1,8 @@
-// Writing one text file from the API (and the web editor): the new
-// content becomes a commit on a branch, written by ore with the caller as
-// author, and pushed through that branch's rules like any push. The
+// Writing or deleting one text file from the API (and the web editor):
+// the change becomes a commit on a branch, written by ore with the caller
+// as author, and pushed through that branch's rules like any push. The
 // caller says which version of the file it changed (the blob id it read,
-// none for a new file), so a write never silently replaces a newer one.
+// none for a new file), so a change never silently replaces a newer one.
 
 import { MAX_PULL_BODY_BYTES } from "../catalog/model";
 import { HttpError } from "../errors";
@@ -11,7 +11,7 @@ import { commit as commitObject, gitObject, packfile } from "../git/objects";
 import { isValidBranchName, isValidOid } from "../git/refs";
 import { json, readJson } from "../http";
 import { MAX_BLOB_TEXT_BYTES, parsePath } from "./browse";
-import { loadRepo, param, type ApiHandler } from "./handlers";
+import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
 import {
   branchTips,
   identityOf,
@@ -28,16 +28,22 @@ export const MAX_CONTENTS_BODY_BYTES = 6 * MAX_BLOB_TEXT_BYTES + 64 * 1024;
 // any case, with trailing dots or spaces (NTFS drops them), its 8.3 short
 // name, or with characters HFS+ ignores.
 function isDotGit(part: string): boolean {
-  const folded = part
-    .replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, "")
-    .toLowerCase();
+  const folded = part.replace(/[‌-‏‪-‮⁪-⁯﻿]/g, "").toLowerCase();
   return /^\.git[. ]*$/.test(folded) || /^git~\d+$/.test(folded);
 }
 
-// PUT /api/repos/:owner/:name/contents/*path
-// { content, message?, branch?, sha? }: `sha` is the blob the change was
-// made to, required for a file that exists and absent for a new one.
-export const putContents: ApiHandler = async (context) => {
+interface Change {
+  // The new bytes, or null to delete the file.
+  readonly bytes: Uint8Array | null;
+  readonly body: Record<string, unknown>;
+}
+
+// Checks the request, then commits `change` to the branch it names (the
+// default branch when it names none) and answers with the commit.
+async function commitChange(
+  context: ApiContext,
+  read: (body: Record<string, unknown>) => Uint8Array | null,
+): Promise<Response> {
   const { repo, role, principal } = await loadRepo(context, "write");
   if (principal === null)
     throw new HttpError("unauthorized", "sign in to write files");
@@ -51,18 +57,9 @@ export const putContents: ApiHandler = async (context) => {
     context.request,
     MAX_CONTENTS_BODY_BYTES,
   );
-  const { content, message, sha } = body;
+  const change: Change = { bytes: read(body), body };
+  const { message, sha } = body;
   const branch = body["branch"] ?? repo.defaultBranch;
-  if (typeof content !== "string")
-    throw new HttpError("unprocessable", "content must be text");
-  const bytes = new TextEncoder().encode(content);
-  if (bytes.byteLength > MAX_BLOB_TEXT_BYTES)
-    throw new HttpError(
-      "unprocessable",
-      `content must be at most ${MAX_BLOB_TEXT_BYTES} bytes`,
-    );
-  if (bytes.includes(0))
-    throw new HttpError("unprocessable", "content must not hold NUL bytes");
   if (
     message !== undefined &&
     (typeof message !== "string" ||
@@ -77,6 +74,11 @@ export const putContents: ApiHandler = async (context) => {
     throw new HttpError("unprocessable", "branch must be a branch name");
   if (sha !== undefined && (typeof sha !== "string" || !isValidOid(sha)))
     throw new HttpError("unprocessable", "sha must be a blob id");
+  if (change.bytes === null && sha === undefined)
+    throw new HttpError(
+      "unprocessable",
+      "sha is required: the version of the file to delete",
+    );
 
   const tip = (await branchTips(context, repo, branch, branch)).head;
   if (tip === null)
@@ -102,15 +104,16 @@ export const putContents: ApiHandler = async (context) => {
         "conflict",
         `${path} was changed on ${branch} meanwhile`,
       );
-    const blob = await gitObject("blob", bytes);
-    if (blob.oid === entry?.hash)
+    const blob =
+      change.bytes === null ? null : await gitObject("blob", change.bytes);
+    if (blob !== null && blob.oid === entry?.hash)
       throw new HttpError("unprocessable", "the content is unchanged");
     let rewritten;
     try {
       rewritten = await replaceFiles(
         artifacts,
         head.treeHash,
-        new Map([[path, blob.oid]]),
+        new Map([[path, blob?.oid ?? null]]),
         true,
       );
     } catch (error) {
@@ -121,18 +124,32 @@ export const putContents: ApiHandler = async (context) => {
       );
     }
     const identity = await identityOf(context, by, now);
+    const verb =
+      blob === null ? "Delete" : entry === null ? "Create" : "Update";
     const commit = await commitObject({
       tree: rewritten.tree,
       parents: [tip],
       author: identity,
       committer: identity,
-      message: message ?? `${entry === null ? "Create" : "Update"} ${path}`,
+      message: message ?? `${verb} ${path}`,
     });
+    // After a delete, the deepest directory above the file that is still
+    // there (directories left empty went with it); "" is the root.
+    const parts = path.split("/").slice(0, -1);
+    const dropped = new Set(rewritten.dropped);
+    let depth = parts.length;
+    while (depth > 0 && dropped.has(parts.slice(0, depth).join("/"))) depth--;
+    const dir = parts.slice(0, depth).join("/");
     return {
+      dir,
       created: entry === null,
-      blob: blob.oid,
+      blob: blob?.oid ?? null,
       commit: commit.oid,
-      pack: await packfile([blob, ...rewritten.objects, commit]),
+      pack: await packfile([
+        ...(blob === null ? [] : [blob]),
+        ...rewritten.objects,
+        commit,
+      ]),
     };
   });
   await applyAsPush(
@@ -149,7 +166,38 @@ export const putContents: ApiHandler = async (context) => {
     planned.pack,
   );
   return json(
-    { commit: planned.commit, branch, path, sha: planned.blob },
+    {
+      commit: planned.commit,
+      branch,
+      path,
+      sha: planned.blob,
+      ...(planned.blob === null ? { dir: planned.dir } : {}),
+    },
     planned.created ? 201 : 200,
   );
-};
+}
+
+// PUT /api/repos/:owner/:name/contents/*path
+// { content, message?, branch?, sha? }: `sha` is the blob the change was
+// made to, required for a file that exists and absent for a new one.
+export const putContents: ApiHandler = (context) =>
+  commitChange(context, (body) => {
+    const { content } = body;
+    if (typeof content !== "string")
+      throw new HttpError("unprocessable", "content must be text");
+    const bytes = new TextEncoder().encode(content);
+    if (bytes.byteLength > MAX_BLOB_TEXT_BYTES)
+      throw new HttpError(
+        "unprocessable",
+        `content must be at most ${MAX_BLOB_TEXT_BYTES} bytes`,
+      );
+    if (bytes.includes(0))
+      throw new HttpError("unprocessable", "content must not hold NUL bytes");
+    return bytes;
+  });
+
+// DELETE /api/repos/:owner/:name/contents/*path
+// { sha, message?, branch? }: removes the file whose version is `sha`
+// (a directory left empty goes with it). `sha` answers `null`.
+export const deleteContents: ApiHandler = (context) =>
+  commitChange(context, () => null);

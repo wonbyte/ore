@@ -48,31 +48,39 @@ export async function lookup(
   return null;
 }
 
-// A new root tree with each path in `edits` pointing at its new blob.
-// Every path must name an existing regular file, whose mode is kept;
-// with `create`, a path that does not exist is added as a regular file
-// (with the directories it needs).
+// A new root tree with each path in `edits` pointing at its new blob,
+// or removed where the edit is null (a directory left empty goes too, as
+// git keeps no empty trees). Every path must name an existing regular
+// file, whose mode is kept; with `create`, a path that does not exist is
+// added as a regular file (with the directories it needs).
 export async function replaceFiles(
   reader: EditReader,
   root: string,
-  edits: ReadonlyMap<string, string>,
+  edits: ReadonlyMap<string, string | null>,
   create = false,
-): Promise<{ tree: string; objects: GitObject[] }> {
+): Promise<{
+  tree: string;
+  objects: GitObject[];
+  // Directories removed for being left empty ("dir/sub").
+  dropped: string[];
+}> {
   const objects: GitObject[] = [];
-  // A null hash is a directory that does not exist yet.
+  const dropped: string[] = [];
+  // A null hash is a directory that does not exist yet; null comes back
+  // for a directory left empty (never the root).
   const rewrite = async (
     hash: string | null,
-    changes: ReadonlyMap<string, string>,
+    changes: ReadonlyMap<string, string | null>,
     prefix: string,
-  ): Promise<string> => {
-    const here = new Map<string, string>();
-    const below = new Map<string, Map<string, string>>();
+  ): Promise<string | null> => {
+    const here = new Map<string, string | null>();
+    const below = new Map<string, Map<string, string | null>>();
     for (const [path, blob] of changes) {
       const slash = path.indexOf("/");
       if (slash === -1) here.set(path, blob);
       else {
         const dir = path.slice(0, slash);
-        const group = below.get(dir) ?? new Map<string, string>();
+        const group = below.get(dir) ?? new Map<string, string | null>();
         group.set(path.slice(slash + 1), blob);
         below.set(dir, group);
       }
@@ -80,42 +88,43 @@ export async function replaceFiles(
     const current = hash === null ? [] : await entries(reader, hash);
     const next = [];
     for (const entry of current) {
-      const blob = here.get(entry.name);
       const group = below.get(entry.name);
-      if (blob !== undefined) {
+      if (here.has(entry.name)) {
         if (!FILE_MODES.has(entry.mode))
           throw new Error(`${prefix}${entry.name} is not a regular file`);
-        next.push({ name: entry.name, mode: entry.mode, oid: blob });
+        const blob = here.get(entry.name) ?? null;
+        if (blob !== null)
+          next.push({ name: entry.name, mode: entry.mode, oid: blob });
         here.delete(entry.name);
       } else if (group !== undefined) {
         if (entry.mode !== TREE_MODE)
           throw new Error(`${prefix}${entry.name} is not a directory`);
-        next.push({
-          name: entry.name,
-          mode: entry.mode,
-          oid: await rewrite(entry.hash, group, `${prefix}${entry.name}/`),
-        });
+        const oid = await rewrite(entry.hash, group, `${prefix}${entry.name}/`);
+        if (oid !== null)
+          next.push({ name: entry.name, mode: entry.mode, oid });
+        else dropped.push(`${prefix}${entry.name}`);
         below.delete(entry.name);
       } else next.push({ name: entry.name, mode: entry.mode, oid: entry.hash });
     }
-    if (!create) {
-      const missing = [...here.keys(), ...below.keys()][0];
-      if (missing !== undefined)
-        throw new Error(`${prefix}${missing} does not exist`);
-    }
-    for (const [name, blob] of here)
+    // What is left names nothing that exists: only files to create.
+    for (const [name, blob] of here) {
+      if (!create || blob === null)
+        throw new Error(`${prefix}${name} does not exist`);
       next.push({ name, mode: "100644", oid: blob });
-    for (const [name, group] of below)
-      next.push({
-        name,
-        mode: TREE_MODE,
-        oid: await rewrite(null, group, `${prefix}${name}/`),
-      });
+    }
+    for (const [name, group] of below) {
+      if (!create) throw new Error(`${prefix}${name} does not exist`);
+      const oid = await rewrite(null, group, `${prefix}${name}/`);
+      if (oid !== null) next.push({ name, mode: TREE_MODE, oid });
+    }
+    if (next.length === 0 && prefix !== "") return null;
     const object = await tree(next);
     if (object.oid !== hash) objects.push(object);
     return object.oid;
   };
-  return { tree: await rewrite(root, edits, ""), objects };
+  const rootTree = await rewrite(root, edits, "");
+  // The root is never dropped: an empty one is still a tree.
+  return { tree: rootTree as string, objects, dropped };
 }
 
 // Replaces whole lines of a file's bytes. Each edit names a 1-based line
