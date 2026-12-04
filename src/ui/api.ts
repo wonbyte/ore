@@ -552,6 +552,9 @@ export class ListIssues extends Query.Service<ListIssues>()("ore/ListIssues", {
     ...RepoArgs,
     state: Schema.String,
     before: Schema.optional(Schema.Number),
+    labels: Schema.optional(Schema.String),
+    assignee: Schema.optional(Schema.String),
+    author: Schema.optional(Schema.String),
   },
   success: Issues,
   error: ApiError,
@@ -560,9 +563,15 @@ export class ListIssues extends Query.Service<ListIssues>()("ore/ListIssues", {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const ore = yield* Ore;
-      return ({ owner, name, state, before }) =>
+      return ({ owner, name, state, before, labels, assignee, author }) =>
         ore.get(
-          `${repoPath(owner, name)}/issues${query({ state, before: before?.toString() })}`,
+          `${repoPath(owner, name)}/issues${query({
+            state,
+            before: before?.toString(),
+            labels,
+            assignee,
+            author,
+          })}`,
           Issues,
         );
     }),

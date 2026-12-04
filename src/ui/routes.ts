@@ -33,6 +33,11 @@ const pullState = {
 const issueState = {
   state: Schema.optional(Schema.Literals(["open", "closed", "all"])),
   ...before,
+  // Filters, as the API takes them: label names (all of them, separated
+  // by commas), an assignee's login and an author's.
+  labels: Schema.optional(Schema.String),
+  assignee: Schema.optional(Schema.String),
+  author: Schema.optional(Schema.String),
 };
 
 // A refused form comes back with an error code (src/api/forms.ts).

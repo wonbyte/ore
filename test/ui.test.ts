@@ -250,6 +250,68 @@ describe("web UI", () => {
     expect(signedOut.html).toContain("Sign in to see");
   });
 
+  it("filters the issue list by label, assignee and author", async () => {
+    const owner = await createUser();
+    const other = await createUser();
+    const name = await createRepo(owner);
+    const api = `/api/repos/${owner.login}/${name}`;
+    await call("PUT", `${api}/collaborators/${other.login}`, {
+      token: owner.token,
+      body: { role: "write" },
+    });
+    await call("POST", `${api}/labels`, {
+      token: owner.token,
+      body: { name: "bug", color: "d73a4a" },
+    });
+    const open = async (user: TestUser, title: string, body = {}) =>
+      (
+        (await (
+          await call("POST", `${api}/issues`, {
+            token: user.token,
+            body: { title, ...body },
+          })
+        ).json()) as { number: number }
+      ).number;
+    const crash = await open(owner, "Crash on start");
+    await call("PATCH", `${api}/issues/${crash}`, {
+      token: owner.token,
+      body: { labels: ["bug"], assignees: [other.login] },
+    });
+    await open(other, "Docs typo");
+    const cookie = await sessionOf(owner);
+    const base = `/${owner.login}/${name}/issues`;
+    const all = await page(base, cookie);
+    expect(all.html).toContain("Crash on start");
+    expect(all.html).toContain("Docs typo");
+    // Labels and authors link to the list filtered by them.
+    expect(all.html).toMatch(
+      new RegExp(`<a href="${base}\\?labels=bug"[^>]*class="label"`),
+    );
+    expect(all.html).toContain(`href="${base}?author=${other.login}"`);
+    const bugs = await page(`${base}?labels=bug`, cookie);
+    expect(bugs.html).toContain("Crash on start");
+    expect(bugs.html).not.toContain("Docs typo");
+    expect(bugs.html).toContain('value="bug"');
+    expect(bugs.html).toContain(`href="${base}">Clear filters</a>`);
+    const theirs = await page(`${base}?author=${other.login}`, cookie);
+    expect(theirs.html).toContain("Docs typo");
+    expect(theirs.html).not.toContain("Crash on start");
+    const assigned = await page(
+      `${base}?assignee=${other.login}&state=all`,
+      cookie,
+    );
+    expect(assigned.html).toContain("Crash on start");
+    expect(assigned.html).not.toContain("Docs typo");
+    // Switching state keeps the filters.
+    expect(assigned.html).toContain(`href="${base}?assignee=${other.login}"`);
+    const none = await page(`${base}?labels=nope`, cookie);
+    expect(none.html).toContain("No open issues match these filters.");
+    // Empty fields from the form are no filter.
+    const empty = await page(`${base}?labels=&assignee=&author=`, cookie);
+    expect(empty.html).toContain("Docs typo");
+    expect(empty.html).not.toContain("Clear filters");
+  });
+
   it("hides a private repository from a signed-out viewer", async () => {
     const { owner, name } = await fixture();
     const { html } = await page(`/${owner.login}/${name}`);

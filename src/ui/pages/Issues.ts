@@ -45,9 +45,17 @@ const STATES = ["open", "closed", "all"] as const;
 
 // The longest label name and description the API takes (src/catalog/model.ts).
 
-function labels<Msg>(h: Html.H<Msg>, issue: Issue) {
+// Each label links to the list filtered by it.
+function labels<Msg>(
+  h: Html.H<Msg>,
+  issue: Issue,
+  filterHref?: (label: string) => string,
+) {
   return issue.labels.map((label) =>
-    h.span
+    (filterHref === undefined
+      ? h.span
+      : h.a.attr("href", filterHref(label.name))
+    )
       .key(label.name)
       .class("label")
       .attr("title", label.description)
@@ -67,6 +75,9 @@ export const IssuesPage = Html.component({
     state: Schema.Literals(STATES),
     before: Schema.optional(Schema.Number),
     error: Schema.optional(Schema.String),
+    labels: Schema.optional(Schema.String),
+    assignee: Schema.optional(Schema.String),
+    author: Schema.optional(Schema.String),
   }),
   model: Schema.Null,
   message: Schema.Never,
@@ -83,6 +94,9 @@ export const IssuesPage = Html.component({
         name: props.name,
         state: props.state,
         before: props.before,
+        labels: props.labels,
+        assignee: props.assignee,
+        author: props.author,
       }),
       dropPrevious: true,
     },
@@ -93,11 +107,41 @@ export const IssuesPage = Html.component({
     update: () => null,
     head: ({ props }) => [Head.title(`Issues · ${props.owner}/${props.name}`)],
     view: (h) => {
-      const { owner, name, state, before } = h.props;
+      const {
+        owner,
+        name,
+        state,
+        before,
+        labels: wanted,
+        assignee,
+        author,
+      } = h.props;
+      const filters = { labels: wanted, assignee, author };
+      const filtered =
+        wanted !== undefined || assignee !== undefined || author !== undefined;
+      // The list with some filters changed, from its first page.
+      const listHref = (
+        change: Partial<typeof filters> & { state?: (typeof STATES)[number] },
+      ) => {
+        const next = { state, ...filters, ...change };
+        return AppRoute.Issues.href({
+          params: { owner, name },
+          search: {
+            state: next.state === "open" ? undefined : next.state,
+            labels: next.labels,
+            assignee: next.assignee,
+            author: next.author,
+          },
+        });
+      };
       const here = (at: number | undefined) =>
         AppRoute.Issues.href({
           params: { owner, name },
-          search: { state: state === "open" ? undefined : state, before: at },
+          search: {
+            state: state === "open" ? undefined : state,
+            before: at,
+            ...filters,
+          },
         });
       const newIssue = AsyncResult.match(h.queries.session, {
         onInitial: () => null,
@@ -183,17 +227,67 @@ export const IssuesPage = Html.component({
             STATES.map((s) =>
               h.a
                 .key(s)
-                .attr(
-                  "href",
-                  AppRoute.Issues.href({
-                    params: { owner, name },
-                    search: { state: s === "open" ? undefined : s },
-                  }),
-                )
+                .attr("href", listHref({ state: s }))
                 .class("filter", s === state && "active")
                 .attr("aria-current", s === state ? "page" : "false")
                 .children(s),
             ),
+          ),
+        // A plain GET form: it works before the script loads.
+        h.form
+          .attrs({
+            method: "get",
+            action: AppRoute.Issues.href({
+              params: { owner, name },
+              search: {},
+            }),
+          })
+          .class("filter-form")
+          .children(
+            state === "open"
+              ? null
+              : h.input.attrs({ type: "hidden", name: "state", value: state }),
+            h.div(
+              h.label.attr("for", "filter-labels").children("Labels"),
+              h.input.attrs({
+                id: "filter-labels",
+                name: "labels",
+                value: wanted ?? "",
+                placeholder: "bug, docs",
+              }),
+            ),
+            h.div(
+              h.label.attr("for", "filter-assignee").children("Assignee"),
+              h.input.attrs({
+                id: "filter-assignee",
+                name: "assignee",
+                value: assignee ?? "",
+              }),
+            ),
+            h.div(
+              h.label.attr("for", "filter-author").children("Author"),
+              h.input.attrs({
+                id: "filter-author",
+                name: "author",
+                value: author ?? "",
+              }),
+            ),
+            h.button.attr("type", "submit").children("Filter"),
+            filtered
+              ? [
+                  " ",
+                  h.a
+                    .attr(
+                      "href",
+                      listHref({
+                        labels: undefined,
+                        assignee: undefined,
+                        author: undefined,
+                      }),
+                    )
+                    .children("Clear filters"),
+                ]
+              : null,
           ),
         AsyncResult.match(h.queries.issues, {
           onInitial: () => loading(h, "issues"),
@@ -202,7 +296,9 @@ export const IssuesPage = Html.component({
             value.issues.length === 0
               ? h.p
                   .class("muted")
-                  .children(`No ${state === "all" ? "" : `${state} `}issues.`)
+                  .children(
+                    `No ${state === "all" ? "" : `${state} `}issues${filtered ? " match these filters" : ""}.`,
+                  )
               : h.ul.class("list").children(
                   value.issues.map((issue) =>
                     h.li.key(String(issue.number)).children(
@@ -217,11 +313,19 @@ export const IssuesPage = Html.component({
                         )
                         .children(issue.title),
                       " ",
-                      ...labels(h, issue),
+                      ...labels(h, issue, (label) =>
+                        listHref({ labels: label }),
+                      ),
                       h.p
                         .class("muted")
                         .children(
-                          `#${issue.number} · opened ${date(issue.createdAt)} by ${issue.author}${issue.comments > 0 ? ` · ${issue.comments} comment(s)` : ""}`,
+                          `#${issue.number} · opened ${date(issue.createdAt)} by `,
+                          h.a
+                            .attr("href", listHref({ author: issue.author }))
+                            .children(issue.author),
+                          issue.comments > 0
+                            ? ` · ${issue.comments} comment(s)`
+                            : "",
                         ),
                     ),
                   ),

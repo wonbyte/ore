@@ -207,6 +207,31 @@ form.write textarea {
   color: var(--closed);
   border-color: var(--closed);
 }
+.filter-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+.filter-form label {
+  display: block;
+  margin: 0;
+}
+.filter-form input {
+  width: 10rem;
+  margin: 0;
+  padding: 0.4rem;
+  font: inherit;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+}
+a.label {
+  color: inherit;
+  text-decoration: none;
+}
 .crumbs {
   overflow-wrap: anywhere;
 }
