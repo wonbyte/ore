@@ -478,6 +478,22 @@ A pull request whose title or body says `closes #N`, `fixes #N` or
 is merged into the default branch, by ore or outside it, recording
 `closedByPull`. Issue activity is in the event feed as `issue` events.
 
+### Blame
+
+`GET /api/repos/:owner/:name/blame?ref=&path=` says which commit last
+changed each line of a text file (up to 512 KiB): it walks the
+first-parent line from the ref, as `git blame --first-parent` does, and
+at each commit that changed the file, diffs the version before with the
+one after (the same Myers diff as pull request files); lines the commit
+added keep it, and the others are followed further back. Renames and
+copies are not followed, and a merge commit owns what its other parents
+brought in. One answer reads at most 1,000 commits, 60 versions of the
+file and 400 trees; lines not traced back within those, or past a diff
+over 2,000 edits, go to the oldest commit reached, and `complete` is
+false. The answer holds the file's `lines`, `ranges` of consecutive
+lines from one commit (`start` counts from 1) and those `commits`
+(author, date, first line of the message).
+
 ### Web UI
 
 The Worker serves the web UI itself, built with [Effect
@@ -493,7 +509,8 @@ navigation in the page. Pages: home (your repositories), sign-in, an
 owner's repositories, a repository's tree and README (Markdown, without
 raw HTML), its history (first-parent, from any ref, or of one file or
 directory; each commit has a page with its message, parents, checks and
-diff) and its branches and tags, a comparison of two refs
+diff), a file's blame (`/<owner>/<name>/blame?ref=&path=`) and its
+branches and tags, a comparison of two refs
 (`/<owner>/<name>/compare?base=&head=`: the head's commits and three-dot
 diff, with a form to open a pull request between two branches), its CI
 runs (each with its steps and their logs as downloads), its activity
@@ -970,6 +987,7 @@ route means an admin-scoped token is required.
 | `GET /api/repos/:owner/:name/compare?base=&head=&patch=`                | read             | what `head` adds since it forked from `base` (branch, tag or commit id): `aheadBy`, `behindBy`, commits oldest first, three-dot `files`                                                                                                                                                                                     |
 | `GET /api/repos/:owner/:name/tree?ref=&path=`                           | read             | a directory's entries (`tree`, `blob`, `symlink`, `submodule`), directories first, at a branch, tag or commit id; the root of a repository with no default branch yet is empty, with `commit: null`                                                                                                                         |
 | `GET /api/repos/:owner/:name/blob?ref=&path=`                           | read             | a file's `size`, `binary` and, for text up to 1 MiB, its `text`                                                                                                                                                                                                                                                             |
+| `GET /api/repos/:owner/:name/blame?ref=&path=`                          | read             | who last changed each line of a text file (first-parent; see Blame)                                                                                                                                                                                                                                                         |
 | `GET /api/repos/:owner/:name/contents/<path>?ref=`                      | read             | file bytes, always as a download (see below)                                                                                                                                                                                                                                                                                |
 | `PUT /api/repos/:owner/:name/contents/<path>`                           | write            | `{ content, message?, branch?, sha? }`: commit one text file (up to 1 MiB) to a branch through its rules; `sha` is the blob changed (absent for a new file), else 409                                                                                                                                                       |
 | `DELETE /api/repos/:owner/:name/contents/<path>`                        | write            | `{ sha, message?, branch? }`: delete the file at version `sha` (a directory left empty goes too) as a commit through the branch's rules (409 if it changed); answers `dir`, the nearest directory left                                                                                                                      |
@@ -1288,6 +1306,7 @@ read for the ore-ci deploy.
 | 6al  | Rename and transfer repositories; earlier names keep answering                                                    | done     |
 | 6am  | Forks list per repository                                                                                         | done     |
 | 6an  | Pull requests from forks                                                                                          | done     |
+| 6ao  | Blame                                                                                                             | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

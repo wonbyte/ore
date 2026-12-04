@@ -243,6 +243,50 @@ pre.text {
   background: var(--panel);
   overflow-x: auto;
 }
+table.blame {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+table.blame tr + tr td {
+  border-top: 1px solid var(--line);
+}
+table.blame td {
+  padding: 0 0.5rem;
+  vertical-align: top;
+}
+table.blame td {
+  line-height: 1.5;
+}
+table.blame td.text {
+  width: 100%;
+}
+table.blame td.who {
+  min-width: 14rem;
+  max-width: 18rem;
+  background: var(--panel);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+table.blame td.lines {
+  color: var(--muted);
+  text-align: right;
+  user-select: none;
+}
+table.blame pre {
+  margin: 0;
+  white-space: pre;
+  font-size: 0.85rem;
+  line-height: inherit;
+}
+table.blame pre code {
+  font-size: inherit;
+}
 .readme {
   margin-top: 1.5rem;
   padding: 0 1rem 1rem;
