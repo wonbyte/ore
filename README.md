@@ -500,29 +500,30 @@ activity, and marks them read. A repository's admins get a settings page
 and default branch, its collaborators, its branch rules (listed in
 words, each added, changed or removed in fields) and tag rules (both
 also editable as the API's JSON), its CI secrets (names only once set; a
-value is never shown again), its push mirror, and deleting it (once its
-full name is typed). The home page has forms to create a repository (for
-yourself or an organization) and to import one from a public https
-remote (its page shows the import while it runs, and a failed one with a
-link to delete it), settings have one to create an organization, whose
-page (`/settings/orgs/<org>`, linked from its owner page for its
-members) lists its members, with forms for its admins to add, re-role
-and remove them; and settings list your tokens with forms to create and
-revoke them (admin-scoped sessions only, as in the API). A new token's
-secret is shown once at `/settings/new-token`: the form's answer carries
-it there in a five-minute cookie sealed to the session and sent only to
-that path, which the first view clears, so it never goes in a URL and
-reloading cannot mint another. Every form, sign-in and sign-out
-included, is a plain form post that answers with a redirect, so it works
-before the script loads; a form the API refuses comes back to its page
-with a fixed error code (`expired`, `invalid`, `forbidden`, `missing`,
-`conflict`, `too-large`, `cannot-merge` when a merge is blocked or the
-branch moved, `no-pipeline` when a ref has nothing to run, `run-active`
-for a re-run of an unfinished run, `ci-secrets` when the pipeline's
-secrets are missing or withheld from that ref, `ci-unavailable`, and
-`branch-kept` when a merged branch could not be deleted). Pages are
-`no-store` and send a Content-Security-Policy that allows scripts and
-styles from ore only.
+value is never shown again), its push mirror, its webhooks (each with
+its latest delivery, a Ping, and forms to turn it off or delete it), and
+deleting it (once its full name is typed). The home page has forms to
+create a repository (for yourself or an organization) and to import one
+from a public https remote (its page shows the import while it runs, and
+a failed one with a link to delete it), settings have one to create an
+organization, whose page (`/settings/orgs/<org>`, linked from its owner
+page for its members) lists its members, with forms for its admins to
+add, re-role and remove them; and settings list your tokens with forms
+to create and revoke them (admin-scoped sessions only, as in the API). A
+new token's secret is shown once at `/settings/new-token`: the form's
+answer carries it there in a five-minute cookie sealed to the session
+and sent only to that path, which the first view clears, so it never
+goes in a URL and reloading cannot mint another. Every form, sign-in and
+sign-out included, is a plain form post that answers with a redirect, so
+it works before the script loads; a form the API refuses comes back to
+its page with a fixed error code (`expired`, `invalid`, `forbidden`,
+`missing`, `conflict`, `too-large`, `cannot-merge` when a merge is
+blocked or the branch moved, `no-pipeline` when a ref has nothing to
+run, `run-active` for a re-run of an unfinished run, `ci-secrets` when
+the pipeline's secrets are missing or withheld from that ref,
+`ci-unavailable`, and `branch-kept` when a merged branch could not be
+deleted). Pages are `no-store` and send a Content-Security-Policy that
+allows scripts and styles from ore only.
 
 The browser bundle is built by `npm run build:ui` (Vite, `ui/`) into
 `public/ui/`, which Workers static assets serve; `check`, `test`, `dev`,
@@ -638,6 +639,28 @@ that exist only on the mirror, such as a bot's branches, are left alone.
 Because no repository code runs, the mirror token reaches mirror runs for
 any branch, unlike CI secrets. Pushing to GitHub's `main` this way also
 starts GitHub's own workflows there.
+
+### Webhooks
+
+A repository's admins can add up to 10 webhooks (on its settings page or
+through the API). A webhook names an https URL and the events it wants:
+`push`, `issues`, `pull_request` and `check`. Once the queue consumer
+has settled an event (for a push, recorded it in the repository's
+history), it POSTs JSON to each active webhook that asked for that kind
+of event. The JSON holds `event`, `repository`, `by` and `at`, plus the
+event's own fields: the ref and commit ids for a push, the action and
+the issue or pull request (number, title, state, author, url), or the
+check. The headers are `X-Ore-Event`, a unique `X-Ore-Delivery`, and,
+for a webhook with a secret, `X-Ore-Signature-256`: `sha256=` and the
+hex HMAC-SHA-256 of the body under the secret. The secret is sealed at
+rest like a CI secret and never shown again.
+
+Delivery is at most once. A request that gets no answer in 10 seconds,
+or answers outside 2xx, is recorded as failed and not retried. Redirects
+are not followed. Each webhook keeps its latest 20 deliveries, and a
+Ping delivers a `ping` event at once to test the endpoint. URLs must
+name a public host by its DNS name: IP addresses, single-label names,
+local suffixes and ore's own host are refused.
 
 ### ore on ore
 
@@ -755,6 +778,8 @@ route means an admin-scoped token is required.
 | `POST /:owner/:name/branch-rules/rule`                                  | session + CSRF   | form `csrf`, `shown` (the rules' digest), `pattern`, `requiredRole`, `allowForcePush`, `allowDelete`, `humans`, `agents`, `requiredChecks`, `requireResolvedThreads`, `keepStaleApprovals`: add the branch rule, or replace the one with that pattern (admins)                                                              |
 | `POST /:owner/:name/branch-rules/remove`                                | session + CSRF   | form `csrf`, `shown`, `pattern`: remove the branch rule with that pattern (admins)                                                                                                                                                                                                                                          |
 | `POST /:owner/:name/secrets`                                            | session + CSRF   | form `csrf`, `name`, `value`: set or replace a CI secret (admins); the value is never shown again                                                                                                                                                                                                                           |
+| `POST /:owner/:name/hooks`                                              | session + CSRF   | form `csrf`, `url`, `secret?`, `events` (repeated): add a webhook (admins); 303 to settings                                                                                                                                                                                                                                 |
+| `POST /:owner/:name/hooks/:hook/ping`, `/enable`, `/disable`, `/delete` | session + CSRF   | form `csrf`: ping, turn on or off, or delete a webhook (admins); 303 to settings                                                                                                                                                                                                                                            |
 | `POST /:owner/:name/secrets/:secret/delete`                             | session + CSRF   | form `csrf`: delete a CI secret (admins); `?error=secret-in-use` while the mirror pushes with it                                                                                                                                                                                                                            |
 | `POST /:owner/:name/mirror`                                             | session + CSRF   | form `csrf`, `url`, `tokenSecret`: set the push mirror (admins)                                                                                                                                                                                                                                                             |
 | `POST /:owner/:name/mirror/remove`                                      | session + CSRF   | form `csrf`: remove the push mirror (admins)                                                                                                                                                                                                                                                                                |
@@ -855,6 +880,10 @@ route means an admin-scoped token is required.
 | `POST /api/repos/:owner/:name/ci/runs/:id/rerun`                        | write            | run the same commit again from the first step; 409 while the run is queued or running                                                                                                                                                                                                                                       |
 | `GET /api/repos/:owner/:name/ci/secrets`                                | admin            | the repository's secret names, who set each and when; never a value                                                                                                                                                                                                                                                         |
 | `PUT`/`DELETE /api/repos/:owner/:name/ci/secrets/:name`                 | admin            | `{ value }` (up to 16 KiB): set or replace a secret; delete it; 409 deleting the secret the mirror pushes with                                                                                                                                                                                                              |
+| `GET`/`POST /api/repos/:owner/:name/hooks`                              | admin            | list webhooks (each with `lastDelivery`; never a secret); add one: `{ url, events?, secret?, active? }` (events default to all of `push`, `issues`, `pull_request`, `check`); 201                                                                                                                                           |
+| `PATCH`/`DELETE /api/repos/:owner/:name/hooks/:hook`                    | admin            | change any of `{ url, events, secret, active }` (a null secret removes it); delete it                                                                                                                                                                                                                                       |
+| `GET /api/repos/:owner/:name/hooks/:hook/deliveries`                    | admin            | its latest 20 deliveries, newest first: `{ event, action?, at, status, ok, error?, ms }`                                                                                                                                                                                                                                    |
+| `POST /api/repos/:owner/:name/hooks/:hook/pings`                        | admin            | deliver a `ping` now and answer the delivery                                                                                                                                                                                                                                                                                |
 | `GET`/`PUT`/`DELETE /api/repos/:owner/:name/mirror`                     | admin            | `{ url, tokenSecret }`: copy every push to an https git remote, with the token in the named repository secret                                                                                                                                                                                                               |
 | `GET /api/repos/:owner/:name/commits?ref=&limit=&path=`                 | read             | first-parent history from Artifacts; with `path` (up to 32 levels deep), only the commits that changed that file or directory, at most 100 a page, scanning 200 commits at a time; `next` continues                                                                                                                         |
 | `GET /api/repos/:owner/:name/commits/:sha?patch=`                       | read             | one commit and its changes to its first parent (unified diffs unless `patch=false`)                                                                                                                                                                                                                                         |
@@ -922,6 +951,8 @@ with their own type, and everything else (SVG included) as
 | Issues                                             | titles 256 characters, bodies 32 KiB, 1,000 comments of 8 KiB              | ore                                                                      |
 | Labels and assignees                               | 100 labels per repository, 20 per issue; 10 assignees per issue            | ore                                                                      |
 | Issues closed by one merge                         | 20                                                                         | ore                                                                      |
+| Watching and notifications                         | 250 watchers per repository; 50 threads per inbox                          | ore                                                                      |
+| Webhooks                                           | 10 per repository, 20 deliveries kept each, 10 s per delivery              | ore                                                                      |
 | Git LFS object                                     | 100 MB (uploads stream through the Worker); 100 objects per batch          | Workers request body limit on ore's plan; ore                            |
 
 Not supported: SSH, Git LFS file locking, signed pushes (`push-cert`), partial clone
@@ -1171,6 +1202,7 @@ read for the ore-ci deploy.
 | 6ag  | Milestones: plan issues towards a date, with progress                                                             | done     |
 | 6ah  | Per-file history: the commits that changed a file or directory                                                    | done     |
 | 6ai  | Watch repositories; notifications of issue and pull request activity                                              | done     |
+| 6aj  | Outgoing webhooks: signed JSON deliveries of a repository's events                                                | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

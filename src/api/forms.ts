@@ -34,6 +34,7 @@ import * as reviews from "./reviews";
 import * as milestones from "./milestones";
 import * as stars from "./stars";
 import * as notifications from "./notifications";
+import * as hooks from "./hooks";
 import * as suggestions from "./suggestions";
 import type { RouteParams } from "./router";
 import { readForm, redirect, sameOrigin } from "./session";
@@ -152,10 +153,12 @@ function formRoute(spec: FormSpec): ApiHandler {
     const comment = context.params["comment"];
     const org = context.params["org"];
     const review = context.params["review"];
+    const hook = context.params["hook"];
     if (
       RESERVED_OWNER_NAMES.has(context.params["owner"] ?? "") ||
       (org !== undefined && !/^[a-z0-9][a-z0-9._-]{0,62}$/.test(org)) ||
       (review !== undefined && !/^[0-9a-f]{12}$/.test(review)) ||
+      (hook !== undefined && !/^[0-9a-f]{12}$/.test(hook)) ||
       (number !== undefined && !/^[1-9][0-9]{0,8}$/.test(number)) ||
       (thread !== undefined && !/^[0-9a-f]{12}$/.test(thread)) ||
       (token !== undefined && !/^[a-z0-9]{16}$/.test(token)) ||
@@ -1550,6 +1553,46 @@ export const setSecret = formRoute({
   }),
   back: settingsPath,
   done: (params) => `${settingsPath(params)}?done=secrets`,
+});
+
+// POST /<owner>/<name>/hooks: add a webhook. The secret goes to the API
+// to seal and is never echoed.
+export const createHook = formRoute({
+  handler: hooks.createHook,
+  body: (form) => {
+    const secret = field(form, "secret").replace(/[\r\n]+$/, "");
+    return {
+      url: (form.get("url") ?? "").trim(),
+      events: form.getAll("events"),
+      ...(secret === "" ? {} : { secret }),
+    };
+  },
+  back: settingsPath,
+  done: (params) => `${settingsPath(params)}?done=hooks`,
+});
+
+// POST /<owner>/<name>/hooks/<hook>/ping, /enable, /disable and /delete.
+export const pingHook = formRoute({
+  handler: hooks.pingHook,
+  body: () => ({}),
+  back: settingsPath,
+  done: (params) => `${settingsPath(params)}?done=pinged`,
+});
+function hookActive(active: boolean) {
+  return formRoute({
+    handler: hooks.updateHook,
+    body: () => ({ active }),
+    back: settingsPath,
+    done: (params) => `${settingsPath(params)}?done=hooks`,
+  });
+}
+export const enableHook = hookActive(true);
+export const disableHook = hookActive(false);
+export const deleteHook = formRoute({
+  handler: hooks.deleteHook,
+  body: () => ({}),
+  back: settingsPath,
+  done: (params) => `${settingsPath(params)}?done=hooks`,
 });
 
 // POST /<owner>/<name>/secrets/<secret>/delete.

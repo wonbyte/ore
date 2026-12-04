@@ -24,6 +24,7 @@ import {
   BranchRules,
   Branches,
   CiSecrets,
+  Hooks,
   Mirror,
   CiRunDetail,
   CiRuns,
@@ -806,6 +807,22 @@ export class RepoCiSecrets extends Query.Service<RepoCiSecrets>()(
       const ore = yield* Ore;
       return ({ owner, name }) =>
         ore.get(`${repoPath(owner, name)}/ci/secrets`, CiSecrets);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A repository's webhooks (admins).
+export class RepoHooks extends Query.Service<RepoHooks>()("ore/RepoHooks", {
+  args: RepoArgs,
+  success: Hooks,
+  error: ApiError,
+  staleTime: "0 millis",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name }) =>
+        ore.get(`${repoPath(owner, name)}/hooks`, Hooks);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

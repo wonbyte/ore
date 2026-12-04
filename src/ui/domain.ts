@@ -168,6 +168,29 @@ export const CiSecrets = Schema.Struct({
   ),
 });
 
+// A repository's webhooks (admins), each with its latest delivery.
+export const Hooks = Schema.Struct({
+  hooks: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      url: Schema.String,
+      events: Schema.Array(Schema.String),
+      active: Schema.Boolean,
+      hasSecret: Schema.Boolean,
+      createdAt: Schema.String,
+      lastDelivery: Schema.NullOr(
+        Schema.Struct({
+          event: Schema.String,
+          at: Schema.String,
+          status: Schema.Number,
+          ok: Schema.Boolean,
+          error: Schema.optional(Schema.String),
+        }),
+      ),
+    }),
+  ),
+});
+
 // An organisation, with the viewer's membership (null for none).
 export const Org = Schema.Struct({
   name: Schema.String,

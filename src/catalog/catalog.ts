@@ -68,6 +68,9 @@ import {
   MAX_WATCHERS_PER_REPO,
   type NotificationEntry,
   type NotificationKind,
+  type HookDelivery,
+  type HookRecord,
+  MAX_HOOK_DELIVERIES,
 } from "./model";
 import {
   byteLength,
@@ -1642,6 +1645,57 @@ export class Catalog {
       await this.#db.put(key, text, writeOptions(current));
       return next;
     });
+  }
+
+  // ---- webhooks --------------------------------------------------------------
+
+  async getHooks(repo: RepoRef): Promise<HookRecord[]> {
+    return (
+      parse<HookRecord[]>(await this.#db.get(keys.repoHooks(repo)))?.value ?? []
+    );
+  }
+
+  // Changes a repository's hooks under their version; `change` may throw
+  // an HttpError to refuse and sees the current list on every retry.
+  async updateHooks(
+    repo: RepoRef,
+    change: (current: readonly HookRecord[]) => HookRecord[],
+  ): Promise<HookRecord[]> {
+    return withRetry(RETRIES, async () => {
+      const key = keys.repoHooks(repo);
+      const current = parse<HookRecord[]>(await this.#db.get(key));
+      const next = change(current?.value ?? []);
+      await this.#db.put(key, JSON.stringify(next), writeOptions(current));
+      return next;
+    });
+  }
+
+  async getHookDeliveries(repo: RepoRef, id: string): Promise<HookDelivery[]> {
+    return (
+      parse<HookDelivery[]>(await this.#db.get(keys.hookDeliveries(repo, id)))
+        ?.value ?? []
+    );
+  }
+
+  // Adds deliveries to a hook's log, newest first, keeping the latest.
+  async recordHookDeliveries(
+    repo: RepoRef,
+    id: string,
+    deliveries: readonly HookDelivery[],
+  ): Promise<void> {
+    if (deliveries.length === 0) return;
+    await withRetry(RETRIES, async () => {
+      const key = keys.hookDeliveries(repo, id);
+      const current = parse<HookDelivery[]>(await this.#db.get(key));
+      const next = [...deliveries, ...(current?.value ?? [])]
+        .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
+        .slice(0, MAX_HOOK_DELIVERIES);
+      await this.#db.put(key, JSON.stringify(next), writeOptions(current));
+    });
+  }
+
+  async deleteHookDeliveries(repo: RepoRef, id: string): Promise<void> {
+    await this.#db.delete(keys.hookDeliveries(repo, id));
   }
 
   // ---- milestones ------------------------------------------------------------
