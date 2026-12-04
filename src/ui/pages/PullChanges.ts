@@ -30,6 +30,7 @@ import {
   writesLocked,
   repoHeader,
   writeForm,
+  lockBanner,
 } from "../views";
 
 const Props = Schema.Struct({
@@ -448,6 +449,9 @@ export const PullFilesPage = Html.component({
         repoHeader(h, owner, name, "pulls", h.queries.repo),
         pullTabs(h, owner, name, number, "files"),
         formError(h, h.props.error),
+        AsyncResult.isSuccess(h.queries.pull)
+          ? lockBanner(h, h.queries.pull.value)
+          : null,
         AsyncResult.match(h.queries.files, {
           onInitial: () => loading(h, "changes"),
           onFailure: (result) =>

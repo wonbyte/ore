@@ -657,6 +657,9 @@ export const updateThread: ApiHandler = async (context) => {
     );
   if (edited !== undefined && by !== thread.author)
     throw new HttpError("forbidden", "only the author edits a comment");
+  // A locked conversation is edited and resolved by writers only.
+  const writer = roleAtLeast(role, "write");
+  refuseIfLocked(pull, writer);
   const at = new Date().toISOString();
   // Whether this call, in its winning attempt, flipped the flag.
   let flipped = false;
@@ -679,6 +682,7 @@ export const updateThread: ApiHandler = async (context) => {
         ? { ...next, body: edited, editedAt: at }
         : next;
     },
+    (current) => refuseIfLocked(current, writer),
   );
   if (flipped)
     await emit(
@@ -723,9 +727,12 @@ export const addComment: ApiHandler = async (context) => {
 };
 
 export const updateComment: ApiHandler = async (context) => {
-  const { repo, principal: maybe } = await loadRepo(context, "read");
+  const { repo, role, principal: maybe } = await loadRepo(context, "read");
   const principal = requirePrincipal(maybe);
   const pull = await loadPull(context, repo);
+  // A locked conversation's replies are edited by writers only.
+  const writer = roleAtLeast(role, "write");
+  refuseIfLocked(pull, writer);
   const thread = await loadThread(context, repo, pull);
   const id = param(context, "comment");
   if (!thread.replies.includes(id))
@@ -745,6 +752,7 @@ export const updateComment: ApiHandler = async (context) => {
       before = current.body;
       return { ...current, body: edited, editedAt: new Date().toISOString() };
     },
+    (current) => refuseIfLocked(current, writer),
   );
   await mentionEdit(context, repo, pull, by, thread.id, before, edited);
   return json(updated);

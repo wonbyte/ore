@@ -68,9 +68,6 @@ async function setReaction(
     const id = commentId ?? "";
     if (!COMMENT_ID.test(id))
       throw new HttpError("not_found", "comment not found");
-    const issue = await context.catalog.getIssue(repo, number);
-    if (issue === null) throw new HttpError("not_found", "issue not found");
-    refuseIfLocked(issue, writer);
     const updated = await context.catalog.updateIssueComment(
       repo,
       number,
@@ -81,6 +78,7 @@ async function setReaction(
           ? current
           : { ...current, reactions: next };
       },
+      (issue) => refuseIfLocked(issue, writer),
     );
     reactions = updated.reactions;
   } else if (subject === "issue") {

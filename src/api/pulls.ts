@@ -70,6 +70,7 @@ import {
   pullHeadRef,
 } from "./forkhead";
 import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
+import { refuseIfLocked } from "./locks";
 import {
   applyAsPush,
   commitOrNull,
@@ -1004,6 +1005,10 @@ export const updatePull: ApiHandler = async (context) => {
   const title =
     body["title"] === undefined ? undefined : parseTitle(body["title"]);
   const text = body["body"] === undefined ? undefined : parseBody(body["body"]);
+  // A locked conversation's title and text are changed by writers only.
+  const editsText = title !== undefined || text !== undefined;
+  const writer = roleAtLeast(role, "write");
+  if (editsText) refuseIfLocked(pull, writer);
   const base =
     body["base"] === undefined ? undefined : parseBranch(body["base"], "base");
   const state = body["state"];
@@ -1045,6 +1050,7 @@ export const updatePull: ApiHandler = async (context) => {
     repo,
     pull.number,
     (current) => {
+      if (editsText) refuseIfLocked(current, writer);
       if (
         current.state === "merged" &&
         (state !== undefined || base !== undefined)

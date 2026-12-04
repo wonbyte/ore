@@ -58,11 +58,13 @@ async function setLock(
           repo,
           numberOf(context, "issue"),
           change,
+          { touch: false },
         )
       : await context.catalog.updatePull(
           repo,
           numberOf(context, "pull request"),
           change,
+          { touch: false },
         );
   return json({ locked: updated.locked ?? null });
 }

@@ -562,6 +562,9 @@ export const updateIssue: ApiHandler = async (context) => {
     body["body"] === undefined
       ? undefined
       : parseText(body["body"], "body", MAX_ISSUE_BODY_BYTES, false);
+  // A locked conversation's title and text are changed by writers only.
+  const editsText = title !== undefined || text !== undefined;
+  if (editsText) refuseIfLocked(issue, writer);
   const state = body["state"];
   if (state !== undefined && !STATES.has(state as IssueState))
     throw new HttpError("unprocessable", "state must be open or closed");
@@ -628,6 +631,7 @@ export const updateIssue: ApiHandler = async (context) => {
     (current) => {
       actions.length = 0;
       before = current;
+      if (editsText) refuseIfLocked(current, writer);
       let next: IssueRecord = current;
       if (
         (title !== undefined && title !== current.title) ||
@@ -791,9 +795,12 @@ export const getComment: ApiHandler = async (context) => {
 };
 
 export const updateComment: ApiHandler = async (context) => {
-  const { repo, principal: maybe } = await loadRepo(context, "read");
+  const { repo, role, principal: maybe } = await loadRepo(context, "read");
   const principal = participant(maybe);
   const issue = await loadIssue(context, repo);
+  // A locked conversation's comments are edited by writers only.
+  const writer = roleAtLeast(role, "write");
+  refuseIfLocked(issue, writer);
   const id = param(context, "comment");
   if (!COMMENT_ID.test(id))
     throw new HttpError("not_found", "comment not found");
@@ -810,6 +817,7 @@ export const updateComment: ApiHandler = async (context) => {
       before = current.body;
       return { ...current, body: text, updatedAt: new Date().toISOString() };
     },
+    (current) => refuseIfLocked(current, writer),
   );
   // An edit tells only the people it newly mentions.
   const added = newMentions(before, updated.body);

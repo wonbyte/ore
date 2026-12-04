@@ -785,7 +785,7 @@ export const PullPage = Html.component({
               lockBanner(h, pull),
               markdown(h, pull.body, { owner, name }),
               reactionBar(h, pull.reactions, reactor, `${base}/reactions`),
-              mayChangeState
+              mayChangeState && !lockedOut
                 ? h.p(
                     h.a
                       .attr(
@@ -981,7 +981,7 @@ export const PullPage = Html.component({
                             typeof pull.headSha === "string"
                             ? pull.headSha
                             : null,
-                          csrf !== null && session !== null
+                          commentCsrf !== null && session !== null
                             ? session.login
                             : null,
                         ),

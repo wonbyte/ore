@@ -1841,18 +1841,40 @@ export class Catalog {
     number: number,
     id: string,
     change: (current: IssueCommentRecord) => IssueCommentRecord,
+    // Refuses the issue as it is in the transaction (a lock); with it,
+    // the write also waits on the issue's version.
+    check?: (issue: IssueRecord) => void,
   ): Promise<IssueCommentRecord> {
     return withRetry(RETRIES, async () => {
       const key = keys.issueComment(repo, number, id);
-      const current = parse<IssueCommentRecord>(await this.#db.get(key));
+      const issueKey = keys.repoIssue(repo, number);
+      const [raw, rawIssue] = await Promise.all([
+        this.#db.get(key),
+        check === undefined ? null : this.#db.get(issueKey),
+      ]);
+      const current = parse<IssueCommentRecord>(raw);
       if (current === null)
         throw new HttpError("not_found", "comment not found");
+      const issue = check === undefined ? null : parse<IssueRecord>(rawIssue);
+      if (check !== undefined) {
+        if (issue === null) throw new HttpError("not_found", "issue not found");
+        check(issue.value);
+      }
       const changed = change(current.value);
       if (changed === current.value) return changed;
       const next: IssueCommentRecord = { ...changed, id };
-      await this.#db.put(key, JSON.stringify(next), {
-        ifMatch: current.version,
-      });
+      if (issue === null)
+        await this.#db.put(key, JSON.stringify(next), {
+          ifMatch: current.version,
+        });
+      else
+        await this.#db.commit(
+          [
+            { key: issueKey, version: issue.version },
+            { key, version: current.version },
+          ],
+          [{ key, value: JSON.stringify(next) }],
+        );
       return next;
     });
   }
@@ -2924,21 +2946,32 @@ export class Catalog {
     number: number,
     id: string,
     change: (current: ThreadRecord) => ThreadRecord,
+    // Refuses the pull request as it is in the transaction (a lock).
+    check?: (pull: PullRequestRecord) => void,
   ): Promise<ThreadRecord> {
     return withRetry(RETRIES, async () => {
       const threadKey = keys.pullThread(repo, number, id);
       const threadsKey = keys.pullThreads(repo, number);
-      const [rawThread, rawThreads] = await Promise.all([
+      const pullKey = keys.repoPull(repo, number);
+      const [rawThread, rawThreads, rawPull] = await Promise.all([
         this.#db.get(threadKey),
         this.#db.get(threadsKey),
+        check === undefined ? null : this.#db.get(pullKey),
       ]);
       const thread = parse<ThreadRecord>(rawThread);
       const index = parse<ThreadIndex>(rawThreads);
       if (thread === null || index === null)
         throw new HttpError("not_found", "thread not found");
+      const pull =
+        check === undefined ? null : parse<PullRequestRecord>(rawPull);
+      if (check !== undefined) {
+        if (pull === null) throw new HttpError("not_found", "thread not found");
+        check(pull.value);
+      }
       const next: ThreadRecord = { ...change(thread.value), id };
       const writes = [{ key: threadKey, value: JSON.stringify(next) }];
       const reads = [{ key: threadKey, version: thread.version }];
+      if (pull !== null) reads.push({ key: pullKey, version: pull.version });
       if (next.resolved !== thread.value.resolved) {
         reads.push({ key: threadsKey, version: index.version });
         writes.push({
@@ -3008,16 +3041,39 @@ export class Catalog {
     threadId: string,
     id: string,
     change: (current: CommentRecord) => CommentRecord,
+    // Refuses the pull request as it is in the transaction (a lock).
+    check?: (pull: PullRequestRecord) => void,
   ): Promise<CommentRecord> {
     return withRetry(RETRIES, async () => {
       const key = keys.pullComment(repo, number, threadId, id);
-      const current = parse<CommentRecord>(await this.#db.get(key));
+      const pullKey = keys.repoPull(repo, number);
+      const [raw, rawPull] = await Promise.all([
+        this.#db.get(key),
+        check === undefined ? null : this.#db.get(pullKey),
+      ]);
+      const current = parse<CommentRecord>(raw);
       if (current === null)
         throw new HttpError("not_found", "comment not found");
+      const pull =
+        check === undefined ? null : parse<PullRequestRecord>(rawPull);
+      if (check !== undefined) {
+        if (pull === null)
+          throw new HttpError("not_found", "comment not found");
+        check(pull.value);
+      }
       const next: CommentRecord = { ...change(current.value), id };
-      await this.#db.put(key, JSON.stringify(next), {
-        ifMatch: current.version,
-      });
+      if (pull === null)
+        await this.#db.put(key, JSON.stringify(next), {
+          ifMatch: current.version,
+        });
+      else
+        await this.#db.commit(
+          [
+            { key: pullKey, version: pull.version },
+            { key, version: current.version },
+          ],
+          [{ key, value: JSON.stringify(next) }],
+        );
       return next;
     });
   }
