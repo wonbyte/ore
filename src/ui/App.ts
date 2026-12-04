@@ -250,7 +250,8 @@ export const App = Html.component({
                   ...r.params,
                   ref: r.search.ref || undefined,
                   from: r.search.from || undefined,
-                  path: r.search.path || undefined,
+                  // As the API reads it: "/" or "a/" is the same as none or "a".
+                  path: r.search.path?.replace(/^\/+|\/+$/g, "") || undefined,
                 },
               }),
             Compare: (r) =>
