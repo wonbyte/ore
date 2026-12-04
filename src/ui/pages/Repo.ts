@@ -24,6 +24,7 @@ import {
   repoHeader,
   writeForm,
   writes,
+  draftCheckbox,
 } from "../views";
 
 const README = /^readme(\.(md|markdown|txt))?$/i;
@@ -132,12 +133,7 @@ function proposeToSource<Msg>(
         .attr("for", "propose-base")
         .children("Into branch (its default if empty)"),
       h.input.attrs({ id: "propose-base", name: "base", maxlength: "255" }),
-      h.label
-        .class("check")
-        .children(
-          h.input.attrs({ type: "checkbox", name: "draft" }),
-          " Open as a draft",
-        ),
+      draftCheckbox(h),
       h.button.attr("type", "submit").children("Open pull request"),
     ),
   );

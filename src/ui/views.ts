@@ -350,6 +350,16 @@ export function draftBadge<Msg>(
     : null;
 }
 
+// "Open as a draft" on the forms that open a pull request.
+export function draftCheckbox<Msg>(h: Html.H<Msg>): View.Content<Msg> {
+  return h.label
+    .class("check")
+    .children(
+      h.input.attrs({ type: "checkbox", name: "draft" }),
+      " Open as a draft",
+    );
+}
+
 export function date(iso: string): string {
   return iso.slice(0, 10);
 }
