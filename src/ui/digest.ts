@@ -18,3 +18,21 @@ export function textDigest(text: string): string {
 export function editedDigest(title: string | null, body: string): string {
   return textDigest(title === null ? body : `${title}\u0000${body}`);
 }
+
+// What the branch rules forms showed: the rules as JSON with every
+// object's keys sorted, so the page's decoded copy and the stored one
+// digest alike.
+export function rulesDigest(rules: unknown): string {
+  const sorted = (value: unknown): unknown =>
+    Array.isArray(value)
+      ? value.map(sorted)
+      : typeof value === "object" && value !== null
+        ? Object.fromEntries(
+            Object.entries(value)
+              .filter(([, entry]) => entry !== undefined)
+              .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+              .map(([key, entry]) => [key, sorted(entry)]),
+          )
+        : value;
+  return textDigest(JSON.stringify(sorted(rules)));
+}

@@ -466,17 +466,18 @@ a CI run at a branch's tip and re-run a finished one. Writers also
 create and delete branches and tags from the branches page. A
 repository's admins get a settings page (`/<owner>/<name>/settings`)
 with forms for its description, visibility and default branch, its
-collaborators, its branch and tag rules (edited as the API's JSON), its
-CI secrets (names only once set; a value is never shown again), its push
-mirror, and deleting it (once its full name is typed). The home page has
-forms to create a repository (for yourself or an organization) and to
-import one from a public https remote (its page shows the import while
-it runs, and a failed one with a link to delete it), settings have one
-to create an organization, whose page (`/settings/orgs/<org>`, linked
-from its owner page for its members) lists its members, with forms for
-its admins to add, re-role and remove them; and settings list your
-tokens with forms to create and revoke them (admin-scoped sessions only,
-as in the API). A new token's secret is shown once at
+collaborators, its branch rules (listed in words, each added, changed or
+removed in fields) and tag rules (both also editable as the API's JSON),
+its CI secrets (names only once set; a value is never shown again), its
+push mirror, and deleting it (once its full name is typed). The home
+page has forms to create a repository (for yourself or an organization)
+and to import one from a public https remote (its page shows the import
+while it runs, and a failed one with a link to delete it), settings have
+one to create an organization, whose page (`/settings/orgs/<org>`,
+linked from its owner page for its members) lists its members, with
+forms for its admins to add, re-role and remove them; and settings list
+your tokens with forms to create and revoke them (admin-scoped sessions
+only, as in the API). A new token's secret is shown once at
 `/settings/new-token`: the form's answer carries it there in a
 five-minute cookie sealed to the session and sent only to that path,
 which the first view clears, so it never goes in a URL and reloading
@@ -710,6 +711,8 @@ route means an admin-scoped token is required.
 | `POST /:owner/:name/collaborators`                                      | session + CSRF   | form `csrf`, `login`, `role`: add a collaborator or change their role (admins)                                                                                                                                                                                                                                              |
 | `POST /:owner/:name/collaborators/:login/remove`                        | session + CSRF   | form `csrf`: remove a collaborator (admins)                                                                                                                                                                                                                                                                                 |
 | `POST /:owner/:name/branch-rules`                                       | session + CSRF   | form `csrf`, `rules` (the `PUT .../branch-rules` JSON): replace the branch and tag rules (admins)                                                                                                                                                                                                                           |
+| `POST /:owner/:name/branch-rules/rule`                                  | session + CSRF   | form `csrf`, `shown` (the rules' digest), `pattern`, `requiredRole`, `allowForcePush`, `allowDelete`, `humans`, `agents`, `requiredChecks`, `requireResolvedThreads`, `keepStaleApprovals`: add the branch rule, or replace the one with that pattern (admins)                                                              |
+| `POST /:owner/:name/branch-rules/remove`                                | session + CSRF   | form `csrf`, `shown`, `pattern`: remove the branch rule with that pattern (admins)                                                                                                                                                                                                                                          |
 | `POST /:owner/:name/secrets`                                            | session + CSRF   | form `csrf`, `name`, `value`: set or replace a CI secret (admins); the value is never shown again                                                                                                                                                                                                                           |
 | `POST /:owner/:name/secrets/:secret/delete`                             | session + CSRF   | form `csrf`: delete a CI secret (admins); `?error=secret-in-use` while the mirror pushes with it                                                                                                                                                                                                                            |
 | `POST /:owner/:name/mirror`                                             | session + CSRF   | form `csrf`, `url`, `tokenSecret`: set the push mirror (admins)                                                                                                                                                                                                                                                             |
@@ -1105,6 +1108,7 @@ read for the ore-ci deploy.
 | 6x   | Filter the issue list by label, assignee and author                                                               | done     |
 | 6y   | Commit page with message, parents, checks and diff                                                                | done     |
 | 6z   | Filter the pull request list by author and base branch                                                            | done     |
+| 6aa  | Branch rules listed in words and edited one at a time in fields                                                   | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

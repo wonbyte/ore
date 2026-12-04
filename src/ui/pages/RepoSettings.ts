@@ -1,7 +1,8 @@
 // A repository's settings, for its admins: description, visibility and
-// default branch; collaborators; branch and tag rules (edited as the
-// API's JSON, which the API validates). Every change is a form post
-// (src/api/forms.ts) through the API's own handlers.
+// default branch; collaborators; branch rules (one at a time in fields,
+// or all with tag rules as the API's JSON, which the API validates).
+// Every change is a form post (src/api/forms.ts) through the API's own
+// handlers.
 
 import { Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -15,6 +16,8 @@ import {
   RepoCollaborators,
   RepoMirror,
 } from "../api";
+import { rulesDigest } from "../digest";
+import type { BranchRule } from "../domain";
 import { AppRoute } from "../routes";
 import {
   administers,
@@ -50,6 +53,35 @@ const SECRET_NAME_TITLE =
   "Capital letters, digits and _; not CI, HOME, PATH, PWD, SHELL, USER or ORE_...";
 
 const ROLES = ["read", "write", "admin"] as const;
+
+// A branch rule in words: who may push and what a merge into it needs.
+function ruleSummary(rule: BranchRule): string {
+  const checks = [
+    ...(rule.requireCiPass === true ? ["ore/ci"] : []),
+    ...(rule.requiredChecks ?? []).filter(
+      (check) => rule.requireCiPass !== true || check !== "ore/ci",
+    ),
+  ];
+  const humans = rule.requiredApprovals?.humans ?? 0;
+  const agents = rule.requiredApprovals?.agents ?? 0;
+  const merge = [
+    humans > 0 ? `${humans} human approval(s)` : null,
+    agents > 0 ? `${agents} agent approval(s)` : null,
+    checks.length > 0 ? `checks ${checks.join(", ")}` : null,
+    rule.requireResolvedThreads === true ? "resolved threads" : null,
+  ].filter((part) => part !== null);
+  return [
+    `${rule.requiredRole === "admin" ? "Admins" : "Writers"} push`,
+    rule.allowForcePush === true ? "force pushes allowed" : "no force pushes",
+    rule.allowDelete === true ? "may be deleted" : "not deleted",
+    merge.length > 0 ? `merging needs ${merge.join(", ")}` : null,
+    humans + agents > 0 && rule.dismissStaleApprovals === false
+      ? "approvals survive new commits"
+      : null,
+  ]
+    .filter((part) => part !== null)
+    .join("; ");
+}
 
 const RepoSettingsMessage = UiSchema.TaggedEnum({
   EditedRules: { value: Schema.String },
@@ -260,6 +292,201 @@ export const RepoSettingsPage = Html.component({
                     h.button.attr("type", "submit").children("Add"),
                   ),
                   h.h2("Branch and tag rules"),
+                  AsyncResult.match(h.queries.rules, {
+                    onInitial: () => null,
+                    onFailure: () => null,
+                    onSuccess: ({ value }) => {
+                      const shown = rulesDigest(value);
+                      const ruleForm = (rule: BranchRule | null) => {
+                        // Field ids are unique per form: the new rule's,
+                        // or a rule's by its place in the list.
+                        const at =
+                          rule === null
+                            ? "new"
+                            : String(value.rules.indexOf(rule));
+                        const id = (field: string) => `rule-${at}-${field}`;
+                        const box = (
+                          field: string,
+                          label: string,
+                          on: boolean,
+                        ) =>
+                          h.label.children(
+                            h.input.attrs({
+                              type: "checkbox",
+                              name: field,
+                              ...(on ? { checked: "" } : {}),
+                            }),
+                            ` ${label}`,
+                          );
+                        const checks = [
+                          ...(rule?.requireCiPass === true ? ["ore/ci"] : []),
+                          ...(rule?.requiredChecks ?? []).filter(
+                            (check) =>
+                              rule?.requireCiPass !== true ||
+                              check !== "ore/ci",
+                          ),
+                        ];
+                        return writeForm(
+                          h,
+                          `${base}/branch-rules/rule`,
+                          session.csrf,
+                          h.input.attrs({
+                            type: "hidden",
+                            name: "shown",
+                            value: shown,
+                          }),
+                          ...(rule === null
+                            ? [
+                                h.label
+                                  .attr("for", id("pattern"))
+                                  .children("Branch pattern"),
+                                h.input.attrs({
+                                  id: id("pattern"),
+                                  name: "pattern",
+                                  required: "",
+                                  placeholder: "main, release/* or *",
+                                }),
+                              ]
+                            : [
+                                h.input.attrs({
+                                  type: "hidden",
+                                  name: "pattern",
+                                  value: rule.pattern,
+                                }),
+                              ]),
+                          h.label
+                            .attr("for", id("role"))
+                            .children("Who may push"),
+                          h.select
+                            .attrs({ id: id("role"), name: "requiredRole" })
+                            .children(
+                              ...(["write", "admin"] as const).map((role) =>
+                                h.option
+                                  .key(role)
+                                  .attrs({
+                                    value: role,
+                                    ...((rule?.requiredRole ?? "write") === role
+                                      ? { selected: "" }
+                                      : {}),
+                                  })
+                                  .children(
+                                    role === "write" ? "Writers" : "Admins",
+                                  ),
+                              ),
+                            ),
+                          box(
+                            "allowForcePush",
+                            "Allow force pushes",
+                            rule?.allowForcePush === true,
+                          ),
+                          box(
+                            "allowDelete",
+                            "Allow deleting the branch",
+                            rule?.allowDelete === true,
+                          ),
+                          h.label
+                            .attr("for", id("humans"))
+                            .children("Human approvals to merge"),
+                          h.input.attrs({
+                            id: id("humans"),
+                            name: "humans",
+                            type: "number",
+                            min: "0",
+                            max: "10",
+                            value: String(rule?.requiredApprovals?.humans ?? 0),
+                          }),
+                          h.label
+                            .attr("for", id("agents"))
+                            .children("Agent approvals to merge"),
+                          h.input.attrs({
+                            id: id("agents"),
+                            name: "agents",
+                            type: "number",
+                            min: "0",
+                            max: "10",
+                            value: String(rule?.requiredApprovals?.agents ?? 0),
+                          }),
+                          h.label
+                            .attr("for", id("checks"))
+                            .children(
+                              "Checks that must pass to merge (ore/ci or login/name, separated by spaces or commas)",
+                            ),
+                          h.input.attrs({
+                            id: id("checks"),
+                            name: "requiredChecks",
+                            value: checks.join(", "),
+                          }),
+                          box(
+                            "requireResolvedThreads",
+                            "Require every review thread resolved",
+                            rule?.requireResolvedThreads === true,
+                          ),
+                          box(
+                            "keepStaleApprovals",
+                            "Keep approvals when new commits are pushed",
+                            rule?.dismissStaleApprovals === false,
+                          ),
+                          h.button
+                            .attr("type", "submit")
+                            .children(rule === null ? "Add rule" : "Save rule"),
+                        );
+                      };
+                      return h.div(
+                        value.rules.length === 0
+                          ? h.p
+                              .class("muted")
+                              .children(
+                                "No branch rules: writers may push to, force-push and delete any branch but the default.",
+                              )
+                          : h.ul.class("list").children(
+                              value.rules.map((rule) =>
+                                h.li.key(rule.pattern).children(
+                                  h.p(
+                                    h.code(rule.pattern),
+                                    h.span
+                                      .class("muted")
+                                      .children(` ${ruleSummary(rule)}`),
+                                  ),
+                                  h.details.children(
+                                    h.summary("Change"),
+                                    ruleForm(rule),
+                                  ),
+                                  writeForm(
+                                    h,
+                                    `${base}/branch-rules/remove`,
+                                    session.csrf,
+                                    h.input.attrs({
+                                      type: "hidden",
+                                      name: "shown",
+                                      value: shown,
+                                    }),
+                                    h.input.attrs({
+                                      type: "hidden",
+                                      name: "pattern",
+                                      value: rule.pattern,
+                                    }),
+                                    h.button
+                                      .attr("type", "submit")
+                                      .children("Remove"),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        h.details
+                          .class("new")
+                          .children(
+                            h.summary("New branch rule"),
+                            h.p
+                              .class("muted")
+                              .children(
+                                "A pattern that already has a rule gets this one instead. Where several rules match a branch, the strictest of each wins; a branch no rule matches takes force pushes and deletes.",
+                              ),
+                            ruleForm(null),
+                          ),
+                      );
+                    },
+                  }),
+                  h.h3("As JSON"),
                   h.p
                     .class("muted")
                     .children(
