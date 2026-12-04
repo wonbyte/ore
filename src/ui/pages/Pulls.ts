@@ -620,6 +620,7 @@ export const PullPage = Html.component({
                     pull.state === "open"
                       ? (pull.requirements?.checks ?? [])
                       : [],
+                    pull.ci?.id ?? null,
                   )
                 : null,
             ),

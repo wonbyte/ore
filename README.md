@@ -365,12 +365,15 @@ Reading an open pull request returns `reviewDecision` (`approved`,
 counted, `staleApprovals`, the `requirements` and `blockers`: everything
 still standing between it and a merge (`conflict`, `changes_requested`,
 `approvals_missing`, `check_failed`, `check_pending`, `check_missing`,
-`threads_unresolved`), each with what an agent needs to act on it. A merge
-with blockers answers 409 with the same list. Pushes to the base branch
-are not checked by these rules; give the rule `requiredRole: admin` to
-make merging the way in. Reviews, dismissals, comments and resolving or
-reopening a thread are `pull_request` events too (`reviewed`,
-`review_dismissed`, `commented`, `thread_resolved`, `thread_reopened`).
+`threads_unresolved`), each with what an agent needs to act on it, and
+the head commit's `checks` (a required one whose poster can no longer
+write is marked `counted: false`; a closed pull request returns its
+head's checks too). A merge with blockers answers 409 with the same
+list. Pushes to the base branch are not checked by these rules; give the
+rule `requiredRole: admin` to make merging the way in. Reviews,
+dismissals, comments and resolving or reopening a thread are
+`pull_request` events too (`reviewed`, `review_dismissed`, `commented`,
+`thread_resolved`, `thread_reopened`).
 
 ### Checks
 

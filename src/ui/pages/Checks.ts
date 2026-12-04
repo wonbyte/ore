@@ -31,14 +31,21 @@ export function checkBadge<Msg>(
     .children(outcome.replace("_", " "));
 }
 
+// ore's CI links to its run when one started, else to the CI tab.
 function checkHref(
   owner: string,
   name: string,
   sha: string,
   id: string,
+  ciRun: string | null,
 ): string {
   if (id === ORE_CI)
-    return AppRoute.CiRuns.href({ params: { owner, name }, search: {} });
+    return ciRun === null
+      ? AppRoute.CiRuns.href({ params: { owner, name }, search: {} })
+      : AppRoute.CiRun.href({
+          params: { owner, name, run: ciRun },
+          search: {},
+        });
   const [checkOwner = "", checkName = ""] = id.split("/");
   return AppRoute.Check.href({
     params: { owner, name, sha, checkOwner, checkName },
@@ -54,6 +61,8 @@ export function checkList<Msg>(
   sha: string,
   checks: readonly CheckSummary[],
   required: readonly string[],
+  // The head's ore/ci run, when one started.
+  ciRun: string | null,
 ): View.Content<Msg> | null {
   const missing = required.filter(
     (id) => !checks.some((check) => check.id === id),
@@ -69,11 +78,17 @@ export function checkList<Msg>(
             checkBadge(h, check),
             " ",
             h.a
-              .attr("href", checkHref(owner, name, sha, check.id))
+              .attr("href", checkHref(owner, name, sha, check.id, ciRun))
               .children(check.id),
-            required.includes(check.id)
-              ? h.span.class("muted").children(" · required")
-              : null,
+            !required.includes(check.id)
+              ? null
+              : check.counted === false
+                ? h.span
+                    .class("muted")
+                    .children(
+                      " · required, but does not count: its poster can no longer write",
+                    )
+                : h.span.class("muted").children(" · required"),
           ),
       ),
       missing.map((id) =>
@@ -142,10 +157,15 @@ export const CheckPage = Html.component({
                     }),
                   )
                   .children(h.code(check.sha.slice(0, 7))),
-                ` · posted by ${check.by} · started `,
-                h.time
-                  .attr("datetime", check.startedAt)
-                  .children(when(check.startedAt)),
+                check.by === undefined ? "" : ` · posted by ${check.by}`,
+                check.startedAt === undefined
+                  ? null
+                  : [
+                      " · started ",
+                      h.time
+                        .attr("datetime", check.startedAt)
+                        .children(when(check.startedAt)),
+                    ],
                 check.completedAt === undefined
                   ? null
                   : [
@@ -169,12 +189,27 @@ export const CheckPage = Html.component({
                       })
                       .children("Details"),
                   ),
-              check.annotations.length === 0
+              check.id !== ORE_CI
+                ? null
+                : h.p(
+                    "ore's own CI: see its runs on the ",
+                    h.a
+                      .attr(
+                        "href",
+                        AppRoute.CiRuns.href({
+                          params: { owner, name },
+                          search: {},
+                        }),
+                      )
+                      .children("CI tab"),
+                    ".",
+                  ),
+              (check.annotations ?? []).length === 0
                 ? null
                 : [
-                    h.h3(`Annotations (${check.annotations.length})`),
+                    h.h3(`Annotations (${(check.annotations ?? []).length})`),
                     h.ul.class("list").children(
-                      check.annotations.map((annotation, i) =>
+                      (check.annotations ?? []).map((annotation, i) =>
                         h.li.key(String(i)).children(
                           h.p(
                             h.span
