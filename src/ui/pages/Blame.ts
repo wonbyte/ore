@@ -93,27 +93,32 @@ export const BlamePage = Html.component({
                         .join("\n");
                       return h.tr(
                         h.td.class("who").children(
-                          h.a
-                            .attr(
-                              "href",
-                              AppRoute.Commit.href({
-                                params: { owner, name, sha: range.commit },
-                              }),
-                            )
-                            .attr("title", commit?.summary ?? "")
-                            .children(h.code(range.commit.slice(0, 7))),
-                          " ",
-                          commit?.author.name ?? "",
-                          commit === undefined || commit.authoredAt === 0
-                            ? null
-                            : [
-                                " ",
-                                h.time
-                                  .attr("datetime", isoTime(commit.authoredAt))
-                                  .children(
-                                    isoTime(commit.authoredAt).slice(0, 10),
-                                  ),
-                              ],
+                          h.div.children(
+                            h.a
+                              .attr(
+                                "href",
+                                AppRoute.Commit.href({
+                                  params: { owner, name, sha: range.commit },
+                                }),
+                              )
+                              .attr("title", commit?.summary ?? "")
+                              .children(h.code(range.commit.slice(0, 7))),
+                            " ",
+                            commit?.author.name ?? "",
+                            commit === undefined || commit.authoredAt === 0
+                              ? null
+                              : [
+                                  " ",
+                                  h.time
+                                    .attr(
+                                      "datetime",
+                                      isoTime(commit.authoredAt),
+                                    )
+                                    .children(
+                                      isoTime(commit.authoredAt).slice(0, 10),
+                                    ),
+                                ],
+                          ),
                         ),
                         h.td
                           .class("lines")

@@ -5,6 +5,7 @@ import { AsyncResult } from "effect/reactivity";
 import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { CurrentSession, GetBlob, GetRepo } from "../api";
+import { MAX_BLAME_BYTES } from "../../catalog/limits";
 import { AppRoute } from "../routes";
 import { REGULAR_FILE, uneditable } from "./FileEdit";
 import {
@@ -89,16 +90,24 @@ export const BlobPage = Html.component({
               }),
             )
             .children("History"),
-          " · ",
-          h.a
-            .attr(
-              "href",
-              AppRoute.Blame.href({
-                params: { owner, name },
-                search: { ref, path },
-              }),
-            )
-            .children("Blame"),
+          // Blame reads text files up to its own limit.
+          AsyncResult.isSuccess(h.queries.blob) &&
+            h.queries.blob.value.type === "blob" &&
+            h.queries.blob.value.binary === false &&
+            (h.queries.blob.value.size ?? Infinity) <= MAX_BLAME_BYTES
+            ? [
+                " · ",
+                h.a
+                  .attr(
+                    "href",
+                    AppRoute.Blame.href({
+                      params: { owner, name },
+                      search: { ref, path },
+                    }),
+                  )
+                  .children("Blame"),
+              ]
+            : null,
           editable
             ? [
                 " · ",

@@ -115,4 +115,21 @@ describe("blame", () => {
       { start: 4, count: 2, commit: c2 },
     ]);
   });
+
+  it("gives text that replaced a binary file to the commit that did", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const repo = `${owner.login}/${name}`;
+    const c1 = await push(owner, repo, ZERO, "a\0b", "Binary");
+    const c2 = await push(owner, repo, c1, "x\ny\n", "Text", c1);
+    const view = (await (
+      await call("GET", `/api/repos/${repo}/blame?path=a.txt`, {
+        token: owner.token,
+      })
+    ).json()) as BlameView;
+    expect(view).toMatchObject({
+      complete: true,
+      ranges: [{ start: 1, count: 2, commit: c2 }],
+    });
+  });
 });

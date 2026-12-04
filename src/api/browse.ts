@@ -10,6 +10,7 @@ import { artifactsErrorCode } from "../artifacts/errors";
 import type { RepoRecord } from "../catalog/model";
 import { HttpError } from "../errors";
 import { lineOrigins, textLines, type Lines } from "../git/diff";
+import { MAX_BLAME_BYTES } from "../catalog/limits";
 import { TREE_MODE } from "../git/objects";
 import { json } from "../http";
 import { loadRepo, type ApiContext, type ApiHandler } from "./handlers";
@@ -373,14 +374,16 @@ export async function pathHistory(
 
 // ---- blame ------------------------------------------------------------------
 
-// The largest file blamed, and what one answer may spend: commits read on
+// The largest file blamed (MAX_BLAME_BYTES), and what one answer may spend: commits read on
 // the first-parent line, versions of the file read and compared, and
 // tree entries looked up. Lines not traced back within them are given to
 // the oldest commit reached, and the answer says it is not complete.
-export const MAX_BLAME_BYTES = 512 * 1024;
 const BLAME_SCAN = 1000;
 const BLAME_VERSIONS = 60;
 const BLAME_TREE_READS = 400;
+// Lines added and removed across all the diffs of one answer: what bounds
+// its CPU and memory (each diff also stops at MAX_DIFF_EDITS).
+const BLAME_EDITS = 6000;
 
 interface BlameRange {
   // 1-based first line, as editors count.
@@ -414,13 +417,17 @@ export const getBlame: ApiHandler = async (context) => {
       throw new HttpError("unprocessable", `${path} is not a file`);
 
     let versions = 0;
-    const readLines = async (oid: string): Promise<Lines | null> => {
+    let edits = BLAME_EDITS;
+    // A version's lines, or why there are none to follow.
+    const readLines = async (
+      oid: string,
+    ): Promise<Lines | "too_large" | "not_text"> => {
       versions += 1;
       let blob: Blob | null;
       try {
         blob = await artifacts.readBlob(oid);
       } catch (error) {
-        if (artifactsErrorCode(error) === "MEMORY_LIMIT") return null;
+        if (artifactsErrorCode(error) === "MEMORY_LIMIT") return "too_large";
         throw error;
       }
       if (blob === null)
@@ -430,17 +437,26 @@ export const getBlame: ApiHandler = async (context) => {
           {},
           oid,
         );
-      if (blob.size > MAX_BLAME_BYTES) return null;
-      return textLines(new Uint8Array(await blob.arrayBuffer()));
+      if (blob.size > MAX_BLAME_BYTES) return "too_large";
+      return textLines(new Uint8Array(await blob.arrayBuffer())) ?? "not_text";
     };
     const text = await readLines(found.oid);
-    if (text === null)
+    if (typeof text === "string")
       throw new HttpError(
         "unprocessable",
         `only text files of at most ${MAX_BLAME_BYTES / 1024} KiB are blamed`,
       );
 
     const log = await artifacts.log({ ref: at.commit, limit: BLAME_SCAN });
+    // The log starts at the commit just resolved; anything else is storage
+    // trouble, not a history to report.
+    if (log[0]?.hash !== at.commit)
+      throw new HttpError(
+        "upstream_error",
+        "repository storage could not read the history",
+        {},
+        at.commit,
+      );
     const byHash = new Map(log.map((commit) => [commit.hash, commit]));
     const lookups = new Map<string, ArtifactsTreeEntry | null>();
     let reads = 0;
@@ -522,14 +538,23 @@ export const getBlame: ApiHandler = async (context) => {
       }
       if (there !== here.oid) {
         const before = await readLines(there);
+        if (before === "not_text") {
+          // Text that replaced a binary file: every line is this commit's.
+          claim(commit.hash, () => -1);
+          break;
+        }
         const origins =
-          before === null ? null : lineOrigins(before, here.lines);
-        if (before === null || origins === null) {
+          before === "too_large" || edits <= 0
+            ? null
+            : lineOrigins(before, here.lines, edits);
+        if (before === "too_large" || origins === null) {
           // Too large or too different to follow: the rest stays here.
           complete = false;
           claim(commit.hash, () => -1);
           break;
         }
+        const kept = origins.filter((origin) => origin !== -1).length;
+        edits -= origins.length - kept + (before.lines.length - kept);
         claim(commit.hash, (line) => origins[line] ?? -1);
         here = { oid: there, lines: before };
       }

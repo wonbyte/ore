@@ -258,17 +258,17 @@ table.blame tr + tr td {
 table.blame td {
   padding: 0 0.5rem;
   vertical-align: top;
-}
-table.blame td {
   line-height: 1.5;
 }
 table.blame td.text {
   width: 100%;
 }
 table.blame td.who {
-  min-width: 14rem;
-  max-width: 18rem;
   background: var(--panel);
+}
+/* A table cell ignores max-width; the block inside it does not. */
+table.blame td.who > div {
+  width: 16rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
