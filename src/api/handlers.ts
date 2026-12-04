@@ -490,6 +490,8 @@ export const issueUserToken: ApiHandler = async (context) => {
       revokedBefore,
       removedTokenIds: removed,
       cleanupFailedTokenIds: cleanupFailed,
+      removedSshKeys: removedKeys,
+      cleanupFailedSshKeys: failedKeys,
     },
     201,
   );

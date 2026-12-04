@@ -106,6 +106,22 @@ describe("SSH public keys", () => {
         `ssh-ed25519 ${b64(new Uint8Array([...bytes, 0, 0, 0, 0]))}`,
       ),
     ).toContain("extra data");
+    // An ECDSA point of the wrong size for its curve.
+    const field = (data: Uint8Array) => {
+      const out = new Uint8Array(4 + data.length);
+      new DataView(out.buffer).setUint32(0, data.length);
+      out.set(data, 4);
+      return out;
+    };
+    const enc = (s: string) => new TextEncoder().encode(s);
+    const short = new Uint8Array([
+      ...field(enc("ecdsa-sha2-nistp256")),
+      ...field(enc("nistp256")),
+      ...field(new Uint8Array([4])),
+    ]);
+    expect(await refusal(`ecdsa-sha2-nistp256 ${b64(short)}`)).toContain(
+      "not a valid ECDSA key",
+    );
   });
 });
 
@@ -143,6 +159,14 @@ describe("SSH keys API", () => {
         .status,
     ).toBe(422);
     expect((await api("POST", "", user, { title: "no key" })).status).toBe(422);
+    // A long comment stands in for the title, cut to 100 characters.
+    const long = await api("POST", "", user, {
+      key: await freshKey("c".repeat(150)),
+    });
+    expect(long.status).toBe(201);
+    expect(((await long.json()) as { title: string }).title).toBe(
+      "c".repeat(100),
+    );
 
     // Deleting frees the key for someone else.
     expect((await api("DELETE", `/${String(key["id"])}`, other)).status).toBe(
@@ -183,10 +207,12 @@ describe("SSH keys API", () => {
       body: { revokeExisting: true },
     });
     expect(revoked.status).toBe(201);
-    const fresh = {
-      login: user.login,
-      token: ((await revoked.json()) as { token: string }).token,
-    };
+    const revokedBody = (await revoked.json()) as Record<string, unknown>;
+    const fresh = { login: user.login, token: String(revokedBody["token"]) };
+    expect(revokedBody["removedSshKeys"]).toEqual([
+      (await keyOf(line)).fingerprint,
+    ]);
+    expect(revokedBody["cleanupFailedSshKeys"]).toEqual([]);
     expect(await (await api("GET", "", fresh)).json()).toEqual({ keys: [] });
     const other = await createUser();
     expect((await api("POST", "", other, { key: line })).status).toBe(201);
