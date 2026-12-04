@@ -20,6 +20,20 @@ import {
 } from "./pulls";
 import { applyAsPush } from "./refs";
 
+// A body with the largest content: every character escaped in JSON (a
+// control character is six bytes), plus room for the other fields.
+export const MAX_CONTENTS_BODY_BYTES = 6 * MAX_BLOB_TEXT_BYTES + 64 * 1024;
+
+// A path part git refuses to check out as its own directory: ".git" in
+// any case, with trailing dots or spaces (NTFS drops them), its 8.3 short
+// name, or with characters HFS+ ignores.
+function isDotGit(part: string): boolean {
+  const folded = part
+    .replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, "")
+    .toLowerCase();
+  return /^\.git[. ]*$/.test(folded) || /^git~\d+$/.test(folded);
+}
+
 // PUT /api/repos/:owner/:name/contents/*path
 // { content, message?, branch?, sha? }: `sha` is the blob the change was
 // made to, required for a file that exists and absent for a new one.
@@ -31,9 +45,12 @@ export const putContents: ApiHandler = async (context) => {
   const path = parsePath(param(context, "path"));
   if (path === "") throw new HttpError("unprocessable", "path is required");
   // Git's own directory is never a path in a tree.
-  if (path.split("/").some((part) => part.toLowerCase() === ".git"))
+  if (path.split("/").some(isDotGit))
     throw new HttpError("unprocessable", "invalid path");
-  const body = await readJson<Record<string, unknown>>(context.request);
+  const body = await readJson<Record<string, unknown>>(
+    context.request,
+    MAX_CONTENTS_BODY_BYTES,
+  );
   const { content, message, sha } = body;
   const branch = body["branch"] ?? repo.defaultBranch;
   if (typeof content !== "string")

@@ -37,20 +37,18 @@ export function noContent(headers: Record<string, string> = {}): Response {
 // hard cap means a client cannot make the Worker buffer megabytes.
 export const MAX_JSON_BODY_BYTES = 64 * 1024;
 
-export async function readJson<T>(request: Request): Promise<T> {
+// `max` is larger only for a route that carries a file's content.
+export async function readJson<T>(
+  request: Request,
+  max = MAX_JSON_BODY_BYTES,
+): Promise<T> {
   const declared = Number(request.headers.get("content-length") ?? "0");
-  if (declared > MAX_JSON_BODY_BYTES) {
-    throw new HttpError(
-      "payload_too_large",
-      `body larger than ${MAX_JSON_BODY_BYTES} bytes`,
-    );
+  if (declared > max) {
+    throw new HttpError("payload_too_large", `body larger than ${max} bytes`);
   }
   const bytes = new Uint8Array(await request.arrayBuffer());
-  if (bytes.byteLength > MAX_JSON_BODY_BYTES) {
-    throw new HttpError(
-      "payload_too_large",
-      `body larger than ${MAX_JSON_BODY_BYTES} bytes`,
-    );
+  if (bytes.byteLength > max) {
+    throw new HttpError("payload_too_large", `body larger than ${max} bytes`);
   }
   if (bytes.byteLength === 0) {
     throw new HttpError("bad_request", "a JSON body is required");

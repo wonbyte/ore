@@ -217,7 +217,8 @@ export const TreePage = Html.component({
                                 }),
                               )
                               .children("Branches"),
-                            ...(AsyncResult.isSuccess(h.queries.session) &&
+                            ...(tree.branch &&
+                            AsyncResult.isSuccess(h.queries.session) &&
                             AsyncResult.isSuccess(h.queries.repo) &&
                             writes(
                               h.queries.session.value,

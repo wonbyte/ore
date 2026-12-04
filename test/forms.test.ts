@@ -1797,6 +1797,30 @@ describe("web UI forms", () => {
         })
       ).status,
     ).toBe(404);
+    // Git's own directory under the names git refuses to check out.
+    for (const path of ["GIT~1/hooks/x", ".git./config", ".Git /x"])
+      expect(
+        (
+          await call(
+            "PUT",
+            `${api}/${encodeURIComponent(path).replace(/%2F/g, "/")}`,
+            {
+              token: writer.token,
+              body: { branch: "feature", content: "x" },
+            },
+          )
+        ).status,
+      ).toBe(422);
+    // Files up to a megabyte, not the API's usual body limit.
+    const large = "x".repeat(200 * 1024) + "\n";
+    expect(
+      (
+        await call("PUT", `${api}/large.txt`, {
+          token: writer.token,
+          body: { branch: "feature", content: large },
+        })
+      ).status,
+    ).toBe(201);
     // A file where a directory would go.
     expect(
       (
@@ -1858,6 +1882,44 @@ describe("web UI forms", () => {
         })
       ).headers.get("location"),
     ).toBe(`/${repo}/edit?ref=feature&path=README.md&error=conflict`);
+    // A large file saves from the form too.
+    const largeBlob = await blob("large.txt");
+    expect(
+      (
+        await post(browser, `/${repo}/files`, {
+          csrf: browser.csrf,
+          branch: "feature",
+          path: "large.txt",
+          sha: largeBlob.oid,
+          content: "y".repeat(300 * 1024),
+        })
+      ).headers.get("location"),
+    ).toBe(`/${repo}/blob?ref=feature&path=large.txt`);
+    // Only branches: a tag's file has no Edit link, nor its tree New file.
+    await call("PUT", `/api/repos/${repo}/tags/v1`, {
+      token: owner.token,
+      body: { target: "feature" },
+    });
+    expect(await page(`/${repo}/blob?ref=v1&path=README.md`)).not.toContain(
+      ">Edit</a>",
+    );
+    expect(await page(`/${repo}/tree?ref=v1`)).not.toContain(">New file</a>");
+    expect(await page(`/${repo}/edit?ref=v1&path=README.md`)).toContain(
+      "Files can be edited only on a branch.",
+    );
+    // An editor without a file says so.
+    expect(await page(`/${repo}/edit?ref=feature`)).toContain("No file named.");
+    // Mixed line endings cannot be kept, so such a file is not edited.
+    await call("PUT", `${api}/mixed.txt`, {
+      token: writer.token,
+      body: { branch: "feature", content: "a\r\nb\n" },
+    });
+    expect(await page(`/${repo}/edit?ref=feature&path=mixed.txt`)).toContain(
+      "mixes line endings",
+    );
+    expect(
+      await page(`/${repo}/blob?ref=feature&path=mixed.txt`),
+    ).not.toContain(">Edit</a>");
     // A new file from the tree's New file link.
     const tree = await page(`/${repo}/tree?ref=feature&path=docs`);
     expect(tree).toContain(

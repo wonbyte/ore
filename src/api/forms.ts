@@ -23,6 +23,7 @@ import { pageHeaders } from "../ui/render";
 import { CI_RUN_ID, CI_SECRET_NAME } from "../ci/contract";
 import { isValidBranchName, isValidTagName } from "../git/refs";
 import * as ci from "./ci";
+import { MAX_BLOB_TEXT_BYTES } from "./browse";
 import * as contents from "./contents";
 import * as handlers from "./handlers";
 import type { ApiContext, ApiHandler } from "./handlers";
@@ -125,6 +126,9 @@ interface FormSpec {
     status: number,
     message: string,
   ) => FormError | "done" | undefined;
+  // The largest form read, when larger than MAX_FORM_BYTES (a file's
+  // content).
+  readonly maxBytes?: number;
 }
 
 function formRoute(spec: FormSpec): ApiHandler {
@@ -171,7 +175,7 @@ function formRoute(spec: FormSpec): ApiHandler {
       return redirect(`/login?next=${encodeURIComponent(back)}`);
     let form: URLSearchParams;
     try {
-      form = await readForm(context.request, MAX_FORM_BYTES);
+      form = await readForm(context.request, spec.maxBytes ?? MAX_FORM_BYTES);
     } catch (error) {
       const code = isHttpError(error) ? errorCode(error.status) : null;
       if (code === null) throw error;
@@ -1524,6 +1528,8 @@ export const removeBranchRule = formRoute({
 // POST /<owner>/<name>/files: commit one file's new text to a branch
 // (writers), through the contents API with the form's path as its own.
 export const writeFile = formRoute({
+  // A megabyte of text, percent-encoded (three bytes a byte at most).
+  maxBytes: 3 * MAX_BLOB_TEXT_BYTES + 64 * 1024,
   handler: async (context) => {
     const { path, ...rest } = (await context.request.json()) as {
       path?: unknown;
@@ -1547,8 +1553,11 @@ export const writeFile = formRoute({
     // Browsers send line breaks as CRLF: kept only where the file had
     // them.
     const text = field(form, "content");
+    // A new file's path is typed, so stray spaces go; an edited file's is
+    // its exact name.
+    const path = form.get("path") ?? "";
     return {
-      path: (form.get("path") ?? "").trim(),
+      path: sha !== null && sha !== "" ? path : path.trim(),
       branch: form.get("branch") ?? "",
       content: form.get("crlf") === "1" ? text.replace(/\n/g, "\r\n") : text,
       ...(sha !== null && sha !== "" ? { sha } : {}),
@@ -1557,9 +1566,10 @@ export const writeFile = formRoute({
   },
   // Back to the editor: the file's, or a new file's in its directory.
   back: (params, form) => {
-    const path = (form?.get("path") ?? "").trim();
     const ref = form?.get("branch") ?? "";
     const editing = (form?.get("sha") ?? "") !== "";
+    const typed = form?.get("path") ?? "";
+    const path = editing ? typed : typed.trim();
     const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
     const search = new URLSearchParams(
       Object.entries(editing ? { ref, path } : { ref, dir }).filter(
