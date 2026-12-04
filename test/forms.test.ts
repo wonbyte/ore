@@ -1558,6 +1558,84 @@ describe("web UI forms", () => {
     ).toBe(404);
   });
 
+  it("edits a review thread's comment and replies, their authors only", async () => {
+    const { owner, writer, repo } = await pullFixture();
+    const author = await signIn(writer);
+    const other = await signIn(owner);
+    const pull = `/${repo}/pulls/1`;
+    const get = async (browser: Browser, path: string) =>
+      (await call("GET", path, { headers: { cookie: browser.cookie } })).text();
+    const { id } = (await (
+      await call("POST", `/api/repos/${repo}/pulls/1/threads`, {
+        token: writer.token,
+        body: { body: "Frist note" },
+      })
+    ).json()) as { id: string };
+    const reply = (await (
+      await call("POST", `/api/repos/${repo}/pulls/1/threads/${id}/comments`, {
+        token: writer.token,
+        body: { body: "Also tihs" },
+      })
+    ).json()) as { id: string };
+    const threadEdit = `${pull}/threads/${id}/edit`;
+    const replyEdit = `${pull}/threads/${id}/comments/${reply.id}/edit`;
+    const page = await get(author, pull);
+    expect(page).toContain(`href="${threadEdit}"`);
+    expect(page).toContain(`href="${replyEdit}"`);
+    expect(await get(other, pull)).not.toContain(`href="${threadEdit}"`);
+    // The edit pages show the saved text and what it was filled with.
+    const editing = await get(author, threadEdit);
+    expect(editing).toContain(">Frist note</textarea>");
+    const shown = /name="shown" value="([0-9a-f]{16})"/.exec(editing)?.[1];
+    expect(shown).toBeDefined();
+    expect(await get(author, replyEdit)).toContain(">Also tihs</textarea>");
+    expect(
+      (
+        await post(author, threadEdit, {
+          csrf: author.csrf,
+          body: "First note",
+          shown: shown ?? "",
+        })
+      ).headers.get("location"),
+    ).toBe(`${pull}#thread-${id}`);
+    // A second save from the same page would overwrite the first.
+    expect(
+      (
+        await post(author, threadEdit, {
+          csrf: author.csrf,
+          body: "Stale",
+          shown: shown ?? "",
+        })
+      ).headers.get("location"),
+    ).toBe(`${threadEdit}?error=conflict`);
+    expect(
+      (
+        await post(author, replyEdit, { csrf: author.csrf, body: "Also this" })
+      ).headers.get("location"),
+    ).toBe(`${pull}#thread-${id}`);
+    const after = await get(author, pull);
+    expect(after).toContain("First note");
+    expect(after).toContain("Also this");
+    // Someone else, even the repository's owner, may not.
+    expect(
+      (
+        await post(other, replyEdit, { csrf: other.csrf, body: "Hijack" })
+      ).headers.get("location"),
+    ).toBe(`${replyEdit}?error=forbidden`);
+    expect(await get(other, replyEdit)).toContain(
+      "Only its author can edit this comment.",
+    );
+    // A reply that is not in the thread is missing.
+    expect(
+      (
+        await post(author, `${pull}/threads/${id}/comments/000000000000/edit`, {
+          csrf: author.csrf,
+          body: "x",
+        })
+      ).headers.get("location"),
+    ).toContain("error=missing");
+  });
+
   it("applies checked suggestions from the pull request page", async () => {
     const { owner, writer, repo, headSha } = await pullFixture();
     const author = await signIn(owner);

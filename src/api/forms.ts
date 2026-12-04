@@ -150,7 +150,12 @@ function formRoute(spec: FormSpec): ApiHandler {
       (login !== undefined && !/^[a-z0-9][a-z0-9._-]{0,62}$/.test(login)) ||
       (run !== undefined && !CI_RUN_ID.test(run)) ||
       (secret !== undefined && !CI_SECRET_NAME.test(secret)) ||
-      (comment !== undefined && !/^[0-9a-z]{9}[0-9a-f]{8}$/.test(comment))
+      // An issue comment's id, or a review thread reply's (hex, as a
+      // thread's).
+      (comment !== undefined &&
+        !(
+          thread === undefined ? /^[0-9a-z]{9}[0-9a-f]{8}$/ : /^[0-9a-f]{12}$/
+        ).test(comment))
     )
       throw new HttpError("not_found", "no such route");
     if (!sameOrigin(context))
@@ -465,6 +470,43 @@ export const editPull = formRoute({
   body: (form) => edited(form, true),
   back: (params) => `${repoPath(params)}/pulls/${params["number"] ?? ""}/edit`,
   done: (params) => `${repoPath(params)}/pulls/${params["number"] ?? ""}`,
+});
+
+function threadPath(params: RouteParams): string {
+  return `${pullPath(params)}/threads/${params["thread"] ?? ""}`;
+}
+
+// POST /<owner>/<name>/pulls/<n>/threads/<id>/edit: change a review
+// thread's opening comment (its author).
+export const editThread = formRoute({
+  handler: unlessChanged(reviews.getThread, reviews.updateThread, false),
+  body: (form) => edited(form, false),
+  back: (params) => `${threadPath(params)}/edit`,
+  done: (params) => `${pullPath(params)}#thread-${params["thread"] ?? ""}`,
+});
+
+// POST /<owner>/<name>/pulls/<n>/threads/<id>/comments/<id>/edit: change
+// a reply in a review thread (its author).
+export const editThreadReply = formRoute({
+  handler: unlessChanged(
+    async (context) => {
+      const thread = (await (await reviews.getThread(context)).json()) as {
+        replies: { id: string; body: string }[];
+      };
+      const reply = thread.replies.find(
+        (entry) => entry.id === context.params["comment"],
+      );
+      if (reply === undefined)
+        throw new HttpError("not_found", "comment not found");
+      return Response.json(reply);
+    },
+    reviews.updateComment,
+    false,
+  ),
+  body: (form) => edited(form, false),
+  back: (params) =>
+    `${threadPath(params)}/comments/${params["comment"] ?? ""}/edit`,
+  done: (params) => `${pullPath(params)}#thread-${params["thread"] ?? ""}`,
 });
 
 function ciPath(params: RouteParams, run?: unknown): string {

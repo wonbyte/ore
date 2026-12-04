@@ -262,7 +262,13 @@ function threadView<Msg>(
   thread: Thread,
   // The head commit when the viewer may apply suggestions, else null.
   applyHead: string | null = null,
+  // The viewer, when their session writes: they edit their own comments.
+  editor: string | null = null,
 ) {
+  const edit = (href: string) => [
+    " · ",
+    h.a.attr("href", href).children("Edit"),
+  ];
   const where =
     thread.path === undefined
       ? ""
@@ -279,6 +285,9 @@ function threadView<Msg>(
             : h.span.class("badge state-open").children("open"),
           ` ${thread.author}${where} · ${date(thread.at)}`,
           thread.severity === undefined ? "" : ` · ${thread.severity}`,
+          editor === thread.author
+            ? edit(`${base}/threads/${thread.id}/edit`)
+            : null,
         ),
       markdown(h, thread.body),
       thread.suggestion === undefined
@@ -334,7 +343,14 @@ function threadView<Msg>(
                   .children(
                     h.p
                       .class("muted")
-                      .children(`${reply.author} · ${date(reply.at)}`),
+                      .children(
+                        `${reply.author} · ${date(reply.at)}`,
+                        editor === reply.author
+                          ? edit(
+                              `${base}/threads/${thread.id}/comments/${reply.id}/edit`,
+                            )
+                          : null,
+                      ),
                     markdown(h, reply.body),
                   ),
               ),
@@ -764,6 +780,9 @@ export const PullPage = Html.component({
                             pull?.state === "open" &&
                             typeof pull.headSha === "string"
                             ? pull.headSha
+                            : null,
+                          csrf !== null && session !== null
+                            ? session.login
                             : null,
                         ),
                       ),
