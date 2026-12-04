@@ -22,6 +22,7 @@ import { CommitPage } from "./pages/Commit";
 import { FileEditPage } from "./pages/FileEdit";
 import { ComparePage } from "./pages/Compare";
 import { ForkPage } from "./pages/Fork";
+import { MilestonesPage } from "./pages/Milestones";
 import { StargazersPage, StarsPage } from "./pages/Stars";
 import { CiRunPage, CiRunsPage } from "./pages/Ci";
 import { EditPage } from "./pages/Edit";
@@ -118,6 +119,16 @@ export const App = Html.component({
                 key: AppRoute.print(r),
                 props: { before: r.search.before },
               }),
+            Milestones: (r) =>
+              MilestonesPage(h, {
+                key: AppRoute.print(r),
+                props: {
+                  ...r.params,
+                  state: r.search.state ?? "open",
+                  error: r.search.error,
+                  done: r.search.done,
+                },
+              }),
             Owner: (r) =>
               OwnerPage(h, {
                 key: AppRoute.printPath(r),
@@ -183,6 +194,7 @@ export const App = Html.component({
                       .join(",") || undefined,
                   assignee: r.search.assignee?.trim() || undefined,
                   author: r.search.author?.trim() || undefined,
+                  milestone: r.search.milestone?.trim() || undefined,
                 },
               }),
             Issue: (r) =>

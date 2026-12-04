@@ -26,11 +26,13 @@ import {
   MAX_LABEL_NAME,
   MAX_LABELS_PER_ISSUE,
   MAX_LABELS_PER_REPO,
+  MAX_ISSUES_PER_MILESTONE,
   type IssueCloseReason,
   type IssueCommentRecord,
   type IssueRecord,
   type IssueState,
   type LabelRecord,
+  type MilestoneRecord,
   type PullRequestRecord,
   type RepoRecord,
 } from "../catalog/model";
@@ -238,15 +240,88 @@ async function checkAssignees(
 
 // Labels are shown with their name, color and description; a label
 // deleted from the set is no longer shown on the issues that carried it.
-function issueView(issue: IssueRecord, labels: readonly LabelRecord[]) {
+// Its milestone likewise, as its id, title, state and due date, or null.
+function issueView(
+  issue: IssueRecord,
+  labels: readonly LabelRecord[],
+  milestones: readonly MilestoneRecord[],
+) {
   const byId = new Map(labels.map((label) => [label.id, label]));
+  const milestone = milestones.find((each) => each.id === issue.milestone);
   return {
     ...issue,
     labels: issue.labels.flatMap((id) => {
       const label = byId.get(id);
       return label === undefined ? [] : [label];
     }),
+    milestone:
+      milestone === undefined
+        ? null
+        : {
+            id: milestone.id,
+            title: milestone.title,
+            state: milestone.state,
+            dueOn: milestone.dueOn,
+          },
   };
+}
+
+// A milestone named by its title (ignoring case), or null to clear it; a
+// full milestone takes no more issues.
+async function resolveMilestone(
+  context: ApiContext,
+  repo: RepoRecord,
+  value: unknown,
+  milestones: readonly MilestoneRecord[],
+  current: string | undefined,
+): Promise<string | null> {
+  if (value === null) return null;
+  if (typeof value !== "string")
+    throw new HttpError(
+      "unprocessable",
+      "milestone must be a milestone's title or null",
+    );
+  const found = milestones.find(
+    (each) => each.title.toLowerCase() === value.trim().toLowerCase(),
+  );
+  if (found === undefined)
+    throw new HttpError("unprocessable", `no milestone titled ${value}`);
+  if (found.id !== current) {
+    const entries = await context.catalog.getMilestoneIssues(repo, found.id);
+    if (entries.length >= MAX_ISSUES_PER_MILESTONE)
+      throw new HttpError(
+        "unprocessable",
+        `a milestone may hold at most ${MAX_ISSUES_PER_MILESTONE} issues`,
+      );
+  }
+  return found.id;
+}
+
+// Milestone indexes are kept after the issue is written; a failure there
+// leaves the issue right and only the progress counts behind, which the
+// next write to the issue repairs.
+async function syncMilestone(
+  catalog: Catalog,
+  logger: RequestLogger,
+  repo: RepoRecord,
+  before: IssueRecord,
+  after: IssueRecord,
+): Promise<void> {
+  if (
+    before.milestone === after.milestone &&
+    (after.milestone === undefined || before.state === after.state)
+  )
+    return;
+  try {
+    await catalog.syncMilestoneIssue(repo, after.number, before.milestone);
+  } catch (error) {
+    logger.error("issue.milestone_sync_failed", {
+      owner: repo.owner,
+      repo: repo.name,
+      number: after.number,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
 }
 
 // ---- events ----------------------------------------------------------------------
@@ -301,11 +376,28 @@ export const createIssue: ApiHandler = async (context) => {
   const body = await readObject(context.request);
   const title = parseTitle(body["title"]);
   const text = parseText(body["body"], "body", MAX_ISSUE_BODY_BYTES, false);
-  const labelSet = await context.catalog.getLabels(repo);
+  const [labelSet, milestones] = await Promise.all([
+    context.catalog.getLabels(repo),
+    context.catalog.getMilestones(repo),
+  ]);
   let labels: string[] = [];
   let assignees: string[] = [];
-  if (body["labels"] !== undefined || body["assignees"] !== undefined)
-    mustWrite(role, "set labels or assignees");
+  if (
+    body["labels"] !== undefined ||
+    body["assignees"] !== undefined ||
+    body["milestone"] !== undefined
+  )
+    mustWrite(role, "set labels, assignees or a milestone");
+  const milestone =
+    body["milestone"] === undefined
+      ? null
+      : await resolveMilestone(
+          context,
+          repo,
+          body["milestone"],
+          milestones,
+          undefined,
+        );
   if (body["labels"] !== undefined)
     labels = resolveLabels(
       parseList(body["labels"], "labels", MAX_LABELS_PER_ISSUE, validLabelName),
@@ -332,9 +424,18 @@ export const createIssue: ApiHandler = async (context) => {
     comments: 0,
     createdAt: now,
     updatedAt: now,
+    ...(milestone !== null ? { milestone } : {}),
   });
+  if (milestone !== null)
+    await syncMilestone(
+      context.catalog,
+      context.logger,
+      repo,
+      (({ milestone: _set, ...rest }) => rest)(issue),
+      issue,
+    );
   await emitIssue(context.env, context.logger, repo, issue, "opened", by);
-  return json(issueView(issue, labelSet), 201);
+  return json(issueView(issue, labelSet, milestones), 201);
 };
 
 export const listIssues: ApiHandler = async (context) => {
@@ -361,7 +462,17 @@ export const listIssues: ApiHandler = async (context) => {
   // Logins are lower-case; a filter typed otherwise still finds them.
   const assignee = search.get("assignee")?.trim().toLowerCase() || null;
   const author = search.get("author")?.trim().toLowerCase() || null;
-  const labelSet = await context.catalog.getLabels(repo);
+  const milestoneTitle = search.get("milestone")?.trim().toLowerCase() || null;
+  const [labelSet, milestones] = await Promise.all([
+    context.catalog.getLabels(repo),
+    context.catalog.getMilestones(repo),
+  ]);
+  // A milestone not in the set matches nothing.
+  const milestoneId =
+    milestoneTitle === null
+      ? null
+      : (milestones.find((each) => each.title.toLowerCase() === milestoneTitle)
+          ?.id ?? "");
   const byName = new Map(
     labelSet.map((label) => [label.name.toLowerCase(), label.id]),
   );
@@ -374,24 +485,26 @@ export const listIssues: ApiHandler = async (context) => {
       if (assignee !== null && !issue.assignees.includes(assignee))
         return false;
       if (author !== null && issue.author !== author) return false;
+      if (milestoneId !== null && issue.milestone !== milestoneId) return false;
       return wantedIds.every((id) => issue.labels.includes(id));
     },
     before,
     limit,
   );
   return json({
-    issues: issues.map((issue) => issueView(issue, labelSet)),
+    issues: issues.map((issue) => issueView(issue, labelSet, milestones)),
     next,
   });
 };
 
 export const getIssue: ApiHandler = async (context) => {
   const { repo } = await loadRepo(context, "read");
-  const [issue, labelSet] = await Promise.all([
+  const [issue, labelSet, milestones] = await Promise.all([
     loadIssue(context, repo),
     context.catalog.getLabels(repo),
+    context.catalog.getMilestones(repo),
   ]);
-  return json(issueView(issue, labelSet));
+  return json(issueView(issue, labelSet, milestones));
 };
 
 export const updateIssue: ApiHandler = async (context) => {
@@ -425,11 +538,29 @@ export const updateIssue: ApiHandler = async (context) => {
     if (state !== "closed")
       throw new HttpError("unprocessable", "reason goes with state closed");
   }
-  const labelSet = await context.catalog.getLabels(repo);
+  const [labelSet, milestones] = await Promise.all([
+    context.catalog.getLabels(repo),
+    context.catalog.getMilestones(repo),
+  ]);
   let labels: string[] | undefined;
   let assignees: string[] | undefined;
-  if (body["labels"] !== undefined || body["assignees"] !== undefined)
-    mustWrite(role, "set labels or assignees");
+  if (
+    body["labels"] !== undefined ||
+    body["assignees"] !== undefined ||
+    body["milestone"] !== undefined
+  )
+    mustWrite(role, "set labels, assignees or a milestone");
+  // undefined: left as it is; null: cleared.
+  const milestone =
+    body["milestone"] === undefined
+      ? undefined
+      : await resolveMilestone(
+          context,
+          repo,
+          body["milestone"],
+          milestones,
+          issue.milestone,
+        );
   if (body["labels"] !== undefined)
     labels = resolveLabels(
       parseList(body["labels"], "labels", MAX_LABELS_PER_ISSUE, validLabelName),
@@ -453,11 +584,13 @@ export const updateIssue: ApiHandler = async (context) => {
 
   const now = new Date().toISOString();
   const actions: IssueAction[] = [];
+  let before: IssueRecord = issue;
   const updated = await context.catalog.updateIssue(
     repo,
     issue.number,
     (current) => {
       actions.length = 0;
+      before = current;
       let next: IssueRecord = current;
       if (
         (title !== undefined && title !== current.title) ||
@@ -480,6 +613,16 @@ export const updateIssue: ApiHandler = async (context) => {
       if (assignees !== undefined && !sameList(assignees, current.assignees)) {
         next = { ...next, assignees };
         actions.push("assigned");
+      }
+      if (
+        milestone !== undefined &&
+        (milestone ?? undefined) !== current.milestone
+      ) {
+        if (milestone === null) {
+          const { milestone: _gone, ...rest } = next;
+          next = rest;
+        } else next = { ...next, milestone };
+        actions.push("milestoned");
       }
       if (state === "closed" && current.state === "open") {
         next = {
@@ -511,9 +654,10 @@ export const updateIssue: ApiHandler = async (context) => {
       return next;
     },
   );
+  await syncMilestone(context.catalog, context.logger, repo, before, updated);
   for (const action of actions)
     await emitIssue(context.env, context.logger, repo, updated, action, by);
-  return json(issueView(updated, labelSet));
+  return json(issueView(updated, labelSet, milestones));
 };
 
 function sameList(a: readonly string[], b: readonly string[]): boolean {
@@ -748,8 +892,10 @@ export async function closeLinkedIssues(
       const issue = await catalog.getIssue(repo, number);
       if (issue === null || issue.state !== "open") continue;
       let closed = false;
+      let before: IssueRecord = issue;
       const now = new Date().toISOString();
       const updated = await catalog.updateIssue(repo, number, (current) => {
+        before = current;
         closed = current.state === "open";
         if (!closed) return current;
         return {
@@ -761,6 +907,7 @@ export async function closeLinkedIssues(
           closedByPull: pull.number,
         };
       });
+      await syncMilestone(catalog, logger, repo, before, updated);
       if (closed)
         await emitIssue(env, logger, repo, updated, "closed", by ?? "", {
           pull: pull.number,

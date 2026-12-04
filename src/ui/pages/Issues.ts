@@ -13,6 +13,7 @@ import {
   IssueComments,
   ListIssues,
   RepoLabels,
+  RepoMilestones,
 } from "../api";
 import type { Issue } from "../domain";
 import { AppRoute } from "../routes";
@@ -78,6 +79,7 @@ export const IssuesPage = Html.component({
     labels: Schema.optional(Schema.String),
     assignee: Schema.optional(Schema.String),
     author: Schema.optional(Schema.String),
+    milestone: Schema.optional(Schema.String),
   }),
   model: Schema.Null,
   message: Schema.Never,
@@ -97,6 +99,7 @@ export const IssuesPage = Html.component({
         labels: props.labels,
         assignee: props.assignee,
         author: props.author,
+        milestone: props.milestone,
       }),
       dropPrevious: true,
     },
@@ -115,10 +118,14 @@ export const IssuesPage = Html.component({
         labels: wanted,
         assignee,
         author,
+        milestone,
       } = h.props;
-      const filters = { labels: wanted, assignee, author };
+      const filters = { labels: wanted, assignee, author, milestone };
       const filtered =
-        wanted !== undefined || assignee !== undefined || author !== undefined;
+        wanted !== undefined ||
+        assignee !== undefined ||
+        author !== undefined ||
+        milestone !== undefined;
       // The list with some filters changed, from its first page.
       const listHref = (
         change: Partial<typeof filters> & { state?: (typeof STATES)[number] },
@@ -131,6 +138,7 @@ export const IssuesPage = Html.component({
             labels: next.labels,
             assignee: next.assignee,
             author: next.author,
+            milestone: next.milestone,
           },
         });
       };
@@ -219,6 +227,13 @@ export const IssuesPage = Html.component({
               AppRoute.Labels.href({ params: { owner, name }, search: {} }),
             )
             .children("Labels"),
+          " · ",
+          h.a
+            .attr(
+              "href",
+              AppRoute.Milestones.href({ params: { owner, name }, search: {} }),
+            )
+            .children("Milestones"),
         ),
         h.nav
           .class("filters")
@@ -272,6 +287,14 @@ export const IssuesPage = Html.component({
                 value: author ?? "",
               }),
             ),
+            h.div(
+              h.label.attr("for", "filter-milestone").children("Milestone"),
+              h.input.attrs({
+                id: "filter-milestone",
+                name: "milestone",
+                value: milestone ?? "",
+              }),
+            ),
             h.button.attr("type", "submit").children("Filter"),
             filtered
               ? [
@@ -283,6 +306,7 @@ export const IssuesPage = Html.component({
                         labels: undefined,
                         assignee: undefined,
                         author: undefined,
+                        milestone: undefined,
                       }),
                     )
                     .children("Clear filters"),
@@ -329,17 +353,28 @@ export const IssuesPage = Html.component({
                                 : `${wanted},${label}`,
                         }),
                       ),
-                      h.p
-                        .class("muted")
-                        .children(
-                          `#${issue.number} · opened ${date(issue.createdAt)} by `,
-                          h.a
-                            .attr("href", listHref({ author: issue.author }))
-                            .children(issue.author),
-                          issue.comments > 0
-                            ? ` · ${issue.comments} comment(s)`
-                            : "",
-                        ),
+                      h.p.class("muted").children(
+                        `#${issue.number} · opened ${date(issue.createdAt)} by `,
+                        h.a
+                          .attr("href", listHref({ author: issue.author }))
+                          .children(issue.author),
+                        ...(issue.milestone == null
+                          ? []
+                          : [
+                              " · ",
+                              h.a
+                                .attr(
+                                  "href",
+                                  listHref({
+                                    milestone: issue.milestone.title,
+                                  }),
+                                )
+                                .children(issue.milestone.title),
+                            ]),
+                        issue.comments > 0
+                          ? ` · ${issue.comments} comment(s)`
+                          : "",
+                      ),
                     ),
                   ),
                 ),
@@ -376,6 +411,19 @@ export const IssuePage = Html.component({
         name: props.name,
         number: props.number,
       }),
+    },
+    // Only for a viewer who may set one.
+    milestones: {
+      query: RepoMilestones,
+      args: ({ props, queries }) =>
+        writes(
+          AsyncResult.isSuccess(queries.session) ? queries.session.value : null,
+          AsyncResult.isSuccess(queries.repo)
+            ? queries.repo.value.yourRole
+            : undefined,
+        )
+          ? { owner: props.owner, name: props.name, state: "all" }
+          : undefined,
     },
     // Only for a viewer who may set them.
     labels: {
@@ -480,6 +528,9 @@ export const IssuePage = Html.component({
       const repoLabels = AsyncResult.isSuccess(h.queries.labels)
         ? h.queries.labels.value.labels
         : null;
+      const repoMilestones = AsyncResult.isSuccess(h.queries.milestones)
+        ? h.queries.milestones.value.milestones
+        : null;
       // The labels and assignees the page shows go with the form, so the
       // server applies only what was changed. Without the label list
       // (loading or failed), only assignees are offered.
@@ -487,7 +538,7 @@ export const IssuePage = Html.component({
         session === null || issue === null || !writes(session, role)
           ? null
           : h.details.class("new").children(
-              h.summary("Labels and assignees"),
+              h.summary("Labels, assignees and milestone"),
               writeForm(
                 h,
                 `${base}/labels`,
@@ -529,6 +580,39 @@ export const IssuePage = Html.component({
                   name: "shownAssignees",
                   value: issue.assignees.join(", "),
                 }),
+                // Open milestones, and the issue's own even if closed.
+                ...(repoMilestones === null
+                  ? []
+                  : [
+                      h.input.attrs({
+                        type: "hidden",
+                        name: "shownMilestone",
+                        value: issue.milestone?.title ?? "",
+                      }),
+                      h.label.attr("for", "milestone").children("Milestone"),
+                      h.select
+                        .attrs({ id: "milestone", name: "milestone" })
+                        .children(
+                          h.option.attr("value", "").children("None"),
+                          ...repoMilestones
+                            .filter(
+                              (m) =>
+                                m.state === "open" ||
+                                m.id === issue.milestone?.id,
+                            )
+                            .map((m) =>
+                              h.option
+                                .key(m.id)
+                                .attrs({
+                                  value: m.title,
+                                  ...(m.id === issue.milestone?.id
+                                    ? { selected: "" }
+                                    : {}),
+                                })
+                                .children(m.title),
+                            ),
+                        ),
+                    ]),
                 h.label
                   .attr("for", "assignees")
                   .children("Assignees (logins, separated by commas)"),
@@ -580,6 +664,24 @@ export const IssuePage = Html.component({
                   : ` (${issue.closeReason.replace("_", " ")})`,
               ),
               issue.labels.length === 0 ? null : h.p(...labels(h, issue)),
+              issue.milestone == null
+                ? null
+                : h.p.class("muted").children(
+                    "Milestone: ",
+                    h.a
+                      .attr(
+                        "href",
+                        AppRoute.Issues.href({
+                          params: { owner, name },
+                          search: {
+                            state: "all",
+                            milestone: issue.milestone.title,
+                          },
+                        }),
+                      )
+                      .children(issue.milestone.title),
+                    issue.milestone.state === "closed" ? " (closed)" : "",
+                  ),
               issue.assignees.length === 0
                 ? null
                 : h.p
@@ -667,6 +769,7 @@ export const IssuePage = Html.component({
       GetRepo.layer,
       GetIssue.layer,
       RepoLabels.layer,
+      RepoMilestones.layer,
       IssueComments.layer,
     ]),
   );

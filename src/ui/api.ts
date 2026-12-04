@@ -32,6 +32,7 @@ import {
   Comparison,
   Stargazers,
   Starred,
+  Milestones,
   CommitChecks,
   Check,
   Feed,
@@ -630,6 +631,7 @@ export class ListIssues extends Query.Service<ListIssues>()("ore/ListIssues", {
     labels: Schema.optional(Schema.String),
     assignee: Schema.optional(Schema.String),
     author: Schema.optional(Schema.String),
+    milestone: Schema.optional(Schema.String),
   },
   success: Issues,
   error: ApiError,
@@ -638,7 +640,16 @@ export class ListIssues extends Query.Service<ListIssues>()("ore/ListIssues", {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const ore = yield* Ore;
-      return ({ owner, name, state, before, labels, assignee, author }) =>
+      return ({
+        owner,
+        name,
+        state,
+        before,
+        labels,
+        assignee,
+        author,
+        milestone,
+      }) =>
         ore.get(
           `${repoPath(owner, name)}/issues${query({
             state,
@@ -646,6 +657,7 @@ export class ListIssues extends Query.Service<ListIssues>()("ore/ListIssues", {
             labels,
             assignee,
             author,
+            milestone,
           })}`,
           Issues,
         );
@@ -937,6 +949,28 @@ export class ListStarred extends Query.Service<ListStarred>()(
         ore.get(
           `/user/starred${query({ before: before?.toString() })}`,
           Starred,
+        );
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A repository's milestones (open, closed or all), with issue counts.
+export class RepoMilestones extends Query.Service<RepoMilestones>()(
+  "ore/RepoMilestones",
+  {
+    args: { ...RepoArgs, state: Schema.String },
+    success: Milestones,
+    error: ApiError,
+    staleTime: "15 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, state }) =>
+        ore.get(
+          `${repoPath(owner, name)}/milestones${query({ state })}`,
+          Milestones,
         );
     }),
   ).pipe(Layer.provide(Ore.layer));

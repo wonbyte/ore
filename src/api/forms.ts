@@ -31,6 +31,7 @@ import * as issues from "./issues";
 import * as pulls from "./pulls";
 import * as refs from "./refs";
 import * as reviews from "./reviews";
+import * as milestones from "./milestones";
 import * as stars from "./stars";
 import * as suggestions from "./suggestions";
 import type { RouteParams } from "./router";
@@ -75,7 +76,8 @@ export type FormError =
   | "ref-refused"
   | "repo-exists"
   | "fork-private"
-  | "fork-busy";
+  | "fork-busy"
+  | "milestone-exists";
 
 function errorCode(status: number): FormError | null {
   switch (status) {
@@ -668,6 +670,8 @@ function changes(shown: readonly string[], wanted: readonly string[]) {
 interface Triage {
   readonly labels: { add: string[]; remove: string[] };
   readonly assignees: { add: string[]; remove: string[] };
+  // The title chosen ("" for none), when it differs from what was shown.
+  readonly milestone?: string;
 }
 
 // Applies what the form changed to the issue as it is now, not as the
@@ -694,6 +698,8 @@ const applyTriage: ApiHandler = async (context) => {
     );
   if (triage.assignees.add.length + triage.assignees.remove.length > 0)
     body["assignees"] = merge(current.assignees, triage.assignees);
+  if (triage.milestone !== undefined)
+    body["milestone"] = triage.milestone === "" ? null : triage.milestone;
   if (Object.keys(body).length === 0)
     return new Response(null, { status: 204 });
   return issues.updateIssue({
@@ -718,6 +724,11 @@ export const setIssueLabels = formRoute({
       logins(form.get("shownAssignees") ?? ""),
       logins(form.get("assignees") ?? ""),
     ),
+    // Without the select (no milestones loaded), left as it is.
+    ...(form.get("milestone") !== null &&
+    form.get("milestone") !== (form.get("shownMilestone") ?? "")
+      ? { milestone: form.get("milestone") ?? "" }
+      : {}),
   }),
   back: (params) => issuePath(params),
   done: (params) => issuePath(params),
@@ -797,6 +808,98 @@ export const deleteLabel = formRoute({
   done: (params) => `${labelsPath(params)}?done=deleted`,
   refusal: (status, message) =>
     status === 404 && message === issues.LABEL_NOT_FOUND ? "done" : undefined,
+});
+
+function milestonesPath(params: RouteParams): string {
+  return `${repoPath(params)}/milestones`;
+}
+
+// The milestone a form names, as the API's path parameter.
+function withMilestone(handler: ApiHandler, method: string): ApiHandler {
+  return (context) =>
+    context.request.json().then((body) => {
+      const { id, ...rest } = body as { id: string } & Record<string, unknown>;
+      if (!/^[0-9a-f]{12}$/.test(id))
+        throw new HttpError("not_found", milestones.MILESTONE_NOT_FOUND);
+      return handler({
+        ...context,
+        params: { ...context.params, id },
+        request: new Request(context.url.toString(), {
+          method,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(rest),
+        }),
+      });
+    });
+}
+
+const milestoneExists = (status: number) =>
+  status === 409 ? ("milestone-exists" as const) : undefined;
+
+// POST /<owner>/<name>/milestones: create a milestone (writers).
+export const createMilestone = formRoute({
+  handler: milestones.createMilestone,
+  body: (form) => ({
+    title: (form.get("title") ?? "").trim(),
+    description: field(form, "description"),
+    dueOn: form.get("dueOn") ?? "",
+  }),
+  back: milestonesPath,
+  done: (params) => `${milestonesPath(params)}?done=created`,
+  refusal: milestoneExists,
+});
+
+// POST /<owner>/<name>/milestones/edit: change its title, due date and
+// description: only what was changed from what the page showed, so a save
+// does not put back what another writer changed meanwhile.
+export const updateMilestone = formRoute({
+  handler: withMilestone(milestones.updateMilestone, "PATCH"),
+  body: (form) => {
+    const title = (form.get("title") ?? "").trim();
+    const dueOn = form.get("dueOn") ?? "";
+    const description = field(form, "description");
+    return {
+      id: form.get("id") ?? "",
+      ...(title !== (form.get("shownTitle") ?? "") ? { title } : {}),
+      ...(dueOn !== (form.get("shownDueOn") ?? "")
+        ? { dueOn: dueOn === "" ? null : dueOn }
+        : {}),
+      ...(description !== (form.get("shownDescription") ?? "")
+        ? { description }
+        : {}),
+    };
+  },
+  back: milestonesPath,
+  done: (params) => `${milestonesPath(params)}?done=saved`,
+  refusal: milestoneExists,
+});
+
+// POST /<owner>/<name>/milestones/state: close or reopen it; back to the
+// list it was on.
+export const setMilestoneState = formRoute({
+  handler: withMilestone(milestones.updateMilestone, "PATCH"),
+  body: (form) => ({
+    id: form.get("id") ?? "",
+    state: form.get("state") === "open" ? "open" : "closed",
+  }),
+  back: milestonesPath,
+  done: (params, answer) =>
+    (answer as { state?: unknown } | null)?.state === "open"
+      ? `${milestonesPath(params)}?state=closed&done=reopened`
+      : `${milestonesPath(params)}?done=closed`,
+});
+
+// POST /<owner>/<name>/milestones/delete: delete it (writers); one
+// already gone is what was asked.
+export const deleteMilestone = formRoute({
+  handler: withMilestone(milestones.deleteMilestone, "DELETE"),
+  body: (form) => ({ id: form.get("id") ?? "" }),
+  back: milestonesPath,
+  done: (params) => `${milestonesPath(params)}?done=deleted`,
+  refusal: (status, message) =>
+    status === 404 && message === milestones.MILESTONE_NOT_FOUND
+      ? "done"
+      : undefined,
 });
 
 function pullPath(params: RouteParams): string {

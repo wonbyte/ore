@@ -249,8 +249,33 @@ export const Issue = Schema.Struct({
   createdAt: Schema.String,
   closeReason: Schema.optional(Schema.String),
   closedByPull: Schema.optional(Schema.Number),
+  milestone: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        id: Schema.String,
+        title: Schema.String,
+        state: Schema.String,
+        dueOn: Schema.NullOr(Schema.String),
+      }),
+    ),
+  ),
 });
 export type Issue = typeof Issue.Type;
+
+// A repository's milestones, with their issue counts.
+export const Milestone = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  description: Schema.String,
+  dueOn: Schema.NullOr(Schema.String),
+  state: Schema.String,
+  open: Schema.Number,
+  closed: Schema.Number,
+});
+export type Milestone = typeof Milestone.Type;
+export const Milestones = Schema.Struct({
+  milestones: Schema.Array(Milestone),
+});
 
 export const Issues = Schema.Struct({
   issues: Schema.Array(Issue),

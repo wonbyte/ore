@@ -261,7 +261,33 @@ export interface IssueRecord {
   readonly closedBy?: string;
   readonly closeReason?: IssueCloseReason;
   readonly closedByPull?: number;
+  // The id of its milestone, if any. A milestone deleted since is no
+  // longer shown.
+  readonly milestone?: string;
 }
+
+// A milestone: a set of issues working towards a date. `dueOn` is a
+// calendar date (YYYY-MM-DD) or null.
+export interface MilestoneRecord {
+  readonly id: string;
+  readonly title: string;
+  readonly description: string;
+  readonly dueOn: string | null;
+  readonly state: IssueState;
+  readonly createdAt: string;
+  readonly closedAt?: string;
+}
+
+// One issue in a milestone's index, with whether it is closed: what the
+// milestone's progress counts. Kept by catalog.syncMilestoneIssue after
+// each issue write that changes either.
+export interface MilestoneIssue {
+  readonly n: number;
+  readonly closed: boolean;
+}
+
+export const MAX_MILESTONES_PER_REPO = 100;
+export const MAX_ISSUES_PER_MILESTONE = 1500;
 
 export interface IssueCommentRecord {
   readonly id: string;
@@ -292,6 +318,8 @@ export const MAX_ASSIGNEES_PER_ISSUE = 10;
 export {
   MAX_LABEL_DESCRIPTION,
   MAX_LABEL_NAME,
+  MAX_MILESTONE_DESCRIPTION,
+  MAX_MILESTONE_TITLE,
   MAX_SUGGESTIONS_PER_COMMIT,
 } from "./limits";
 // The most issues one pull request's merge closes.
@@ -557,6 +585,10 @@ export const keys = {
   repoStars: (repo: RepoRef) =>
     `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:stars`,
   userStars: (login: string) => `{ore:user:${login}}:stars`,
+  repoMilestones: (repo: RepoRef) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:milestones`,
+  milestoneIssues: (repo: RepoRef, id: string) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:milestone:${id}:issues`,
   repoLabels: (repo: RepoRef) =>
     `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:labels`,
   commitChecks: (repo: RepoRef, sha: string) =>

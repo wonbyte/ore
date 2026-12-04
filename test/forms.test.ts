@@ -3339,4 +3339,204 @@ describe("web UI forms", () => {
     await createRepo(owner, name);
     expect((await starred(writer)).repos).toEqual([]);
   });
+
+  it("plans issues with milestones through the API and the pages", async () => {
+    const { owner, writer, repo } = await pullFixture();
+    const api = (method: string, path: string, token: string, body?: unknown) =>
+      call(method, `/api/repos/${repo}${path}`, {
+        token,
+        ...(body === undefined ? {} : { body }),
+      });
+    const list = async (state = "all") =>
+      (
+        (await (
+          await api("GET", `/milestones?state=${state}`, owner.token)
+        ).json()) as {
+          milestones: {
+            id: string;
+            title: string;
+            state: string;
+            dueOn: string | null;
+            open: number;
+            closed: number;
+          }[];
+        }
+      ).milestones;
+
+    // Writers only, valid fields, titles unique without case.
+    const reader = await createUser();
+    await call("PUT", `/api/repos/${repo}/collaborators/${reader.login}`, {
+      token: owner.token,
+      body: { role: "read" },
+    });
+    expect(
+      (await api("POST", "/milestones", reader.token, { title: "v1" })).status,
+    ).toBe(403);
+    expect(
+      (
+        await api("POST", "/milestones", writer.token, {
+          title: "v1",
+          dueOn: "2027-02-30",
+        })
+      ).status,
+    ).toBe(422);
+    const made = await api("POST", "/milestones", writer.token, {
+      title: "v1",
+      dueOn: "2027-03-01",
+      description: "First release",
+    });
+    expect(made.status).toBe(201);
+    const v1 = (await made.json()) as { id: string };
+    expect(
+      (await api("POST", "/milestones", writer.token, { title: "V1" })).status,
+    ).toBe(409);
+    await api("POST", "/milestones", writer.token, { title: "later" });
+
+    // Issues join it; the counts follow their states.
+    const open = async (title: string, body: Record<string, unknown> = {}) =>
+      (await (
+        await api("POST", "/issues", writer.token, { title, ...body })
+      ).json()) as { number: number; milestone: { title: string } | null };
+    const a = await open("a", { milestone: "v1" });
+    expect(a.milestone).toMatchObject({ id: v1.id, title: "v1" });
+    const b = await open("b");
+    expect(b.milestone).toBeNull();
+    // Setting one is a writer's: the reader's issue cannot.
+    expect(
+      (
+        await api("POST", "/issues", reader.token, {
+          title: "c",
+          milestone: "v1",
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await api("PATCH", `/issues/${b.number}`, writer.token, {
+          milestone: "nope",
+        })
+      ).status,
+    ).toBe(422);
+    await api("PATCH", `/issues/${b.number}`, writer.token, {
+      milestone: "V1",
+    });
+    await api("PATCH", `/issues/${a.number}`, writer.token, {
+      state: "closed",
+    });
+    expect((await list()).find((m) => m.title === "v1")).toMatchObject({
+      open: 1,
+      closed: 1,
+    });
+    // Moving an issue moves its count.
+    await api("PATCH", `/issues/${b.number}`, writer.token, {
+      milestone: "later",
+    });
+    expect((await list()).map((m) => [m.title, m.open, m.closed])).toEqual([
+      ["v1", 0, 1],
+      ["later", 1, 0],
+    ]);
+    // The filter finds its issues.
+    const filtered = (await (
+      await api("GET", `/issues?state=all&milestone=v1`, owner.token)
+    ).json()) as { issues: { number: number }[] };
+    expect(filtered.issues.map((i) => i.number)).toEqual([a.number]);
+    // Clearing takes it out.
+    await api("PATCH", `/issues/${b.number}`, writer.token, {
+      milestone: null,
+    });
+    expect((await list()).find((m) => m.title === "later")).toMatchObject({
+      open: 0,
+      closed: 0,
+    });
+
+    // From the pages.
+    const browser = await signIn(writer);
+    const page = await (
+      await call("GET", `/${repo}/milestones`, {
+        headers: { cookie: browser.cookie },
+      })
+    ).text();
+    expect(page).toContain("Due 2027-03-01");
+    expect(page).toContain("100% complete");
+    expect(page).toContain(`action="/${repo}/milestones/edit"`);
+    const base = `/${repo}/milestones`;
+    expect(
+      (
+        await post(browser, base, {
+          csrf: browser.csrf,
+          title: "LATER",
+          dueOn: "",
+          description: "",
+        })
+      ).headers.get("location"),
+    ).toBe(`${base}?error=milestone-exists`);
+    expect(
+      (
+        await post(browser, `${base}/edit`, {
+          csrf: browser.csrf,
+          id: v1.id,
+          shownTitle: "v1",
+          shownDueOn: "2027-03-01",
+          shownDescription: "First release",
+          title: "v1.0",
+          dueOn: "",
+          description: "First release",
+        })
+      ).headers.get("location"),
+    ).toBe(`${base}?done=saved`);
+    expect((await list()).find((m) => m.id === v1.id)).toMatchObject({
+      title: "v1.0",
+      dueOn: null,
+    });
+    expect(
+      (
+        await post(browser, `${base}/state`, {
+          csrf: browser.csrf,
+          id: v1.id,
+          state: "closed",
+        })
+      ).headers.get("location"),
+    ).toBe(`${base}?done=closed`);
+    expect((await list("closed")).map((m) => m.title)).toEqual(["v1.0"]);
+    // The issue page offers its milestone, closed as it is, and the triage
+    // form sets another.
+    const issuePage = await (
+      await call("GET", `/${repo}/issues/${a.number}`, {
+        headers: { cookie: browser.cookie },
+      })
+    ).text();
+    expect(issuePage).toContain("Milestone: ");
+    expect(issuePage).toContain("(closed)");
+    expect(issuePage).toContain('name="shownMilestone" value="v1.0"');
+    expect(
+      (
+        await post(browser, `/${repo}/issues/${a.number}/labels`, {
+          csrf: browser.csrf,
+          shownAssignees: "",
+          assignees: "",
+          shownMilestone: "v1.0",
+          milestone: "later",
+        })
+      ).headers.get("location"),
+    ).toBe(`/${repo}/issues/${a.number}`);
+    expect((await list()).map((m) => [m.title, m.open, m.closed])).toEqual([
+      ["v1.0", 0, 0],
+      ["later", 0, 1],
+    ]);
+    // Deleting leaves its issues without one; deleting again is done.
+    const later = (await list()).find((m) => m.title === "later")!;
+    for (let i = 0; i < 2; i++)
+      expect(
+        (
+          await post(browser, `${base}/delete`, {
+            csrf: browser.csrf,
+            id: later.id,
+          })
+        ).headers.get("location"),
+      ).toBe(`${base}?done=deleted`);
+    const after = (await (
+      await api("GET", `/issues/${a.number}`, owner.token)
+    ).json()) as { milestone: unknown };
+    expect(after.milestone).toBeNull();
+  });
 });
