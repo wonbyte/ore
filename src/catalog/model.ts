@@ -124,8 +124,11 @@ export interface RepoRecord {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly lastPushAt: string | null;
-  // Present on repositories created by import.
+  // Present on repositories created by import or fork.
   readonly importSource?: ImportSource;
+  // Present on forks: the repository this one was copied from, as it was
+  // named then.
+  readonly forkedFrom?: { readonly owner: string; readonly name: string };
 }
 
 export type CollaboratorRole = Exclude<Role, "none">;

@@ -3060,4 +3060,120 @@ describe("web UI forms", () => {
       ).status,
     ).toBe(404);
   });
+
+  it("forks a repository through the API and the fork form", async () => {
+    const { owner, writer, name, repo, baseSha, headSha } = await pullFixture();
+    const fork = (token: string, body: Record<string, unknown>) =>
+      call("POST", `/api/repos/${repo}/forks`, { token, body });
+    const ready = async (full: string, token: string) => {
+      for (let i = 0; i < 100; i++) {
+        const view = (await (
+          await call("GET", `/api/repos/${full}`, { token })
+        ).json()) as Record<string, unknown>;
+        if (view["state"] !== "importing") return view;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      throw new Error("fork did not finish");
+    };
+    const branches = async (full: string, token: string) =>
+      (
+        (await (
+          await call("GET", `/api/repos/${full}/branches`, { token })
+        ).json()) as { branches: { name: string; oid: string }[] }
+      ).branches
+        .map((b) => `${b.name}=${b.oid}`)
+        .sort();
+
+    // The source is private: its fork may not be public.
+    expect((await fork(writer.token, { visibility: "public" })).status).toBe(
+      422,
+    );
+    expect(
+      (await fork(writer.token, { defaultBranchOnly: "yes" })).status,
+    ).toBe(422);
+    // Someone who cannot read it does not see it.
+    const stranger = await createUser();
+    expect((await fork(stranger.token, {})).status).toBe(404);
+
+    const made = await fork(writer.token, {});
+    expect([201, 202]).toContain(made.status);
+    expect(await made.json()).toMatchObject({
+      owner: writer.login,
+      name,
+      visibility: "private",
+      forkedFrom: repo,
+      yourRole: "admin",
+    });
+    const copy = `${writer.login}/${name}`;
+    expect(await ready(copy, writer.token)).toMatchObject({
+      state: "active",
+      defaultBranch: "main",
+      forkedFrom: repo,
+    });
+    expect(await branches(copy, writer.token)).toEqual(
+      [`feature=${headSha}`, `main=${baseSha}`].sort(),
+    );
+    // The name is now taken.
+    expect((await fork(writer.token, {})).status).toBe(409);
+
+    // From the form: another name, the default branch only.
+    const browser = await signIn(writer);
+    const page = await (
+      await call("GET", `/${repo}/fork`, {
+        headers: { cookie: browser.cookie },
+      })
+    ).text();
+    expect(page).toContain(`action="/${repo}/fork"`);
+    expect(page).toContain("Copy only the main branch");
+    expect(page).toContain("The fork of a private repository is private.");
+    const repoPage = await (
+      await call("GET", `/${repo}`, { headers: { cookie: browser.cookie } })
+    ).text();
+    expect(repoPage).toContain(`href="/${repo}/fork"`);
+    const posted = await post(browser, `/${repo}/fork`, {
+      csrf: browser.csrf,
+      name: " slim ",
+      description: "",
+      visibility: "private",
+      defaultBranchOnly: "1",
+    });
+    expect(posted.headers.get("location")).toBe(`/${writer.login}/slim`);
+    expect(await ready(`${writer.login}/slim`, writer.token)).toMatchObject({
+      state: "active",
+      description: "",
+      forkedFrom: repo,
+    });
+    expect(await branches(`${writer.login}/slim`, writer.token)).toEqual([
+      `main=${baseSha}`,
+    ]);
+    const forkPage = await (
+      await call("GET", `/${writer.login}/slim`, {
+        headers: { cookie: browser.cookie },
+      })
+    ).text();
+    expect(forkPage).toContain("Forked from");
+    // A name already taken comes back with its own error.
+    expect(
+      (
+        await post(browser, `/${repo}/fork`, {
+          csrf: browser.csrf,
+          name: "slim",
+          visibility: "private",
+        })
+      ).headers.get("location"),
+    ).toBe(`/${repo}/fork?error=repo-exists`);
+    expect(
+      (
+        await post(browser, `/${repo}/fork`, {
+          csrf: browser.csrf,
+          name: "open",
+          visibility: "public",
+        })
+      ).headers.get("location"),
+    ).toBe(`/${repo}/fork?error=fork-private`);
+    // The source's owner is untouched.
+    expect(await branches(repo, owner.token)).toEqual(
+      [`feature=${headSha}`, `main=${baseSha}`].sort(),
+    );
+  });
 });

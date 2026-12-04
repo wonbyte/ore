@@ -1,7 +1,7 @@
 // The life of an imported repository after the import call returns.
 //
 // Artifacts copies the source in the background. Until it is done, get()
-// on the storage throws IMPORT_IN_PROGRESS; once done, get() succeeds; if
+// on the storage throws IMPORT_IN_PROGRESS (FORK_IN_PROGRESS for a fork); once done, get() succeeds; if
 // the copy was dropped, get() throws NOT_FOUND. Every read of an
 // "importing" repository asks, and moves the record on:
 //
@@ -47,7 +47,11 @@ export async function reconcileImport(
   } catch (error) {
     const code = artifactsErrorCode(error);
     let failure: string | null = null;
-    if (code === "IMPORT_IN_PROGRESS" || code === "CREATE_IN_PROGRESS") {
+    if (
+      code === "IMPORT_IN_PROGRESS" ||
+      code === "CREATE_IN_PROGRESS" ||
+      code === "FORK_IN_PROGRESS"
+    ) {
       if (age <= IMPORT_MAX_AGE_MS) return repo;
       failure = `the import was still running after ${Math.round(IMPORT_MAX_AGE_MS / 3_600_000)} hours and was given up`;
     } else if (code === "NOT_FOUND") {

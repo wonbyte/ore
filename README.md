@@ -261,6 +261,20 @@ failed. Admins see importing and failed imports in their repository
 listing and can edit their metadata; everyone else sees nothing until
 the import is active.
 
+### Forking
+
+`POST /api/repos/:owner/:name/forks` copies a repository the caller can
+read into a new one under the caller, or an organization they
+administer, through Artifacts' fork. The body takes `owner`, `name` (the
+source's by default), `description` (the source's by default),
+`visibility` (the source's by default; a private repository's fork must
+be private) and `defaultBranchOnly` (copy only the default branch; false
+by default). Like an import, the copy may still be running when the call
+returns: the fork is `importing` with the source as its import source
+and answers 202, then moves to `active` or `import_failed` the same way.
+A fork records its source as `forkedFrom` (`owner/name`), shown on its
+page; it shares nothing with the source afterwards.
+
 ### Creating and deleting
 
 A create reserves the name on the owner's list (checking the owner's
@@ -468,34 +482,36 @@ a CI run at a branch's tip and re-run a finished one. Writers also
 create and delete branches and tags from the branches page, and edit a
 text file (Edit on its page), write a new one (New file in the tree) or
 delete a file (on its page) as a commit to a branch, through its rules.
-A repository's admins get a settings page (`/<owner>/<name>/settings`)
-with forms for its description, visibility and default branch, its
-collaborators, its branch rules (listed in words, each added, changed or
-removed in fields) and tag rules (both also editable as the API's JSON),
-its CI secrets (names only once set; a value is never shown again), its
-push mirror, and deleting it (once its full name is typed). The home
-page has forms to create a repository (for yourself or an organization)
-and to import one from a public https remote (its page shows the import
-while it runs, and a failed one with a link to delete it), settings have
-one to create an organization, whose page (`/settings/orgs/<org>`,
-linked from its owner page for its members) lists its members, with
-forms for its admins to add, re-role and remove them; and settings list
-your tokens with forms to create and revoke them (admin-scoped sessions
-only, as in the API). A new token's secret is shown once at
-`/settings/new-token`: the form's answer carries it there in a
-five-minute cookie sealed to the session and sent only to that path,
-which the first view clears, so it never goes in a URL and reloading
-cannot mint another. Every form, sign-in and sign-out included, is a
-plain form post that answers with a redirect, so it works before the
-script loads; a form the API refuses comes back to its page with a fixed
-error code (`expired`, `invalid`, `forbidden`, `missing`, `conflict`,
-`too-large`, `cannot-merge` when a merge is blocked or the branch moved,
-`no-pipeline` when a ref has nothing to run, `run-active` for a re-run
-of an unfinished run, `ci-secrets` when the pipeline's secrets are
-missing or withheld from that ref, `ci-unavailable`, and `branch-kept`
-when a merged branch could not be deleted). Pages are `no-store` and
-send a Content-Security-Policy that allows scripts and styles from ore
-only.
+Signed in with an admin-scoped session, anyone who can read a repository
+forks it (Fork on its page, `/<owner>/<name>/fork`); a fork's page names
+its source. A repository's admins get a settings page
+(`/<owner>/<name>/settings`) with forms for its description, visibility
+and default branch, its collaborators, its branch rules (listed in
+words, each added, changed or removed in fields) and tag rules (both
+also editable as the API's JSON), its CI secrets (names only once set; a
+value is never shown again), its push mirror, and deleting it (once its
+full name is typed). The home page has forms to create a repository (for
+yourself or an organization) and to import one from a public https
+remote (its page shows the import while it runs, and a failed one with a
+link to delete it), settings have one to create an organization, whose
+page (`/settings/orgs/<org>`, linked from its owner page for its
+members) lists its members, with forms for its admins to add, re-role
+and remove them; and settings list your tokens with forms to create and
+revoke them (admin-scoped sessions only, as in the API). A new token's
+secret is shown once at `/settings/new-token`: the form's answer carries
+it there in a five-minute cookie sealed to the session and sent only to
+that path, which the first view clears, so it never goes in a URL and
+reloading cannot mint another. Every form, sign-in and sign-out
+included, is a plain form post that answers with a redirect, so it works
+before the script loads; a form the API refuses comes back to its page
+with a fixed error code (`expired`, `invalid`, `forbidden`, `missing`,
+`conflict`, `too-large`, `cannot-merge` when a merge is blocked or the
+branch moved, `no-pipeline` when a ref has nothing to run, `run-active`
+for a re-run of an unfinished run, `ci-secrets` when the pipeline's
+secrets are missing or withheld from that ref, `ci-unavailable`, and
+`branch-kept` when a merged branch could not be deleted). Pages are
+`no-store` and send a Content-Security-Policy that allows scripts and
+styles from ore only.
 
 The browser bundle is built by `npm run build:ui` (Vite, `ui/`) into
 `public/ui/`, which Workers static assets serve; `check`, `test`, `dev`,
@@ -766,6 +782,7 @@ route means an admin-scoped token is required.
 | `GET /api/repos/:owner/:name`                                           | read             | metadata, clone URL and the caller's role                                                                                                                                                                                                                                                                                   |
 | `PATCH /api/repos/:owner/:name`                                         | admin            | change description, visibility or default branch                                                                                                                                                                                                                                                                            |
 | `DELETE /api/repos/:owner/:name`                                        | admin            | delete the repository and its objects                                                                                                                                                                                                                                                                                       |
+| `POST /api/repos/:owner/:name/forks`                                    | read, PAT(admin) | fork it: `{ owner?, name?, description?, visibility?, defaultBranchOnly? }`; 202 while the copy runs                                                                                                                                                                                                                        |
 | `GET`/`PUT /api/repos/:owner/:name/branch-rules`                        | read / admin     | `{ rules: [{ pattern, requiredRole?, allowDelete?, allowForcePush?, requireCiPass?, requiredChecks?, requiredApprovals?: { humans?, agents? }, requireResolvedThreads?, dismissStaleApprovals? }], tagRules?: [{ pattern, requiredRole?, allowUpdate?, allowDelete? }] }`; one per pattern; `shown?` digest: 409 if changed |
 | `GET /api/repos/:owner/:name/collaborators`                             | admin            | the collaborators and their roles                                                                                                                                                                                                                                                                                           |
 | `PUT`/`DELETE /api/repos/:owner/:name/collaborators/:login`             | admin            | `{ role: "read" \| "write" \| "admin" }`                                                                                                                                                                                                                                                                                    |
@@ -1121,6 +1138,7 @@ read for the ore-ci deploy.
 | 6ab  | Compare two refs, and open a pull request from the comparison                                                     | done     |
 | 6ac  | Edit and create text files from the web UI as commits to a branch                                                 | done     |
 | 6ad  | Delete files from the API and the web UI as commits to a branch                                                   | done     |
+| 6ae  | Fork a repository from the API and the web UI                                                                     | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be
