@@ -25,7 +25,7 @@ import {
   type UserRecord,
   type Visibility,
 } from "../catalog/model";
-import { HttpError, isHttpError, unauthorized } from "../errors";
+import { archivedError, HttpError, isHttpError, unauthorized } from "../errors";
 import type { BranchRule, BranchRules, Role, TagRule } from "../git/policy";
 import { roleAtLeast } from "../git/policy";
 import { isValidBranchName, isValidBranchPattern } from "../git/refs";
@@ -205,13 +205,6 @@ export async function loadRepo(
   )
     throw archivedError();
   return { principal, repo, role };
-}
-
-export const ARCHIVED_REASON =
-  "this repository is archived and read-only; an admin can unarchive it";
-
-export function archivedError(): HttpError {
-  return new HttpError("forbidden", ARCHIVED_REASON);
 }
 
 // `forkedFrom` is the source's full name, given only to callers who can
@@ -1296,9 +1289,18 @@ async function setArchived(
     return rest;
   });
   context.logger.info(archived ? "repo.archived" : "repo.unarchived", {
+    owner: updated.owner,
+    repo: updated.name,
     by: login,
   });
-  return json(repoView(updated, context.env, access.role));
+  return json(
+    repoView(
+      updated,
+      context.env,
+      access.role,
+      await readableSource(context, access),
+    ),
+  );
 }
 
 // PUT /api/repos/:owner/:name/archive

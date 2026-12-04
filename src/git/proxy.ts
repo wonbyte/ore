@@ -19,7 +19,7 @@
 import { reconcileImport } from "../catalog/imports";
 import type { Catalog } from "../catalog/catalog";
 import type { RepoRecord } from "../catalog/model";
-import { HttpError, unauthorized } from "../errors";
+import { archivedError, HttpError, unauthorized } from "../errors";
 import { pushEventsFor } from "../events/push";
 import {
   concatBytes,
@@ -151,10 +151,7 @@ export async function authorizeRepo(
   }
   // An archived repository takes no pushes and no LFS uploads.
   if (repo.archived !== undefined && roleAtLeast(required, "write"))
-    throw new HttpError(
-      "forbidden",
-      "this repository is archived and read-only; an admin can unarchive it",
-    );
+    throw archivedError();
 
   return { repo, principal, role };
 }

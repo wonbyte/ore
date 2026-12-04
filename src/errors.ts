@@ -68,3 +68,12 @@ export function unauthorized(reason = "authentication required"): HttpError {
     "WWW-Authenticate": 'Basic realm="ore"',
   });
 }
+
+// An archived repository's refusal of any write (README, "Creating,
+// moving and deleting"); forms match it to say so.
+export const ARCHIVED_REASON =
+  "this repository is archived and read-only; an admin can unarchive it";
+
+export function archivedError(): HttpError {
+  return new HttpError("forbidden", ARCHIVED_REASON);
+}

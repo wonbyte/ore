@@ -27,7 +27,7 @@ import {
   loading,
   markdown,
   pullTabs,
-  isArchived,
+  writesLocked,
   repoHeader,
   writeForm,
 } from "../views";
@@ -406,7 +406,7 @@ export const PullFilesPage = Html.component({
         session === null ||
         session.scope === "read" ||
         !open ||
-        isArchived(h.queries.repo)
+        writesLocked(h.queries.repo)
           ? null
           : session.csrf;
       const target =

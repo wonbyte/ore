@@ -24,7 +24,7 @@ import {
   failed,
   formError,
   loading,
-  isArchived,
+  writesLocked,
   repoHeader,
   RestoreText,
   writeForm,
@@ -248,7 +248,7 @@ export const EditPage = Html.component({
             // As the API decides: a read-only session writes nothing;
             // comments are their author's alone; issues and pull requests
             // also their writers'.
-            const archived = isArchived(h.queries.repo);
+            const archived = writesLocked(h.queries.repo);
             const allowed =
               session.scope !== "read" &&
               !archived &&
@@ -257,13 +257,15 @@ export const EditPage = Html.component({
               return h.p
                 .class("muted")
                 .children(
-                  archived
-                    ? "This repository is archived, so it is read-only."
-                    : session.scope === "read"
-                      ? "This session is read-only: sign in with a token that writes to edit."
-                      : isComment
-                        ? "Only its author can edit this comment."
-                        : `Only its author or a writer can edit this ${what}.`,
+                  archived && !AsyncResult.isSuccess(h.queries.repo)
+                    ? "Loading the repository…"
+                    : archived
+                      ? "This repository is archived, so it is read-only."
+                      : session.scope === "read"
+                        ? "This session is read-only: sign in with a token that writes to edit."
+                        : isComment
+                          ? "Only its author can edit this comment."
+                          : `Only its author or a writer can edit this ${what}.`,
                 );
             const action =
               kind === "comment"

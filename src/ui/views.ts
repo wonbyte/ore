@@ -45,9 +45,10 @@ export function administers(repo: RepoQuery): boolean {
   );
 }
 
-// Whether a repository query says it is archived (read-only).
-export function isArchived(repo: RepoQuery): boolean {
-  return AsyncResult.isSuccess(repo) && repo.value.archived !== undefined;
+// Whether a page must not offer writes to a repository: it is archived,
+// or its query has not loaded (so whether it is archived is not known).
+export function writesLocked(repo: RepoQuery): boolean {
+  return !AsyncResult.isSuccess(repo) || repo.value.archived !== undefined;
 }
 
 export function repoHeader<Msg>(

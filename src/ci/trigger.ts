@@ -193,7 +193,9 @@ export async function startRunsForPushes(
     if (
       repo === null ||
       repo.state !== "active" ||
-      repo.generation !== first.generation
+      repo.generation !== first.generation ||
+      // Archived since the push: no runs (and no mirror pushes) start.
+      repo.archived !== undefined
     )
       return;
     for (const event of newest.values()) {

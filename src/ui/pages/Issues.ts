@@ -24,7 +24,7 @@ import {
   loading,
   markdown,
   pager,
-  isArchived,
+  writesLocked,
   repoHeader,
   stateBadge,
   writeForm,
@@ -158,7 +158,7 @@ export const IssuesPage = Html.component({
           // A read-scoped session cannot write: no form it would lose.
           session === null ||
           session.scope === "read" ||
-          isArchived(h.queries.repo)
+          writesLocked(h.queries.repo)
             ? null
             : h.details.class("new").children(
                 h.summary("New issue"),
@@ -476,7 +476,7 @@ export const IssuePage = Html.component({
         : undefined;
       // Only what the API would accept: a read-scoped session writes
       // nothing, and only the author or a writer closes or reopens.
-      const archived = isArchived(h.queries.repo);
+      const archived = writesLocked(h.queries.repo);
       const mayChange =
         session !== null &&
         !archived &&
