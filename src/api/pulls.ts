@@ -934,9 +934,16 @@ async function compareSide(
   if (given === "")
     throw new HttpError("unprocessable", `${field} is required`);
   const named = await resolveRefName(context, repo, given);
-  if (named !== null) return named;
-  if (isValidOid(given) && (await commitOrNull(context, repo, given)) !== null)
-    return { ref: null, oid: given };
+  // A tag may point at a tree or a blob: no side to compare.
+  if (named !== null) {
+    if ((await commitOrNull(context, repo, named.oid)) === null)
+      throw new HttpError("not_found", `${field} names no commit`);
+    return named;
+  }
+  // Ids are lower-case hex; one pasted in capitals still names it.
+  const oid = given.toLowerCase();
+  if (isValidOid(oid) && (await commitOrNull(context, repo, oid)) !== null)
+    return { ref: null, oid };
   throw new HttpError(
     "not_found",
     `${field} names no branch, tag or commit of this repository`,

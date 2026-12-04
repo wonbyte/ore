@@ -624,7 +624,14 @@ export const createPull = formRoute({
       ...(base !== "" ? { base } : {}),
     };
   },
-  back: (params) => `${repoPath(params)}/pulls`,
+  // Back to the comparison it was opened from, or the list.
+  back: (params, form) =>
+    form?.get("from") === "compare"
+      ? `${repoPath(params)}/compare?${new URLSearchParams({
+          base: form.get("base") ?? "",
+          head: form.get("head") ?? "",
+        }).toString()}`
+      : `${repoPath(params)}/pulls`,
   done: (params, answer) =>
     `${repoPath(params)}/pulls/${String((answer as { number?: unknown } | null)?.number ?? "")}`,
   // The catalog's duplicate refusal: another open pull request already
