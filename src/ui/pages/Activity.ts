@@ -52,6 +52,8 @@ const PULL_VERBS: Record<string, string> = {
   commented: "commented on",
   thread_resolved: "resolved a thread on",
   thread_reopened: "reopened a thread on",
+  auto_merge_enabled: "turned on auto-merge for",
+  auto_merge_disabled: "turned off auto-merge for",
 };
 
 const ISSUE_VERBS: Record<string, string> = {

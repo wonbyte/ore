@@ -1,6 +1,7 @@
 // The route table. Git routes are matched before this table (see
 // src/index.ts) because they share the "/<owner>/<repo>" shape.
 
+import * as automerge from "./automerge";
 import * as ci from "./ci";
 import * as h from "./handlers";
 import * as pulls from "./pulls";
@@ -233,6 +234,16 @@ export function buildRouter(): Router<h.ApiHandler> {
       pulls.listPullFiles,
     )
     .add("PUT", "/api/repos/:owner/:name/pulls/:number/merge", pulls.mergePull)
+    .add(
+      "PUT",
+      "/api/repos/:owner/:name/pulls/:number/auto-merge",
+      automerge.enableAutoMerge,
+    )
+    .add(
+      "DELETE",
+      "/api/repos/:owner/:name/pulls/:number/auto-merge",
+      automerge.disableAutoMerge,
+    )
     .add("GET", "/api/repos/:owner/:name/events", events.listEvents)
     .add("GET", "/api/repos/:owner/:name/commits/:sha", pulls.getCommit)
     .add("GET", "/api/repos/:owner/:name/compare", pulls.compareRefs)
@@ -423,6 +434,16 @@ export function buildFormRouter(): Router<h.ApiHandler> {
       forms.dismissReview,
     )
     .add("POST", "/:owner/:name/pulls/:number/merge", forms.mergePull)
+    .add(
+      "POST",
+      "/:owner/:name/pulls/:number/auto-merge",
+      forms.enableAutoMerge,
+    )
+    .add(
+      "POST",
+      "/:owner/:name/pulls/:number/auto-merge/disable",
+      forms.disableAutoMerge,
+    )
     .add("POST", "/:owner/:name/pulls/:number/state", forms.setPullState)
     .add("POST", "/:owner/:name/pulls/:number/draft", forms.setPullDraft)
     .add(

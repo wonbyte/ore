@@ -1453,3 +1453,15 @@ progress {
   margin: 0.5rem 0;
   color: var(--muted);
 }
+
+/* A pull request set to merge on its own, above its merge form. */
+.auto-merge {
+  margin: 0.5rem 0 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.auto-merge p {
+  margin: 0 0 0.5rem;
+}

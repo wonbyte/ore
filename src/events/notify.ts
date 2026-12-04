@@ -111,6 +111,13 @@ export async function notifyThreads(
         event.draft === true
       )
         continue;
+      // Auto-merge turned on or off is shown on the pull request, not sent.
+      if (
+        event.type === "pull_request" &&
+        (event.action === "auto_merge_enabled" ||
+          event.action === "auto_merge_disabled")
+      )
+        continue;
       const [watchers, subscribers] = await Promise.all([
         catalog.getWatchers(repo),
         catalog.getThreadSubscribers(repo, kind, event.number),

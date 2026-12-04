@@ -669,7 +669,7 @@ function withoutDraft(pull: PullRequestRecord): PullRequestRecord {
 // ---- events ------------------------------------------------------------------
 
 export async function emit(
-  context: ApiContext,
+  context: Pick<ApiContext, "env" | "logger">,
   repo: RepoRecord,
   pull: PullRequestRecord,
   action: PullRequestAction,
@@ -955,7 +955,7 @@ export const listPulls: ApiHandler = async (context) => {
 };
 
 // A pull request in a list: a fork's head named as it was when opened.
-function listed(pull: PullRequestRecord) {
+export function listed(pull: PullRequestRecord) {
   const { headRepo, ...rest } = pull;
   return headRepo === undefined
     ? rest

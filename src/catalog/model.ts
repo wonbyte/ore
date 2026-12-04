@@ -217,6 +217,23 @@ export interface OpenPull {
 
 export type MergeMethod = "merge" | "squash" | "fast-forward";
 
+export interface AutoMerge {
+  readonly by: string;
+  readonly at: string;
+  readonly method: MergeMethod;
+  readonly deleteHeadBranch?: true;
+}
+
+// One pull request waiting to merge on its own, in the site-wide list the
+// sweep reads. The list is written first and pruned on read, so an entry
+// may name a pull request that no longer waits.
+export interface AutoMergeEntry {
+  readonly owner: string;
+  readonly name: string;
+  readonly generation: string;
+  readonly number: number;
+}
+
 // A pull request: a request to bring the head branch's commits into the
 // base branch, both in the same repository. The branches' commits are
 // read live from Artifacts; the record keeps what Artifacts cannot say.
@@ -245,6 +262,9 @@ export interface PullRequestRecord {
   // A draft: open for review and comment, but not to be merged until it
   // is marked ready.
   readonly draft?: true;
+  // Merge on its own once nothing blocks it, as `by` with `method`
+  // (src/api/automerge.ts). Dropped when the pull request closes.
+  readonly autoMerge?: AutoMerge;
   readonly createdAt: string;
   readonly updatedAt: string;
   // Set when the state is closed.
@@ -591,6 +611,9 @@ export type { PatRecord, BranchRules };
 // A repository's stargazers are bounded by the value cap itself.
 export const MAX_STARS_PER_USER = 250;
 
+// Pull requests waiting to merge on their own, site-wide.
+export const MAX_AUTO_MERGES = 500;
+
 // One starred repository in its user's list, newest last. The repository
 // may since be gone or another of that name (another generation); readers
 // check.
@@ -776,6 +799,7 @@ export const keys = {
   repoForks: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:forks`,
   userStars: (login: string) => `{ore:user:${login}}:stars`,
+  autoMerges: () => "{ore:auto-merge}:pending",
   repoWatchers: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:watchers`,
   threadSubscribers: (repo: RepoRef, kind: string, number: number) =>

@@ -1,11 +1,13 @@
-// Worker entry point. Two triggers:
-//   fetch   git smart HTTP and Git LFS (matched first), the web UI's
-//           pages and the JSON API
-//   queue   push events recorded into the catalog
-//   connect raw TCP for the SSH gateway, off unless configured
+// Worker entry point. Its triggers:
+//   fetch     git smart HTTP and Git LFS (matched first), the web UI's
+//             pages and the JSON API
+//   queue     push events recorded into the catalog
+//   scheduled every minute: pull requests waiting to auto-merge
+//   connect   raw TCP for the SSH gateway, off unless configured
 // plus the RepoObject and SshGateway Durable Object classes, exported for
 // the runtime.
 
+import { autoMergeAfterEvents, sweepAutoMerges } from "./api/automerge";
 import { buildFormRouter, buildRouter } from "./api/routes";
 import { Catalog } from "./catalog/catalog";
 import { StrataClient } from "./catalog/stratadb";
@@ -138,14 +140,24 @@ export default {
     await handleConnect(socket, env);
   },
 
-  async queue(batch, env, _ctx): Promise<void> {
+  async queue(batch, env, ctx): Promise<void> {
     const catalog = catalogFor(env);
     const logger = requestLogger(crypto.randomUUID());
     await consumePushEvents(
       batch,
       catalog,
       (events) => startRunsForPushes(env, catalog, logger, events),
-      (events) => deliverEvents(env, catalog, events),
+      async (events) => {
+        await deliverEvents(env, catalog, events);
+        await autoMergeAfterEvents(env, catalog, logger, ctx, events);
+      },
     );
+  },
+
+  // Every minute (wrangler.jsonc): pull requests waiting to auto-merge.
+  async scheduled(_controller, env, ctx): Promise<void> {
+    const catalog = catalogFor(env);
+    const logger = requestLogger(crypto.randomUUID());
+    await sweepAutoMerges(env, catalog, logger, ctx);
   },
 } satisfies ExportedHandler<Env, unknown>;
