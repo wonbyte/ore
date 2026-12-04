@@ -5,7 +5,12 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { Catalog } from "../src/catalog/catalog";
-import { keys, type RepoRecord, type UserRecord } from "../src/catalog/model";
+import {
+  keys,
+  MAX_STARS_PER_USER,
+  type RepoRecord,
+  type UserRecord,
+} from "../src/catalog/model";
 import { StrataClient, StrataConflict } from "../src/catalog/stratadb";
 import { HttpError } from "../src/errors";
 
@@ -365,5 +370,48 @@ describe("catalog", () => {
     await expect(
       catalog.reserveRepoName(full, "one-more"),
     ).rejects.toMatchObject({ status: 422 });
+  });
+
+  it("keeps a user's stars within the limit, dropping gone ones first", async () => {
+    const owner = unique("o");
+    await catalog.createUser(user(owner));
+    const live = await createRepo(repo(owner, "live"));
+    const target = await createRepo(repo(owner, "target"));
+    const login = unique("fan");
+    const fill = (entries: object[]) =>
+      client.put(keys.userStars(login), JSON.stringify(entries));
+    const at = new Date().toISOString();
+    // A full list of stars on repositories that are gone: they make room.
+    await fill(
+      Array.from({ length: MAX_STARS_PER_USER }, (_, i) => ({
+        owner,
+        name: `gone${i}`,
+        generation: crypto.randomUUID(),
+        at,
+      })),
+    );
+    expect(await catalog.setStar(target, login, true)).toEqual([login]);
+    expect(await catalog.getUserStars(login)).toHaveLength(1);
+    // A full list that still stands refuses, and the repository's list is
+    // left as it was.
+    await catalog.setStar(target, login, false);
+    await fill(
+      Array.from({ length: MAX_STARS_PER_USER }, () => ({
+        owner,
+        name: "live",
+        generation: live.generation,
+        at,
+      })),
+    );
+    await expect(catalog.setStar(target, login, true)).rejects.toMatchObject({
+      status: 422,
+    });
+    expect(await catalog.getStargazers(target)).toEqual([]);
+    // Pruning drops only the exact entries seen.
+    await fill([{ owner, name: "live", generation: live.generation, at }]);
+    await catalog.pruneUserStars(login, [
+      { owner, name: "live", generation: live.generation, at: "earlier" },
+    ]);
+    expect(await catalog.getUserStars(login)).toHaveLength(1);
   });
 });

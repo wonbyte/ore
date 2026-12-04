@@ -902,7 +902,7 @@ export class IssueComments extends Query.Service<IssueComments>()(
 export class GetStargazers extends Query.Service<GetStargazers>()(
   "ore/GetStargazers",
   {
-    args: RepoArgs,
+    args: { ...RepoArgs, before: Schema.optional(Schema.Number) },
     success: Stargazers,
     error: ApiError,
     staleTime: "0 millis",
@@ -911,8 +911,11 @@ export class GetStargazers extends Query.Service<GetStargazers>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const ore = yield* Ore;
-      return ({ owner, name }) =>
-        ore.get(`${repoPath(owner, name)}/stargazers`, Stargazers);
+      return ({ owner, name, before }) =>
+        ore.get(
+          `${repoPath(owner, name)}/stargazers${query({ before: before?.toString() })}`,
+          Stargazers,
+        );
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

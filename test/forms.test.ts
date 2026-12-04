@@ -3209,7 +3209,12 @@ describe("web UI forms", () => {
     const gazers = async (token: string) =>
       (await (
         await call("GET", `/api/repos/${repo}/stargazers`, { token })
-      ).json()) as { count: number; starred: boolean; stargazers: string[] };
+      ).json()) as {
+        count: number;
+        starred: boolean;
+        stargazers: string[];
+        next?: number | null;
+      };
     const starred = async (user: TestUser, before?: number) =>
       (await (
         await call(
@@ -3223,6 +3228,7 @@ describe("web UI forms", () => {
       count: 0,
       starred: false,
       stargazers: [],
+      next: null,
     });
     // Someone who cannot read it cannot star it.
     const stranger = await createUser();
@@ -3240,6 +3246,7 @@ describe("web UI forms", () => {
       count: 2,
       starred: true,
       stargazers: [owner.login, writer.login],
+      next: null,
     });
     expect((await starred(writer)).repos.map((r) => r.fullName)).toEqual([
       repo,
@@ -3264,10 +3271,33 @@ describe("web UI forms", () => {
       token: owner.token,
     });
     expect((await starred(writer)).repos).toEqual([]);
+    // They can still take the star back, but not give it again, and
+    // someone who never starred it learns nothing.
+    expect(
+      (await call("DELETE", `/api/repos/${repo}/star`, { token: writer.token }))
+        .status,
+    ).toBe(204);
+    expect((await gazers(owner.token)).stargazers).toEqual([owner.login]);
+    expect(
+      (await call("PUT", `/api/repos/${repo}/star`, { token: writer.token }))
+        .status,
+    ).toBe(404);
+    expect(
+      (
+        await call("DELETE", `/api/repos/${repo}/star`, {
+          token: stranger.token,
+        })
+      ).status,
+    ).toBe(404);
     await call("PUT", `/api/repos/${repo}/collaborators/${writer.login}`, {
       token: owner.token,
       body: { role: "read" },
     });
+    expect((await starred(writer)).repos).toEqual([]);
+    expect(
+      (await call("PUT", `/api/repos/${repo}/star`, { token: writer.token }))
+        .status,
+    ).toBe(204);
     expect((await starred(writer)).repos).toHaveLength(1);
 
     // From the page.

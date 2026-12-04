@@ -12,7 +12,11 @@ import { administers, failed, loading, pager, repoHeader } from "../views";
 
 export const StargazersPage = Html.component({
   name: "StargazersPage",
-  props: Schema.Struct({ owner: Schema.String, name: Schema.String }),
+  props: Schema.Struct({
+    owner: Schema.String,
+    name: Schema.String,
+    before: Schema.optional(Schema.Number),
+  }),
   model: Schema.Null,
   message: Schema.Never,
   queries: {
@@ -22,7 +26,11 @@ export const StargazersPage = Html.component({
     },
     gazers: {
       query: GetStargazers,
-      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+      args: ({ props }) => ({
+        owner: props.owner,
+        name: props.name,
+        before: props.before,
+      }),
     },
   },
 })
@@ -33,18 +41,17 @@ export const StargazersPage = Html.component({
       Head.title(`Stargazers · ${props.owner}/${props.name}`),
     ],
     view: (h) => {
-      const { owner, name } = h.props;
+      const { owner, name, before } = h.props;
+      const href = (at: number | undefined) =>
+        AppRoute.Stargazers.href({
+          params: { owner, name },
+          search: { before: at },
+        });
       return h.section(
         repoHeader(h, owner, name, "code", administers(h.queries.repo)),
         AsyncResult.match(h.queries.gazers, {
           onInitial: () => loading(h, "stargazers"),
-          onFailure: (result) =>
-            failed(
-              h,
-              result,
-              "repository",
-              AppRoute.Stargazers.href({ params: { owner, name } }),
-            ),
+          onFailure: (result) => failed(h, result, "repository", href(before)),
           onSuccess: ({ value }) =>
             h.div(
               h.h2(
@@ -66,6 +73,7 @@ export const StargazersPage = Html.component({
                       ),
                     ),
                   ),
+              pager(h, before, value.next, href),
             ),
         }),
       );
