@@ -6,6 +6,7 @@ import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { CurrentSession, GetBlob, GetRepo } from "../api";
 import { AppRoute } from "../routes";
+import { uneditable } from "./FileEdit";
 import { administers, failed, loading, repoHeader, writes } from "../views";
 
 export const BlobPage = Html.component({
@@ -54,9 +55,7 @@ export const BlobPage = Html.component({
       const editable =
         writer &&
         AsyncResult.isSuccess(h.queries.blob) &&
-        h.queries.blob.value.type === "blob" &&
-        h.queries.blob.value.text !== undefined &&
-        h.queries.blob.value.binary !== true;
+        uneditable(h.queries.blob.value) === null;
       return h.section(
         repoHeader(h, owner, name, "code", administers(h.queries.repo)),
         h.p.class("crumbs").children(

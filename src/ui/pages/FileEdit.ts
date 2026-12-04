@@ -3,11 +3,12 @@
 // to the branch through its rules. An edit says which version of the file
 // it changed, so a save never quietly replaces a newer one.
 
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Head, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { CurrentSession, GetBlob, GetRepo } from "../api";
+import { CurrentSession, GetBlob, GetRepo, GetTree } from "../api";
+import type { Blob } from "../domain";
 import { AppRoute } from "../routes";
 import {
   administers,
@@ -15,10 +16,71 @@ import {
   formError,
   loading,
   repoHeader,
-  RestoreText,
   writeForm,
   writes,
 } from "../views";
+
+// Why a file cannot be edited here, or null when it can: it must be text
+// on a branch, which the API takes back whole (no NUL anywhere), with one
+// kind of line ending the form can restore (browsers send CRLF).
+export function uneditable(blob: Blob): string | null {
+  if (!blob.branch) return "Files can be edited only on a branch.";
+  if (blob.type !== "blob" || blob.binary === true || blob.text === undefined)
+    return "Only text files that are not too large can be edited here.";
+  const text = blob.text;
+  if (text.includes("\u0000")) return "This file holds NUL bytes.";
+  const crlf = text.includes("\r\n");
+  if (/\r(?!\n)/.test(text) || (crlf && /(^|[^\r])\n/.test(text)))
+    return "This file mixes line endings, which this editor would not keep.";
+  return null;
+}
+
+// The editor's text: put back after hydration (as RestoreText), kept in
+// the tab's session storage as it is typed, and, when a save came back
+// refused, restored from there so the edit is not lost.
+// The browser's session storage; typed here since the Worker's types know
+// no DOM (mounts run only in the browser).
+interface DraftStore {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+function draftStore(): DraftStore | undefined {
+  return (globalThis as { sessionStorage?: DraftStore }).sessionStorage;
+}
+
+const EditorText = Mount.make(
+  "EditorText",
+  {
+    args: { text: Schema.String, key: Schema.String, restore: Schema.Boolean },
+  },
+  (
+    node: {
+      value: string;
+      dispatchEvent(event: Event): boolean;
+      addEventListener(type: "input", listener: () => void): void;
+    },
+    { text, key, restore },
+  ) =>
+    Effect.sync(() => {
+      let saved: string | null = null;
+      try {
+        saved = restore ? (draftStore()?.getItem(key) ?? null) : null;
+      } catch {
+        // Storage may be unavailable: the saved text shows.
+      }
+      if (saved !== null && saved !== text) {
+        node.value = saved;
+        node.dispatchEvent(new Event("input", { bubbles: true }));
+      } else if (node.value !== text) node.value = text;
+      node.addEventListener("input", () => {
+        try {
+          draftStore()?.setItem(key, node.value);
+        } catch {
+          // Nothing kept: a refused save then shows the saved text.
+        }
+      });
+    }),
+);
 
 const FileEditMessage = UiSchema.TaggedEnum({
   Edited: { value: Schema.String },
@@ -45,6 +107,14 @@ export const FileEditPage = Html.component({
     repo: {
       query: GetRepo,
       args: ({ props }) => ({ owner: props.owner, name: props.name }),
+    },
+    // For a new file: whether the ref is a branch with commits.
+    root: {
+      query: GetTree,
+      args: ({ props }) =>
+        props.editing
+          ? undefined
+          : { owner: props.owner, name: props.name, ref: props.ref, path: "" },
     },
     blob: {
       query: GetBlob,
@@ -136,7 +206,11 @@ export const FileEditPage = Html.component({
             })
             .value(text)
             .onMount(
-              RestoreText({ text }).pipe(Mount.map(() => Component.noop)),
+              EditorText({
+                text,
+                key: `ore-draft:${owner}/${name}:${branch}:${sha === undefined ? "new" : path}`,
+                restore: h.props.error !== undefined,
+              }).pipe(Mount.map(() => Component.noop)),
             )
             .on("input", ({ value }) => FileEditMessage.Edited({ value })),
           h.label
@@ -182,30 +256,60 @@ export const FileEditPage = Html.component({
         AsyncResult.isFailure(h.queries.repo)
           ? failed(h, h.queries.repo, "repository", here)
           : !editing
-            ? gate(() => form("", undefined, false))
-            : AsyncResult.match(h.queries.blob, {
-                onInitial: () => loading(h, "file"),
-                onFailure: (result) => failed(h, result, "file", here),
-                onSuccess: ({ value: blob }) =>
-                  blob.type !== "blob" ||
-                  blob.binary === true ||
-                  blob.text === undefined
+            ? AsyncResult.match(h.queries.root, {
+                onInitial: () => loading(h, "branch"),
+                onFailure: (result) => failed(h, result, "branch", here),
+                onSuccess: ({ value: root }) =>
+                  !root.branch
                     ? h.p
                         .class("muted")
-                        .children(
-                          "Only text files that are not too large can be edited here.",
-                        )
-                    : gate(() =>
-                        form(
-                          blob.text ?? "",
-                          blob.oid,
-                          (blob.text ?? "").includes("\r\n"),
-                        ),
-                      ),
-              }),
+                        .children("Files can be written only to a branch.")
+                    : root.commit === null
+                      ? h.p
+                          .class("muted")
+                          .children(
+                            "This repository is empty: push a branch first.",
+                          )
+                      : gate(() => form("", undefined, false)),
+              })
+            : path === ""
+              ? h.p(
+                  "No file named. ",
+                  h.a
+                    .attr(
+                      "href",
+                      AppRoute.FileNew.href({
+                        params: { owner, name },
+                        search: { ref: h.props.ref },
+                      }),
+                    )
+                    .children("Write a new file"),
+                  " instead.",
+                )
+              : AsyncResult.match(h.queries.blob, {
+                  onInitial: () => loading(h, "file"),
+                  onFailure: (result) => failed(h, result, "file", here),
+                  onSuccess: ({ value: blob }) => {
+                    const reason = uneditable(blob);
+                    return reason !== null
+                      ? h.p.class("muted").children(reason)
+                      : gate(() =>
+                          form(
+                            blob.text ?? "",
+                            blob.oid,
+                            (blob.text ?? "").includes("\r\n"),
+                          ),
+                        );
+                  },
+                }),
       );
     },
   })
   .pipe(
-    Component.provide([CurrentSession.layer, GetRepo.layer, GetBlob.layer]),
+    Component.provide([
+      CurrentSession.layer,
+      GetRepo.layer,
+      GetTree.layer,
+      GetBlob.layer,
+    ]),
   );

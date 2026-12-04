@@ -51,6 +51,8 @@ interface Resolved {
   readonly ref: string;
   readonly commit: string;
   readonly tree: string;
+  // Whether the ref is a branch: the only kind a file can be written to.
+  readonly branch: boolean;
 }
 
 // The commit and root tree a ref names.
@@ -66,11 +68,13 @@ async function resolve(
     throw new HttpError("unprocessable", "invalid ref");
   const named = !/^[0-9a-f]{40}$/.test(ref);
   let oid = ref;
+  let branch = false;
   if (named) {
     const found = await resolveRefName(context, repo, ref);
     if (found === null)
       throw new HttpError("not_found", `no branch, tag or commit ${ref}`);
     oid = found.oid;
+    branch = found.ref.startsWith("refs/heads/");
   }
   // Null for a missing object or one that is not a commit (a tag of a
   // tree or a blob); a storage failure is a 502.
@@ -79,7 +83,7 @@ async function resolve(
     throw named
       ? new HttpError("unprocessable", `${ref} does not name a commit`)
       : new HttpError("not_found", `no commit ${ref}`);
-  return { ref, commit: oid, tree: commit.treeHash };
+  return { ref, commit: oid, tree: commit.treeHash, branch };
 }
 
 interface Found {
@@ -135,6 +139,7 @@ export const getTree: ApiHandler = async (context) => {
       )
         return json({
           ref: repo.defaultBranch,
+          branch: true,
           commit: null,
           path,
           oid: null,
@@ -177,6 +182,7 @@ export const getTree: ApiHandler = async (context) => {
       );
     return json({
       ref: at.ref,
+      branch: at.branch,
       commit: at.commit,
       path,
       oid: found.oid,
@@ -213,6 +219,7 @@ export const getBlob: ApiHandler = async (context) => {
       throw new HttpError("unprocessable", `${path} is a directory`);
     const base = {
       ref: at.ref,
+      branch: at.branch,
       commit: at.commit,
       path,
       oid: found.oid,

@@ -201,6 +201,8 @@ export type TreeEntry = typeof TreeEntry.Type;
 
 export const Tree = Schema.Struct({
   ref: Schema.String,
+  // Whether the ref is a branch (files are written only to branches).
+  branch: Schema.Boolean,
   // Null for the root of a repository with nothing pushed yet.
   commit: Schema.NullOr(Schema.String),
   path: Schema.String,
@@ -210,6 +212,7 @@ export type Tree = typeof Tree.Type;
 
 export const Blob = Schema.Struct({
   ref: Schema.String,
+  branch: Schema.Boolean,
   commit: Schema.String,
   path: Schema.String,
   // The blob's id: what an edit says it changed.
