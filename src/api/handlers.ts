@@ -202,6 +202,9 @@ function repoView(
           },
         }
       : {}),
+    ...(repo.forkedFrom !== undefined
+      ? { forkedFrom: `${repo.forkedFrom.owner}/${repo.forkedFrom.name}` }
+      : {}),
     yourRole: role,
   };
 }
@@ -982,6 +985,136 @@ export const importRepo: ApiHandler = async (context) => {
     throw new HttpError(
       "upstream_error",
       `import failed: ${current.importSource?.failure ?? "unknown"}`,
+    );
+  }
+  return json(
+    repoView(current, context.env, "admin"),
+    current.state === "importing" ? 202 : 201,
+  );
+};
+
+interface ForkRepoBody {
+  owner?: unknown;
+  name?: unknown;
+  description?: unknown;
+  visibility?: unknown;
+  defaultBranchOnly?: unknown;
+}
+
+// Copies a repository the caller can read into a new one under an owner
+// they may create for, through Artifacts' fork. Like an import, the copy
+// may still be running when the call returns: the record is written as
+// "importing", with the source as its import source and `forkedFrom`
+// naming it, and reads move it on (src/catalog/imports.ts).
+//
+// A fork keeps the source's visibility unless asked for another, and a
+// private source never gives a public fork: that would publish code its
+// owner kept private. Order and crash points are as for importRepo.
+export const forkRepo: ApiHandler = async (context) => {
+  const source = await loadRepo(context, "read");
+  if (source.repo.state !== "active")
+    throw new HttpError("conflict", "only an active repository can be forked");
+  const principal = await requirePrincipal(context);
+  requireAdminScope(principal, "fork repositories");
+  const body = await readJson<ForkRepoBody>(context.request);
+  const owner = body.owner === undefined ? principal.user.login : body.owner;
+  const name = body.name === undefined ? source.repo.name : body.name;
+  if (!isValidName(owner) || !isValidName(name)) {
+    throw new HttpError(
+      "unprocessable",
+      "owner and name must be letters, digits, '.', '_' or '-' without '--'",
+    );
+  }
+  const description =
+    optionalString(body.description, "description", MAX_DESCRIPTION) ??
+    source.repo.description;
+  const visibility: Visibility =
+    body.visibility === undefined
+      ? source.repo.visibility
+      : (body.visibility as Visibility);
+  if (visibility !== "public" && visibility !== "private")
+    throw new HttpError(
+      "unprocessable",
+      "visibility must be public or private",
+    );
+  if (visibility === "public" && source.repo.visibility !== "public")
+    throw new HttpError(
+      "unprocessable",
+      "a fork of a private repository must be private",
+    );
+  if (
+    body.defaultBranchOnly !== undefined &&
+    typeof body.defaultBranchOnly !== "boolean"
+  )
+    throw new HttpError("unprocessable", "defaultBranchOnly must be a boolean");
+  const defaultBranchOnly = body.defaultBranchOnly ?? false;
+
+  await authoriseCreate(context, principal, owner, name);
+  await context.catalog.reserveRepoName(owner, name);
+  const artifactsName = artifactsRepoName(owner, name);
+  const startedAt = new Date().toISOString();
+  let created: ArtifactsCreateRepoResult;
+  try {
+    using handle = await context.env.ARTIFACTS.get(source.repo.artifactsName);
+    created = await handle.fork(artifactsName, {
+      description,
+      defaultBranchOnly,
+    });
+  } catch (error) {
+    await context.catalog.releaseRepoName(owner, name).catch(() => undefined);
+    if (artifactsErrorCode(error) === "ALREADY_EXISTS") {
+      context.logger.error("repo.storage_not_empty", {
+        owner,
+        repo: name,
+        artifactsName,
+      });
+      throw new HttpError(
+        "conflict",
+        `storage for ${owner}/${name} already exists; an operator must remove it first`,
+      );
+    }
+    throw httpErrorForArtifacts(error, context.logger);
+  }
+  const repo: RepoRecord = {
+    owner,
+    name,
+    generation: crypto.randomUUID(),
+    state: "importing",
+    description,
+    visibility,
+    defaultBranch: source.repo.defaultBranch,
+    artifactsName,
+    artifactsId: created.id,
+    artifactsRemote: created.remote,
+    createdAt: startedAt,
+    updatedAt: startedAt,
+    lastPushAt: null,
+    importSource: {
+      url: `${context.env.PUBLIC_URL}/${source.repo.owner}/${source.repo.name}.git`,
+      branch: defaultBranchOnly ? source.repo.defaultBranch : null,
+      depth: null,
+      startedAt,
+    },
+    forkedFrom: { owner: source.repo.owner, name: source.repo.name },
+  };
+  await context.catalog.createRepoRecord(repo);
+  context.logger.info("repo.fork_started", {
+    owner,
+    repo: name,
+    source: `${source.repo.owner}/${source.repo.name}`,
+    visibility,
+    by: principal.user.login,
+  });
+  const current = await reconcileImport(
+    context.env,
+    context.catalog,
+    repo,
+    context.logger,
+  );
+  if (current.state === "import_failed") {
+    throw new HttpError(
+      "upstream_error",
+      `fork failed: ${current.importSource?.failure ?? "unknown"}`,
     );
   }
   return json(

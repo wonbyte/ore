@@ -399,6 +399,30 @@ describe("repository import", () => {
     expect(later.importSource?.failure).toMatch(/given up/);
   });
 
+  it("waits on a fork Artifacts reports in progress", async () => {
+    const owner = await createUser();
+    const name = unique("fork");
+    const artifacts = {
+      get: async () => {
+        throw Object.assign(new Error("still forking"), {
+          code: "FORK_IN_PROGRESS",
+          name: "ArtifactsError",
+        });
+      },
+    } as unknown as Artifacts;
+    const young = await plantImporting(owner.login, name, `fork-${name}`);
+    expect(
+      (
+        await reconcileImport(
+          { ARTIFACTS: artifacts },
+          catalog,
+          young,
+          requestLogger("test"),
+        )
+      ).state,
+    ).toBe("importing");
+  });
+
   it("answers a failed import with an error, not 201", async () => {
     // Artifacts' import() succeeds but the storage is gone by the first
     // check and the grace period has passed: the record is import_failed

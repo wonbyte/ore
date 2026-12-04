@@ -193,6 +193,8 @@ const FORM_ERRORS: Record<string, string> = {
   "import-refused":
     "That could not be imported: it must be a public https git remote that ore can reach, within the repository limits.",
   "import-branch": "That is not a valid branch name.",
+  "repo-exists": "A repository with that name already exists there.",
+  "fork-private": "A fork of a private repository must be private.",
   "none-checked": "Check at least one suggestion to apply.",
   "suggestion-outdated":
     "Nothing was committed: a checked suggestion is outdated, because its file changed since the commit it was written against (shown beside it). Uncheck it and apply the rest.",

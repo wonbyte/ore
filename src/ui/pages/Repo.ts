@@ -36,7 +36,7 @@ function importState<Msg>(h: Html.H<Msg>, repo: Repo) {
     ? h.div(
         h.p(
           h.span.class("badge").children("importing"),
-          " Copying ",
+          repo.forkedFrom === undefined ? " Copying " : " Forking ",
           source === undefined ? "the source" : h.code(source.url),
           source?.branch == null ? "" : ` (${source.branch})`,
           source === undefined ? "" : ` since ${date(source.startedAt)}`,
@@ -49,7 +49,7 @@ function importState<Msg>(h: Html.H<Msg>, repo: Repo) {
         h.p
           .attr("role", "alert")
           .children(
-            "The import ",
+            repo.forkedFrom === undefined ? "The import " : "The fork ",
             source === undefined ? "" : ["from ", h.code(source.url), " "],
             `failed: ${source?.failure ?? "unknown reason"}.`,
           ),
@@ -63,7 +63,9 @@ function importState<Msg>(h: Html.H<Msg>, repo: Repo) {
               }),
             )
             .children("Delete it"),
-          " to free the name, then import again.",
+          repo.forkedFrom === undefined
+            ? " to free the name, then import again."
+            : " to free the name, then fork again.",
         ),
       );
 }
@@ -154,12 +156,38 @@ export const TreePage = Html.component({
           onInitial: () => null,
           onFailure: () => null,
           onSuccess: ({ value }) =>
-            h.div
-              .class("repo-meta")
-              .children(
-                value.description === "" ? null : h.p(value.description),
-                h.p.class("muted").children(h.code(value.cloneUrl)),
+            h.div.class("repo-meta").children(
+              value.description === "" ? null : h.p(value.description),
+              value.forkedFrom === undefined
+                ? null
+                : h.p
+                    .class("muted")
+                    .children(
+                      "Forked from ",
+                      h.a
+                        .attr("href", `/${value.forkedFrom}`)
+                        .children(value.forkedFrom),
+                    ),
+              h.p.class("muted").children(
+                h.code(value.cloneUrl),
+                ...((value.state ?? "active") === "active" &&
+                AsyncResult.isSuccess(h.queries.session) &&
+                h.queries.session.value !== null
+                  ? [
+                      " · ",
+                      h.a
+                        .attr(
+                          "href",
+                          AppRoute.RepoFork.href({
+                            params: { owner, name },
+                            search: {},
+                          }),
+                        )
+                        .children("Fork"),
+                    ]
+                  : []),
               ),
+            ),
         }),
         // The tree waits for the repository, so a repository the viewer
         // cannot see answers for both.

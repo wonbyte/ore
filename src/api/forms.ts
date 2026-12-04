@@ -71,7 +71,9 @@ export type FormError =
   | "suggestion-unchanged"
   | "suggestion-local"
   | "too-many-members"
-  | "ref-refused";
+  | "ref-refused"
+  | "repo-exists"
+  | "fork-private";
 
 function errorCode(status: number): FormError | null {
   switch (status) {
@@ -954,6 +956,59 @@ export const importRepo = formRoute({
       ? "import-branch"
       : status === 422 && /^(the source|source\.)/.test(message)
         ? "import-refused"
+        : undefined,
+});
+
+// POST /:owner/:name/fork: fork a repository the session can read (an
+// admin-scoped session, as for creating one). Like an import, the copy
+// may still be running when the new repository's page opens.
+export const forkRepo = formRoute({
+  // A fork that failed once started leaves its record, which holds the
+  // name: its page says why and offers to delete it, so go there.
+  handler: async (context) => {
+    const body = (await context.request.clone().json()) as {
+      owner?: string;
+      name?: string;
+    };
+    try {
+      return await handlers.forkRepo(context);
+    } catch (error) {
+      if (
+        isHttpError(error) &&
+        error.status === 502 &&
+        error.message.startsWith("fork failed")
+      )
+        return json({
+          owner: body.owner ?? context.principal?.user.login ?? "",
+          name: body.name ?? context.params["name"] ?? "",
+        });
+      throw error;
+    }
+  },
+  body: (form) => {
+    const owner = (form.get("owner") ?? "").trim().toLowerCase();
+    const name = (form.get("name") ?? "").trim();
+    return {
+      ...(owner !== "" ? { owner } : {}),
+      ...(name !== "" ? { name } : {}),
+      description: field(form, "description"),
+      visibility: form.get("visibility") ?? "private",
+      defaultBranchOnly: form.get("defaultBranchOnly") === "1",
+    };
+  },
+  back: (params) => `${repoPath(params)}/fork`,
+  done: (_params, answer) => {
+    const created = answer as { owner?: unknown; name?: unknown } | null;
+    return typeof created?.owner === "string" &&
+      typeof created.name === "string"
+      ? `/${encodeURIComponent(created.owner)}/${encodeURIComponent(created.name)}`
+      : "/";
+  },
+  refusal: (status, message) =>
+    status === 409 && / already exists$/.test(message)
+      ? "repo-exists"
+      : status === 422 && message.startsWith("a fork of a private")
+        ? "fork-private"
         : undefined,
 });
 

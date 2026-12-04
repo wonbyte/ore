@@ -105,6 +105,11 @@ export const AppRoute = Route.union({
       error: Schema.optional(Schema.String),
     },
   }),
+  // Forking the repository; `error` is a refused fork.
+  RepoFork: Route.make("/:owner/:name/fork", {
+    params: repo,
+    search: { error: Schema.optional(Schema.String) },
+  }),
   Commits: Route.make("/:owner/:name/commits", {
     params: repo,
     // `from` names the ref an older page started from.

@@ -21,6 +21,7 @@ import { CheckPage } from "./pages/Checks";
 import { CommitPage } from "./pages/Commit";
 import { FileEditPage } from "./pages/FileEdit";
 import { ComparePage } from "./pages/Compare";
+import { ForkPage } from "./pages/Fork";
 import { CiRunPage, CiRunsPage } from "./pages/Ci";
 import { EditPage } from "./pages/Edit";
 import { PullCommitsPage, PullFilesPage } from "./pages/PullChanges";
@@ -243,6 +244,11 @@ export const App = Html.component({
                   head: r.search.head?.trim() || undefined,
                   error: r.search.error,
                 },
+              }),
+            RepoFork: (r) =>
+              ForkPage(h, {
+                key: AppRoute.print(r),
+                props: { ...r.params, error: r.search.error },
               }),
             FileEdit: (r) =>
               FileEditPage(h, {

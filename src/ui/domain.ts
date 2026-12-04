@@ -119,6 +119,8 @@ export const Repo = Schema.Struct({
       failure: Schema.optional(Schema.String),
     }),
   ),
+  // "owner/name" of the repository a fork was copied from.
+  forkedFrom: Schema.optional(Schema.String),
 });
 export type Repo = typeof Repo.Type;
 
