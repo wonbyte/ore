@@ -1442,3 +1442,14 @@ progress {
 .pull-actions:empty {
   display: none;
 }
+
+/* Code owners of a changed file, after its counts. */
+.owners {
+  margin-left: 0.75rem;
+  font-size: 0.85em;
+  color: var(--muted);
+}
+.codeowners-errors {
+  margin: 0.5rem 0;
+  color: var(--muted);
+}

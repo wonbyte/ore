@@ -34,6 +34,8 @@ export interface ReviewState {
   readonly changesRequested: readonly string[];
   // Whether any approval counts as stale (shown, not a blocker in itself).
   readonly staleApprovals: number;
+  // Logins whose approval counts, sorted.
+  readonly approvers: readonly string[];
 }
 
 export function reviewState(
@@ -51,6 +53,7 @@ export function reviewState(
   }
   const approvals = { humans: 0, agents: 0 };
   const changesRequested: string[] = [];
+  const approvers: string[] = [];
   let staleApprovals = 0;
   for (const review of latest.values()) {
     if (review.dismissed === true) continue;
@@ -64,11 +67,13 @@ export function reviewState(
     }
     const kind: UserKind = review.authorKind;
     approvals[kind === "agent" ? "agents" : "humans"]++;
+    approvers.push(review.author);
   }
   return {
     approvals,
     changesRequested: changesRequested.sort(),
     staleApprovals,
+    approvers: approvers.sort(),
   };
 }
 
@@ -81,7 +86,20 @@ export interface BlockerInput {
   readonly checks: ReadonlyMap<string, CheckState>;
   readonly conflicts?: readonly string[];
   readonly draft?: boolean;
+  // Under requirements.codeOwners: the owned files no owner has approved,
+  // or why that could not be worked out.
+  readonly codeOwners?:
+    | {
+        readonly unapproved: readonly {
+          readonly path: string;
+          readonly owners: readonly string[];
+        }[];
+      }
+    | { readonly unchecked: string };
 }
+
+// The files a code_owners_missing blocker names.
+const MAX_BLOCKER_FILES = 20;
 
 // Conclusions that let a required check pass, as on GitHub.
 const PASSING: ReadonlySet<string> = new Set(["success", "neutral", "skipped"]);
@@ -123,6 +141,22 @@ export function blockers(input: BlockerInput): Blocker[] {
   if (requirements.resolvedThreads) {
     const count = input.threads.filter((thread) => !thread.resolved).length;
     if (count > 0) found.push({ kind: "threads_unresolved", count });
+  }
+  if (requirements.codeOwners) {
+    const owners = input.codeOwners;
+    if (owners === undefined)
+      found.push({
+        kind: "code_owners_unchecked",
+        reason: "the changed files are not known",
+      });
+    else if ("unchecked" in owners)
+      found.push({ kind: "code_owners_unchecked", reason: owners.unchecked });
+    else if (owners.unapproved.length > 0)
+      found.push({
+        kind: "code_owners_missing",
+        files: owners.unapproved.slice(0, MAX_BLOCKER_FILES),
+        count: owners.unapproved.length,
+      });
   }
   return found;
 }

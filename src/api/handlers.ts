@@ -1663,6 +1663,7 @@ export const setBranchRules: ApiHandler = async (context) => {
       requiredApprovals?: { humans?: number; agents?: number };
       requireResolvedThreads?: boolean;
       dismissStaleApprovals?: boolean;
+      requireCodeOwnerReview?: boolean;
     } = {
       pattern: parsePattern(rule["pattern"], "branch"),
     };
@@ -1689,6 +1690,11 @@ export const setBranchRules: ApiHandler = async (context) => {
       "dismissStaleApprovals",
     );
     if (dismiss !== undefined) out.dismissStaleApprovals = dismiss;
+    const owners = parseFlag(
+      rule["requireCodeOwnerReview"],
+      "requireCodeOwnerReview",
+    );
+    if (owners !== undefined) out.requireCodeOwnerReview = owners;
     return out;
   });
   const tagRules: TagRule[] = parseRuleList(body.tagRules, "tagRules").map(

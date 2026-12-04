@@ -68,11 +68,14 @@ export interface BranchRule {
   // Whether an approval stops counting once the head branch moves past
   // the commit it reviewed. Defaults to true.
   readonly dismissStaleApprovals?: boolean;
+  // Whether each changed file with owners in the base branch's CODEOWNERS
+  // needs an approval from one of them (src/git/codeowners.ts).
+  readonly requireCodeOwnerReview?: boolean;
 }
 
 // What the rules matching one branch demand of a pull request into it,
 // the strictest of each: the largest approval counts, the union of the
-// required checks, resolved threads if any rule asks, stale approvals
+// required checks, resolved threads and code owner review if any rule asks, stale approvals
 // dismissed unless every matching rule keeps them.
 export interface MergeRequirements {
   readonly humans: number;
@@ -80,6 +83,7 @@ export interface MergeRequirements {
   readonly checks: readonly string[];
   readonly resolvedThreads: boolean;
   readonly dismissStale: boolean;
+  readonly codeOwners: boolean;
 }
 
 export function mergeRequirements(
@@ -93,6 +97,7 @@ export function mergeRequirements(
   let humans = 0;
   let agents = 0;
   let resolvedThreads = false;
+  let codeOwners = false;
   let keepStale = matching.length > 0;
   for (const rule of matching) {
     if (rule.requireCiPass === true) checks.add("ore/ci");
@@ -100,6 +105,7 @@ export function mergeRequirements(
     humans = Math.max(humans, rule.requiredApprovals?.humans ?? 0);
     agents = Math.max(agents, rule.requiredApprovals?.agents ?? 0);
     if (rule.requireResolvedThreads === true) resolvedThreads = true;
+    if (rule.requireCodeOwnerReview === true) codeOwners = true;
     if (rule.dismissStaleApprovals !== false) keepStale = false;
   }
   return {
@@ -108,6 +114,7 @@ export function mergeRequirements(
     checks: [...checks].sort(),
     resolvedThreads,
     dismissStale: !keepStale,
+    codeOwners,
   };
 }
 

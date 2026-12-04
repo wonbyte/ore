@@ -83,13 +83,15 @@ function ruleSummary(rule: BranchRule): string {
     agents > 0 ? `${agents} agent approval(s)` : null,
     checks.length > 0 ? `checks ${checks.join(", ")}` : null,
     rule.requireResolvedThreads === true ? "resolved threads" : null,
+    rule.requireCodeOwnerReview === true ? "code owner approval" : null,
   ].filter((part) => part !== null);
   return [
     `${rule.requiredRole === "admin" ? "Admins" : "Writers"} push`,
     rule.allowForcePush === true ? "force pushes allowed" : "no force pushes",
     rule.allowDelete === true ? "may be deleted" : "not deleted",
     merge.length > 0 ? `merging needs ${merge.join(", ")}` : null,
-    humans + agents > 0 && rule.dismissStaleApprovals === false
+    (humans + agents > 0 || rule.requireCodeOwnerReview === true) &&
+    rule.dismissStaleApprovals === false
       ? "approvals survive new commits"
       : null,
   ]
@@ -507,6 +509,11 @@ export const RepoSettingsPage = Html.component({
                               "requireResolvedThreads",
                               "Require every review thread resolved",
                               rule?.requireResolvedThreads === true,
+                            ),
+                            box(
+                              "requireCodeOwnerReview",
+                              "Require an approval from a code owner of each owned file (CODEOWNERS)",
+                              rule?.requireCodeOwnerReview === true,
                             ),
                             box(
                               "keepStaleApprovals",

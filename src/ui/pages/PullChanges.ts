@@ -299,6 +299,18 @@ function diffFile<Msg>(
         " ",
         h.code(file.path),
         h.span.class("muted").children(counts),
+        file.owners === undefined || file.owners.length === 0
+          ? null
+          : h.span
+              .class("owners")
+              .attr("title", "Code owners")
+              .children(
+                "Owned by ",
+                ...file.owners.flatMap((owner, i) => [
+                  i === 0 ? "" : ", ",
+                  h.a.attr("href", `/${owner}`).children(`@${owner}`),
+                ]),
+              ),
       ),
       // An empty patch: only the mode changed, or an empty file came
       // or went.
@@ -501,7 +513,28 @@ export const PullFilesPage = Html.component({
                   value.truncated
                     ? "; more files changed than are listed."
                     : "",
+                  value.codeOwners?.path != null
+                    ? ` Owners from ${value.codeOwners.path}.`
+                    : "",
                 ),
+              value.codeOwners === undefined ||
+              value.codeOwners.errors.length === 0
+                ? null
+                : h.details
+                    .class("codeowners-errors")
+                    .children(
+                      h.summary(
+                        `${value.codeOwners.errors.length} problem(s) in ${value.codeOwners.path ?? "CODEOWNERS"}`,
+                      ),
+                      h.ul(
+                        ...value.codeOwners.errors.map((error) =>
+                          h.li(
+                            error.line > 0 ? `Line ${error.line}: ` : "",
+                            error.message,
+                          ),
+                        ),
+                      ),
+                    ),
               csrf === null || value.files.length === 0
                 ? null
                 : h.p
