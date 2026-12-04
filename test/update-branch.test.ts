@@ -61,14 +61,23 @@ interface PullView {
   headSha: string;
   behindBy: number;
   blockers: { kind: string; by?: number }[];
+  autoMerge?: { head: string };
 }
 
 describe("update branch", () => {
   it("merges the base into a head that is behind", async () => {
-    const [owner, reader] = await Promise.all([createUser(), createUser()]);
+    const [owner, reader, reviewer] = await Promise.all([
+      createUser(),
+      createUser(),
+      createUser(),
+    ]);
     const name = await createRepo(owner, undefined, { visibility: "public" });
     const repo = `${owner.login}/${name}`;
     const api = `/api/repos/${repo}`;
+    await call("PUT", `${api}/collaborators/${reviewer.login}`, {
+      token: owner.token,
+      body: { role: "write" },
+    });
     const first = await pushFiles(owner, repo, "refs/heads/main", {
       "a.txt": "a\n",
       "b.txt": "b\n",
@@ -112,10 +121,32 @@ describe("update branch", () => {
       (
         await call("PUT", `${api}/branch-rules`, {
           token: owner.token,
-          body: { rules: [{ pattern: "main", requireUpToDate: true }] },
+          body: {
+            rules: [
+              {
+                pattern: "main",
+                requireUpToDate: true,
+                requiredApprovals: { humans: 1 },
+              },
+            ],
+          },
         })
       ).status,
     ).toBe(200);
+    // Approved, and set to merge when ready, at the head before the update.
+    expect(
+      (
+        await call("POST", `${path}/reviews`, {
+          token: reviewer.token,
+          body: { verdict: "approve" },
+        })
+      ).status,
+    ).toBe(201);
+    const auto = await call("PUT", `${path}/auto-merge`, {
+      token: owner.token,
+      body: { sha: topic },
+    });
+    expect(auto.status).toBe(200);
     let seen = await view();
     expect(seen.behindBy).toBe(1);
     expect(seen.blockers).toEqual([{ kind: "behind", by: 1 }]);
@@ -154,10 +185,12 @@ describe("update branch", () => {
     ).json()) as { commit: { parents: string[]; message: string } };
     expect(made.parents).toEqual([topic, expect.any(String)]);
     expect(made.message).toContain("Merge branch 'main' into topic");
+    // Only the base came in: the approval and the auto-merge carry over.
     seen = await view();
     expect(seen.headSha).toBe(head);
     expect(seen.behindBy).toBe(0);
     expect(seen.blockers).toEqual([]);
+    expect(seen.autoMerge?.head).toBe(head);
     const blobOf = async (file: string) =>
       (await (
         await call("GET", `${api}/blob?ref=topic&path=${file}`, {

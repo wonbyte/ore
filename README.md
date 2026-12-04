@@ -516,8 +516,10 @@ the merge box): ore merges the base into the head as a merge commit
 `Merge branch '<base>' into <head>` (the head first among its parents),
 or simply moves a head with no commits of its own to the base, and
 pushes it under the head branch's rules. Files changed on both sides
-are refused with `409` and the `conflicts` to merge locally; a fork's
-head is updated in the fork.
+are refused with `409` and the `conflicts` to merge locally. A pull
+request from a fork is refused: its head is updated in the fork. Approvals
+of the head before the update still count for the merge commit (only the
+base came in), and an auto-merge agreed to that head carries over.
 
 ### Auto-merge
 

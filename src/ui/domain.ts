@@ -501,8 +501,10 @@ export const Pull = Schema.Struct({
   ),
   createdAt: Schema.String,
   commits: Schema.optional(Schema.Number),
-  // How many commits of the base the head lacks.
+  // How many commits of the base the head lacks, and where they forked.
   behindBy: Schema.optional(Schema.Number),
+  mergeBase: Schema.optional(Schema.NullOr(Schema.String)),
+  mergeable: Schema.optional(Schema.Struct({ state: Schema.String })),
   // The head branch's commit now, which a merge form names so a push
   // since the page loaded is not merged unseen; null when it is gone.
   headSha: Schema.optional(Schema.NullOr(Schema.String)),
