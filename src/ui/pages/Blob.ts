@@ -18,6 +18,33 @@ import {
   writes,
 } from "../views";
 
+// Files longer than this are shown as one block, without line links: a
+// page of tens of thousands of elements is slow to render and to read.
+export const MAX_NUMBERED_LINES = 5000;
+
+// A text file's lines, each with a link to itself (#L<n>), which the
+// page highlights and scrolls to, as search results and blame link.
+function numbered<Msg>(h: Html.H<Msg>, text: string) {
+  const lines = (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n");
+  if (text === "" || lines.length > MAX_NUMBERED_LINES)
+    return h.pre.class("text").children(h.code(text));
+  return h.div.class("diff", "file").children(
+    lines.map((line, index) =>
+      h.div
+        .key(String(index))
+        .class("line")
+        .attr("id", `L${index + 1}`)
+        .children(
+          h.a
+            .class("ln")
+            .attr("href", `#L${index + 1}`)
+            .children(String(index + 1)),
+          h.span.class("code").children(line),
+        ),
+    ),
+  );
+}
+
 export const BlobPage = Html.component({
   name: "BlobPage",
   props: Schema.Struct({
@@ -152,7 +179,7 @@ export const BlobPage = Html.component({
                         .children(
                           `This file is too large to show (${blob.size ?? 0} bytes).`,
                         )
-                    : h.pre.class("text").children(h.code(blob.text)),
+                    : numbered(h, blob.text),
         }),
         // Writers delete a regular file from a branch, as one commit.
         writer &&

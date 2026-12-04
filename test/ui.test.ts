@@ -345,6 +345,10 @@ describe("web UI", () => {
     );
     expect(status).toBe(200);
     expect(html).toContain("const a = 1 &lt; 2;");
+    // Each line links to itself, for search results and blame to point at.
+    expect(html).toContain('id="L1"');
+    expect(html).toContain('href="#L1"');
+    expect(html).toContain("Blame");
   });
 
   it("renders issues and an issue's comments", async () => {

@@ -171,18 +171,29 @@ export const SearchPage = Html.component({
                       ),
                       result.lines.length === 0
                         ? null
-                        : h.pre
-                            .class("text")
-                            .children(
-                              h.code(
-                                result.lines
-                                  .map(
-                                    (line) =>
-                                      `${String(line.line).padStart(5)}  ${line.text}`,
-                                  )
-                                  .join("\n"),
-                              ),
+                        : h.div.class("diff").children(
+                            result.lines.map((line) =>
+                              h.div
+                                .key(String(line.line))
+                                .class("line")
+                                .children(
+                                  h.a
+                                    .class("ln")
+                                    .attr(
+                                      "href",
+                                      `${AppRoute.Blob.href({
+                                        params: { owner, name },
+                                        search: {
+                                          ref: value.commit ?? value.ref,
+                                          path: result.path,
+                                        },
+                                      })}#L${line.line}`,
+                                    )
+                                    .children(String(line.line)),
+                                  h.span.class("code").children(line.text),
+                                ),
                             ),
+                          ),
                     ),
                   ),
                 ),

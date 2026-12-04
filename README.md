@@ -527,7 +527,9 @@ navigation in the page. Pages: home (your repositories), sign-in, an
 owner's repositories, a repository's tree and README (Markdown, without
 raw HTML), its history (first-parent, from any ref, or of one file or
 directory; each commit has a page with its message, parents, checks and
-diff), a file's blame (`/<owner>/<name>/blame?ref=&path=`), a search
+diff), a file's text with a link to each line (`#L<n>`, for files of
+up to 5,000 lines; search results and blame link to them), its blame
+(`/<owner>/<name>/blame?ref=&path=`), a search
 of its files (`/<owner>/<name>/search`) and its branches and tags, a comparison of two refs
 (`/<owner>/<name>/compare?base=&head=`: the head's commits and three-dot
 diff, with a form to open a pull request between two branches), its CI
