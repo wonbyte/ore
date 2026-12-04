@@ -49,6 +49,24 @@ import { parsePath, pathHistory } from "./browse";
 import type { RequestLogger } from "../log";
 import type { RouteParams } from "./router";
 
+// Whoever creates a repository watches it. Best effort: the repository
+// stands without it, and they can watch it themselves.
+async function watchByCreator(
+  context: ApiContext,
+  repo: RepoRecord,
+  login: string,
+): Promise<void> {
+  try {
+    await context.catalog.setWatch(repo, login, true);
+  } catch (error) {
+    context.logger.warn("repo.watch_failed", {
+      owner: repo.owner,
+      repo: repo.name,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
 export interface ApiContext {
   readonly request: Request;
   readonly env: Env;
@@ -767,6 +785,7 @@ export const createRepo: ApiHandler = async (context) => {
     lastPushAt: null,
   };
   await context.catalog.createRepoRecord(repo);
+  await watchByCreator(context, repo, principal.user.login);
   context.logger.info("repo.created", {
     owner,
     repo: name,
@@ -969,6 +988,7 @@ export const importRepo: ApiHandler = async (context) => {
     },
   };
   await context.catalog.createRepoRecord(repo);
+  await watchByCreator(context, repo, principal.user.login);
   context.logger.info("repo.import_started", {
     owner,
     repo: name,
@@ -1117,6 +1137,7 @@ export const forkRepo: ApiHandler = async (context) => {
     },
   };
   await context.catalog.createRepoRecord(repo);
+  await watchByCreator(context, repo, principal.user.login);
   context.logger.info("repo.fork_started", {
     owner,
     repo: name,

@@ -24,6 +24,7 @@ import { ComparePage } from "./pages/Compare";
 import { ForkPage } from "./pages/Fork";
 import { MilestonesPage } from "./pages/Milestones";
 import { StargazersPage, StarsPage } from "./pages/Stars";
+import { NotificationsPage } from "./pages/Notifications";
 import { CiRunPage, CiRunsPage } from "./pages/Ci";
 import { EditPage } from "./pages/Edit";
 import { PullCommitsPage, PullFilesPage } from "./pages/PullChanges";
@@ -114,6 +115,8 @@ export const App = Html.component({
                 key: AppRoute.printPath(r),
                 props: { error: r.search.error, done: r.search.done },
               }),
+            Notifications: (r) =>
+              NotificationsPage(h, { key: AppRoute.print(r), props: {} }),
             Stars: (r) =>
               StarsPage(h, {
                 key: AppRoute.print(r),

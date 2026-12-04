@@ -543,6 +543,40 @@ export interface StarEntry {
   readonly at: string;
 }
 
+// Watching: a repository's watchers hear of every issue and pull request
+// in it; the people taking part in one (its author, assignees, and anyone
+// who commented or reviewed) hear of that one. Each list is a value of
+// logins, so both are capped well under stratadb's value cap.
+export const MAX_WATCHERS_PER_REPO = 250;
+export const MAX_THREAD_SUBSCRIBERS = 100;
+// Threads one user's inbox keeps, newest last: a thread's newer activity
+// replaces its entry. An entry is at most about 700 bytes of JSON (the
+// title is cut to NOTIFICATION_TITLE characters), so 50 stay under the
+// value cap; the writer also drops the oldest while the bytes are over.
+export const MAX_NOTIFICATIONS = 50;
+export const NOTIFICATION_TITLE = 80;
+
+export type NotificationKind = "issue" | "pull";
+
+// The latest activity on one issue or pull request, in one user's inbox.
+export interface NotificationEntry {
+  // `<owner>/<name>/<kind>/<number>`: one entry per thread.
+  readonly id: string;
+  readonly owner: string;
+  readonly name: string;
+  readonly generation: string;
+  readonly kind: NotificationKind;
+  readonly number: number;
+  readonly title: string;
+  readonly action: string;
+  readonly by: string;
+  readonly at: string;
+  // "participating": the user is the author, an assignee, or commented or
+  // reviewed; "watching": only through watching the repository.
+  readonly reason: "participating" | "watching";
+  readonly unread: boolean;
+}
+
 export const keys = {
   userProfile: (login: string) => `{ore:user:${login}}:profile`,
   userPats: (login: string) => `{ore:user:${login}}:pats`,
@@ -585,6 +619,11 @@ export const keys = {
   repoStars: (repo: RepoRef) =>
     `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:stars`,
   userStars: (login: string) => `{ore:user:${login}}:stars`,
+  repoWatchers: (repo: RepoRef) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:watchers`,
+  threadSubscribers: (repo: RepoRef, kind: string, number: number) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:${kind}:${number}:subscribers`,
+  userNotifications: (login: string) => `{ore:user:${login}}:notifications`,
   repoMilestones: (repo: RepoRef) =>
     `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:milestones`,
   milestoneIssues: (repo: RepoRef, id: string) =>

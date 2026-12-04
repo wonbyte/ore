@@ -533,6 +533,35 @@ export const Stargazers = Schema.Struct({
 });
 export type Stargazers = typeof Stargazers.Type;
 
+// Whether the viewer watches a repository, and how many do.
+export const Subscription = Schema.Struct({
+  watching: Schema.Boolean,
+  watchers: Schema.Number,
+});
+export type Subscription = typeof Subscription.Type;
+
+// The viewer's inbox, newest first.
+export const Notifications = Schema.Struct({
+  unread: Schema.Number,
+  notifications: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      repo: Schema.String,
+      owner: Schema.String,
+      name: Schema.String,
+      kind: Schema.String,
+      number: Schema.Number,
+      title: Schema.String,
+      action: Schema.String,
+      by: Schema.String,
+      at: Schema.String,
+      reason: Schema.String,
+      unread: Schema.Boolean,
+    }),
+  ),
+});
+export type Notifications = typeof Notifications.Type;
+
 // The viewer's starred repositories, newest first; `next` pages back.
 export const Starred = Schema.Struct({
   repos: Schema.Array(

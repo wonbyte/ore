@@ -32,6 +32,8 @@ import {
   Comparison,
   Stargazers,
   Starred,
+  Subscription,
+  Notifications,
   Milestones,
   CommitChecks,
   Check,
@@ -951,6 +953,43 @@ export class ListStarred extends Query.Service<ListStarred>()(
           `/user/starred${query({ before: before?.toString() })}`,
           Starred,
         );
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// Whether the signed-in viewer watches a repository. Never cached: the
+// watch form reloads it.
+export class GetSubscription extends Query.Service<GetSubscription>()(
+  "ore/GetSubscription",
+  {
+    args: RepoArgs,
+    success: Subscription,
+    error: ApiError,
+    staleTime: "0 millis",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name }) =>
+        ore.get(`${repoPath(owner, name)}/subscription`, Subscription);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// The signed-in viewer's notifications.
+export class ListNotifications extends Query.Service<ListNotifications>()(
+  "ore/ListNotifications",
+  {
+    success: Notifications,
+    error: ApiError,
+    staleTime: "0 millis",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return () => ore.get("/user/notifications", Notifications);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

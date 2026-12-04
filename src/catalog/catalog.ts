@@ -63,6 +63,11 @@ import {
   type StarEntry,
   type UserRecord,
   MAX_STARS_PER_USER,
+  MAX_NOTIFICATIONS,
+  MAX_THREAD_SUBSCRIBERS,
+  MAX_WATCHERS_PER_REPO,
+  type NotificationEntry,
+  type NotificationKind,
 } from "./model";
 import {
   byteLength,
@@ -1543,6 +1548,99 @@ export class Catalog {
       await this.#db.put(key, JSON.stringify(next), {
         ifMatch: current.version,
       });
+    });
+  }
+
+  // ---- watching and notifications -------------------------------------------
+
+  // The logins watching a repository, oldest first.
+  async getWatchers(repo: RepoRef): Promise<string[]> {
+    return (
+      parse<string[]>(await this.#db.get(keys.repoWatchers(repo)))?.value ?? []
+    );
+  }
+
+  // Watches or stops watching a repository for a user.
+  async setWatch(
+    repo: RepoRef,
+    login: string,
+    watching: boolean,
+  ): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const key = keys.repoWatchers(repo);
+      const current = parse<string[]>(await this.#db.get(key));
+      const names = current?.value ?? [];
+      if (names.includes(login) === watching) return;
+      if (watching && names.length >= MAX_WATCHERS_PER_REPO)
+        throw new HttpError(
+          "unprocessable",
+          `a repository may have at most ${MAX_WATCHERS_PER_REPO} watchers`,
+        );
+      const next = watching
+        ? [...names, login]
+        : names.filter((name) => name !== login);
+      await this.#db.put(key, JSON.stringify(next), writeOptions(current));
+    });
+  }
+
+  // The logins taking part in one issue or pull request, oldest first.
+  async getThreadSubscribers(
+    repo: RepoRef,
+    kind: NotificationKind,
+    number: number,
+  ): Promise<string[]> {
+    return (
+      parse<string[]>(
+        await this.#db.get(keys.threadSubscribers(repo, kind, number)),
+      )?.value ?? []
+    );
+  }
+
+  // Adds a login to a thread's subscribers; past the cap, the earliest
+  // (other than the newcomer) make room.
+  async addThreadSubscriber(
+    repo: RepoRef,
+    kind: NotificationKind,
+    number: number,
+    login: string,
+  ): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const key = keys.threadSubscribers(repo, kind, number);
+      const current = parse<string[]>(await this.#db.get(key));
+      const names = current?.value ?? [];
+      if (names.includes(login)) return;
+      const next = [...names, login].slice(-MAX_THREAD_SUBSCRIBERS);
+      await this.#db.put(key, JSON.stringify(next), writeOptions(current));
+    });
+  }
+
+  async getNotifications(login: string): Promise<NotificationEntry[]> {
+    return (
+      parse<NotificationEntry[]>(
+        await this.#db.get(keys.userNotifications(login)),
+      )?.value ?? []
+    );
+  }
+
+  // Changes a user's inbox under its version. The result keeps the newest
+  // MAX_NOTIFICATIONS threads, and fewer while it is over the value cap.
+  async updateNotifications(
+    login: string,
+    change: (current: readonly NotificationEntry[]) => NotificationEntry[],
+  ): Promise<NotificationEntry[]> {
+    return withRetry(RETRIES, async () => {
+      const key = keys.userNotifications(login);
+      const current = parse<NotificationEntry[]>(await this.#db.get(key));
+      const before = current?.value ?? [];
+      let next = change(before).slice(-MAX_NOTIFICATIONS);
+      let text = JSON.stringify(next);
+      while (next.length > 0 && byteLength(text) > MAX_VALUE_BYTES) {
+        next = next.slice(1);
+        text = JSON.stringify(next);
+      }
+      if (text === JSON.stringify(before)) return next;
+      await this.#db.put(key, text, writeOptions(current));
+      return next;
     });
   }
 

@@ -2,7 +2,8 @@
 // history and lastPushAt. Messages for one repository incarnation are
 // grouped so a batch costs one catalog transaction per repository.
 //
-// - A pull request event (src/events/pull.ts) is logged and acknowledged.
+// - Issue and pull request events (src/events/issue.ts, pull.ts) are
+//   logged and become notifications (src/events/notify.ts).
 // - Any other message that is not a push event (a future producer's
 //   mistake) is acknowledged and logged rather than retried forever.
 // - Events for a repository that is gone, being deleted, or re-created
@@ -21,6 +22,7 @@ import { isCheckEvent } from "./check";
 import { isIssueEvent } from "./issue";
 import { isPullRequestEvent } from "./pull";
 import { isPushEvent, type PushEvent } from "./push";
+import { notifyThreads, type ThreadMessage } from "./notify";
 
 interface Group {
   readonly owner: string;
@@ -39,9 +41,9 @@ export async function consumePushEvents(
   ) => Promise<void> = async () => {},
 ): Promise<void> {
   const groups = new Map<string, Group>();
+  const threads: ThreadMessage[] = [];
   for (const message of batch.messages) {
     if (isPullRequestEvent(message.body)) {
-      // Nothing consumes these yet; the log line is their record.
       const event = message.body;
       log("info", "events.pull_request", {
         owner: event.owner,
@@ -50,7 +52,7 @@ export async function consumePushEvents(
         action: event.action,
         by: event.by,
       });
-      message.ack();
+      threads.push({ event, message });
       continue;
     }
     if (isIssueEvent(message.body)) {
@@ -62,7 +64,7 @@ export async function consumePushEvents(
         action: event.action,
         by: event.by,
       });
-      message.ack();
+      threads.push({ event, message });
       continue;
     }
     if (isCheckEvent(message.body)) {
@@ -112,6 +114,7 @@ export async function consumePushEvents(
       kind: event.kind,
     });
   }
+  if (threads.length > 0) await notifyThreads(catalog, threads);
   for (const group of groups.values()) {
     try {
       // Newest first, matching the stored order.
