@@ -317,6 +317,17 @@ and pull requests, CI secrets and the mirror are re-checked where they
 commit; a comment, push or other write already past its check when the
 archive lands may still finish.
 
+### Explore and topics
+
+`/explore` lists public repositories, most recently active first (a
+push or a settings change moves one to the front, at most hourly), and
+`/explore?topic=<t>` those under a topic. A repository's admins give it
+up to 10 topics (lower-case letters, digits and hyphens, at most 35
+characters each) in its settings or with `PATCH` `{ topics }`; its page
+shows them as links to their lists. The lists hold the 250 latest
+entries each and are checked as they are read: a repository gone,
+private or renamed since is dropped or followed.
+
 ### Pull requests
 
 A pull request asks to bring a head branch's commits into a base branch
@@ -1071,7 +1082,8 @@ route means an admin-scoped token is required.
 | `POST /api/repos`                                                       | PAT (admin)      | `{ owner?, name, description?, visibility?, defaultBranch? }`                                                                                                                                                                                                                                                               |
 | `POST /api/repos/import`                                                | PAT (admin)      | copy a public https git remote: `{ owner?, name, source: { url, branch?, depth? }, description?, visibility? }`; 202 while the copy runs                                                                                                                                                                                    |
 | `GET /api/repos/:owner/:name`                                           | read             | metadata, clone URL and the caller's role                                                                                                                                                                                                                                                                                   |
-| `PATCH /api/repos/:owner/:name`                                         | admin            | change description, visibility or default branch                                                                                                                                                                                                                                                                            |
+| `GET /api/explore?topic=&page=`                                         | none             | `{ topic, repos, next }`: public repositories, 25 a page (up to 10 pages)                                                                                                                                                                                                                                                   |
+| `PATCH /api/repos/:owner/:name`                                         | admin            | change description, visibility, default branch or topics                                                                                                                                                                                                                                                                    |
 | `DELETE /api/repos/:owner/:name`                                        | admin            | delete the repository and its objects                                                                                                                                                                                                                                                                                       |
 | `PUT /api/repos/:owner/:name/archive`                                   | admin            | archive it: read-only until unarchived; answers the repository with `archived` `{ at, by }`                                                                                                                                                                                                                                 |
 | `DELETE /api/repos/:owner/:name/archive`                                | admin            | unarchive it                                                                                                                                                                                                                                                                                                                |
@@ -1557,6 +1569,7 @@ read for the ore-ci deploy.
 | 6au  | Mentions: notify `@login`, and link `@login` and `#N` in Markdown                                                 | done     |
 | 6av  | Issue and pull request templates                                                                                  | done     |
 | 6aw  | Reactions on issues, pull requests and comments                                                                   | done     |
+| 6ax  | Explore public repositories; topics                                                                               | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

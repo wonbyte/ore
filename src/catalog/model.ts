@@ -39,6 +39,8 @@
 //   {ore:repo:<owner>/<name>}:<generation>:pull:<n>:threads        ThreadIndex
 //   {ore:repo:<owner>/<name>}:<generation>:pull:<n>:thread:<id>    ThreadRecord (with its opening comment)
 //   {ore:repo:<owner>/<name>}:<generation>:pull:<n>:thread:<id>:<cid>  CommentRecord (a reply)
+//   {ore:explore}:recent                          ExploreEntry[]: recently active public repositories
+//   {ore:topic:<topic>}:repos                     ExploreEntry[]: public repositories under a topic
 //
 // A renamed or transferred repository keeps its records, its own record
 // included, under the name it was created under (its home, RepoRecord
@@ -149,6 +151,9 @@ export interface RepoRecord {
   readonly home?: string;
   // Present while archived: read-only for everyone (README, "Archiving").
   readonly archived?: { readonly at: string; readonly by: string };
+  // Words that say what it is about (TOPIC_PATTERN), at most MAX_TOPICS;
+  // a public repository is listed under each on the explore page.
+  readonly topics?: readonly string[];
 }
 
 export type CollaboratorRole = Exclude<Role, "none">;
@@ -446,6 +451,7 @@ export const RESERVED_OWNER_NAMES: ReadonlySet<string> = new Set([
   "admin",
   "api",
   "assets",
+  "explore",
   "favicon.ico",
   "health",
   "login",
@@ -622,6 +628,25 @@ export const MAX_STARS_PER_USER = 250;
 
 // Pull requests waiting to merge on their own, site-wide.
 export const MAX_AUTO_MERGES = 500;
+
+// Topics: lower-case words joined by hyphens.
+export const TOPIC_PATTERN = /^[a-z0-9][a-z0-9-]{0,34}$/;
+export const MAX_TOPICS = 10;
+
+// The explore page's lists: recently active public repositories, and the
+// public repositories under each topic, newest first. Entries may since
+// be gone, private or another repository of that name; readers check
+// and prune. 250 of the longest names stay well under a record's cap.
+export interface ExploreEntry {
+  readonly owner: string;
+  readonly name: string;
+  readonly generation: string;
+  readonly at: string;
+}
+export const MAX_EXPLORE_ENTRIES = 250;
+// How long an entry stays where it is in the recent list before activity
+// moves it to the front again (so pushes do not write the list each time).
+export const EXPLORE_REFRESH_MS = 60 * 60 * 1000;
 
 // One starred repository in its user's list, newest last. The repository
 // may since be gone or another of that name (another generation); readers
@@ -810,6 +835,8 @@ export const keys = {
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:forks`,
   userStars: (login: string) => `{ore:user:${login}}:stars`,
   autoMerges: () => "{ore:auto-merge}:pending",
+  exploreRecent: () => "{ore:explore}:recent",
+  topicRepos: (topic: string) => `{ore:topic:${topic}}:repos`,
   repoWatchers: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:watchers`,
   threadSubscribers: (repo: RepoRef, kind: string, number: number) =>

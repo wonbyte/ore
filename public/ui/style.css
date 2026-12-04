@@ -1519,3 +1519,41 @@ progress {
   flex-wrap: wrap;
   gap: 0.25rem;
 }
+
+/* Topics: chips linking to the explore page. */
+.topics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0.5rem 0;
+}
+.topic {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 0.6rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.5rem;
+  text-decoration: none;
+}
+.topic:hover {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  text-decoration: none;
+}
+
+/* The header's link to the explore page sits beside the brand. */
+.top .explore-link {
+  margin-right: auto;
+  color: var(--muted);
+  font-weight: 500;
+}
+.top .explore-link:hover {
+  color: var(--fg);
+}
+.list.explore .repo-name {
+  font-weight: 600;
+  margin-right: 0.4rem;
+}

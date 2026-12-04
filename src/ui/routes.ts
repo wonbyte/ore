@@ -74,6 +74,15 @@ export const AppRoute = Route.union({
   Stars: Route.make("/settings/stars", { search: before }),
   // The viewer's notifications.
   Notifications: Route.make("/settings/notifications"),
+  // Public repositories: recently active, or under a topic.
+  Explore: Route.make("/explore", {
+    search: {
+      topic: Schema.optional(Schema.String),
+      page: Schema.optional(
+        Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0)),
+      ),
+    },
+  }),
   Owner: Route.make("/:owner", { params: { owner: Schema.String } }),
   Repo: Route.make("/:owner/:name", { params: repo }),
   Tree: Route.make("/:owner/:name/tree", {

@@ -26,6 +26,7 @@ import { ComparePage } from "./pages/Compare";
 import { ForkPage, ForksPage } from "./pages/Fork";
 import { MilestonesPage } from "./pages/Milestones";
 import { StargazersPage, StarsPage } from "./pages/Stars";
+import { ExplorePage } from "./pages/Explore";
 import { NotificationsPage } from "./pages/Notifications";
 import { NewReleasePage, ReleasePage, ReleasesPage } from "./pages/Releases";
 import { CiRunPage, CiRunsPage } from "./pages/Ci";
@@ -66,6 +67,10 @@ export const App = Html.component({
             .class("brand")
             .attr("href", AppRoute.Home.href())
             .children(h.span.class("logo").attr("aria-hidden", "true"), "ore"),
+          h.a
+            .class("explore-link")
+            .attr("href", AppRoute.Explore.href({ search: {} }))
+            .children("Explore"),
           AsyncResult.match(h.queries.me, {
             onInitial: () => null,
             onFailure: () => null,
@@ -135,6 +140,11 @@ export const App = Html.component({
               }),
             Notifications: (r) =>
               NotificationsPage(h, { key: AppRoute.print(r), props: {} }),
+            Explore: (r) =>
+              ExplorePage(h, {
+                key: AppRoute.print(r),
+                props: { topic: r.search.topic, page: r.search.page },
+              }),
             Stars: (r) =>
               StarsPage(h, {
                 key: AppRoute.print(r),

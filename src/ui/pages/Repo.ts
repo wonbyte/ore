@@ -24,6 +24,7 @@ import {
   writeForm,
   writes,
   draftCheckbox,
+  topicChips,
 } from "../views";
 
 const README = /^readme(\.(md|markdown|txt))?$/i;
@@ -331,6 +332,7 @@ export const TreePage = Html.component({
               value.description === ""
                 ? null
                 : h.p.class("description").children(value.description),
+              topicChips(h, value.topics ?? []),
               value.forkedFrom === undefined
                 ? null
                 : h.p

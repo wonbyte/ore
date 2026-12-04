@@ -20,6 +20,7 @@ import * as stars from "./stars";
 import * as notifications from "./notifications";
 import * as templates from "./templates";
 import * as reactions from "./reactions";
+import * as exploreApi from "./explore";
 import * as hooks from "./hooks";
 import * as releases from "./releases";
 import * as forms from "./forms";
@@ -45,6 +46,7 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("GET", "/api/user", h.whoami)
     .add("GET", "/api/user/starred", stars.listStarred)
     .add("GET", "/api/user/notifications", notifications.listNotifications)
+    .add("GET", "/api/explore", exploreApi.explore)
     .add("PUT", "/api/user/notifications", notifications.markNotificationsRead)
     .add("GET", "/api/user/tokens", h.listTokens)
     .add("POST", "/api/user/tokens", h.createToken)

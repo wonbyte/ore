@@ -68,6 +68,9 @@ import {
   type MilestoneRecord,
   type StarEntry,
   type AutoMergeEntry,
+  type ExploreEntry,
+  EXPLORE_REFRESH_MS,
+  MAX_EXPLORE_ENTRIES,
   type ForkEntry,
   MAX_FORKS_LISTED,
   type UserRecord,
@@ -784,6 +787,20 @@ export class Catalog {
         );
       throw error;
     }
+    await this.#exploreBestEffort(null, repo);
+  }
+
+  // The explore lists are an index readers check: a failure to keep them
+  // in step must not fail the change that was made.
+  async #exploreBestEffort(
+    before: RepoRecord | null,
+    after: RepoRecord,
+  ): Promise<void> {
+    try {
+      await this.indexExplore(before, after);
+    } catch {
+      // Readers prune what is stale; the next change retries.
+    }
   }
 
   async updateRepo(
@@ -802,6 +819,9 @@ export class Catalog {
       await this.#db.put(key, JSON.stringify(next), {
         ifMatch: current.version,
       });
+      return { before: current.value, next };
+    }).then(async ({ before, next }) => {
+      await this.#exploreBestEffort(before, next);
       return next;
     });
   }
@@ -2020,6 +2040,105 @@ export class Catalog {
       const next = waiting
         ? [...kept, entry]
         : entries.filter((other) => !same(other));
+      await this.#db.put(key, JSON.stringify(next), writeOptions(current));
+    });
+  }
+
+  // ---- explore ---------------------------------------------------------------
+
+  // Keeps the explore lists in step with a repository changing from
+  // `before` (null when new) to `after`: a public, active repository is in
+  // the recent list (moved to the front by activity, at most hourly) and in
+  // each of its topics' lists. Callers treat this as best effort; readers
+  // drop entries that no longer hold.
+  async indexExplore(
+    before: RepoRecord | null,
+    after: RepoRecord,
+    now = new Date(),
+  ): Promise<void> {
+    const listed = (repo: RepoRecord | null): boolean =>
+      repo !== null && repo.visibility === "public" && repo.state === "active";
+    const was = listed(before);
+    const is = listed(after);
+    const entry: ExploreEntry = {
+      owner: after.owner,
+      name: after.name,
+      generation: after.generation,
+      at: now.toISOString(),
+    };
+    const oldTopics = was ? (before?.topics ?? []) : [];
+    const newTopics = is ? (after.topics ?? []) : [];
+    const work: Promise<void>[] = [];
+    if (is) work.push(this.#exploreAdd(keys.exploreRecent(), entry, now));
+    else if (was)
+      work.push(this.#exploreDrop(keys.exploreRecent(), [after.generation]));
+    for (const topic of newTopics)
+      if (!oldTopics.includes(topic))
+        work.push(this.#exploreAdd(keys.topicRepos(topic), entry, null));
+    for (const topic of oldTopics)
+      if (!newTopics.includes(topic))
+        work.push(
+          this.#exploreDrop(keys.topicRepos(topic), [after.generation]),
+        );
+    await Promise.all(work);
+  }
+
+  // The recent list, or a topic's.
+  async listExplore(topic: string | null): Promise<ExploreEntry[]> {
+    const key = topic === null ? keys.exploreRecent() : keys.topicRepos(topic);
+    return parse<ExploreEntry[]>(await this.#db.get(key))?.value ?? [];
+  }
+
+  // Drops entries readers found stale.
+  async pruneExplore(
+    topic: string | null,
+    generations: readonly string[],
+  ): Promise<void> {
+    if (generations.length === 0) return;
+    await this.#exploreDrop(
+      topic === null ? keys.exploreRecent() : keys.topicRepos(topic),
+      generations,
+    );
+  }
+
+  // Puts the entry first. With `refreshAt`, an entry already there under
+  // the same name stays put unless it is older than EXPLORE_REFRESH_MS.
+  async #exploreAdd(
+    key: string,
+    entry: ExploreEntry,
+    refreshAt: Date | null,
+  ): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const current = parse<ExploreEntry[]>(await this.#db.get(key));
+      const entries = current?.value ?? [];
+      const held = entries.find((e) => e.generation === entry.generation);
+      if (
+        held !== undefined &&
+        held.owner === entry.owner &&
+        held.name === entry.name &&
+        (refreshAt === null ||
+          refreshAt.getTime() - Date.parse(held.at) < EXPLORE_REFRESH_MS)
+      )
+        return;
+      const next = [
+        entry,
+        ...entries.filter((e) => e.generation !== entry.generation),
+      ].slice(0, MAX_EXPLORE_ENTRIES);
+      await this.#db.put(key, JSON.stringify(next), writeOptions(current));
+    });
+  }
+
+  async #exploreDrop(
+    key: string,
+    generations: readonly string[],
+  ): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const current = parse<ExploreEntry[]>(await this.#db.get(key));
+      if (current === null) return;
+      const next = current.value.filter(
+        (e) => !generations.includes(e.generation),
+      );
+      if (next.length === current.value.length) return;
       await this.#db.put(key, JSON.stringify(next), writeOptions(current));
     });
   }

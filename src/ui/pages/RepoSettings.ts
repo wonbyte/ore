@@ -288,6 +288,15 @@ export const RepoSettingsPage = Html.component({
                         maxlength: String(MAX_DESCRIPTION),
                       }),
                       h.label
+                        .attr("for", "repo-topics")
+                        .children("Topics (separated by spaces or commas)"),
+                      h.input.attrs({
+                        id: "repo-topics",
+                        name: "topics",
+                        value: (repo.topics ?? []).join(" "),
+                        placeholder: "git cloudflare workers",
+                      }),
+                      h.label
                         .attr("for", "repo-default-branch")
                         .children("Default branch"),
                       h.input.attrs({
