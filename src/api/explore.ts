@@ -3,7 +3,11 @@
 // are read (the repository may since be gone, private or another of that
 // name) and stale ones dropped.
 
-import { TOPIC_PATTERN, type RepoRecord } from "../catalog/model";
+import {
+  TOPIC_PATTERN,
+  type ExploreEntry,
+  type RepoRecord,
+} from "../catalog/model";
 import { HttpError } from "../errors";
 import { json } from "../http";
 import type { ApiHandler } from "./handlers";
@@ -35,7 +39,7 @@ export const explore: ApiHandler = async (context) => {
   const entries = await context.catalog.listExplore(topic);
   const slice = entries.slice((page - 1) * PAGE, page * PAGE);
   const repos: ReturnType<typeof summary>[] = [];
-  const stale: string[] = [];
+  const stale: ExploreEntry[] = [];
   for (let at = 0; at < slice.length; at += 8) {
     const chunk = slice.slice(at, at + 8);
     const found = await Promise.all(
@@ -52,7 +56,7 @@ export const explore: ApiHandler = async (context) => {
         repo.state !== "active" ||
         (topic !== null && !(repo.topics ?? []).includes(topic))
       )
-        stale.push(entry.generation);
+        stale.push(entry);
       else repos.push(summary(repo));
     }
   }

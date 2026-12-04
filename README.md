@@ -320,7 +320,9 @@ archive lands may still finish.
 ### Explore and topics
 
 `/explore` lists public repositories, most recently active first (a
-push or a settings change moves one to the front, at most hourly), and
+push moves one to the front, at most hourly; a repository from before
+the lists existed joins at its next push, or when its topics, name or
+visibility change), and
 `/explore?topic=<t>` those under a topic. A repository's admins give it
 up to 10 topics (lower-case letters, digits and hyphens, at most 35
 characters each) in its settings or with `PATCH` `{ topics }`; its page

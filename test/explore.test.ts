@@ -1,6 +1,9 @@
 // Explore: recently active public repositories and topics.
 
+import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { Catalog } from "../src/catalog/catalog";
+import { StrataClient } from "../src/catalog/stratadb";
 import { call, createRepo, createUser, unique } from "./helpers/api";
 
 interface Explored {
@@ -104,5 +107,37 @@ describe("explore", () => {
       ).status,
     ).toBeLessThan(300);
     expect(names(await explore(`?topic=${topic}`))).toEqual([]);
+  });
+
+  it("heal and refresh on activity, and prune only what was seen", async () => {
+    const catalog = new Catalog(
+      new StrataClient(env.STRATADB, env.STRATADB_TOKEN),
+    );
+    const owner = await createUser();
+    const topic = unique("h")
+      .toLowerCase()
+      .replace(/[^a-z0-9-]/g, "");
+    const name = await createRepo(owner, undefined, { visibility: "public" });
+    await call("PATCH", `/api/repos/${owner.login}/${name}`, {
+      token: owner.token,
+      body: { topics: [topic] },
+    });
+    const repo = (await catalog.getRepo(owner.login, name))!;
+    const [seen] = await catalog.listExplore(topic);
+    expect(seen?.generation).toBe(repo.generation);
+    // A lost topic entry (here: pruned) comes back with activity once the
+    // recent entry is due a refresh.
+    await catalog.pruneExplore(topic, [seen!]);
+    expect(await catalog.listExplore(topic)).toEqual([]);
+    await catalog.touchExplore(repo);
+    expect(await catalog.listExplore(topic)).toEqual([]);
+    const later = new Date(Date.now() + 2 * 60 * 60 * 1000);
+    await catalog.touchExplore(repo, later);
+    const back = await catalog.listExplore(topic);
+    expect(back.map((e) => e.generation)).toEqual([repo.generation]);
+    expect((await catalog.listExplore(null))[0]?.at).toBe(later.toISOString());
+    // A prune of an entry that has been re-added since leaves it.
+    await catalog.pruneExplore(topic, [seen!]);
+    expect(await catalog.listExplore(topic)).toEqual(back);
   });
 });
