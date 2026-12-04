@@ -18,6 +18,7 @@ import { OwnerPage } from "./pages/Owner";
 import { PullPage, PullsPage } from "./pages/Pulls";
 import { BranchesPage, CommitsPage } from "./pages/History";
 import { CheckPage } from "./pages/Checks";
+import { CommitPage } from "./pages/Commit";
 import { CiRunPage, CiRunsPage } from "./pages/Ci";
 import { EditPage } from "./pages/Edit";
 import { PullCommitsPage, PullFilesPage } from "./pages/PullChanges";
@@ -226,6 +227,8 @@ export const App = Html.component({
                   from: r.search.from || undefined,
                 },
               }),
+            Commit: (r) =>
+              CommitPage(h, { key: AppRoute.printPath(r), props: r.params }),
             Check: (r) =>
               CheckPage(h, { key: AppRoute.printPath(r), props: r.params }),
             Branches: (r) =>

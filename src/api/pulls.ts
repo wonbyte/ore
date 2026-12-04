@@ -829,6 +829,76 @@ async function blobBytes(
   }
 }
 
+// The files changed between two trees (null for none), each with its
+// unified diff unless `withPatches` is false, within the answer's budget.
+async function patchedFiles(
+  artifacts: ArtifactsRepo,
+  from: string | null,
+  to: string,
+  withPatches: boolean,
+): Promise<{ files: Record<string, unknown>[]; truncated: boolean }> {
+  const diff = await diffTrees(artifacts, from, to);
+  let budget = MAX_PATCH_TOTAL_BYTES;
+  const files: Record<string, unknown>[] = [];
+  for (
+    let offset = 0;
+    offset < diff.files.length;
+    offset += PARALLEL_BLOB_READS
+  ) {
+    const slice = diff.files.slice(offset, offset + PARALLEL_BLOB_READS);
+    const patched = await Promise.all(
+      slice.map(async (file) => {
+        if (!withPatches) return fileView(file, null);
+        // The answer's budget is spent: say so, as for a large patch.
+        if (budget <= 0) return fileView(file, { kind: "too_large" });
+        // One side is enough to say why: read it before the other.
+        const before = await blobBytes(artifacts, file.oldOid, file.oldMode);
+        if (before !== null && !(before instanceof Uint8Array))
+          return fileView(file, { kind: before.omitted });
+        const after = await blobBytes(artifacts, file.newOid, file.newMode);
+        if (after !== null && !(after instanceof Uint8Array))
+          return fileView(file, { kind: after.omitted });
+        return fileView(file, unifiedDiff(before, after));
+      }),
+    );
+    for (const file of patched) {
+      const patch = file["patch"];
+      if (typeof patch === "string") {
+        const size = patch.length;
+        if (size > budget) {
+          delete file["patch"];
+          file["patchOmitted"] = "too_large";
+        } else budget -= size;
+      }
+      files.push(file);
+    }
+  }
+  return { files, truncated: diff.truncated };
+}
+
+// One commit: its metadata and the changes it made to its first parent's
+// tree (all of its files for a root commit).
+export const getCommit: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "read");
+  const sha = param(context, "sha");
+  if (!isValidOid(sha)) throw new HttpError("not_found", "commit not found");
+  const withPatches = context.url.searchParams.get("patch") !== "false";
+  const answer = await withArtifacts(context, repo, async (artifacts) => {
+    const commit = await artifacts.readCommit(sha);
+    if (commit === null) throw new HttpError("not_found", "commit not found");
+    const parent = commit.parents[0];
+    const from =
+      parent === undefined
+        ? null
+        : (await readCommitOrFail(artifacts, parent)).treeHash;
+    return {
+      commit,
+      ...(await patchedFiles(artifacts, from, commit.treeHash, withPatches)),
+    };
+  });
+  return json(answer);
+};
+
 export const listPullFiles: ApiHandler = async (context) => {
   const { repo } = await loadRepo(context, "read");
   const pull = await loadPull(context, repo);
@@ -843,43 +913,13 @@ export const listPullFiles: ApiHandler = async (context) => {
         ? null
         : (await readCommitOrFail(artifacts, comparison.mergeBase)).treeHash;
     const to = (await readCommitOrFail(artifacts, tips.head)).treeHash;
-    const diff = await diffTrees(artifacts, from, to);
-    let budget = MAX_PATCH_TOTAL_BYTES;
-    const files: Record<string, unknown>[] = [];
-    for (
-      let offset = 0;
-      offset < diff.files.length;
-      offset += PARALLEL_BLOB_READS
-    ) {
-      const slice = diff.files.slice(offset, offset + PARALLEL_BLOB_READS);
-      const patched = await Promise.all(
-        slice.map(async (file) => {
-          if (!withPatches) return fileView(file, null);
-          // The answer's budget is spent: say so, as for a large patch.
-          if (budget <= 0) return fileView(file, { kind: "too_large" });
-          // One side is enough to say why: read it before the other.
-          const before = await blobBytes(artifacts, file.oldOid, file.oldMode);
-          if (before !== null && !(before instanceof Uint8Array))
-            return fileView(file, { kind: before.omitted });
-          const after = await blobBytes(artifacts, file.newOid, file.newMode);
-          if (after !== null && !(after instanceof Uint8Array))
-            return fileView(file, { kind: after.omitted });
-          return fileView(file, unifiedDiff(before, after));
-        }),
-      );
-      for (const file of patched) {
-        const patch = file["patch"];
-        if (typeof patch === "string") {
-          const size = patch.length;
-          if (size > budget) {
-            delete file["patch"];
-            file["patchOmitted"] = "too_large";
-          } else budget -= size;
-        }
-        files.push(file);
-      }
-    }
-    return { comparison, files, truncated: diff.truncated };
+    const { files, truncated } = await patchedFiles(
+      artifacts,
+      from,
+      to,
+      withPatches,
+    );
+    return { comparison, files, truncated };
   });
   return json({
     baseSha: tips.base,

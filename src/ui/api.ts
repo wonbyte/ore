@@ -28,6 +28,8 @@ import {
   CiRunDetail,
   CiRuns,
   History,
+  CommitDetail,
+  CommitChecks,
   Check,
   Feed,
   Tags,
@@ -437,6 +439,48 @@ export class GetPull extends Query.Service<GetPull>()("ore/GetPull", {
       const ore = yield* Ore;
       return ({ owner, name, number }) =>
         ore.get(`${repoPath(owner, name)}/pulls/${number}`, Pull);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// One commit and its diff against its first parent.
+export class GetCommit extends Query.Service<GetCommit>()("ore/GetCommit", {
+  args: { ...RepoArgs, sha: Schema.String },
+  success: CommitDetail,
+  error: ApiError,
+  // A commit never changes.
+  staleTime: "1 hour",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, sha }) =>
+        ore.get(
+          `${repoPath(owner, name)}/commits/${segment(sha)}`,
+          CommitDetail,
+        );
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// The checks on a commit, ore's CI first.
+export class CommitChecksQuery extends Query.Service<CommitChecksQuery>()(
+  "ore/CommitChecks",
+  {
+    args: { ...RepoArgs, sha: Schema.String },
+    success: CommitChecks,
+    error: ApiError,
+    staleTime: "15 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, sha }) =>
+        ore.get(
+          `${repoPath(owner, name)}/commits/${segment(sha)}/checks`,
+          CommitChecks,
+        );
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

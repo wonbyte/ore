@@ -259,7 +259,7 @@ export function writeForm<Msg>(
 }
 
 // A commit's time, from Unix seconds.
-function isoTime(seconds: number): string {
+export function isoTime(seconds: number): string {
   return new Date(seconds * 1000).toISOString();
 }
 
@@ -277,9 +277,8 @@ export function commitList<Msg>(
         h.a
           .attr(
             "href",
-            AppRoute.Tree.href({
-              params: { owner, name },
-              search: { ref: commit.hash },
+            AppRoute.Commit.href({
+              params: { owner, name, sha: commit.hash },
             }),
           )
           .children(commit.message.split("\n")[0]?.trim() || "(no message)"),

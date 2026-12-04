@@ -437,7 +437,8 @@ network round trip. The HTML carries the settled query results;
 `/ui/client.js` hydrates them without fetching again and handles later
 navigation in the page. Pages: home (your repositories), sign-in, an
 owner's repositories, a repository's tree and README (Markdown, without
-raw HTML), its history (first-parent, from any ref) and its branches and
+raw HTML), its history (first-parent, from any ref; each commit has a
+page with its message, parents, checks and diff) and its branches and
 tags, its CI runs (each with its steps and their logs as downloads), its
 activity (the event feed, newest first, narrowed by type), a file, pull
 requests (with their merge blockers, the head commit's checks (each
@@ -801,6 +802,7 @@ route means an admin-scoped token is required.
 | `PUT`/`DELETE /api/repos/:owner/:name/ci/secrets/:name`                 | admin            | `{ value }` (up to 16 KiB): set or replace a secret; delete it; 409 deleting the secret the mirror pushes with                                                                                                                                                                                                              |
 | `GET`/`PUT`/`DELETE /api/repos/:owner/:name/mirror`                     | admin            | `{ url, tokenSecret }`: copy every push to an https git remote, with the token in the named repository secret                                                                                                                                                                                                               |
 | `GET /api/repos/:owner/:name/commits?ref=&limit=`                       | read             | first-parent history from Artifacts                                                                                                                                                                                                                                                                                         |
+| `GET /api/repos/:owner/:name/commits/:sha?patch=`                       | read             | one commit and its changes to its first parent (unified diffs unless `patch=false`)                                                                                                                                                                                                                                         |
 | `GET /api/repos/:owner/:name/tree?ref=&path=`                           | read             | a directory's entries (`tree`, `blob`, `symlink`, `submodule`), directories first, at a branch, tag or commit id; the root of a repository with no default branch yet is empty, with `commit: null`                                                                                                                         |
 | `GET /api/repos/:owner/:name/blob?ref=&path=`                           | read             | a file's `size`, `binary` and, for text up to 1 MiB, its `text`                                                                                                                                                                                                                                                             |
 | `GET /api/repos/:owner/:name/contents/<path>?ref=`                      | read             | file bytes, always as a download (see below)                                                                                                                                                                                                                                                                                |
@@ -1100,6 +1102,7 @@ read for the ore-ci deploy.
 | 6v   | Checks on the pull request page and a page per posted check                                                       | done     |
 | 6w   | Edit review thread comments and replies from the web UI                                                           | done     |
 | 6x   | Filter the issue list by label, assignee and author                                                               | done     |
+| 6y   | Commit page with message, parents, checks and diff                                                                | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be
