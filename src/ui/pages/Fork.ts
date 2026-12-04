@@ -195,13 +195,15 @@ export const ForksPage = Html.component({
             h.div(
               h.h2("Forks"),
               value.forks.length === 0
-                ? h.p
-                    .class("muted")
-                    .children(
-                      before === undefined
+                ? h.p.class("muted").children(
+                    // Entries on this page may all be hidden while
+                    // older pages hold forks the viewer can see.
+                    value.next !== null
+                      ? "None you can see on this page."
+                      : before === undefined
                         ? "No forks you can see."
                         : "No more forks you can see.",
-                    )
+                  )
                 : h.ul.class("list").children(
                     value.forks.map((fork) =>
                       h.li.key(fork.fullName).children(
