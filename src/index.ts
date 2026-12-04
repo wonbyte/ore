@@ -8,6 +8,7 @@ import { buildFormRouter, buildRouter } from "./api/routes";
 import { Catalog } from "./catalog/catalog";
 import { StrataClient } from "./catalog/stratadb";
 import { consumePushEvents } from "./events/consumer";
+import { deliverEvents } from "./events/hooks";
 import { HttpError } from "./errors";
 import { startRunsForPushes } from "./ci/trigger";
 import { handleLfs, matchLfsRoute } from "./git/lfs";
@@ -130,8 +131,11 @@ export default {
   async queue(batch, env, _ctx): Promise<void> {
     const catalog = catalogFor(env);
     const logger = requestLogger(crypto.randomUUID());
-    await consumePushEvents(batch, catalog, (events) =>
-      startRunsForPushes(env, catalog, logger, events),
+    await consumePushEvents(
+      batch,
+      catalog,
+      (events) => startRunsForPushes(env, catalog, logger, events),
+      (events) => deliverEvents(env, catalog, events),
     );
   },
 } satisfies ExportedHandler<Env, unknown>;

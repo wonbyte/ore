@@ -45,6 +45,7 @@
 // Values are JSON and must stay below stratadb's 65,536-byte cap. Each list
 // and map has a bound sized to stay below it with the longest names allowed.
 
+import type { Sealed } from "../ci/sealed";
 import type { BranchRules, Role } from "../git/policy";
 import type { PatRecord } from "../auth/pat";
 
@@ -577,6 +578,45 @@ export interface NotificationEntry {
   readonly unread: boolean;
 }
 
+// Outgoing webhooks: a repository's admins name URLs that hear of its
+// events. A hook's secret, if any, is sealed like a CI secret.
+export const MAX_HOOKS_PER_REPO = 10;
+// The latest deliveries kept per hook, newest first.
+export const MAX_HOOK_DELIVERIES = 20;
+export type HookEvent = "push" | "issues" | "pull_request" | "check";
+export const HOOK_EVENTS: readonly HookEvent[] = [
+  "push",
+  "issues",
+  "pull_request",
+  "check",
+];
+
+export interface HookRecord {
+  readonly id: string;
+  readonly url: string;
+  readonly events: readonly HookEvent[];
+  readonly active: boolean;
+  // Sealed with the "catalog" purpose, bound to the repository incarnation
+  // and the hook's id (src/api/hooks.ts).
+  readonly secret: Sealed | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly createdBy: string;
+}
+
+export interface HookDelivery {
+  readonly id: string;
+  // A HookEvent, or "ping".
+  readonly event: string;
+  readonly action?: string;
+  readonly at: string;
+  // The response's status, or 0 when none came.
+  readonly status: number;
+  readonly ok: boolean;
+  readonly error?: string;
+  readonly ms: number;
+}
+
 export const keys = {
   userProfile: (login: string) => `{ore:user:${login}}:profile`,
   userPats: (login: string) => `{ore:user:${login}}:pats`,
@@ -624,6 +664,10 @@ export const keys = {
   threadSubscribers: (repo: RepoRef, kind: string, number: number) =>
     `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:${kind}:${number}:subscribers`,
   userNotifications: (login: string) => `{ore:user:${login}}:notifications`,
+  repoHooks: (repo: RepoRef) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:hooks`,
+  hookDeliveries: (repo: RepoRef, id: string) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:hook:${id}:deliveries`,
   repoMilestones: (repo: RepoRef) =>
     `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:milestones`,
   milestoneIssues: (repo: RepoRef, id: string) =>

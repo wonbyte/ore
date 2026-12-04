@@ -62,12 +62,12 @@ export function threadId(
   return `${owner}/${name}/${kind}/${number}`;
 }
 
-// Delivers a batch's issue and pull request events; acknowledges each
-// message once every inbox it feeds is written, and retries it otherwise.
+// Delivers a batch's issue and pull request events. Answers the messages
+// to retry: those whose inboxes could not all be written.
 export async function notifyThreads(
   catalog: Catalog,
   items: readonly ThreadMessage[],
-): Promise<void> {
+): Promise<Set<Message<unknown>>> {
   const repos = new Map<string, Promise<RepoRecord | null>>();
   const access = new Map<string, Reader>();
   const inboxes = new Map<
@@ -176,10 +176,7 @@ export async function notifyThreads(
     }
   };
   await Promise.all(Array.from({ length: INBOX_WRITERS }, write));
-  for (const { message } of items) {
-    if (failed.has(message)) message.retry();
-    else message.ack();
-  }
+  return failed;
 }
 
 // Folds new entries into an inbox: a thread keeps one entry, the newest;

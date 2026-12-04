@@ -4,6 +4,8 @@
 //
 // - Issue and pull request events (src/events/issue.ts, pull.ts) are
 //   logged and become notifications (src/events/notify.ts).
+// - Every event settled for good then goes to `afterSettled` (the
+//   webhooks, src/events/hooks.ts), which never retries a message.
 // - Any other message that is not a push event (a future producer's
 //   mistake) is acknowledged and logged rather than retried forever.
 // - Events for a repository that is gone, being deleted, or re-created
@@ -23,6 +25,7 @@ import { isIssueEvent } from "./issue";
 import { isPullRequestEvent } from "./pull";
 import { isPushEvent, type PushEvent } from "./push";
 import { notifyThreads, type ThreadMessage } from "./notify";
+import type { OreEvent } from "./hooks";
 
 interface Group {
   readonly owner: string;
@@ -39,9 +42,12 @@ export async function consumePushEvents(
   afterRecorded: (
     events: readonly PushEvent[],
   ) => Promise<void> = async () => {},
+  // Last, with every event the batch settled for good: the webhooks.
+  afterSettled: (events: readonly OreEvent[]) => Promise<void> = async () => {},
 ): Promise<void> {
   const groups = new Map<string, Group>();
   const threads: ThreadMessage[] = [];
+  const settled: OreEvent[] = [];
   for (const message of batch.messages) {
     if (isPullRequestEvent(message.body)) {
       const event = message.body;
@@ -79,6 +85,7 @@ export async function consumePushEvents(
         by: event.by,
       });
       message.ack();
+      if (typeof event.generation === "string") settled.push(event);
       continue;
     }
     if (!isPushEvent(message.body)) {
@@ -133,7 +140,10 @@ export async function consumePushEvents(
         });
       }
       for (const message of group.messages) message.ack();
-      if (outcome === "recorded") await afterRecorded(group.events);
+      if (outcome === "recorded") {
+        settled.push(...group.events);
+        await afterRecorded(group.events);
+      }
     } catch (error) {
       log("error", "events.record_failed", {
         owner: group.owner,
@@ -143,5 +153,22 @@ export async function consumePushEvents(
       for (const message of group.messages) message.retry();
     }
   }
-  if (threads.length > 0) await notifyThreads(catalog, threads);
+  if (threads.length > 0) {
+    const failed = await notifyThreads(catalog, threads);
+    for (const { event, message } of threads) {
+      if (failed.has(message)) {
+        message.retry();
+        continue;
+      }
+      message.ack();
+      if (typeof event.generation === "string") settled.push(event);
+    }
+  }
+  try {
+    if (settled.length > 0) await afterSettled(settled);
+  } catch (error) {
+    log("error", "events.after_settled_failed", {
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
 }

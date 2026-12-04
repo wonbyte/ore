@@ -100,6 +100,7 @@ form label {
 }
 form input[type="password"],
 form.write input:not([type]),
+form.write input[type="url"],
 form.write textarea {
   display: block;
   width: 100%;
@@ -283,6 +284,9 @@ form.write {
 }
 form.write label,
 form.write input:not([type]),
+form.write input[type="url"],
+form.write input[type="password"],
+form.write fieldset,
 form.write textarea {
   flex-basis: 100%;
   margin-bottom: 0;
@@ -428,4 +432,20 @@ progress {
   display: flex;
   flex-wrap: wrap;
   column-gap: 1.5rem;
+}
+/* A row of small forms, such as a webhook's Ping, Disable and Delete. */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+fieldset {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.5rem 0.75rem;
+}
+form.write fieldset label {
+  display: inline-flex;
+  gap: 0.25rem;
+  margin-right: 1rem;
 }

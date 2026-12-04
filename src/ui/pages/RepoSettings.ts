@@ -13,6 +13,7 @@ import {
   GetRepo,
   RepoBranchRules,
   RepoCiSecrets,
+  RepoHooks,
   RepoCollaborators,
   RepoMirror,
 } from "../api";
@@ -39,7 +40,17 @@ const DONE: Record<string, string> = {
   rules: "Rules saved.",
   secrets: "Secrets updated.",
   mirror: "Mirror updated.",
+  hooks: "Webhooks updated.",
+  pinged: "Ping sent; its delivery shows below.",
 };
+
+// The events a webhook can ask for, as the API names them.
+const HOOK_EVENTS = [
+  ["push", "Pushes"],
+  ["issues", "Issues"],
+  ["pull_request", "Pull requests"],
+  ["check", "Checks"],
+] as const;
 
 // The largest secret value the API takes (MAX_CI_SECRET_BYTES), in
 // UTF-8 bytes; maxlength counts characters, so the page says so too.
@@ -133,6 +144,14 @@ export const RepoSettingsPage = Html.component({
     },
     secrets: {
       query: RepoCiSecrets,
+      args: ({ props, queries }) =>
+        AsyncResult.isSuccess(queries.repo) &&
+        queries.repo.value.yourRole === "admin"
+          ? { owner: props.owner, name: props.name }
+          : undefined,
+    },
+    hooks: {
+      query: RepoHooks,
       args: ({ props, queries }) =>
         AsyncResult.isSuccess(queries.repo) &&
         queries.repo.value.yourRole === "admin"
@@ -674,6 +693,114 @@ export const RepoSettingsPage = Html.component({
                     }),
                     h.button.attr("type", "submit").children("Save mirror"),
                   ),
+                  h.h2("Webhooks"),
+                  h.p
+                    .class("muted")
+                    .children(
+                      "POST each event as JSON to an https URL. With a secret, a delivery carries X-Ore-Signature-256, the HMAC-SHA-256 of its body. A failed delivery is not retried.",
+                    ),
+                  AsyncResult.match(h.queries.hooks, {
+                    onInitial: () => loading(h, "webhooks"),
+                    onFailure: (result) => failed(h, result, "webhooks", here),
+                    onSuccess: ({ value }) =>
+                      value.hooks.length === 0
+                        ? h.p.class("muted").children("No webhooks.")
+                        : h.ul.class("list").children(
+                            value.hooks.map((hook) => {
+                              const at = `${base}/hooks/${hook.id}`;
+                              const last = hook.lastDelivery;
+                              return h.li
+                                .key(hook.id)
+                                .children(
+                                  h.code(hook.url),
+                                  hook.active
+                                    ? null
+                                    : [
+                                        " ",
+                                        h.span
+                                          .class("badge")
+                                          .children("disabled"),
+                                      ],
+                                  h.p
+                                    .class("muted")
+                                    .children(
+                                      `${hook.events.join(", ")}${hook.hasSecret ? " · signed" : ""} · `,
+                                      last === null
+                                        ? "no deliveries yet"
+                                        : `last delivery (${last.event}) ${last.ok ? "succeeded" : `failed: ${last.error ?? "error"}`} on ${last.at.slice(0, 16).replace("T", " ")} UTC`,
+                                    ),
+                                  h.div
+                                    .class("actions")
+                                    .children(
+                                      writeForm(
+                                        h,
+                                        `${at}/ping`,
+                                        session.csrf,
+                                        h.button
+                                          .attr("type", "submit")
+                                          .children("Ping"),
+                                      ),
+                                      writeForm(
+                                        h,
+                                        `${at}/${hook.active ? "disable" : "enable"}`,
+                                        session.csrf,
+                                        h.button
+                                          .attr("type", "submit")
+                                          .children(
+                                            hook.active ? "Disable" : "Enable",
+                                          ),
+                                      ),
+                                      writeForm(
+                                        h,
+                                        `${at}/delete`,
+                                        session.csrf,
+                                        h.button
+                                          .attr("type", "submit")
+                                          .children("Delete"),
+                                      ),
+                                    ),
+                                );
+                            }),
+                          ),
+                  }),
+                  writeForm(
+                    h,
+                    `${base}/hooks`,
+                    session.csrf,
+                    h.label.attr("for", "hook-url").children("Payload URL"),
+                    h.input.attrs({
+                      id: "hook-url",
+                      name: "url",
+                      type: "url",
+                      required: "",
+                      placeholder: "https://example.com/ore-hook",
+                    }),
+                    h.label
+                      .attr("for", "hook-secret")
+                      .children("Secret (optional)"),
+                    h.input.attrs({
+                      id: "hook-secret",
+                      name: "secret",
+                      type: "password",
+                      maxlength: "256",
+                      autocomplete: "off",
+                    }),
+                    h.fieldset.children(
+                      h.legend("Events"),
+                      ...HOOK_EVENTS.map(([event, label]) =>
+                        h.label.key(event).children(
+                          h.input.attrs({
+                            type: "checkbox",
+                            name: "events",
+                            value: event,
+                            checked: "",
+                          }),
+                          ` ${label}`,
+                        ),
+                      ),
+                    ),
+                    h.button.attr("type", "submit").children("Add webhook"),
+                  ),
                   h.h2("Delete this repository"),
                   h.p
                     .class("muted")
@@ -703,6 +830,7 @@ export const RepoSettingsPage = Html.component({
       RepoCollaborators.layer,
       RepoBranchRules.layer,
       RepoCiSecrets.layer,
+      RepoHooks.layer,
       RepoMirror.layer,
     ]),
   );

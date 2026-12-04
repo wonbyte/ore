@@ -15,6 +15,7 @@ import * as contents from "./contents";
 import * as milestones from "./milestones";
 import * as stars from "./stars";
 import * as notifications from "./notifications";
+import * as hooks from "./hooks";
 import * as forms from "./forms";
 import * as oauth from "./oauth";
 import * as session from "./session";
@@ -58,6 +59,16 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("PUT", "/api/repos/:owner/:name/star", stars.starRepo)
     .add("DELETE", "/api/repos/:owner/:name/star", stars.unstarRepo)
     .add("GET", "/api/repos/:owner/:name/stargazers", stars.listStargazers)
+    .add("GET", "/api/repos/:owner/:name/hooks", hooks.listHooks)
+    .add("POST", "/api/repos/:owner/:name/hooks", hooks.createHook)
+    .add("PATCH", "/api/repos/:owner/:name/hooks/:hook", hooks.updateHook)
+    .add("DELETE", "/api/repos/:owner/:name/hooks/:hook", hooks.deleteHook)
+    .add(
+      "GET",
+      "/api/repos/:owner/:name/hooks/:hook/deliveries",
+      hooks.listHookDeliveries,
+    )
+    .add("POST", "/api/repos/:owner/:name/hooks/:hook/pings", hooks.pingHook)
     .add(
       "GET",
       "/api/repos/:owner/:name/subscription",
@@ -305,6 +316,11 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/:owner/:name/branch-rules/rule", forms.saveBranchRule)
     .add("POST", "/:owner/:name/branch-rules/remove", forms.removeBranchRule)
     .add("POST", "/:owner/:name/secrets", forms.setSecret)
+    .add("POST", "/:owner/:name/hooks", forms.createHook)
+    .add("POST", "/:owner/:name/hooks/:hook/ping", forms.pingHook)
+    .add("POST", "/:owner/:name/hooks/:hook/enable", forms.enableHook)
+    .add("POST", "/:owner/:name/hooks/:hook/disable", forms.disableHook)
+    .add("POST", "/:owner/:name/hooks/:hook/delete", forms.deleteHook)
     .add("POST", "/:owner/:name/secrets/:secret/delete", forms.deleteSecret)
     .add("POST", "/:owner/:name/mirror", forms.setMirror)
     .add("POST", "/:owner/:name/mirror/remove", forms.removeMirror)
