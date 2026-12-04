@@ -81,7 +81,7 @@ export async function reconcileImport(
     defaultBranch: info.defaultBranch,
     ageMs: age,
   });
-  return catalog.updateRepo(repo.owner, repo.name, (current) =>
+  return catalog.updateRepo(repo, (current) =>
     current.state === "importing" && current.generation === repo.generation
       ? {
           ...current,
@@ -99,7 +99,7 @@ function markFailed(
   repo: RepoRecord,
   failure: string,
 ): Promise<RepoRecord> {
-  return catalog.updateRepo(repo.owner, repo.name, (current) => {
+  return catalog.updateRepo(repo, (current) => {
     if (current.state !== "importing" || current.generation !== repo.generation)
       return current;
     // A record in this state always came from importRepo and carries its

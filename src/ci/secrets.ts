@@ -11,16 +11,17 @@
 // step naming a secret is not started, and says why.
 
 import type { Catalog } from "../catalog/catalog";
-import type { RepoRef } from "../catalog/model";
+import { repoHome, type RepoRef } from "../catalog/model";
 import type { BranchRules } from "../git/policy";
 import { branchPatternMatches, tagPatternMatches } from "../git/refs";
 import type { CiStepSpec } from "./contract";
 import { open, runSecretsContext, seal, type Sealed } from "./sealed";
 
 // The additional data for a secret at rest: its repository incarnation and
-// its name, so a sealed value cannot be replayed under another.
+// its name, so a sealed value cannot be replayed under another. Bound to
+// its home, which a rename or transfer does not change.
 export function catalogContext(repo: RepoRef, name: string): string {
-  return `catalog\n${repo.owner}/${repo.name}\n${repo.generation}\n${name}`;
+  return `catalog\n${repoHome(repo)}\n${repo.generation}\n${name}`;
 }
 
 // Whether runs for `ref` may receive secrets: some rule that matches it

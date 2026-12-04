@@ -88,10 +88,30 @@ export async function renderPage(
   // repository, path or number, or one hidden from this viewer) is a 404
   // too, though it renders the page's own message.
   let missing = false;
+  // A repository's page by an earlier name (it was renamed or
+  // transferred): the API answers for it under its current name, and the
+  // page moves there.
+  const segments = /^\/([^/]+)\/([^/]+)/.exec(url.pathname);
+  const repoApi =
+    segments === null ? null : `/api/repos/${segments[1]}/${segments[2]}`;
+  let moved: string | null = null;
   const recording = async (path: string) => {
     const response = await apiFetch(path);
     if (response.status === 404 && !ABSENT_IS_AN_ANSWER.test(path))
       missing = true;
+    if (path === repoApi && response.status === 200 && segments !== null) {
+      const { owner, name } = (await response
+        .clone()
+        .json()
+        .catch(() => ({}))) as { owner?: unknown; name?: unknown };
+      if (
+        typeof owner === "string" &&
+        typeof name === "string" &&
+        `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}` !==
+          `/${segments[1]}/${segments[2]}`
+      )
+        moved = `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
+    }
     return response;
   };
   const rendered = await Effect.runPromise(
@@ -106,6 +126,14 @@ export async function renderPage(
       ),
     ),
   );
+  if (moved !== null && segments !== null)
+    return new Response(null, {
+      status: 301,
+      headers: {
+        location: moved + target.slice(segments[0].length),
+        "cache-control": "no-store",
+      },
+    });
   const html = `<!doctype html>
 <html ${rendered.htmlAttributes}>
 <head>

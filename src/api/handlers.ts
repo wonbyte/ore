@@ -17,6 +17,7 @@ import {
   artifactsRepoName,
   isValidLogin,
   isValidName,
+  repoHome,
   RESERVED_OWNER_NAMES,
   type CollaboratorRole,
   type OrgRole,
@@ -797,11 +798,12 @@ export const createRepo: ApiHandler = async (context) => {
 
 // Shared by createRepo and importRepo: who may create under an owner, and
 // the name checks.
-async function authoriseCreate(
+// Whether the principal may put repositories under an owner: their own
+// login, or an organisation they administer (site admins anywhere).
+async function authoriseOwner(
   context: ApiContext,
   principal: Principal,
   owner: string,
-  name: string,
 ): Promise<void> {
   const ownerRecord = await context.catalog.getOwner(owner);
   if (ownerRecord === null) throw new HttpError("not_found", "owner not found");
@@ -818,8 +820,19 @@ async function authoriseCreate(
       throw new HttpError("forbidden", "organisation admin required");
     }
   }
+}
+
+async function authoriseCreate(
+  context: ApiContext,
+  principal: Principal,
+  owner: string,
+  name: string,
+): Promise<void> {
+  await authoriseOwner(context, principal, owner);
   const existing = await context.catalog.getRepo(owner, name);
-  if (existing !== null) {
+  if (existing === null) return;
+  if (existing.owner === owner && existing.name === name) {
+    // Repairs a listing a crash lost.
     if (existing.state === "active")
       await context.catalog.reserveRepoName(owner, name);
     throw new HttpError(
@@ -827,6 +840,13 @@ async function authoriseCreate(
       `repository ${owner}/${name} already exists`,
     );
   }
+  // An earlier name of a moved repository: a new repository may take it,
+  // except the name it was created under, which holds its records.
+  if (repoHome(existing) === `${owner}/${name}`)
+    throw new HttpError(
+      "conflict",
+      `${owner}/${name} still holds the records of ${existing.owner}/${existing.name}, which was moved from it`,
+    );
 }
 
 interface ImportRepoBody {
@@ -1229,34 +1249,30 @@ export const updateRepo: ApiHandler = async (context) => {
   ) {
     throw new HttpError("unprocessable", "invalid default branch name");
   }
-  const updated = await context.catalog.updateRepo(
-    access.repo.owner,
-    access.repo.name,
-    (current) => {
-      if (
-        current.state === "deleting" ||
-        current.generation !== access.repo.generation
-      )
-        throw new HttpError("not_found", "repository not found");
-      // A fork of a private repository holds its code: publishing it
-      // would publish what the source's owner kept private.
-      if (body.visibility === "public" && current.forkedFrom?.private === true)
-        throw new HttpError(
-          "unprocessable",
-          "a fork of a private repository must be private",
-        );
-      return {
-        ...current,
-        ...(description !== undefined ? { description } : {}),
-        ...(body.visibility !== undefined
-          ? { visibility: body.visibility as Visibility }
-          : {}),
-        ...(body.defaultBranch !== undefined
-          ? { defaultBranch: body.defaultBranch as string }
-          : {}),
-      };
-    },
-  );
+  const updated = await context.catalog.updateRepo(access.repo, (current) => {
+    if (
+      current.state === "deleting" ||
+      current.generation !== access.repo.generation
+    )
+      throw new HttpError("not_found", "repository not found");
+    // A fork of a private repository holds its code: publishing it
+    // would publish what the source's owner kept private.
+    if (body.visibility === "public" && current.forkedFrom?.private === true)
+      throw new HttpError(
+        "unprocessable",
+        "a fork of a private repository must be private",
+      );
+    return {
+      ...current,
+      ...(description !== undefined ? { description } : {}),
+      ...(body.visibility !== undefined
+        ? { visibility: body.visibility as Visibility }
+        : {}),
+      ...(body.defaultBranch !== undefined
+        ? { defaultBranch: body.defaultBranch as string }
+        : {}),
+    };
+  });
   return json(
     repoView(
       updated,
@@ -1266,6 +1282,59 @@ export const updateRepo: ApiHandler = async (context) => {
     ),
   );
 };
+
+// POST /api/repos/:owner/:name/rename: `{ name }`, and
+// POST /api/repos/:owner/:name/transfer: `{ owner, name? }`, the new
+// owner being the caller or an organisation they administer. Admins of
+// the repository only, with an admin-scoped token. Everything moves with
+// it (issues, pull requests, collaborators, rules, CI, hooks, releases);
+// clones, links and API calls by an earlier name keep working until
+// another repository takes that name.
+export const renameRepo: ApiHandler = (context) => moveRepo(context, false);
+export const transferRepo: ApiHandler = (context) => moveRepo(context, true);
+
+async function moveRepo(
+  context: ApiContext,
+  transfer: boolean,
+): Promise<Response> {
+  const { principal, repo, role } = await loadRepo(context, "admin");
+  if (principal === null) throw unauthorized();
+  requireAdminScope(
+    principal,
+    transfer ? "transfer repositories" : "rename repositories",
+  );
+  const body = await readJson<{ owner?: unknown; name?: unknown }>(
+    context.request,
+  );
+  const owner = transfer ? body.owner : repo.owner;
+  const name =
+    transfer && body.name === undefined ? repo.name : (body.name ?? "");
+  if (
+    typeof owner !== "string" ||
+    typeof name !== "string" ||
+    !isValidName(owner) ||
+    !isValidName(name)
+  )
+    throw new HttpError(
+      "unprocessable",
+      transfer
+        ? "owner must be a user or organisation, and name a valid repository name"
+        : "name must be letters, digits, '.', '_' or '-' without '--'",
+    );
+  if (owner === repo.owner && name === repo.name)
+    throw new HttpError(
+      "unprocessable",
+      `the repository is already ${owner}/${name}`,
+    );
+  if (owner !== repo.owner) await authoriseOwner(context, principal, owner);
+  const moved = await context.catalog.moveRepo(repo, owner, name);
+  context.logger.info(transfer ? "repo.transferred" : "repo.renamed", {
+    from: `${repo.owner}/${repo.name}`,
+    to: `${owner}/${name}`,
+    home: repoHome(moved),
+  });
+  return json(repoView(moved, context.env, role));
+}
 
 // Deletion order, and what each crash point leaves:
 //   1. mark the metadata "deleting". From here the repository is invisible
@@ -1278,7 +1347,7 @@ export const deleteRepo: ApiHandler = async (context) => {
   const access = await loadRepo(context, "admin", true);
   const { repo } = access;
   if (repo.state !== "deleting") {
-    await context.catalog.updateRepo(repo.owner, repo.name, (current) => {
+    await context.catalog.updateRepo(repo, (current) => {
       if (current.generation !== repo.generation)
         throw new HttpError("not_found", "repository not found");
       return { ...current, state: "deleting" };
@@ -1336,7 +1405,15 @@ export const listOwnerRepos: ApiHandler = async (context) => {
     throw new HttpError("not_found", `no user or organisation ${owner}`);
   const views = await mapLimited(names, 6, async (name) => {
     const repo = await context.catalog.getRepo(owner, name);
-    if (repo === null || repo.state === "deleting") return null;
+    // A name a move left on the list (it crashed before taking it off)
+    // answers for the repository under its new name, listed there.
+    if (
+      repo === null ||
+      repo.state === "deleting" ||
+      repo.owner !== owner ||
+      repo.name !== name
+    )
+      return null;
     // Importing and failed imports are listed for their admins only, so an
     // owner can find a stuck or failed import without knowing its name.
     if (repo.state !== "active") {

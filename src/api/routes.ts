@@ -56,6 +56,8 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("GET", "/api/repos/:owner/:name", h.getRepo)
     .add("PATCH", "/api/repos/:owner/:name", h.updateRepo)
     .add("DELETE", "/api/repos/:owner/:name", h.deleteRepo)
+    .add("POST", "/api/repos/:owner/:name/rename", h.renameRepo)
+    .add("POST", "/api/repos/:owner/:name/transfer", h.transferRepo)
     .add("POST", "/api/repos/:owner/:name/forks", h.forkRepo)
     .add("PUT", "/api/repos/:owner/:name/star", stars.starRepo)
     .add("DELETE", "/api/repos/:owner/:name/star", stars.unstarRepo)
@@ -382,6 +384,8 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/:owner/:name/tags", forms.createTag)
     .add("POST", "/:owner/:name/tags/delete", forms.deleteTag)
     .add("POST", "/:owner/:name/delete", forms.deleteRepo)
+    .add("POST", "/:owner/:name/rename", forms.renameRepo)
+    .add("POST", "/:owner/:name/transfer", forms.transferRepo)
     .add("POST", "/settings/orgs", forms.createOrg)
     .add("POST", "/settings/orgs/:org/members", forms.setOrgMember)
     .add(
