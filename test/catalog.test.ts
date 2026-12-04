@@ -414,4 +414,67 @@ describe("catalog", () => {
     ]);
     expect(await catalog.getUserStars(login)).toHaveLength(1);
   });
+
+  it("keeps milestone indexes right when syncs run late or a milestone is gone", async () => {
+    const owner = unique("o");
+    await catalog.createUser(user(owner));
+    const record = await createRepo(repo(owner, "plans"));
+    const at = new Date().toISOString();
+    const milestone = (id: string) => ({
+      id,
+      title: id,
+      description: "",
+      dueOn: null,
+      state: "open" as const,
+      createdAt: at,
+    });
+    await catalog.updateMilestones(record, () => [
+      milestone("a"),
+      milestone("b"),
+      milestone("c"),
+    ]);
+    const issue = await catalog.createIssue(record, {
+      title: "t",
+      body: "",
+      state: "open",
+      author: owner,
+      labels: [],
+      assignees: [],
+      comments: 0,
+      createdAt: at,
+      updatedAt: at,
+      milestone: "a",
+    });
+    await catalog.syncMilestoneIssue(record, issue.number, undefined);
+    const move = (to: string) =>
+      catalog.updateIssue(record, issue.number, (current) => ({
+        ...current,
+        milestone: to,
+      }));
+    const counts = async () =>
+      Promise.all(
+        ["a", "b", "c"].map(
+          async (id) =>
+            (await catalog.getMilestoneIssues(record, id)).map((e) => e.n)
+              .length,
+        ),
+      );
+    // a -> b -> c, the second write's sync first, the first one's late.
+    await move("b");
+    await move("c");
+    await catalog.syncMilestoneIssue(record, issue.number, "b");
+    await catalog.syncMilestoneIssue(record, issue.number, "a");
+    expect(await counts()).toEqual([0, 0, 1]);
+    // A deleted milestone's index is not made again.
+    await catalog.updateMilestones(record, (current) =>
+      current.filter((each) => each.id !== "c"),
+    );
+    await catalog.deleteMilestoneIssues(record, "c");
+    await catalog.updateIssue(record, issue.number, (current) => ({
+      ...current,
+      state: "closed",
+    }));
+    await catalog.syncMilestoneIssue(record, issue.number, "c");
+    expect(await client.get(keys.milestoneIssues(record, "c"))).toBeNull();
+  });
 });
