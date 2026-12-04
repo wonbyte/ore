@@ -84,6 +84,8 @@ export const App = Html.component({
                 : h.div.class("who").children(
                     h.a
                       .class("me")
+                      // Its name when the login is hidden on a phone.
+                      .attr("aria-label", value.user.login)
                       .attr(
                         "href",
                         AppRoute.Owner.href({

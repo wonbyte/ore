@@ -242,37 +242,15 @@ section.sign-in h1 {
 section.sign-in button.primary {
   width: 100%;
 }
-/* A settings page: each section a card. */
+/* A settings page: each section under a ruled heading. */
 .settings-sections > h2 {
-  margin: 2rem 0 0;
-  padding: 0.875rem 1.25rem;
-  border: 1px solid var(--line);
-  border-bottom: 0;
-  border-radius: var(--radius) var(--radius) 0 0;
-  background: var(--panel);
-  font-size: 1rem;
+  margin: 2.25rem 0 0.75rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 1.125rem;
 }
 .settings-sections > h2:first-child {
   margin-top: 0;
-}
-.settings-sections > h2 ~ :not(h2) {
-  margin-top: 0;
-  margin-bottom: 0;
-  padding: 0.5rem 1.25rem;
-  border-left: 1px solid var(--line);
-  border-right: 1px solid var(--line);
-  background: var(--bg);
-}
-.settings-sections > h2 ~ details[open] > form,
-.settings-sections > h2 ~ details[open] > div {
-  box-shadow: none;
-}
-/* The last block before the next heading closes the card. */
-.settings-sections > :has(+ h2),
-.settings-sections > :last-child {
-  padding-bottom: 1rem;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0 0 var(--radius) var(--radius);
 }
 
 /* ---- buttons and inputs ---------------------------------------------------- */
@@ -568,7 +546,7 @@ p[role="status"].muted::before {
 
 /* ---- the repository's own page ------------------------------------------------ */
 
-.repo-meta > p:first-child {
+.repo-meta > p.description {
   font-size: 1rem;
   margin-top: 0;
 }
@@ -635,11 +613,19 @@ p[role="status"].muted::before {
   margin: 0;
   padding: 0.625rem 1rem;
   border: 1px solid var(--line);
-  border-bottom: 0;
-  border-radius: var(--radius) var(--radius) 0 0;
+  border-radius: var(--radius);
   background: var(--panel);
   color: var(--muted);
   overflow-wrap: anywhere;
+}
+/* With the file list under it, the bar is the list's header. */
+.crumbs:has(+ .files),
+.crumbs:has(+ details + .files) {
+  border-bottom: 0;
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+.crumbs + div {
+  margin-top: 1rem;
 }
 .crumbs code {
   color: var(--fg);
@@ -1012,6 +998,12 @@ main details[open] > summary::before {
 }
 main details > summary:hover {
   background: var(--btn-hover);
+}
+details.danger-zone > summary {
+  color: var(--danger);
+}
+details.danger-zone > summary:hover {
+  border-color: var(--danger);
 }
 main details > summary:focus-visible {
   outline: none;

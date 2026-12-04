@@ -188,7 +188,7 @@ export const BlobPage = Html.component({
           AsyncResult.isSuccess(h.queries.blob) &&
           h.queries.blob.value.branch &&
           REGULAR_FILE.test(h.queries.blob.value.mode)
-          ? h.details.class("new").children(
+          ? h.details.class("danger-zone").children(
               h.summary("Delete this file"),
               writeForm(
                 h,

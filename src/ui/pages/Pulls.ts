@@ -546,7 +546,7 @@ export const PullPage = Html.component({
       const reviewForm =
         csrf === null || pull === null || pull.state !== "open"
           ? null
-          : h.details.class("new").children(
+          : h.details.class("review").children(
               h.summary("Review"),
               writeForm(
                 h,
