@@ -185,7 +185,11 @@ export async function startRunsForPushes(
   if (first === undefined) return;
 
   try {
-    const repo = await catalog.getRepo(first.owner, first.repo);
+    const repo = await catalog.findRepo(
+      first.owner,
+      first.repo,
+      first.generation,
+    );
     if (
       repo === null ||
       repo.state !== "active" ||

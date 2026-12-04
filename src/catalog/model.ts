@@ -10,6 +10,7 @@
 //   {ore:pat:<id>}                                PatRecord (looked up straight from a token)
 //   {ore:github:<id>}                             login of the user a GitHub account id is linked to
 //   {ore:owner:<name>}                            OwnerRecord: reserves a name for a user or an org
+//   {ore:generation:<id>}                         home ("<owner>/<name>") of a moved repository
 //   {ore:owner:<name>}:repos                      string[] of repository names under the owner
 //   {ore:org:<name>}:profile                      OrgRecord
 //   {ore:org:<name>}:members                      OrgMembers (login -> role), one record
@@ -680,6 +681,10 @@ export const keys = {
   // The record a name holds: a repository's own record at its home, or a
   // RepoAlias at a name it was renamed or transferred to.
   repoMeta: (owner: string, name: string) => `{ore:repo:${owner}/${name}}:meta`,
+  // The home of a repository that has moved, by its generation: how a
+  // record made under an earlier name (a star, a notification, a queued
+  // event) finds it after another repository took that name.
+  repoGeneration: (generation: string) => `{ore:generation:${generation}}`,
   // A repository's own record, in the slot that holds all its records.
   repoHomeMeta: (repo: RepoRef) => `{ore:repo:${repoHome(repo)}}:meta`,
   repoRules: (repo: RepoRef) =>

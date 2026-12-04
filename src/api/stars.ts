@@ -105,7 +105,11 @@ export const listStarred: ApiHandler = async (context) => {
   const page = entries.slice(start, before).reverse();
   const checked = await Promise.all(
     page.map(async (entry) => {
-      const repo = await context.catalog.getRepo(entry.owner, entry.name);
+      const repo = await context.catalog.findRepo(
+        entry.owner,
+        entry.name,
+        entry.generation,
+      );
       if (
         repo === null ||
         repo.generation !== entry.generation ||

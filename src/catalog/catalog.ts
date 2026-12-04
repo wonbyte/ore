@@ -535,6 +535,23 @@ export class Catalog {
     return isRepoAlias(held) ? this.#followAlias(held) : held;
   }
 
+  // The repository of a generation, last seen as owner/name: by that name
+  // while it answers for it, else by the home a move recorded.
+  async findRepo(
+    owner: string,
+    name: string,
+    generation: string,
+  ): Promise<RepoRecord | null> {
+    const byName = await this.getRepo(owner, name);
+    if (byName === null || byName.generation === generation) return byName;
+    const home = parse<string>(
+      await this.#db.get(keys.repoGeneration(generation)),
+    )?.value;
+    if (home === undefined) return byName;
+    const record = await this.#followAlias({ alias: home, generation });
+    return record ?? byName;
+  }
+
   async #followAlias(alias: RepoAlias): Promise<RepoRecord | null> {
     const record = parse<RepoRecord | RepoAlias>(
       await this.#db.get(`{ore:repo:${alias.alias}}:meta`),
@@ -553,14 +570,19 @@ export class Catalog {
   // repaired by the next create of the same name. A name on the list with
   // no metadata is ignored by every reader.
   // Answers whether this call added the name.
-  async reserveRepoName(owner: string, name: string): Promise<boolean> {
+  async reserveRepoName(
+    owner: string,
+    name: string,
+    // False for a rename within an owner, which does not add a repository.
+    limited = true,
+  ): Promise<boolean> {
     return withRetry(RETRIES, async () => {
       const current = parse<string[]>(
         await this.#db.get(keys.ownerRepos(owner)),
       );
       const names = current?.value ?? [];
       if (names.includes(name)) return false;
-      if (names.length >= MAX_REPOS_PER_OWNER) {
+      if (limited && names.length >= MAX_REPOS_PER_OWNER) {
         throw new HttpError(
           "unprocessable",
           `an owner may hold at most ${MAX_REPOS_PER_OWNER} repositories`,
@@ -664,7 +686,13 @@ export class Catalog {
     const home = repoHome(repo);
     const target = keys.repoMeta(owner, name);
     const atHome = `${owner}/${name}` === home;
-    const added = await this.reserveRepoName(owner, name);
+    // Recorded first, so anything made under an earlier name finds it
+    // even once another repository takes that name.
+    await this.#db.put(
+      keys.repoGeneration(repo.generation),
+      JSON.stringify(home),
+    );
+    const added = await this.reserveRepoName(owner, name, owner !== repo.owner);
     const alias: RepoAlias = { alias: home, generation: repo.generation };
     const claim = async () => {
       if (atHome) return;
@@ -736,6 +764,7 @@ export class Catalog {
         now.value.generation === repo.generation;
       if (!kept) {
         await this.updateRepo(repo, (current) => {
+          if (current.generation !== repo.generation) return current;
           const { home: _home, ...rest } = current;
           const back = `${before.owner}/${before.name}` === home;
           return {
@@ -763,6 +792,8 @@ export class Catalog {
   ): Promise<RepoRecord> {
     const home = repoHome(repo);
     return this.updateRepo(repo, (current) => {
+      if (current.generation !== repo.generation)
+        throw new HttpError("not_found", "repository not found");
       if (current.state !== "active")
         throw new HttpError(
           "conflict",
@@ -779,6 +810,7 @@ export class Catalog {
   // a new repository gets a new generation), and the listing last.
   async removeRepo(repo: RepoRecord): Promise<void> {
     await this.#db.delete(keys.repoHomeMeta(repo));
+    await this.#db.delete(keys.repoGeneration(repo.generation));
     // The alias at its current name, if it moved; earlier aliases answer
     // for nothing once the record is gone.
     if (repoHome(repo) !== `${repo.owner}/${repo.name}`) {

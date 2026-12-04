@@ -289,15 +289,17 @@ name stays taken), deletes the Artifacts repository, then removes the
 catalog records. If the Artifacts delete fails, the client gets the error
 and repeating the delete resumes.
 
-Admins rename a repository, or transfer it to themselves or an
-organisation they administer, from its settings page or the API (with an
-admin-scoped token). Its records do not move: they stay under the name
-it was created under (its home), the new name holds an alias to it, and
-each earlier name keeps answering for it, so clones, pushes, links and
-API calls by an old name keep working, and the web pages redirect to the
-new name. Another repository may take an earlier name, which ends that
-redirect, but not the home, which holds the records until the repository
-is deleted.
+Admins rename a repository; its owner (the user, or an admin of the
+owning organisation) can also transfer it to themselves or an
+organisation they administer. Both happen from its settings page or the
+API (with an admin-scoped token). Its records do not move: they stay
+under the name it was created under (its home), the new name holds an
+alias to it, and each earlier name keeps answering for it, so clones,
+pushes, links and API calls by an old name keep working, and the web
+pages redirect to the new name. Another repository may take an earlier
+name, which ends that redirect, but not the home, which holds the
+records until the repository is deleted. Stars, notifications and queued
+events made under an earlier name find the repository by its generation.
 
 ### Pull requests
 
@@ -873,7 +875,7 @@ route means an admin-scoped token is required.
 | `PATCH /api/repos/:owner/:name`                                         | admin            | change description, visibility or default branch                                                                                                                                                                                                                                                                            |
 | `DELETE /api/repos/:owner/:name`                                        | admin            | delete the repository and its objects                                                                                                                                                                                                                                                                                       |
 | `POST /api/repos/:owner/:name/rename`                                   | admin            | `{ name }`, with an admin-scoped token: rename it; earlier names keep answering until another repository takes them                                                                                                                                                                                                         |
-| `POST /api/repos/:owner/:name/transfer`                                 | admin            | `{ owner, name? }`, with an admin-scoped token: move it to the caller or an organisation they administer                                                                                                                                                                                                                    |
+| `POST /api/repos/:owner/:name/transfer`                                 | admin            | `{ owner, name? }`, by its owner (or an admin of the owning organisation) with an admin-scoped token: move it to the caller or an organisation they administer                                                                                                                                                              |
 | `POST /api/repos/:owner/:name/forks`                                    | read, PAT(admin) | fork it: `{ owner?, name?, description?, visibility?, defaultBranchOnly? }`; 202 while the copy runs                                                                                                                                                                                                                        |
 | `PUT`/`DELETE /api/repos/:owner/:name/star`                             | read, PAT(write) | star or unstar it for the caller (unstar also after losing access); 204                                                                                                                                                                                                                                                     |
 | `GET /api/repos/:owner/:name/stargazers?before=`                        | read             | `{ count, starred, stargazers, next }`: logins newest first, 100 a page, and whether the caller starred it                                                                                                                                                                                                                  |

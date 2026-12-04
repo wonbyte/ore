@@ -3,7 +3,14 @@
 
 import { env, runDurableObjectAlarm } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { artifactsRepoName } from "../src/catalog/model";
+import {
+  artifactsRepoName,
+  keys,
+  MAX_REPOS_PER_OWNER,
+  type NotificationEntry,
+} from "../src/catalog/model";
+import { StrataClient } from "../src/catalog/stratadb";
+import { merge } from "../src/events/notify";
 import {
   basic,
   BASE,
@@ -239,7 +246,7 @@ describe("the rename and transfer forms", () => {
         headers: { cookie },
       },
     );
-    expect(old.status).toBe(301);
+    expect(old.status).toBe(302);
     expect(old.headers.get("location")).toBe(
       `/${owner.login}/${next}/issues?state=closed`,
     );
@@ -253,5 +260,118 @@ describe("the rename and transfer forms", () => {
         await post(`/${owner.login}/${next}/transfer`, { owner: org, name: "" })
       ).headers.get("location"),
     ).toBe(`/${org}/${next}/settings?done=moved`);
+  });
+});
+
+describe("moves, with the review's cases", () => {
+  it("let an admin collaborator rename but not transfer", async () => {
+    const [owner, admin] = await Promise.all([createUser(), createUser()]);
+    const name = await createRepo(owner);
+    await call(
+      "PUT",
+      `/api/repos/${owner.login}/${name}/collaborators/${admin.login}`,
+      { token: owner.token, body: { role: "admin" } },
+    );
+    const taken = await call(
+      "POST",
+      `/api/repos/${owner.login}/${name}/transfer`,
+      { token: admin.token, body: { owner: admin.login } },
+    );
+    expect(taken.status).toBe(403);
+    expect(await taken.text()).toContain("owner can transfer");
+    const next = unique("r");
+    expect(
+      (
+        await call("POST", `/api/repos/${owner.login}/${name}/rename`, {
+          token: admin.token,
+          body: { name: next },
+        })
+      ).status,
+    ).toBe(200);
+  });
+
+  it("rename within a full owner, whose count does not change", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const db = new StrataClient(env.STRATADB, env.STRATADB_TOKEN);
+    const fillers = Array.from(
+      { length: MAX_REPOS_PER_OWNER - 1 },
+      (_, i) => `f${i}`,
+    );
+    const key = keys.ownerRepos(owner.login);
+    const current = await db.get(key);
+    await db.put(key, JSON.stringify([name, ...fillers]), {
+      ifMatch: current!.version,
+    });
+    expect(
+      (
+        await call("POST", `/api/repos/${owner.login}/${name}/rename`, {
+          token: owner.token,
+          body: { name: unique("r") },
+        })
+      ).status,
+    ).toBe(200);
+  });
+
+  it("keep a star when another repository takes the starred name", async () => {
+    const [owner, fan] = await Promise.all([createUser(), createUser()]);
+    const name = await createRepo(owner, unique("r"), {
+      visibility: "public",
+    });
+    const middle = unique("r");
+    await call("POST", `/api/repos/${owner.login}/${name}/rename`, {
+      token: owner.token,
+      body: { name: middle },
+    });
+    // Starred by its middle name, then moved on, and the name reused.
+    const last = unique("r");
+    expect(
+      (
+        await call("PUT", `/api/repos/${owner.login}/${middle}/star`, {
+          token: fan.token,
+        })
+      ).status,
+    ).toBe(204);
+    await call("POST", `/api/repos/${owner.login}/${middle}/rename`, {
+      token: owner.token,
+      body: { name: last },
+    });
+    expect(
+      (
+        await call("POST", "/api/repos", {
+          token: owner.token,
+          body: { name: middle, visibility: "public" },
+        })
+      ).status,
+    ).toBe(201);
+    const starred = (await (
+      await call("GET", "/api/user/starred", { token: fan.token })
+    ).json()) as { repos: { fullName: string }[] };
+    expect(starred.repos.map((r) => r.fullName)).toEqual([
+      `${owner.login}/${last}`,
+    ]);
+  });
+
+  it("keep one notification per thread across a rename", () => {
+    const entry = (id: string, at: string): NotificationEntry => ({
+      id,
+      owner: "o",
+      name: id.split("/")[1]!,
+      generation: "g",
+      kind: "issue",
+      number: 1,
+      title: "t",
+      action: "commented",
+      by: "x",
+      at,
+      reason: "watching",
+      unread: true,
+    });
+    const merged = merge(
+      [entry("o/a/issue/1", "2026-01-01T00:00:00Z")],
+      [entry("o/b/issue/1", "2026-01-02T00:00:00Z")],
+    );
+    expect(merged).toHaveLength(1);
+    expect(merged[0]!.name).toBe("b");
   });
 });
