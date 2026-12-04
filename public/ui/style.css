@@ -957,6 +957,9 @@ form.write fieldset label {
   margin-right: 1rem;
   font-weight: 400;
 }
+.ssh-keys code {
+  overflow-wrap: anywhere;
+}
 input.token {
   width: 100%;
   font-family: var(--mono);

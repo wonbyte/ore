@@ -38,6 +38,7 @@ import * as hooks from "./hooks";
 import * as releases from "./releases";
 import * as suggestions from "./suggestions";
 import type { RouteParams } from "./router";
+import * as sshkeys from "./sshkeys";
 import { readForm, redirect, sameOrigin } from "./session";
 
 // Room for an issue body (32 KiB) URL-encoded, with the other fields.
@@ -54,6 +55,9 @@ export type FormError =
   | "cannot-merge"
   | "branch-kept"
   | "pull-exists"
+  | "key-invalid"
+  | "key-taken"
+  | "too-many-keys"
   | "label-exists"
   | "no-pipeline"
   | "ci-unavailable"
@@ -1372,6 +1376,37 @@ export const createToken = formRoute({
 });
 
 // POST /settings/tokens/<id>/revoke: revoke one of your tokens.
+// POST /settings/keys: add an SSH key.
+export const addSshKey = formRoute({
+  handler: sshkeys.addSshKey,
+  body: (form) => ({
+    key: form.get("key") ?? "",
+    title: (form.get("title") ?? "").trim(),
+  }),
+  back: () => "/settings",
+  done: () => "/settings?done=key-added",
+  refusal: (status, message) =>
+    status === 422 && !/title/.test(message)
+      ? "key-invalid"
+      : status === 409
+        ? /as many/.test(message)
+          ? "too-many-keys"
+          : "key-taken"
+        : undefined,
+});
+
+// POST /settings/keys/:key/delete
+export const deleteSshKey = formRoute({
+  handler: (context) =>
+    sshkeys.deleteSshKey({
+      ...context,
+      params: { ...context.params, id: context.params["key"] ?? "" },
+    }),
+  body: () => ({}),
+  back: () => "/settings",
+  done: () => "/settings?done=key-deleted",
+});
+
 export const revokeToken = formRoute({
   handler: (context) =>
     handlers.deleteToken({
