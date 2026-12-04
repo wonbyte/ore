@@ -3,13 +3,17 @@
 
 import { env, runDurableObjectAlarm } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { Catalog } from "../src/catalog/catalog";
 import { artifactsRepoName } from "../src/catalog/model";
+import { StrataClient } from "../src/catalog/stratadb";
+import { describeTimeline } from "../src/ui/views";
 import { timelineEntry } from "../src/events/timeline";
 import {
   basic,
   call,
   createRepo,
   createUser,
+  unique,
   waitFor,
   type TestUser,
 } from "./helpers/api";
@@ -94,6 +98,55 @@ describe("timelines", () => {
     });
   });
 
+  it("are kept in time order and within a record's size", async () => {
+    const catalog = new Catalog(
+      new StrataClient(env.STRATADB, env.STRATADB_TOKEN),
+    );
+    const ref = { owner: unique("t"), name: "r", generation: unique("g") };
+    const entry = (at: string, title = "") => ({
+      action: "edited",
+      by: "a",
+      at,
+      title: { from: title, to: title },
+    });
+    await catalog.appendTimeline(ref, "issue", 1, [
+      entry("2026-01-02T00:00:00Z"),
+    ]);
+    // Delivered late: sorted into place.
+    await catalog.appendTimeline(ref, "issue", 1, [
+      entry("2026-01-01T00:00:00Z"),
+    ]);
+    expect(
+      (await catalog.getTimeline(ref, "issue", 1)).map((each) => each.at),
+    ).toEqual(["2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"]);
+    // Long entries: the oldest go so the rest fit in 64 KiB.
+    const long = "x".repeat(4000);
+    const many = Array.from({ length: 30 }, (_, i) =>
+      entry(`2026-02-${String(i + 1).padStart(2, "0")}T00:00:00Z`, long),
+    );
+    await catalog.appendTimeline(ref, "issue", 1, many);
+    const kept = await catalog.getTimeline(ref, "issue", 1);
+    expect(kept.length).toBeLessThan(30);
+    expect(kept.length).toBeGreaterThan(0);
+    expect(kept.at(-1)?.at).toBe("2026-02-30T00:00:00Z");
+  });
+
+  it("describe entries from before their fields existed neutrally", () => {
+    const at = "2026-01-01T00:00:00Z";
+    expect(describeTimeline({ action: "labeled", by: "a", at })).toBe(
+      "changed the labels",
+    );
+    expect(
+      describeTimeline({ action: "labeled", by: "a", at, labels: [] }),
+    ).toBe("removed every label");
+    expect(describeTimeline({ action: "milestoned", by: "a", at })).toBe(
+      "changed the milestone",
+    );
+    expect(
+      describeTimeline({ action: "milestoned", by: "a", at, milestone: null }),
+    ).toBe("removed the milestone");
+  });
+
   it("record issue and pull request changes in order", async () => {
     const owner = await createUser();
     const name = await createRepo(owner);
@@ -124,6 +177,11 @@ describe("timelines", () => {
     expect((await patch({ labels: ["bug"] })).status).toBe(200);
     expect((await patch({ assignees: [owner.login] })).status).toBe(200);
     expect((await patch({ state: "closed" })).status).toBe(200);
+    // A rename with a new close reason is one entry, not two.
+    expect(
+      (await patch({ title: "Newer", state: "closed", reason: "not_planned" }))
+        .status,
+    ).toBe(200);
     expect((await patch({ state: "open" })).status).toBe(200);
     expect(
       (
@@ -137,7 +195,7 @@ describe("timelines", () => {
       name,
       `${api}/issues/${issue.number}/timeline`,
       owner.token,
-      6,
+      7,
     );
     expect(issueTimeline).toEqual([
       expect.objectContaining({
@@ -151,6 +209,10 @@ describe("timelines", () => {
         assignees: [owner.login],
       }),
       expect.objectContaining({ action: "closed" }),
+      expect.objectContaining({
+        action: "edited",
+        title: { from: "New", to: "Newer" },
+      }),
       expect.objectContaining({ action: "reopened" }),
       expect.objectContaining({ action: "locked" }),
     ]);
