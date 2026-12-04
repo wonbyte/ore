@@ -136,8 +136,10 @@ function checkFields(
       if (curve === null || point === null) return missing;
       if (`ecdsa-sha2-${curve}` !== type.replace(/^sk-|@openssh\.com$/g, ""))
         return { error: "the key's curve does not match its type" };
-      // An uncompressed point: 0x04, then x and y.
-      if (point[0] !== 4) return { error: "not a valid ECDSA key" };
+      // An uncompressed point: 0x04, then x and y, each the curve's size.
+      const size = { nistp256: 32, nistp384: 48, nistp521: 66 }[curve];
+      if (size === undefined || point[0] !== 4 || point.length !== 1 + 2 * size)
+        return { error: "not a valid ECDSA key" };
       if (type.startsWith("sk-") && reader.field() === null) return missing;
       return {};
     }

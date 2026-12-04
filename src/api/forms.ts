@@ -1375,7 +1375,6 @@ export const createToken = formRoute({
   },
 });
 
-// POST /settings/tokens/<id>/revoke: revoke one of your tokens.
 // POST /settings/keys: add an SSH key.
 export const addSshKey = formRoute({
   handler: sshkeys.addSshKey,
@@ -1388,11 +1387,11 @@ export const addSshKey = formRoute({
   refusal: (status, message) =>
     status === 422 && !/title/.test(message)
       ? "key-invalid"
-      : status === 409
-        ? /as many/.test(message)
+      : status === 409 && /already in use/.test(message)
+        ? "key-taken"
+        : status === 409 && /as many/.test(message)
           ? "too-many-keys"
-          : "key-taken"
-        : undefined,
+          : undefined,
 });
 
 // POST /settings/keys/:key/delete
@@ -1407,6 +1406,7 @@ export const deleteSshKey = formRoute({
   done: () => "/settings?done=key-deleted",
 });
 
+// POST /settings/tokens/<id>/revoke: revoke one of your tokens.
 export const revokeToken = formRoute({
   handler: (context) =>
     handlers.deleteToken({

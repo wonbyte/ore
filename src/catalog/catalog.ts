@@ -287,10 +287,21 @@ export class Catalog {
       await this.#releaseSshKey(key.digest, claim);
       return added;
     }
-    const after = parse<SshKeyClaim>(
-      await this.#db.get(keys.sshKey(key.digest)),
-    );
-    if (after?.value.login !== login || after.value.id !== key.id) {
+    // Confirmed by a conditional rewrite, not just a read: a takeover that
+    // read the claim before the list was written holds the old version,
+    // so its write now fails, and its retry sees this user's entry.
+    const confirmed = await withRetry(RETRIES, async () => {
+      const after = parse<SshKeyClaim>(
+        await this.#db.get(keys.sshKey(key.digest)),
+      );
+      if (after?.value.login !== login || after.value.id !== key.id)
+        return false;
+      await this.#db.put(keys.sshKey(key.digest), JSON.stringify(claim), {
+        ifMatch: after.version,
+      });
+      return true;
+    });
+    if (!confirmed) {
       await this.#dropSshKey(login, key.id);
       return "taken";
     }

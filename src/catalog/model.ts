@@ -366,9 +366,6 @@ export interface SessionRecord {
   readonly expiresAt: string;
 }
 
-// The GitHub account a user may sign in with (src/api/oauth.ts). The id
-// is GitHub's numeric user id, which never changes; the login is as it
-// was when the account was linked, for display only.
 // An SSH public key a user added (src/auth/sshkey.ts parses it). The
 // user's list is the truth; the claim, keyed by the key's SHA-256,
 // finds the user from a key the SSH gateway was shown, and keeps one
@@ -384,6 +381,10 @@ export interface SshKeyRecord {
   // The same SHA-256 in hex: the claim's key.
   readonly digest: string;
   readonly createdAt: string;
+  // The lineage (PatRecord.lineageAt) of the token that added it: a
+  // revoke-all ends the key exactly when it ends that token, even for an
+  // add that raced the revoke.
+  readonly lineageAt?: string;
 }
 
 export interface SshKeyClaim {
@@ -394,6 +395,9 @@ export interface SshKeyClaim {
 export const MAX_SSH_KEYS_PER_USER = 50;
 export const MAX_SSH_KEY_TITLE = 100;
 
+// The GitHub account a user may sign in with (src/api/oauth.ts). The id
+// is GitHub's numeric user id, which never changes; the login is as it
+// was when the account was linked, for display only.
 export interface GithubLink {
   readonly id: string;
   readonly login: string;

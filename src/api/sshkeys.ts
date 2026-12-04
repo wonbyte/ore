@@ -8,6 +8,7 @@
 // a failed cleanup lets no one in, is not listed, and is deleted the next
 // time its owner lists or adds keys, which frees it to be added again.
 
+import { lineageOf } from "../auth/pat";
 import { parseSshPublicKey } from "../auth/sshkey";
 import {
   MAX_SSH_KEY_TITLE,
@@ -28,8 +29,12 @@ import {
 export function keyIsLive(key: SshKeyRecord, user: UserRecord): boolean {
   return (
     user.tokensValidFrom === undefined ||
-    Date.parse(key.createdAt) >= Date.parse(user.tokensValidFrom)
+    Date.parse(keyLineage(key)) >= Date.parse(user.tokensValidFrom)
   );
+}
+
+function keyLineage(key: SshKeyRecord): string {
+  return key.lineageAt ?? key.createdAt;
 }
 
 // Deletes the user's keys added before `validFrom` (a revoke-all's
@@ -43,8 +48,14 @@ export async function pruneDeadKeys(
   const failed: string[] = [];
   if (validFrom === undefined) return { removed, failed };
   const cutoff = Date.parse(validFrom);
-  for (const key of await catalog.listSshKeys(login)) {
-    if (Date.parse(key.createdAt) >= cutoff) continue;
+  let listed: SshKeyRecord[];
+  try {
+    listed = await catalog.listSshKeys(login);
+  } catch {
+    return { removed, failed: ["(list)"] };
+  }
+  for (const key of listed) {
+    if (Date.parse(keyLineage(key)) >= cutoff) continue;
     try {
       await catalog.deleteSshKey(login, key.id);
       removed.push(key.fingerprint);
@@ -99,12 +110,17 @@ export const addSshKey: ApiHandler = async (context) => {
     throw new HttpError("unprocessable", "title must be a string");
   const parsed = await parseSshPublicKey(body.key);
   if (!parsed.ok) throw new HttpError("unprocessable", parsed.reason);
-  const title = (body.title ?? "").trim() || parsed.key.comment || "SSH key";
-  if ([...title].length > MAX_SSH_KEY_TITLE)
+  const given = (body.title ?? "").trim();
+  if ([...given].length > MAX_SSH_KEY_TITLE)
     throw new HttpError(
       "unprocessable",
       `title must be at most ${MAX_SSH_KEY_TITLE} characters`,
     );
+  // A key's comment stands in for a missing title, cut to fit.
+  const title =
+    given ||
+    [...parsed.key.comment].slice(0, MAX_SSH_KEY_TITLE).join("").trim() ||
+    "SSH key";
   const record: SshKeyRecord = {
     id: crypto.randomUUID(),
     title,
@@ -113,6 +129,7 @@ export const addSshKey: ApiHandler = async (context) => {
     fingerprint: parsed.key.fingerprint,
     digest: parsed.key.digest,
     createdAt: new Date().toISOString(),
+    lineageAt: lineageOf(principal.pat),
   };
   const outcome = await context.catalog.addSshKey(principal.user.login, record);
   if (outcome === "taken")
