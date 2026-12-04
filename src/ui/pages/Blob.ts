@@ -6,7 +6,7 @@ import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { CurrentSession, GetBlob, GetRepo } from "../api";
 import { AppRoute } from "../routes";
-import { uneditable } from "./FileEdit";
+import { REGULAR_FILE, uneditable } from "./FileEdit";
 import {
   administers,
   failed,
@@ -131,7 +131,7 @@ export const BlobPage = Html.component({
           h.queries.session.value !== null &&
           AsyncResult.isSuccess(h.queries.blob) &&
           h.queries.blob.value.branch &&
-          h.queries.blob.value.type === "blob"
+          REGULAR_FILE.test(h.queries.blob.value.mode)
           ? h.details.class("new").children(
               h.summary("Delete this file"),
               writeForm(

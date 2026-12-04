@@ -28,18 +28,15 @@ export const MAX_CONTENTS_BODY_BYTES = 6 * MAX_BLOB_TEXT_BYTES + 64 * 1024;
 // any case, with trailing dots or spaces (NTFS drops them), its 8.3 short
 // name, or with characters HFS+ ignores.
 function isDotGit(part: string): boolean {
-  const folded = part.replace(/[‌-‏‪-‮⁪-⁯﻿]/g, "").toLowerCase();
+  const folded = part
+    .replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, "")
+    .toLowerCase();
   return /^\.git[. ]*$/.test(folded) || /^git~\d+$/.test(folded);
 }
 
-interface Change {
-  // The new bytes, or null to delete the file.
-  readonly bytes: Uint8Array | null;
-  readonly body: Record<string, unknown>;
-}
-
-// Checks the request, then commits `change` to the branch it names (the
-// default branch when it names none) and answers with the commit.
+// Checks the request, then commits the file's new bytes (from `read`, or
+// null to delete it) to the branch the body names (the default branch
+// when it names none) and answers with the commit.
 async function commitChange(
   context: ApiContext,
   read: (body: Record<string, unknown>) => Uint8Array | null,
@@ -57,7 +54,7 @@ async function commitChange(
     context.request,
     MAX_CONTENTS_BODY_BYTES,
   );
-  const change: Change = { bytes: read(body), body };
+  const bytes = read(body);
   const { message, sha } = body;
   const branch = body["branch"] ?? repo.defaultBranch;
   if (
@@ -74,7 +71,7 @@ async function commitChange(
     throw new HttpError("unprocessable", "branch must be a branch name");
   if (sha !== undefined && (typeof sha !== "string" || !isValidOid(sha)))
     throw new HttpError("unprocessable", "sha must be a blob id");
-  if (change.bytes === null && sha === undefined)
+  if (bytes === null && sha === undefined)
     throw new HttpError(
       "unprocessable",
       "sha is required: the version of the file to delete",
@@ -104,8 +101,7 @@ async function commitChange(
         "conflict",
         `${path} was changed on ${branch} meanwhile`,
       );
-    const blob =
-      change.bytes === null ? null : await gitObject("blob", change.bytes);
+    const blob = bytes === null ? null : await gitObject("blob", bytes);
     if (blob !== null && blob.oid === entry?.hash)
       throw new HttpError("unprocessable", "the content is unchanged");
     let rewritten;

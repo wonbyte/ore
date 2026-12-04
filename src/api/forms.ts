@@ -1619,11 +1619,14 @@ export const deleteFile = formRoute({
       ...(message !== "" ? { message } : {}),
     };
   },
+  // Back to the file; before the form is read (to sign in), its tree.
   back: (params, form) =>
-    `${repoPath(params)}/blob?${new URLSearchParams({
-      ref: form?.get("branch") ?? "",
-      path: form?.get("path") ?? "",
-    }).toString()}`,
+    form === undefined
+      ? `${repoPath(params)}/tree`
+      : `${repoPath(params)}/blob?${new URLSearchParams({
+          ref: form.get("branch") ?? "",
+          path: form.get("path") ?? "",
+        }).toString()}`,
   done: (params, answer) => {
     // The nearest directory still there: one left empty went too.
     const { branch, dir: left } = (answer ?? {}) as {

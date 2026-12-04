@@ -20,12 +20,19 @@ import {
   writes,
 } from "../views";
 
+// The modes the contents API writes (FILE_MODES in src/git/edit.ts).
+export const REGULAR_FILE = /^100(644|755)$/;
+
 // Why a file cannot be edited here, or null when it can: it must be text
 // on a branch, which the API takes back whole (no NUL anywhere), with one
 // kind of line ending the form can restore (browsers send CRLF).
 export function uneditable(blob: Blob): string | null {
   if (!blob.branch) return "Files can be edited only on a branch.";
-  if (blob.type !== "blob" || blob.binary === true || blob.text === undefined)
+  if (
+    !REGULAR_FILE.test(blob.mode) ||
+    blob.binary === true ||
+    blob.text === undefined
+  )
     return "Only text files that are not too large can be edited here.";
   const text = blob.text;
   if (text.includes("\u0000")) return "This file holds NUL bytes.";

@@ -2033,6 +2033,14 @@ describe("web UI forms", () => {
         })
       ).headers.get("location"),
     ).toBe(`/${repo}/blob?ref=feature&path=README.md&error=conflict`);
+    // Signed out, the sign-in comes back to the tree.
+    expect(
+      (
+        await post(null, `/${repo}/files/delete`, {
+          path: "README.md",
+        })
+      ).headers.get("location"),
+    ).toBe(`/login?next=${encodeURIComponent(`/${repo}/tree`)}`);
   });
 
   it("compares two refs and opens a pull request from the comparison", async () => {
