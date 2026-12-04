@@ -631,6 +631,34 @@ export const PullPage = Html.component({
               ),
             );
 
+      // Behind its base: writers merge the base in, on a branch of this
+      // repository (ore does not write a fork's).
+      const updateForm =
+        csrf === null ||
+        !writer ||
+        pull === null ||
+        pull.state !== "open" ||
+        pull.headRepo !== undefined ||
+        typeof pull.headSha !== "string" ||
+        (pull.behindBy ?? 0) === 0
+          ? null
+          : writeForm(
+              h,
+              `${base}/update-branch`,
+              csrf,
+              h.p
+                .class("muted")
+                .children(
+                  `${pull.base} has ${pull.behindBy} commit(s) ${pull.head} lacks.`,
+                ),
+              h.input.attrs({
+                type: "hidden",
+                name: "sha",
+                value: pull.headSha,
+              }),
+              h.button.attr("type", "submit").children("Update branch"),
+            );
+
       const mergeForm =
         csrf === null ||
         !writer ||
@@ -818,6 +846,7 @@ export const PullPage = Html.component({
                                 .children(describeBlocker(blocker as Blocker)),
                             ),
                           ),
+                      updateForm,
                       autoMergeView,
                       mergeForm,
                     ),

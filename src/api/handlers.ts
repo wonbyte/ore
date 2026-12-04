@@ -1692,6 +1692,7 @@ export const setBranchRules: ApiHandler = async (context) => {
       requireResolvedThreads?: boolean;
       dismissStaleApprovals?: boolean;
       requireCodeOwnerReview?: boolean;
+      requireUpToDate?: boolean;
     } = {
       pattern: parsePattern(rule["pattern"], "branch"),
     };
@@ -1723,6 +1724,8 @@ export const setBranchRules: ApiHandler = async (context) => {
       "requireCodeOwnerReview",
     );
     if (owners !== undefined) out.requireCodeOwnerReview = owners;
+    const upToDate = parseFlag(rule["requireUpToDate"], "requireUpToDate");
+    if (upToDate !== undefined) out.requireUpToDate = upToDate;
     return out;
   });
   const tagRules: TagRule[] = parseRuleList(body.tagRules, "tagRules").map(

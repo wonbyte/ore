@@ -170,6 +170,7 @@ export const BranchRule = Schema.Struct({
   requireResolvedThreads: Schema.optional(Schema.Boolean),
   dismissStaleApprovals: Schema.optional(Schema.Boolean),
   requireCodeOwnerReview: Schema.optional(Schema.Boolean),
+  requireUpToDate: Schema.optional(Schema.Boolean),
 });
 export type BranchRule = typeof BranchRule.Type;
 
@@ -500,6 +501,8 @@ export const Pull = Schema.Struct({
   ),
   createdAt: Schema.String,
   commits: Schema.optional(Schema.Number),
+  // How many commits of the base the head lacks.
+  behindBy: Schema.optional(Schema.Number),
   // The head branch's commit now, which a merge form names so a push
   // since the page loaded is not merged unseen; null when it is gone.
   headSha: Schema.optional(Schema.NullOr(Schema.String)),
