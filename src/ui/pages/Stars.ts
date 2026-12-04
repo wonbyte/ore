@@ -8,7 +8,7 @@ import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { GetRepo, GetStargazers, ListStarred } from "../api";
 import { AppRoute } from "../routes";
-import { administers, failed, loading, pager, repoHeader } from "../views";
+import { failed, loading, pager, repoHeader } from "../views";
 
 export const StargazersPage = Html.component({
   name: "StargazersPage",
@@ -48,7 +48,7 @@ export const StargazersPage = Html.component({
           search: { before: at },
         });
       return h.section(
-        repoHeader(h, owner, name, "code", administers(h.queries.repo)),
+        repoHeader(h, owner, name, "code", h.queries.repo),
         AsyncResult.match(h.queries.gazers, {
           onInitial: () => loading(h, "stargazers"),
           onFailure: (result) => failed(h, result, "repository", href(before)),

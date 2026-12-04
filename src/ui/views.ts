@@ -24,15 +24,30 @@ export const RestoreText = Mount.make(
     }),
 );
 
+// What the header reads from a repository query.
+type RepoQuery = AsyncResult.AsyncResult<
+  {
+    readonly yourRole?: string | undefined;
+    readonly archivedRole?: string | undefined;
+    readonly archived?:
+      { readonly at: string; readonly by: string } | undefined;
+  },
+  unknown
+>;
+
 // Whether a repository query says its viewer administers it (for the
-// Settings tab).
-export function administers(
-  repo: AsyncResult.AsyncResult<
-    { readonly yourRole?: string | undefined },
-    unknown
-  >,
-): boolean {
-  return AsyncResult.isSuccess(repo) && repo.value.yourRole === "admin";
+// Settings tab). An archived repository's admin still does: its settings
+// are where it is unarchived.
+export function administers(repo: RepoQuery): boolean {
+  return (
+    AsyncResult.isSuccess(repo) &&
+    (repo.value.yourRole === "admin" || repo.value.archivedRole === "admin")
+  );
+}
+
+// Whether a repository query says it is archived (read-only).
+export function isArchived(repo: RepoQuery): boolean {
+  return AsyncResult.isSuccess(repo) && repo.value.archived !== undefined;
 }
 
 export function repoHeader<Msg>(
@@ -40,9 +55,15 @@ export function repoHeader<Msg>(
   owner: string,
   name: string,
   active: Tab,
-  // Whether to show the Settings tab: the viewer administers it.
-  admin = false,
+  // The repository query: the Settings tab shows to its admins, and an
+  // archived repository says so under the tabs.
+  repo: RepoQuery | null = null,
 ): View.Content<Msg> {
+  const admin = repo !== null && administers(repo);
+  const archived =
+    repo !== null && AsyncResult.isSuccess(repo)
+      ? repo.value.archived
+      : undefined;
   const tab = (id: Tab, label: string, href: string) =>
     h.a
       .attr("href", href)
@@ -95,6 +116,14 @@ export function repoHeader<Msg>(
             )
           : null,
       ),
+    archived === undefined
+      ? null
+      : h.p
+          .class("archived-banner")
+          .attr("role", "note")
+          .children(
+            `This repository was archived by ${archived.by} on ${archived.at.slice(0, 10)}. It is read-only.`,
+          ),
   );
 }
 
@@ -172,6 +201,7 @@ const FORM_ERRORS: Record<string, string> = {
   expired: "Your session or the form expired. Reload the page and try again.",
   invalid: "That was not accepted: check the fields and try again.",
   forbidden: "You are not allowed to do that here.",
+  archived: "This repository is archived, so it is read-only.",
   missing: "That no longer exists.",
   conflict: "Someone changed this meanwhile. Reload the page and try again.",
   "too-large": "That is too long or too big.",

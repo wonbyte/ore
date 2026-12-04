@@ -36,7 +36,7 @@ async function watch(
   if (principal.pat.scope === "read")
     throw new HttpError("forbidden", "a read-only token cannot watch");
   const repo = watching
-    ? (await loadRepo(context, "read")).repo
+    ? (await loadRepo(context, "read", false, true)).repo
     : await unwatchable(context, principal.user.login);
   // Stopping is always possible: a creator watches an import from its
   // start, and may not want to wait for it, or for a failed one.
@@ -53,7 +53,7 @@ async function unwatchable(
   login: string,
 ): Promise<RepoRecord> {
   try {
-    return (await loadRepo(context, "read")).repo;
+    return (await loadRepo(context, "read", false, true)).repo;
   } catch (error) {
     if (!isHttpError(error) || error.status !== 404) throw error;
     const repo = await context.catalog.getRepo(

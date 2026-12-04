@@ -149,6 +149,12 @@ export async function authorizeRepo(
       throw new HttpError("not_found", "repository not found");
     throw new HttpError("forbidden", `${required} access required`);
   }
+  // An archived repository takes no pushes and no LFS uploads.
+  if (repo.archived !== undefined && roleAtLeast(required, "write"))
+    throw new HttpError(
+      "forbidden",
+      "this repository is archived and read-only; an admin can unarchive it",
+    );
 
   return { repo, principal, role };
 }

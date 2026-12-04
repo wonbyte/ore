@@ -47,6 +47,7 @@ const MAX_FORM_BYTES = 128 * 1024;
 // The codes a page knows how to show (src/ui/views.ts formError).
 export type FormError =
   | "expired"
+  | "archived"
   | "invalid"
   | "forbidden"
   | "missing"
@@ -215,8 +216,11 @@ function formRoute(spec: FormSpec): ApiHandler {
         body: JSON.stringify(spec.body(form)),
       }),
     };
+    // An archived repository refuses every form the same way.
     const refused = (status: number, message: string) =>
-      spec.refusal?.(status, message) ?? errorCode(status);
+      status === 403 && message === handlers.ARCHIVED_REASON
+        ? "archived"
+        : (spec.refusal?.(status, message) ?? errorCode(status));
     const after = (code: FormError | "done") =>
       redirect(
         code === "done"
@@ -1444,12 +1448,27 @@ export const updateRepo = formRoute({
       : undefined,
 });
 
+// POST /<owner>/<name>/settings/archive and .../unarchive (admins).
+export const archiveRepo = formRoute({
+  handler: handlers.archiveRepo,
+  body: () => ({}),
+  back: settingsPath,
+  done: (params) => `${settingsPath(params)}?done=archived`,
+});
+
+export const unarchiveRepo = formRoute({
+  handler: handlers.unarchiveRepo,
+  body: () => ({}),
+  back: settingsPath,
+  done: (params) => `${settingsPath(params)}?done=unarchived`,
+});
+
 // POST /<owner>/<name>/delete: delete the repository (admins, with an
 // admin-scoped session), once its full name is typed to confirm.
 export const deleteRepo = formRoute({
   handler: async (context) => {
     // Who may comes first: only an admin is asked to retype the name.
-    await handlers.loadRepo(context, "admin", true);
+    await handlers.loadRepo(context, "admin", true, true);
     const { confirm } = (await context.request.clone().json()) as {
       confirm: string;
     };

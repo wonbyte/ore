@@ -21,10 +21,10 @@ import { editedDigest } from "../digest";
 import type { ApiError } from "../domain";
 import { AppRoute } from "../routes";
 import {
-  administers,
   failed,
   formError,
   loading,
+  isArchived,
   repoHeader,
   RestoreText,
   writeForm,
@@ -225,13 +225,7 @@ export const EditPage = Html.component({
         ];
       };
       return h.section(
-        repoHeader(
-          h,
-          owner,
-          name,
-          onPull ? "pulls" : "issues",
-          administers(h.queries.repo),
-        ),
+        repoHeader(h, owner, name, onPull ? "pulls" : "issues", h.queries.repo),
         h.h2(`Edit ${what}`),
         formError(h, h.props.error),
         AsyncResult.match(result, {
@@ -254,18 +248,22 @@ export const EditPage = Html.component({
             // As the API decides: a read-only session writes nothing;
             // comments are their author's alone; issues and pull requests
             // also their writers'.
+            const archived = isArchived(h.queries.repo);
             const allowed =
               session.scope !== "read" &&
+              !archived &&
               (value.author === session.login || (!isComment && writer));
             if (!allowed)
               return h.p
                 .class("muted")
                 .children(
-                  session.scope === "read"
-                    ? "This session is read-only: sign in with a token that writes to edit."
-                    : isComment
-                      ? "Only its author can edit this comment."
-                      : `Only its author or a writer can edit this ${what}.`,
+                  archived
+                    ? "This repository is archived, so it is read-only."
+                    : session.scope === "read"
+                      ? "This session is read-only: sign in with a token that writes to edit."
+                      : isComment
+                        ? "Only its author can edit this comment."
+                        : `Only its author or a writer can edit this ${what}.`,
                 );
             const action =
               kind === "comment"

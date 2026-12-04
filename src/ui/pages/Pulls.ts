@@ -28,7 +28,7 @@ import {
   markdown,
   pager,
   pullTabs,
-  administers,
+  isArchived,
   repoHeader,
   stateBadge,
   draftBadge,
@@ -194,7 +194,7 @@ export const PullsPage = Html.component({
               ),
             );
       return h.section(
-        repoHeader(h, owner, name, "pulls", administers(h.queries.repo)),
+        repoHeader(h, owner, name, "pulls", h.queries.repo),
         formError(h, h.props.error),
         newPull,
         h.nav
@@ -531,7 +531,11 @@ export const PullPage = Html.component({
       // nothing; approving, requesting changes and merging take a writer,
       // and nobody approves their own pull request.
       const csrf =
-        session === null || session.scope === "read" ? null : session.csrf;
+        session === null ||
+        session.scope === "read" ||
+        isArchived(h.queries.repo)
+          ? null
+          : session.csrf;
       const writer = role === "write" || role === "admin";
       const isAuthor = session !== null && pull?.author === session.login;
       // An agent and its owner are one party: neither reviews the other.
@@ -677,7 +681,7 @@ export const PullPage = Html.component({
             );
 
       return h.section(
-        repoHeader(h, owner, name, "pulls", administers(h.queries.repo)),
+        repoHeader(h, owner, name, "pulls", h.queries.repo),
         pullTabs(h, owner, name, number, "conversation"),
         formError(h, h.props.error),
         AsyncResult.match(h.queries.pull, {

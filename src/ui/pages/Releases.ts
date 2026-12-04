@@ -9,7 +9,6 @@ import { Html } from "effect/ui/html";
 import { CurrentSession, GetRelease, GetRepo, RepoReleases } from "../api";
 import { AppRoute } from "../routes";
 import {
-  administers,
   date,
   failed,
   formError,
@@ -98,7 +97,7 @@ export const ReleasesPage = Html.component({
         ? h.queries.repo.value.yourRole
         : undefined;
       return h.section(
-        repoHeader(h, owner, name, "code", administers(h.queries.repo)),
+        repoHeader(h, owner, name, "code", h.queries.repo),
         h.h2("Releases"),
         formError(h, h.props.error),
         status(h, h.props.done),
@@ -204,7 +203,7 @@ export const ReleasePage = Html.component({
       const csrf =
         session !== null && writes(session, role) ? session.csrf : null;
       return h.section(
-        repoHeader(h, owner, name, "code", administers(h.queries.repo)),
+        repoHeader(h, owner, name, "code", h.queries.repo),
         h.p
           .class("crumbs")
           .children(
@@ -404,7 +403,7 @@ export const NewReleasePage = Html.component({
         ? h.queries.session.value
         : null;
       return h.section(
-        repoHeader(h, owner, name, "code", administers(h.queries.repo)),
+        repoHeader(h, owner, name, "code", h.queries.repo),
         h.h2("New release"),
         formError(h, h.props.error),
         AsyncResult.match(h.queries.repo, {

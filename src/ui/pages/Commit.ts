@@ -7,7 +7,7 @@ import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { CommitChecksQuery, GetCommit, GetRepo } from "../api";
 import { AppRoute } from "../routes";
-import { administers, failed, isoTime, loading, repoHeader } from "../views";
+import { failed, isoTime, loading, repoHeader } from "../views";
 import { checkList } from "./Checks";
 import { plainDiffFile } from "./PullChanges";
 
@@ -49,7 +49,7 @@ export const CommitPage = Html.component({
       const commitHref = (hash: string) =>
         AppRoute.Commit.href({ params: { owner, name, sha: hash } });
       return h.section(
-        repoHeader(h, owner, name, "code", administers(h.queries.repo)),
+        repoHeader(h, owner, name, "code", h.queries.repo),
         AsyncResult.match(h.queries.commit, {
           onInitial: () => loading(h, "commit"),
           onFailure: (result) => failed(h, result, "commit", here),

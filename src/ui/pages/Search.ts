@@ -8,7 +8,7 @@ import { Html } from "effect/ui/html";
 import { GetRepo, SearchCode } from "../api";
 import { AppRoute } from "../routes";
 import { MAX_NUMBERED_LINES } from "./Blob";
-import { administers, failed, loading, repoHeader } from "../views";
+import { failed, loading, repoHeader } from "../views";
 
 export const SearchPage = Html.component({
   name: "SearchPage",
@@ -67,7 +67,7 @@ export const SearchPage = Html.component({
         },
       });
       return h.section(
-        repoHeader(h, owner, name, "code", administers(h.queries.repo)),
+        repoHeader(h, owner, name, "code", h.queries.repo),
         h.h2("Search"),
         h.form
           .attrs({

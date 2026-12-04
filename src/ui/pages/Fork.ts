@@ -10,7 +10,6 @@ import { Html } from "effect/ui/html";
 import { CurrentSession, GetForks, GetRepo } from "../api";
 import { AppRoute } from "../routes";
 import {
-  administers,
   date,
   failed,
   formError,
@@ -52,7 +51,7 @@ export const ForkPage = Html.component({
         repo: h.queries.repo,
       });
       return h.section(
-        repoHeader(h, owner, name, "code", administers(h.queries.repo)),
+        repoHeader(h, owner, name, "code", h.queries.repo),
         h.h2("Fork this repository"),
         formError(h, h.props.error),
         AsyncResult.match(page, {
@@ -190,7 +189,7 @@ export const ForksPage = Html.component({
           search: { before: at },
         });
       return h.section(
-        repoHeader(h, owner, name, "code", administers(h.queries.repo)),
+        repoHeader(h, owner, name, "code", h.queries.repo),
         AsyncResult.match(h.queries.forks, {
           onInitial: () => loading(h, "forks"),
           onFailure: (result) => failed(h, result, "repository", href(before)),

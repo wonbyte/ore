@@ -16,7 +16,6 @@ import {
 import type { Repo, Tree, TreeEntry } from "../domain";
 import { AppRoute } from "../routes";
 import {
-  administers,
   date,
   failed,
   loading,
@@ -323,7 +322,7 @@ export const TreePage = Html.component({
               search: { ref, path: entry.path },
             });
       return h.section(
-        repoHeader(h, owner, name, "code", administers(h.queries.repo)),
+        repoHeader(h, owner, name, "code", h.queries.repo),
         AsyncResult.match(h.queries.repo, {
           onInitial: () => null,
           onFailure: () => null,

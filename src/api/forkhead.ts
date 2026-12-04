@@ -204,7 +204,9 @@ async function refreshedHead(
   const ref = pullHeadRef(pull.number);
   const copied = async () =>
     (await exactRefs(context, repo, [ref])).get(ref)?.oid ?? null;
-  if (pull.state !== "open") return copied();
+  // An archived repository takes no writes, this copy included: its pull
+  // requests stay on what was copied before it was archived.
+  if (pull.state !== "open" || repo.archived !== undefined) return copied();
   const fork = await headRepoOf(context, pull);
   if (fork === null || !(await mayRefresh(context, repo, fork, pull.author)))
     return copied();
