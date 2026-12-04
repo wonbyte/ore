@@ -1,0 +1,138 @@
+// Writing one text file from the API (and the web editor): the new
+// content becomes a commit on a branch, written by ore with the caller as
+// author, and pushed through that branch's rules like any push. The
+// caller says which version of the file it changed (the blob id it read,
+// none for a new file), so a write never silently replaces a newer one.
+
+import { MAX_PULL_BODY_BYTES } from "../catalog/model";
+import { HttpError } from "../errors";
+import { FILE_MODES, lookup, replaceFiles } from "../git/edit";
+import { commit as commitObject, gitObject, packfile } from "../git/objects";
+import { isValidBranchName, isValidOid } from "../git/refs";
+import { json, readJson } from "../http";
+import { MAX_BLOB_TEXT_BYTES, parsePath } from "./browse";
+import { loadRepo, param, type ApiHandler } from "./handlers";
+import {
+  branchTips,
+  identityOf,
+  readCommitOrFail,
+  withArtifacts,
+} from "./pulls";
+import { applyAsPush } from "./refs";
+
+// PUT /api/repos/:owner/:name/contents/*path
+// { content, message?, branch?, sha? }: `sha` is the blob the change was
+// made to, required for a file that exists and absent for a new one.
+export const putContents: ApiHandler = async (context) => {
+  const { repo, role, principal } = await loadRepo(context, "write");
+  if (principal === null)
+    throw new HttpError("unauthorized", "sign in to write files");
+  const by = principal.user.login;
+  const path = parsePath(param(context, "path"));
+  if (path === "") throw new HttpError("unprocessable", "path is required");
+  // Git's own directory is never a path in a tree.
+  if (path.split("/").some((part) => part.toLowerCase() === ".git"))
+    throw new HttpError("unprocessable", "invalid path");
+  const body = await readJson<Record<string, unknown>>(context.request);
+  const { content, message, sha } = body;
+  const branch = body["branch"] ?? repo.defaultBranch;
+  if (typeof content !== "string")
+    throw new HttpError("unprocessable", "content must be text");
+  const bytes = new TextEncoder().encode(content);
+  if (bytes.byteLength > MAX_BLOB_TEXT_BYTES)
+    throw new HttpError(
+      "unprocessable",
+      `content must be at most ${MAX_BLOB_TEXT_BYTES} bytes`,
+    );
+  if (bytes.includes(0))
+    throw new HttpError("unprocessable", "content must not hold NUL bytes");
+  if (
+    message !== undefined &&
+    (typeof message !== "string" ||
+      message.trim() === "" ||
+      new TextEncoder().encode(message).byteLength > MAX_PULL_BODY_BYTES)
+  )
+    throw new HttpError(
+      "unprocessable",
+      `message must be non-empty text of at most ${MAX_PULL_BODY_BYTES} bytes`,
+    );
+  if (typeof branch !== "string" || !isValidBranchName(branch))
+    throw new HttpError("unprocessable", "branch must be a branch name");
+  if (sha !== undefined && (typeof sha !== "string" || !isValidOid(sha)))
+    throw new HttpError("unprocessable", "sha must be a blob id");
+
+  const tip = (await branchTips(context, repo, branch, branch)).head;
+  if (tip === null)
+    throw new HttpError("not_found", `branch ${branch} does not exist`);
+  const now = Math.floor(Date.now() / 1000);
+  const planned = await withArtifacts(context, repo, async (artifacts) => {
+    const head = await readCommitOrFail(artifacts, tip);
+    const entry = await lookup(artifacts, head.treeHash, path);
+    if (entry !== null && !FILE_MODES.has(entry.mode))
+      throw new HttpError(
+        "unprocessable",
+        `${path} is not a regular file on ${branch}`,
+      );
+    if (entry === null && sha !== undefined)
+      throw new HttpError("conflict", `${path} no longer exists on ${branch}`);
+    if (entry !== null && sha === undefined)
+      throw new HttpError(
+        "conflict",
+        `${path} already exists on ${branch}; send the sha of the version you changed`,
+      );
+    if (entry !== null && sha !== entry.hash)
+      throw new HttpError(
+        "conflict",
+        `${path} was changed on ${branch} meanwhile`,
+      );
+    const blob = await gitObject("blob", bytes);
+    if (blob.oid === entry?.hash)
+      throw new HttpError("unprocessable", "the content is unchanged");
+    let rewritten;
+    try {
+      rewritten = await replaceFiles(
+        artifacts,
+        head.treeHash,
+        new Map([[path, blob.oid]]),
+        true,
+      );
+    } catch (error) {
+      // A directory in the way, or a file where a directory would go.
+      throw new HttpError(
+        "unprocessable",
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+    const identity = await identityOf(context, by, now);
+    const commit = await commitObject({
+      tree: rewritten.tree,
+      parents: [tip],
+      author: identity,
+      committer: identity,
+      message: message ?? `${entry === null ? "Create" : "Update"} ${path}`,
+    });
+    return {
+      created: entry === null,
+      blob: blob.oid,
+      commit: commit.oid,
+      pack: await packfile([blob, ...rewritten.objects, commit]),
+    };
+  });
+  await applyAsPush(
+    context,
+    repo,
+    role,
+    by,
+    {
+      ref: `refs/heads/${branch}`,
+      oldOid: tip,
+      newOid: planned.commit,
+      kind: "update",
+    },
+    planned.pack,
+  );
+  return json(
+    { commit: planned.commit, branch, path, sha: planned.blob },
+    planned.created ? 201 : 200,
+  );
+};

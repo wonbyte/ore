@@ -5,7 +5,7 @@ import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { GetBlob, GetRepo, GetTree } from "../api";
+import { CurrentSession, GetBlob, GetRepo, GetTree } from "../api";
 import type { Repo, TreeEntry } from "../domain";
 import { AppRoute } from "../routes";
 import {
@@ -15,6 +15,7 @@ import {
   loading,
   markdown,
   repoHeader,
+  writes,
 } from "../views";
 
 const README = /^readme(\.(md|markdown|txt))?$/i;
@@ -78,6 +79,7 @@ export const TreePage = Html.component({
   model: Schema.Null,
   message: Schema.Never,
   queries: {
+    session: { query: CurrentSession, args: () => ({}) },
     repo: {
       query: GetRepo,
       args: ({ props }) => ({ owner: props.owner, name: props.name }),
@@ -215,6 +217,28 @@ export const TreePage = Html.component({
                                 }),
                               )
                               .children("Branches"),
+                            ...(AsyncResult.isSuccess(h.queries.session) &&
+                            AsyncResult.isSuccess(h.queries.repo) &&
+                            writes(
+                              h.queries.session.value,
+                              h.queries.repo.value.yourRole,
+                            )
+                              ? [
+                                  " · ",
+                                  h.a
+                                    .attr(
+                                      "href",
+                                      AppRoute.FileNew.href({
+                                        params: { owner, name },
+                                        search: {
+                                          ref,
+                                          dir: tree.path || undefined,
+                                        },
+                                      }),
+                                    )
+                                    .children("New file"),
+                                ]
+                              : []),
                           ],
                     ),
                     tree.commit === null
@@ -286,4 +310,11 @@ export const TreePage = Html.component({
       );
     },
   })
-  .pipe(Component.provide([GetRepo.layer, GetTree.layer, GetBlob.layer]));
+  .pipe(
+    Component.provide([
+      CurrentSession.layer,
+      GetRepo.layer,
+      GetTree.layer,
+      GetBlob.layer,
+    ]),
+  );

@@ -112,5 +112,32 @@ describe("replaceFiles", () => {
     await expect(
       replaceFiles(reader, root.oid, new Map([["nope.txt", changed.oid]])),
     ).rejects.toThrow(/does not exist/);
+    // With create, new files and the directories they need are added.
+    const made = await replaceFiles(
+      reader,
+      root.oid,
+      new Map([
+        ["new.txt", changed.oid],
+        ["lib/deep/c.ts", changed.oid],
+      ]),
+      true,
+    );
+    for (const object of made.objects) objects.set(object.oid, object);
+    expect(await lookup(reader, made.tree, "new.txt")).toEqual({
+      mode: "100644",
+      hash: changed.oid,
+    });
+    expect(await lookup(reader, made.tree, "lib/deep/c.ts")).toEqual({
+      mode: "100644",
+      hash: changed.oid,
+    });
+    expect(await lookup(reader, made.tree, "lib/b.ts")).toEqual({
+      mode: "100755",
+      hash: b.oid,
+    });
+    // A file still cannot become a directory.
+    await expect(
+      replaceFiles(reader, root.oid, new Map([["a.txt/x", changed.oid]]), true),
+    ).rejects.toThrow(/not a directory/);
   });
 });

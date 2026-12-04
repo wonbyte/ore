@@ -4,9 +4,9 @@ import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { GetBlob, GetRepo } from "../api";
+import { CurrentSession, GetBlob, GetRepo } from "../api";
 import { AppRoute } from "../routes";
-import { administers, failed, loading, repoHeader } from "../views";
+import { administers, failed, loading, repoHeader, writes } from "../views";
 
 export const BlobPage = Html.component({
   name: "BlobPage",
@@ -19,6 +19,7 @@ export const BlobPage = Html.component({
   model: Schema.Null,
   message: Schema.Never,
   queries: {
+    session: { query: CurrentSession, args: () => ({}) },
     repo: {
       query: GetRepo,
       args: ({ props }) => ({ owner: props.owner, name: props.name }),
@@ -44,6 +45,18 @@ export const BlobPage = Html.component({
       const { owner, name, ref, path } = h.props;
       const at = path.lastIndexOf("/");
       const dir = at === -1 ? undefined : path.slice(0, at);
+      // Writers edit a text file in place (on a branch: the API refuses
+      // anything else).
+      const writer =
+        AsyncResult.isSuccess(h.queries.session) &&
+        AsyncResult.isSuccess(h.queries.repo) &&
+        writes(h.queries.session.value, h.queries.repo.value.yourRole);
+      const editable =
+        writer &&
+        AsyncResult.isSuccess(h.queries.blob) &&
+        h.queries.blob.value.type === "blob" &&
+        h.queries.blob.value.text !== undefined &&
+        h.queries.blob.value.binary !== true;
       return h.section(
         repoHeader(h, owner, name, "code", administers(h.queries.repo)),
         h.p.class("crumbs").children(
@@ -57,6 +70,20 @@ export const BlobPage = Html.component({
             )
             .children(dir ?? name),
           ` / ${path.slice(at + 1)}`,
+          editable
+            ? [
+                " · ",
+                h.a
+                  .attr(
+                    "href",
+                    AppRoute.FileEdit.href({
+                      params: { owner, name },
+                      search: { ref, path },
+                    }),
+                  )
+                  .children("Edit"),
+              ]
+            : null,
         ),
         AsyncResult.match(h.queries.blob, {
           onInitial: () => loading(h, "file"),
@@ -92,4 +119,6 @@ export const BlobPage = Html.component({
       );
     },
   })
-  .pipe(Component.provide([GetRepo.layer, GetBlob.layer]));
+  .pipe(
+    Component.provide([CurrentSession.layer, GetRepo.layer, GetBlob.layer]),
+  );

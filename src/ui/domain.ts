@@ -212,6 +212,8 @@ export const Blob = Schema.Struct({
   ref: Schema.String,
   commit: Schema.String,
   path: Schema.String,
+  // The blob's id: what an edit says it changed.
+  oid: Schema.String,
   type: Schema.String,
   size: Schema.NullOr(Schema.Number),
   binary: Schema.NullOr(Schema.Boolean),
