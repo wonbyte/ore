@@ -298,6 +298,13 @@ table.blame td.lines {
   text-align: right;
   user-select: none;
 }
+table.blame td.lines a {
+  color: inherit;
+  text-decoration: none;
+}
+table.blame td.lines a:hover {
+  text-decoration: underline;
+}
 table.blame pre {
   margin: 0;
   white-space: pre;

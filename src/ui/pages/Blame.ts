@@ -120,18 +120,24 @@ export const BlamePage = Html.component({
                                 ],
                           ),
                         ),
-                        h.td
-                          .class("lines")
-                          .children(
-                            h.pre.children(
-                              h.code(
-                                Array.from(
-                                  { length: range.count },
-                                  (_, i) => `${range.start + i}`,
-                                ).join("\n"),
-                              ),
-                            ),
+                        h.td.class("lines").children(
+                          // Each number links to its line in the file
+                          // at the commit blamed.
+                          h.pre.children(
+                            Array.from({ length: range.count }, (_, i) => [
+                              ...(i === 0 ? [] : ["\n"]),
+                              h.a
+                                .attr(
+                                  "href",
+                                  `${AppRoute.Blob.href({
+                                    params: { owner, name },
+                                    search: { ref: value.commit, path },
+                                  })}#L${range.start + i}`,
+                                )
+                                .children(String(range.start + i)),
+                            ]).flat(),
                           ),
+                        ),
                         h.td
                           .class("text")
                           .children(h.pre.children(h.code(text))),

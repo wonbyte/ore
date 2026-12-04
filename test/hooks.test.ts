@@ -297,7 +297,9 @@ describe("the webhooks settings", () => {
       });
     const added = await post(`/${repo}/hooks`, [
       ["url", "https://hooks.example/form"],
-      ["secret", "pw\n"],
+      // Distinctive, so the check below cannot meet it by chance in a
+      // random token on the page.
+      ["secret", "hook-secret-q7v\n"],
       ["events", "push"],
       ["events", "check"],
     ]);
@@ -331,7 +333,7 @@ describe("the webhooks settings", () => {
     expect(page).toContain("disabled");
     expect(page).toContain("last delivery (ping) succeeded");
     expect(page).toContain(`action="/${repo}/hooks/${hook!.id}/enable"`);
-    expect(page).not.toContain("pw");
+    expect(page).not.toContain("hook-secret-q7v");
     await post(`/${repo}/hooks/${hook!.id}/delete`, []);
     expect(
       (
