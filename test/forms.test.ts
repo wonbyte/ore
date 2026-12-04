@@ -1769,6 +1769,57 @@ describe("web UI forms", () => {
     expect(page).toContain(
       'name="title" required maxlength="256" value="second"',
     );
+    // Refused there, it comes back to the comparison.
+    expect(
+      (
+        await post(browser, `/${repo}/pulls`, {
+          csrf: browser.csrf,
+          from: "compare",
+          head: "feature",
+          base: "main",
+          title: "Again",
+        })
+      ).headers.get("location"),
+    ).toBe(`/${repo}/compare?base=main&head=feature&error=pull-exists`);
+    // An id pasted in capitals still names its commit.
+    expect(
+      (await read(`?base=main&head=${headSha.toUpperCase()}`)).status,
+    ).toBe(200);
+    // A tag on a tree names no side to compare.
+    const loose = await simpleCommit("x.txt", "x\n", "loose");
+    const tagged = await call("POST", `/${repo}.git/git-receive-pack`, {
+      headers: {
+        authorization: basic(owner.token),
+        "content-type": "application/x-git-receive-pack-request",
+      },
+      rawBody: await pushBody(
+        [
+          {
+            ref: "refs/tags/treetag",
+            oldOid: ZERO,
+            newOid: loose.objects[1]!.oid,
+          },
+        ],
+        loose.objects,
+        "report-status",
+      ),
+    });
+    await tagged.arrayBuffer();
+    expect(
+      (
+        await call("GET", `/api/repos/${repo}/tags/treetag`, {
+          token: owner.token,
+        })
+      ).status,
+    ).toBe(200);
+    expect((await read("?base=main&head=treetag")).status).toBe(404);
+    // No such repository is the page's answer, not a wait.
+    const missing = await (
+      await call("GET", `/${owner.login}/nope/compare?head=feature`, {
+        headers: { cookie: browser.cookie },
+      })
+    ).text();
+    expect(missing).toContain("No such repository, or it is private.");
     // The branches page links to it.
     const branches = await (
       await call("GET", `/${repo}/branches`, {

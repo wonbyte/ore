@@ -13,6 +13,7 @@ import {
   administers,
   commitList,
   failed,
+  formError,
   loading,
   repoHeader,
   writeForm,
@@ -36,6 +37,7 @@ export const ComparePage = Html.component({
     name: Schema.String,
     base: Schema.optional(Schema.String),
     head: Schema.optional(Schema.String),
+    error: Schema.optional(Schema.String),
   }),
   model: Schema.Null,
   message: Schema.Never,
@@ -69,7 +71,7 @@ export const ComparePage = Html.component({
       Head.title(
         props.head === undefined
           ? `Compare · ${props.owner}/${props.name}`
-          : `${props.base ?? "default"}...${props.head} · ${props.owner}/${props.name}`,
+          : `${props.head} vs ${props.base ?? "the default branch"} · ${props.owner}/${props.name}`,
       ),
     ],
     view: (h) => {
@@ -85,9 +87,15 @@ export const ComparePage = Html.component({
         params: { owner, name },
         search: { base: h.props.base, head },
       });
+      // Without a base the comparison waits on the repository's default
+      // branch: a repository that fails to load is the page's answer.
+      const repoFailure = AsyncResult.isFailure(h.queries.repo)
+        ? h.queries.repo
+        : null;
       return h.section(
         repoHeader(h, owner, name, "code", administers(h.queries.repo)),
         h.h2("Compare"),
+        formError(h, h.props.error),
         // A plain GET form: it works before the script loads.
         h.form
           .attrs({
@@ -105,7 +113,7 @@ export const ComparePage = Html.component({
                 id: "compare-base",
                 name: "base",
                 value: base ?? "",
-                placeholder: "branch, tag or commit",
+                placeholder: "branch, tag or full commit id",
               }),
             ),
             h.div(
@@ -115,119 +123,126 @@ export const ComparePage = Html.component({
                 name: "head",
                 value: head ?? "",
                 required: "",
-                placeholder: "branch, tag or commit",
+                placeholder: "branch, tag or full commit id",
               }),
             ),
             h.button.attr("type", "submit").children("Compare"),
           ),
-        head === undefined
-          ? h.p
-              .class("muted")
-              .children(
-                "Name a head to see what it adds since it forked from the base (the default branch unless named).",
-              )
-          : AsyncResult.match(h.queries.comparison, {
-              onInitial: () => loading(h, "comparison"),
-              onFailure: (result) => failed(h, result, "comparison", here),
-              onSuccess: ({ value }) => {
-                const headBranch = branchOf(value.headRef);
-                const baseBranch = branchOf(value.baseRef);
-                const open =
-                  session !== null &&
-                  writes(session, repo?.yourRole) &&
-                  headBranch !== null &&
-                  baseBranch !== null &&
-                  headBranch !== baseBranch &&
-                  value.aheadBy > 0
-                    ? h.details.class("new").children(
-                        h.summary("Open a pull request"),
-                        writeForm(
-                          h,
-                          `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/pulls`,
-                          session.csrf,
-                          h.input.attrs({
-                            type: "hidden",
-                            name: "head",
-                            value: headBranch,
-                          }),
-                          h.input.attrs({
-                            type: "hidden",
-                            name: "base",
-                            value: baseBranch,
-                          }),
-                          h.label
-                            .attr("for", "compare-title")
-                            .children("Title"),
-                          h.input.attrs({
-                            id: "compare-title",
-                            name: "title",
-                            required: "",
-                            maxlength: String(MAX_PULL_TITLE),
-                            // A single commit's subject is a fair start.
-                            value:
-                              value.commits.length === 1
-                                ? (value.commits[0]?.message
-                                    .split("\n")[0]
-                                    ?.trim() ?? "")
-                                : "",
-                          }),
-                          h.label
-                            .attr("for", "compare-body")
-                            .children("Description (Markdown)"),
-                          h.textarea.attrs({
-                            id: "compare-body",
-                            name: "body",
-                            rows: "6",
-                          }),
-                          h.button
-                            .attr("type", "submit")
-                            .children("Open pull request"),
-                        ),
-                      )
-                    : null;
-                return h.div(
-                  h.p
-                    .class("muted")
-                    .children(
-                      h.code(value.headSha.slice(0, 7)),
-                      ` is ${value.aheadBy} commit(s) ahead of and ${value.behindBy} behind `,
-                      h.code(value.baseSha.slice(0, 7)),
-                      value.mergeBase === null
-                        ? "; they share no history, so every file shows as added."
-                        : ".",
-                    ),
-                  open,
-                  h.h3("Commits"),
-                  value.commits.length === 0
-                    ? h.p
-                        .class("muted")
-                        .children("The head adds no commits to the base.")
-                    : commitList(h, owner, name, value.commits),
-                  value.commitsTruncated
-                    ? h.p
-                        .class("muted")
-                        .children(
-                          `Only the first ${value.commits.length} commits are listed.`,
-                        )
-                    : null,
-                  h.h3("Files changed"),
-                  value.files.length === 0
-                    ? h.p.class("muted").children("No files changed.")
-                    : h.ol
-                        .class("files diffs")
-                        .children(
-                          value.files.map((file, i) =>
-                            plainDiffFile(h, file, i),
+        repoFailure !== null
+          ? failed(h, repoFailure, "repository", here)
+          : head === undefined
+            ? h.p
+                .class("muted")
+                .children(
+                  "Name a head to see what it adds since it forked from the base (the default branch unless named).",
+                )
+            : AsyncResult.match(h.queries.comparison, {
+                onInitial: () => loading(h, "comparison"),
+                onFailure: (result) => failed(h, result, "comparison", here),
+                onSuccess: ({ value }) => {
+                  const headBranch = branchOf(value.headRef);
+                  const baseBranch = branchOf(value.baseRef);
+                  const open =
+                    session !== null &&
+                    writes(session, repo?.yourRole) &&
+                    headBranch !== null &&
+                    baseBranch !== null &&
+                    headBranch !== baseBranch &&
+                    value.aheadBy > 0
+                      ? h.details.class("new").children(
+                          h.summary("Open a pull request"),
+                          writeForm(
+                            h,
+                            `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/pulls`,
+                            session.csrf,
+                            h.input.attrs({
+                              type: "hidden",
+                              name: "from",
+                              value: "compare",
+                            }),
+                            h.input.attrs({
+                              type: "hidden",
+                              name: "head",
+                              value: headBranch,
+                            }),
+                            h.input.attrs({
+                              type: "hidden",
+                              name: "base",
+                              value: baseBranch,
+                            }),
+                            h.label
+                              .attr("for", "compare-title")
+                              .children("Title"),
+                            h.input.attrs({
+                              id: "compare-title",
+                              name: "title",
+                              required: "",
+                              maxlength: String(MAX_PULL_TITLE),
+                              // A single commit's subject is a fair start.
+                              value:
+                                value.commits.length === 1
+                                  ? (value.commits[0]?.message
+                                      .split("\n")[0]
+                                      ?.trim() ?? "")
+                                  : "",
+                            }),
+                            h.label
+                              .attr("for", "compare-body")
+                              .children("Description (Markdown)"),
+                            h.textarea.attrs({
+                              id: "compare-body",
+                              name: "body",
+                              rows: "6",
+                            }),
+                            h.button
+                              .attr("type", "submit")
+                              .children("Open pull request"),
                           ),
-                        ),
-                  value.truncated
-                    ? h.p
-                        .class("muted")
-                        .children("More files changed than are listed here.")
-                    : null,
-                );
-              },
-            }),
+                        )
+                      : null;
+                  return h.div(
+                    h.p
+                      .class("muted")
+                      .children(
+                        h.code(value.headSha.slice(0, 7)),
+                        ` is ${value.aheadBy} commit(s) ahead of and ${value.behindBy} behind `,
+                        h.code(value.baseSha.slice(0, 7)),
+                        value.mergeBase === null
+                          ? "; they share no history, so every file shows as added."
+                          : ".",
+                      ),
+                    open,
+                    h.h3("Commits"),
+                    value.commits.length === 0
+                      ? h.p
+                          .class("muted")
+                          .children("The head adds no commits to the base.")
+                      : commitList(h, owner, name, value.commits),
+                    value.commitsTruncated
+                      ? h.p
+                          .class("muted")
+                          .children(
+                            `Only the first ${value.commits.length} commits are listed.`,
+                          )
+                      : null,
+                    h.h3("Files changed"),
+                    value.files.length === 0
+                      ? h.p.class("muted").children("No files changed.")
+                      : h.ol
+                          .class("files diffs")
+                          .children(
+                            value.files.map((file, i) =>
+                              plainDiffFile(h, file, i),
+                            ),
+                          ),
+                    value.truncated
+                      ? h.p
+                          .class("muted")
+                          .children("More files changed than are listed here.")
+                      : null,
+                  );
+                },
+              }),
       );
     },
   })

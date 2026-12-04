@@ -239,6 +239,7 @@ export const App = Html.component({
                   // An empty field is no side.
                   base: r.search.base?.trim() || undefined,
                   head: r.search.head?.trim() || undefined,
+                  error: r.search.error,
                 },
               }),
             Commit: (r) =>
