@@ -192,8 +192,9 @@ export const App = Html.component({
                 key: AppRoute.print(r),
                 props: {
                   ...r.params,
-                  // An empty field is no query.
-                  q: r.search.q?.trim() || undefined,
+                  // An empty field is no query; the text is searched as
+                  // typed, spaces included.
+                  q: r.search.q === "" ? undefined : r.search.q,
                   ref: r.search.ref?.trim() || undefined,
                   path: r.search.path?.trim() || undefined,
                   sensitive: r.search.case === "sensitive",

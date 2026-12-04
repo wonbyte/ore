@@ -113,6 +113,8 @@ describe("code search", () => {
         count: 0,
       },
     ]);
+    // The directory searched is not part of what a path must match.
+    expect((await find("q=util&path=src/util")).body.results).toEqual([]);
     const atCommit = await find(`q=shout&ref=${head}`);
     expect(atCommit.body.results.map((r) => r.path)).toEqual([
       "src/app.ts",
@@ -124,5 +126,55 @@ describe("code search", () => {
     expect((await find("q=hello&path=nope")).status).toBe(404);
     expect((await find("q=hello&ref=nope")).status).toBe(404);
     expect((await find("q=hello", stranger)).status).toBe(404);
+  });
+
+  it("says when it listed fewer files than matched", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const repo = `${owner.login}/${name}`;
+    // Two files that do not match, then 101 that do: the last batch read
+    // goes past the 100 listed.
+    const other = await blob("nothing here\n");
+    const hit = await blob("a match\n");
+    const entries = [
+      { mode: "100644" as const, name: "a0", oid: other.oid },
+      { mode: "100644" as const, name: "a1", oid: other.oid },
+      ...Array.from({ length: 101 }, (_, i) => ({
+        mode: "100644" as const,
+        name: `m${String(i).padStart(3, "0")}`,
+        oid: hit.oid,
+      })),
+    ];
+    const root = await tree(entries);
+    const head = await commit({ tree: root.oid, message: "Many" });
+    const pushed = await call("POST", `/${repo}.git/git-receive-pack`, {
+      headers: {
+        authorization: basic(owner.token),
+        "content-type": "application/x-git-receive-pack-request",
+      },
+      rawBody: await pushBody(
+        [{ ref: "refs/heads/main", oldOid: ZERO, newOid: head.oid }],
+        [head, root, other, hit],
+        "report-status",
+      ),
+    });
+    expect(pushed.status).toBe(200);
+    const body = (await (
+      await call("GET", `/api/repos/${repo}/search?q=match`, {
+        token: owner.token,
+      })
+    ).json()) as Results;
+    expect(body.results).toHaveLength(100);
+    expect(body.truncated).toBe(true);
+
+    // A repository with nothing pushed has nothing to find.
+    const empty = await createRepo(owner);
+    const none = await call(
+      "GET",
+      `/api/repos/${owner.login}/${empty}/search?q=match`,
+      { token: owner.token },
+    );
+    expect(none.status).toBe(200);
+    expect(await none.json()).toMatchObject({ commit: null, results: [] });
   });
 });

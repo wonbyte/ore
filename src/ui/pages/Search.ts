@@ -142,7 +142,7 @@ export const SearchPage = Html.component({
                       ? "; the search stopped before the end of the tree."
                       : ".",
                     value.skipped > 0
-                      ? ` ${value.skipped} large file${value.skipped === 1 ? " was" : "s were"} matched by path only.`
+                      ? ` ${value.skipped} file${value.skipped === 1 ? " was" : "s were"} matched by path only (too large, or past what one search reads).`
                       : null,
                   ),
                 h.ol.class("search-results").children(
@@ -154,7 +154,12 @@ export const SearchPage = Html.component({
                             "href",
                             AppRoute.Blob.href({
                               params: { owner, name },
-                              search: { ref: value.ref, path: result.path },
+                              // The commit searched: the lines matched
+                              // there, whatever the branch holds now.
+                              search: {
+                                ref: value.commit ?? value.ref,
+                                path: result.path,
+                              },
                             }),
                           )
                           .children(h.code(result.path)),

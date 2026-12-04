@@ -501,12 +501,15 @@ text (2 to 200 characters; no regular expressions) in the file paths
 and in the lines of the text files under `path` (the whole tree by
 default) at `ref` (the default branch by default), ignoring case unless
 `case=sensitive`. ore keeps no search index: each search walks the tree
-and reads the files from Artifacts, so one answer reads at most 500
-trees and 1,000 files (16 MiB in all, each at most 256 KiB; a larger
-file is matched by its path only and counted in `skipped`) and lists at
-most 100 matching files, in tree order, with up to 5 matching lines
-each (`count` says how many there were). When a bound stops it before
-the end of the tree, `truncated` is true. Search covers one repository;
+and reads the files from Artifacts, so one answer reads at most 200
+trees and 500 files (16 MiB in all, each at most 256 KiB; a file not
+read, for its size or once 16 MiB are spent, is matched by its path only
+and counted in `skipped`) and lists at most 100 matching files, in tree
+order, with up to 5 matching lines each (`count` says how many there
+were). A path matches by its part below `path`. When a bound stops it
+before the end of the tree, or more files matched than are listed,
+`truncated` is true. A repository with nothing pushed answers no results
+(`commit` null). Search covers one repository;
 searching across repositories would need an index and is not offered.
 
 ### Web UI
