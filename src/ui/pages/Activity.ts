@@ -59,6 +59,7 @@ const ISSUE_VERBS: Record<string, string> = {
   reopened: "reopened",
   labeled: "changed the labels of",
   assigned: "changed the assignees of",
+  milestoned: "changed the milestone of",
   commented: "commented on",
 };
 

@@ -12,6 +12,7 @@ import * as suggestions from "./suggestions";
 import * as refs from "./refs";
 import * as browse from "./browse";
 import * as contents from "./contents";
+import * as milestones from "./milestones";
 import * as stars from "./stars";
 import * as forms from "./forms";
 import * as oauth from "./oauth";
@@ -121,6 +122,22 @@ export function buildRouter(): Router<h.ApiHandler> {
       "PATCH",
       "/api/repos/:owner/:name/issues/:number/comments/:comment",
       issues.updateComment,
+    )
+    .add("GET", "/api/repos/:owner/:name/milestones", milestones.listMilestones)
+    .add(
+      "POST",
+      "/api/repos/:owner/:name/milestones",
+      milestones.createMilestone,
+    )
+    .add(
+      "PATCH",
+      "/api/repos/:owner/:name/milestones/:id",
+      milestones.updateMilestone,
+    )
+    .add(
+      "DELETE",
+      "/api/repos/:owner/:name/milestones/:id",
+      milestones.deleteMilestone,
     )
     .add("GET", "/api/repos/:owner/:name/labels", issues.listLabels)
     .add("POST", "/api/repos/:owner/:name/labels", issues.createLabel)
@@ -262,6 +279,10 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/:owner/:name/files", forms.writeFile)
     .add("POST", "/:owner/:name/files/delete", forms.deleteFile)
     .add("POST", "/:owner/:name/fork", forms.forkRepo)
+    .add("POST", "/:owner/:name/milestones", forms.createMilestone)
+    .add("POST", "/:owner/:name/milestones/edit", forms.updateMilestone)
+    .add("POST", "/:owner/:name/milestones/state", forms.setMilestoneState)
+    .add("POST", "/:owner/:name/milestones/delete", forms.deleteMilestone)
     .add("POST", "/:owner/:name/star", forms.starRepo)
     .add("POST", "/:owner/:name/unstar", forms.unstarRepo)
     .add("POST", "/:owner/:name/branch-rules/rule", forms.saveBranchRule)

@@ -37,10 +37,11 @@ const issueState = {
   state: Schema.optional(Schema.Literals(["open", "closed", "all"])),
   ...before,
   // Filters, as the API takes them: label names (all of them, separated
-  // by commas), an assignee's login and an author's.
+  // by commas), an assignee's login, an author's and a milestone's title.
   labels: Schema.optional(Schema.String),
   assignee: Schema.optional(Schema.String),
   author: Schema.optional(Schema.String),
+  milestone: Schema.optional(Schema.String),
 };
 
 // A refused form comes back with an error code (src/api/forms.ts).
@@ -215,6 +216,15 @@ export const AppRoute = Route.union({
   Issues: Route.make("/:owner/:name/issues", {
     params: repo,
     search: { ...issueState, ...formResult },
+  }),
+  // Milestones, open or closed; `error` and `done` are from its forms.
+  Milestones: Route.make("/:owner/:name/milestones", {
+    params: repo,
+    search: {
+      state: Schema.optional(Schema.Literals(["open", "closed"])),
+      error: Schema.optional(Schema.String),
+      done: Schema.optional(Schema.String),
+    },
   }),
   Labels: Route.make("/:owner/:name/labels", {
     params: repo,

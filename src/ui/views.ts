@@ -195,6 +195,7 @@ const FORM_ERRORS: Record<string, string> = {
   "import-branch": "That is not a valid branch name.",
   "repo-exists": "A repository with that name already exists there.",
   "fork-private": "A fork of a private repository must be private.",
+  "milestone-exists": "A milestone with that title already exists.",
   "fork-busy":
     "That repository is being forked by someone else right now. Try again shortly.",
   "none-checked": "Check at least one suggestion to apply.",

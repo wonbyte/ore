@@ -1,5 +1,6 @@
 // Issue events: opened, edited, closed, reopened, labeled (the labels
-// changed), assigned (the assignees changed) and commented. They travel
+// changed), assigned (the assignees changed), milestoned (the milestone
+// changed) and commented. They travel
 // through the repository's outbox with push, pull request and check
 // events, so the event feed reads one ordered stream per repository.
 // Today the consumer only logs them.
@@ -11,6 +12,7 @@ export type IssueAction =
   | "reopened"
   | "labeled"
   | "assigned"
+  | "milestoned"
   | "commented";
 
 export interface IssueEvent {

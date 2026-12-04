@@ -58,6 +58,8 @@ import {
   type PushRecord,
   type RepoRecord,
   type RepoRef,
+  type MilestoneIssue,
+  type MilestoneRecord,
   type StarEntry,
   type UserRecord,
   MAX_STARS_PER_USER,
@@ -1542,6 +1544,82 @@ export class Catalog {
         ifMatch: current.version,
       });
     });
+  }
+
+  // ---- milestones ------------------------------------------------------------
+
+  async getMilestones(repo: RepoRef): Promise<MilestoneRecord[]> {
+    return (
+      parse<MilestoneRecord[]>(await this.#db.get(keys.repoMilestones(repo)))
+        ?.value ?? []
+    );
+  }
+
+  // Changes the milestone set under its version; `change` may throw an
+  // HttpError to refuse and sees the current set on every retry.
+  async updateMilestones(
+    repo: RepoRef,
+    change: (current: readonly MilestoneRecord[]) => MilestoneRecord[],
+  ): Promise<MilestoneRecord[]> {
+    return withRetry(RETRIES, async () => {
+      const key = keys.repoMilestones(repo);
+      const current = parse<MilestoneRecord[]>(await this.#db.get(key));
+      const next = change(current?.value ?? []);
+      await this.#db.put(key, JSON.stringify(next), writeOptions(current));
+      return next;
+    });
+  }
+
+  async getMilestoneIssues(
+    repo: RepoRef,
+    id: string,
+  ): Promise<MilestoneIssue[]> {
+    return (
+      parse<MilestoneIssue[]>(
+        await this.#db.get(keys.milestoneIssues(repo, id)),
+      )?.value ?? []
+    );
+  }
+
+  async deleteMilestoneIssues(repo: RepoRef, id: string): Promise<void> {
+    await this.#db.delete(keys.milestoneIssues(repo, id));
+  }
+
+  // Brings milestone indexes in line with an issue as it is now, after a
+  // write that may have changed its milestone or state. `previous` names
+  // the milestone the write saw before it. The issue is read afresh, so
+  // of two writes racing, the sync that runs last leaves every index it
+  // touches right: the issue is in its milestone's index with its state,
+  // and in no other index named.
+  async syncMilestoneIssue(
+    repo: RepoRef,
+    number: number,
+    previous: string | undefined,
+  ): Promise<void> {
+    const issue = await this.getIssue(repo, number);
+    const now = issue?.milestone;
+    const touched = new Set(
+      [previous, now].filter((id): id is string => id !== undefined),
+    );
+    for (const id of touched) {
+      await withRetry(RETRIES, async () => {
+        const key = keys.milestoneIssues(repo, id);
+        const current = parse<MilestoneIssue[]>(await this.#db.get(key));
+        const entries = current?.value ?? [];
+        const others = entries.filter((entry) => entry.n !== number);
+        const next =
+          id === now && issue !== null
+            ? [...others, { n: number, closed: issue.state === "closed" }]
+            : others;
+        const same =
+          next.length === entries.length &&
+          next.every((entry) =>
+            entries.some((e) => e.n === entry.n && e.closed === entry.closed),
+          );
+        if (same) return;
+        await this.#db.put(key, JSON.stringify(next), writeOptions(current));
+      });
+    }
   }
 
   // ---- checks --------------------------------------------------------------

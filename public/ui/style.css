@@ -411,3 +411,8 @@ button.danger {
   align-items: center;
   margin: 0.25rem 0;
 }
+progress {
+  width: 100%;
+  max-width: 24rem;
+  height: 0.5rem;
+}

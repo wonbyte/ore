@@ -467,27 +467,31 @@ edited (title and description: the author or a writer; a comment, on an
 issue or in a review thread: its author), the issue pages have forms to
 open an issue, comment, and close (as completed or not planned) or
 reopen one; writers also create labels (and change or delete them on the
-labels page, `/<owner>/<name>/labels`) and set an issue's labels and
-assignees; the pull request list has a form to open one from two of the
-repository's branches (writers); the pull request page has forms to
-comment on it, approve it or request changes (writers other than its
-author), merge it at the head commit the page showed (writers), close or
-reopen it (its author or a writer), reply to or resolve its threads,
-commit the suggestions checked in them to the head branch (writers), and
-dismiss an approval or a request for changes with a reason (admins). Its
-Files changed tab numbers each line; selecting a number opens a form to
-start a review thread on that line (a removed line on the old side), and
-threads written against the head show beneath their lines. Writers start
-a CI run at a branch's tip and re-run a finished one. Writers also
-create and delete branches and tags from the branches page, and edit a
-text file (Edit on its page), write a new one (New file in the tree) or
-delete a file (on its page) as a commit to a branch, through its rules.
-Signed in with an admin-scoped session, anyone who can read a repository
-forks it (Fork on its page, `/<owner>/<name>/fork`); a fork's page names
-its source. A repository's page shows its stars, linked to its
-stargazers (`/<owner>/<name>/stargazers`), with a Star or Unstar button
-for a session that may write; your own stars are at `/settings/stars`,
-linked from the home page. A repository's admins get a settings page
+labels page, `/<owner>/<name>/labels`) and set an issue's labels,
+assignees and milestone; writers also plan milestones
+(`/<owner>/<name>/milestones`: each with its due date and progress,
+created, changed, closed, reopened or deleted there; the issue list
+filters by milestone); the pull request list has a form to open one from
+two of the repository's branches (writers); the pull request page has
+forms to comment on it, approve it or request changes (writers other
+than its author), merge it at the head commit the page showed (writers),
+close or reopen it (its author or a writer), reply to or resolve its
+threads, commit the suggestions checked in them to the head branch
+(writers), and dismiss an approval or a request for changes with a
+reason (admins). Its Files changed tab numbers each line; selecting a
+number opens a form to start a review thread on that line (a removed
+line on the old side), and threads written against the head show beneath
+their lines. Writers start a CI run at a branch's tip and re-run a
+finished one. Writers also create and delete branches and tags from the
+branches page, and edit a text file (Edit on its page), write a new one
+(New file in the tree) or delete a file (on its page) as a commit to a
+branch, through its rules. Signed in with an admin-scoped session,
+anyone who can read a repository forks it (Fork on its page,
+`/<owner>/<name>/fork`); a fork's page names its source. A repository's
+page shows its stars, linked to its stargazers
+(`/<owner>/<name>/stargazers`), with a Star or Unstar button for a
+session that may write; your own stars are at `/settings/stars`, linked
+from the home page. A repository's admins get a settings page
 (`/<owner>/<name>/settings`) with forms for its description, visibility
 and default branch, its collaborators, its branch rules (listed in
 words, each added, changed or removed in fields) and tag rules (both
@@ -726,7 +730,7 @@ route means an admin-scoped token is required.
 | `POST /:owner/:name/issues`                                             | session + CSRF   | form `csrf`, `title`, `body`: open an issue; 303 to it                                                                                                                                                                                                                                                                      |
 | `POST /:owner/:name/issues/:number/comments`                            | session + CSRF   | form `csrf`, `body`: comment; 303 to the comment                                                                                                                                                                                                                                                                            |
 | `POST /:owner/:name/issues/:number/state`                               | session + CSRF   | form `csrf`, `state`, `reason?`: close or reopen; 303 to the issue                                                                                                                                                                                                                                                          |
-| `POST /:owner/:name/issues/:number/labels`                              | session + CSRF   | form `csrf`, `label`/`shownLabel` (repeated), `assignees`/`shownAssignees` (logins split on commas or spaces): applies what changed from what the page showed to the issue as it is now                                                                                                                                     |
+| `POST /:owner/:name/issues/:number/labels`                              | session + CSRF   | form `csrf`, `label`/`shownLabel` (repeated), `assignees`/`shownAssignees` (logins split on commas or spaces), `milestone`/`shownMilestone` (a title, empty for none): applies what changed from what the page showed to the issue as it is now                                                                             |
 | `POST /:owner/:name/labels`                                             | session + CSRF   | form `csrf`, `name`, `color` (`#rrggbb`), `description?`: create a label; 303 to the issues                                                                                                                                                                                                                                 |
 | `POST /:owner/:name/labels/edit`                                        | session + CSRF   | form `csrf`, `name`, `color`, `description`, `shownColor`, `shownDescription`: change a label (writers), sending only fields that differ from what the page showed; 303 to `/labels?done=saved`                                                                                                                             |
 | `POST /:owner/:name/labels/delete`                                      | session + CSRF   | form `csrf`, `name`: delete a label (writers); 303 to `/labels?done=deleted`, also when it was already gone                                                                                                                                                                                                                 |
@@ -735,6 +739,12 @@ route means an admin-scoped token is required.
 | `POST /:owner/:name/collaborators/:login/remove`                        | session + CSRF   | form `csrf`: remove a collaborator (admins)                                                                                                                                                                                                                                                                                 |
 | `POST /:owner/:name/files`                                              | session + CSRF   | form `csrf`, `branch`, `path`, `sha?`, `content`, `message?`, `crlf?`: commit a file (the contents API); 303 to its page                                                                                                                                                                                                    |
 | `POST /:owner/:name/files/delete`                                       | session + CSRF   | form `csrf`, `branch`, `path`, `sha`, `message?`: delete a file (the contents API); 303 to its directory                                                                                                                                                                                                                    |
+| `POST /:owner/:name/fork`                                               | session + CSRF   | form `csrf`, `owner?`, `name?`, `description`, `visibility`, `defaultBranchOnly?`: fork it; 303 to the fork                                                                                                                                                                                                                 |
+| `POST /:owner/:name/star`, `/unstar`                                    | session + CSRF   | form `csrf`: star or unstar it; 303 to it                                                                                                                                                                                                                                                                                   |
+| `POST /:owner/:name/milestones`                                         | session + CSRF   | form `csrf`, `title`, `dueOn`, `description`: create a milestone; 303 to the milestones                                                                                                                                                                                                                                     |
+| `POST /:owner/:name/milestones/edit`                                    | session + CSRF   | form `csrf`, `id`, `title`/`shownTitle`, `dueOn`/`shownDueOn`, `description`/`shownDescription`: change what differs from what the page showed                                                                                                                                                                              |
+| `POST /:owner/:name/milestones/state`                                   | session + CSRF   | form `csrf`, `id`, `state`: close or reopen it                                                                                                                                                                                                                                                                              |
+| `POST /:owner/:name/milestones/delete`                                  | session + CSRF   | form `csrf`, `id`: delete it (already gone counts as done)                                                                                                                                                                                                                                                                  |
 | `POST /:owner/:name/branch-rules`                                       | session + CSRF   | form `csrf`, `rules` (the `PUT .../branch-rules` JSON): replace the branch and tag rules (admins)                                                                                                                                                                                                                           |
 | `POST /:owner/:name/branch-rules/rule`                                  | session + CSRF   | form `csrf`, `shown` (the rules' digest), `pattern`, `requiredRole`, `allowForcePush`, `allowDelete`, `humans`, `agents`, `requiredChecks`, `requireResolvedThreads`, `keepStaleApprovals`: add the branch rule, or replace the one with that pattern (admins)                                                              |
 | `POST /:owner/:name/branch-rules/remove`                                | session + CSRF   | form `csrf`, `shown`, `pattern`: remove the branch rule with that pattern (admins)                                                                                                                                                                                                                                          |
@@ -810,13 +820,15 @@ route means an admin-scoped token is required.
 | `PUT /api/repos/:owner/:name/pulls/:number/reviews/:id/dismiss`         | admin            | `{ reason }`                                                                                                                                                                                                                                                                                                                |
 | `POST /api/repos/:owner/:name/pulls/:number/suggestions`                | write            | `{ threads: [ids], message? }`: apply suggestions as one commit on the head branch                                                                                                                                                                                                                                          |
 | `GET /api/repos/:owner/:name/events?after=&limit=&wait=&types=`         | read             | the repository's events after a cursor (up to 100, held up to 25 s with `wait`)                                                                                                                                                                                                                                             |
-| `GET`/`POST /api/repos/:owner/:name/issues`                             | read / signed in | list (`state`, `labels`, `assignee`, `author`, `before`, `limit`); open `{ title, body?, labels?, assignees? }` (labels and assignees need write)                                                                                                                                                                           |
-| `GET`/`PATCH /api/repos/:owner/:name/issues/:number`                    | read / author    | one issue; change `{ title?, body?, state?, reason?: "completed" \| "not_planned", labels?, assignees? }` (labels and assignees need write)                                                                                                                                                                                 |
+| `GET`/`POST /api/repos/:owner/:name/issues`                             | read / signed in | list (`state`, `labels`, `assignee`, `author`, `milestone` (a title), `before`, `limit`); open `{ title, body?, labels?, assignees?, milestone? }` (labels, assignees and milestone need write)                                                                                                                             |
+| `GET`/`PATCH /api/repos/:owner/:name/issues/:number`                    | read / author    | one issue; change `{ title?, body?, state?, reason?: "completed" \| "not_planned", labels?, assignees?, milestone? }` (a title, or null to clear; labels, assignees and milestone need write)                                                                                                                               |
 | `GET`/`POST /api/repos/:owner/:name/issues/:number/comments`            | read / signed in | list (`after`, `limit`); comment `{ body }`                                                                                                                                                                                                                                                                                 |
 | `GET /api/repos/:owner/:name/issues/:number/comments/:id`               | read             | one comment                                                                                                                                                                                                                                                                                                                 |
 | `PATCH /api/repos/:owner/:name/issues/:number/comments/:id`             | author           | `{ body }`                                                                                                                                                                                                                                                                                                                  |
 | `GET`/`POST /api/repos/:owner/:name/labels`                             | read / write     | list the labels; create `{ name, color, description? }`                                                                                                                                                                                                                                                                     |
 | `PATCH`/`DELETE /api/repos/:owner/:name/labels/:name`                   | write            | change `{ color?, description? }`; delete                                                                                                                                                                                                                                                                                   |
+| `GET`/`POST /api/repos/:owner/:name/milestones`                         | read / write     | list (`state`: open (default), closed or all; by due date) with `open` and `closed` issue counts; create `{ title, description?, dueOn? }` (YYYY-MM-DD)                                                                                                                                                                     |
+| `PATCH`/`DELETE /api/repos/:owner/:name/milestones/:id`                 | write            | change `{ title?, description?, dueOn? (null clears), state? }`; delete it (its issues keep none)                                                                                                                                                                                                                           |
 | `GET /api/repos/:owner/:name/commits/:sha/checks`                       | read             | `ore/ci` and the posted checks on a commit                                                                                                                                                                                                                                                                                  |
 | `PUT /api/repos/:owner/:name/commits/:sha/checks/:name`                 | write            | post or update `<login>/<name>`: `{ status?, conclusion?, title?, summary?, detailsUrl?, annotations?: [{ path, line, endLine?, level?, message, title? }] }`                                                                                                                                                               |
 | `GET /api/repos/:owner/:name/commits/:sha/checks/:login/:name`          | read             | one check with its annotations                                                                                                                                                                                                                                                                                              |
@@ -1146,6 +1158,7 @@ read for the ore-ci deploy.
 | 6ad  | Delete files from the API and the web UI as commits to a branch                                                   | done     |
 | 6ae  | Fork a repository from the API and the web UI                                                                     | done     |
 | 6af  | Star repositories, list stargazers and your own stars                                                             | done     |
+| 6ag  | Milestones: plan issues towards a date, with progress                                                             | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be
