@@ -33,6 +33,7 @@ import * as refs from "./refs";
 import * as reviews from "./reviews";
 import * as milestones from "./milestones";
 import * as stars from "./stars";
+import * as notifications from "./notifications";
 import * as suggestions from "./suggestions";
 import type { RouteParams } from "./router";
 import { readForm, redirect, sameOrigin } from "./session";
@@ -1132,6 +1133,22 @@ function starForm(handler: ApiHandler) {
 
 export const starRepo = starForm(stars.starRepo);
 export const unstarRepo = starForm(stars.unstarRepo);
+
+// POST /<owner>/<name>/watch and /unwatch.
+export const watchRepo = starForm(notifications.watchRepo);
+export const unwatchRepo = starForm(notifications.unwatchRepo);
+
+// POST /settings/notifications/read: marks the thread named by `id` read,
+// or every thread without one.
+export const markNotificationsRead = formRoute({
+  handler: notifications.markNotificationsRead,
+  body: (form) => {
+    const id = form.get("id");
+    return id === null || id === "" ? {} : { ids: [id] };
+  },
+  back: () => "/settings/notifications",
+  done: () => "/settings/notifications",
+});
 
 function escapeHtml(text: string): string {
   return text.replace(

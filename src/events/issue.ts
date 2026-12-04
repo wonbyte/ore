@@ -3,7 +3,7 @@
 // changed) and commented. They travel
 // through the repository's outbox with push, pull request and check
 // events, so the event feed reads one ordered stream per repository.
-// Today the consumer only logs them.
+// The consumer logs them and turns them into notifications.
 
 export type IssueAction =
   | "opened"

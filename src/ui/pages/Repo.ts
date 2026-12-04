@@ -10,6 +10,7 @@ import {
   GetBlob,
   GetRepo,
   GetStargazers,
+  GetSubscription,
   GetTree,
 } from "../api";
 import type { Repo, TreeEntry } from "../domain";
@@ -119,6 +120,44 @@ function stars<Msg>(
   );
 }
 
+// A form to watch or stop watching, for a session that may write.
+function watch<Msg>(
+  h: Html.H<Msg>,
+  owner: string,
+  name: string,
+  session: AsyncResult.AsyncResult<
+    { readonly scope: string; readonly csrf: string } | null,
+    unknown
+  >,
+  subscription: AsyncResult.AsyncResult<
+    { readonly watching: boolean; readonly watchers: number },
+    unknown
+  >,
+) {
+  if (
+    !AsyncResult.isSuccess(subscription) ||
+    !AsyncResult.isSuccess(session) ||
+    session.value === null ||
+    session.value.scope === "read"
+  )
+    return null;
+  const { watching, watchers } = subscription.value;
+  return h.div.class("stars").children(
+    writeForm(
+      h,
+      `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/${watching ? "unwatch" : "watch"}`,
+      session.value.csrf,
+      h.button
+        .attr("type", "submit")
+        .attr("aria-pressed", watching ? "true" : "false")
+        .children(watching ? "Unwatch" : "Watch"),
+      h.span
+        .class("muted")
+        .children(watchers === 1 ? "1 watcher" : `${watchers} watchers`),
+    ),
+  );
+}
+
 export const TreePage = Html.component({
   name: "TreePage",
   props: Schema.Struct({
@@ -148,6 +187,17 @@ export const TreePage = Html.component({
               ref: props.ref,
               path: props.path,
             }
+          : undefined,
+    },
+    // Watching, for a signed-in viewer, once the repository is ready.
+    subscription: {
+      query: GetSubscription,
+      args: ({ props, queries }) =>
+        AsyncResult.isSuccess(queries.repo) &&
+        (queries.repo.value.state ?? "active") === "active" &&
+        AsyncResult.isSuccess(queries.session) &&
+        queries.session.value !== null
+          ? { owner: props.owner, name: props.name }
           : undefined,
     },
     // Stars, once the repository is ready.
@@ -226,7 +276,18 @@ export const TreePage = Html.component({
                         .attr("href", `/${value.forkedFrom}`)
                         .children(value.forkedFrom),
                     ),
-              stars(h, owner, name, h.queries.session, h.queries.gazers),
+              h.div
+                .class("repo-actions")
+                .children(
+                  stars(h, owner, name, h.queries.session, h.queries.gazers),
+                  watch(
+                    h,
+                    owner,
+                    name,
+                    h.queries.session,
+                    h.queries.subscription,
+                  ),
+                ),
               h.p.class("muted").children(
                 h.code(value.cloneUrl),
                 ...((value.state ?? "active") === "active" &&
@@ -408,5 +469,6 @@ export const TreePage = Html.component({
       GetTree.layer,
       GetBlob.layer,
       GetStargazers.layer,
+      GetSubscription.layer,
     ]),
   );

@@ -72,6 +72,8 @@ export const AppRoute = Route.union({
   }),
   // The viewer's starred repositories, newest first.
   Stars: Route.make("/settings/stars", { search: before }),
+  // The viewer's notifications.
+  Notifications: Route.make("/settings/notifications"),
   Owner: Route.make("/:owner", { params: { owner: Schema.String } }),
   Repo: Route.make("/:owner/:name", { params: repo }),
   Tree: Route.make("/:owner/:name/tree", {

@@ -171,6 +171,10 @@ export const HomePage = Html.component({
                   h.a
                     .attr("href", AppRoute.Stars.href({ search: {} }))
                     .children("Your stars"),
+                  " · ",
+                  h.a
+                    .attr("href", AppRoute.Notifications.href({}))
+                    .children("Notifications"),
                 ),
                 h.props.done === "repo-deleted"
                   ? h.p.attr("role", "status").children("Repository deleted.")

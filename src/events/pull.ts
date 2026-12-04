@@ -3,8 +3,8 @@
 // thread_resolved, thread_reopened). They
 // travel through the repository's Durable Object outbox to the same queue
 // as push events, so later consumers (notifications, webhooks, the web
-// UI's activity) read one ordered stream per repository. Today the
-// consumer only logs them. A merge also produces the push event of the
+// UI's activity) read one ordered stream per repository. The consumer
+// logs them and turns them into notifications. A merge also produces the push event of the
 // base branch moving, as any other write to a branch does.
 
 export type PullRequestAction =
