@@ -623,7 +623,8 @@ yours away.
 A collaborator with write access locks an issue's or a pull request's
 conversation (`PUT …/lock`, or the page's "Lock conversation" button) to
 end a heated or settled thread. While it is locked, only writers comment,
-review, start or answer threads and react; everyone else still reads it,
+review, start, answer, edit or resolve threads, edit the title and text
+and react; everyone else still reads it,
 and the page says it is locked and hides the forms they could not use.
 The record's `locked` says when and by whom; `DELETE …/lock` unlocks it.
 

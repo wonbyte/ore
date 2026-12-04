@@ -741,7 +741,10 @@ export const IssuePage = Html.component({
               lockBanner(h, issue),
               markdown(h, issue.body, { owner, name }),
               reactionBar(h, issue.reactions, reactor, `${base}/reactions`),
-              mayChange && session !== null && session.scope !== "read"
+              mayChange &&
+                !lockedOut &&
+                session !== null &&
+                session.scope !== "read"
                 ? h.p(
                     h.a
                       .attr(
@@ -779,6 +782,7 @@ export const IssuePage = Html.component({
                       session !== null &&
                         session.scope !== "read" &&
                         !archived &&
+                        !lockedOut &&
                         comment.author === session.login
                         ? [
                             " · ",

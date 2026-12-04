@@ -105,10 +105,52 @@ describe("locked conversations", () => {
         { token: reader.token },
       ),
     ];
+    refused.push(
+      // Edits, even the author's own.
+      await call(
+        "PATCH",
+        `${api}/issues/${issue.number}/comments/${comment.id}`,
+        { token: reader.token, body: { body: "@owner changed" } },
+      ),
+      await call("PATCH", `${api}/issues/${issue.number}`, {
+        token: reader.token,
+        body: { title: "Renamed" },
+      }),
+    );
     for (const response of refused) {
       expect(response.status).toBe(403);
       expect(JSON.stringify(await response.json())).toContain("locked");
     }
+    // Locking and unlocking are not activity.
+    const before = (await (
+      await call("GET", `${api}/issues/${issue.number}`, {
+        token: reader.token,
+      })
+    ).json()) as { updatedAt: string; title: string };
+    expect(before.title).toBe("T");
+    expect(
+      (
+        await call("DELETE", `${api}/issues/${issue.number}/lock`, {
+          token: owner.token,
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await call("PUT", `${api}/issues/${issue.number}/lock`, {
+          token: owner.token,
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        (await (
+          await call("GET", `${api}/issues/${issue.number}`, {
+            token: reader.token,
+          })
+        ).json()) as { updatedAt: string }
+      ).updatedAt,
+    ).toBe(before.updatedAt);
     // Writers still comment.
     expect(
       (
@@ -149,6 +191,13 @@ describe("locked conversations", () => {
         body: { body: "Why?" },
       })
     ).json()) as { id: string };
+    const reply = (await (
+      await call(
+        "POST",
+        `${api}/pulls/${pull.number}/threads/${thread.id}/comments`,
+        { token: reader.token, body: { body: "mine" } },
+      )
+    ).json()) as { id: string };
     expect(
       (
         await call("PUT", `${api}/pulls/${pull.number}/lock`, {
@@ -173,6 +222,19 @@ describe("locked conversations", () => {
       await call("PUT", `${api}/pulls/${pull.number}/reactions/eyes`, {
         token: reader.token,
       }),
+      await call("PATCH", `${api}/pulls/${pull.number}/threads/${thread.id}`, {
+        token: reader.token,
+        body: { body: "edited" },
+      }),
+      await call("PATCH", `${api}/pulls/${pull.number}/threads/${thread.id}`, {
+        token: reader.token,
+        body: { resolved: true },
+      }),
+      await call(
+        "PATCH",
+        `${api}/pulls/${pull.number}/threads/${thread.id}/comments/${reply.id}`,
+        { token: reader.token, body: { body: "edited" } },
+      ),
     ];
     for (const response of pulled) expect(response.status).toBe(403);
     expect(
