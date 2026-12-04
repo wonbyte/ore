@@ -822,8 +822,8 @@ export class Catalog {
   }
 
   // `touch: false` keeps updatedAt (a change that is not to the
-  // repository itself, such as pinning an issue). A change that returns
-  // the current record unchanged writes nothing.
+  // repository itself, such as pinning an issue); with it, a change that
+  // returns the current record unchanged writes nothing.
   async updateRepo(
     repo: RepoRef,
     change: (current: RepoRecord) => RepoRecord,

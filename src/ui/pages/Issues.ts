@@ -117,6 +117,25 @@ function pinnedList<Msg>(
     );
 }
 
+// Whether the list page shows the pinned issues.
+function showsPinned(props: {
+  readonly state: string;
+  readonly before?: number | undefined;
+  readonly labels?: string | undefined;
+  readonly assignee?: string | undefined;
+  readonly author?: string | undefined;
+  readonly milestone?: string | undefined;
+}): boolean {
+  return (
+    props.before === undefined &&
+    props.state !== "closed" &&
+    props.labels === undefined &&
+    props.assignee === undefined &&
+    props.author === undefined &&
+    props.milestone === undefined
+  );
+}
+
 // Pin or unpin an issue: writers only.
 function pinForm<Msg>(
   h: Html.H<Msg>,
@@ -173,9 +192,14 @@ export const IssuesPage = Html.component({
           ? { owner: props.owner, name: props.name }
           : undefined,
     },
+    // Only where the cards are shown: the first page of the open (or
+    // all) issues, unfiltered.
     pinned: {
       query: ListPinnedIssues,
-      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+      args: ({ props }) =>
+        showsPinned(props)
+          ? { owner: props.owner, name: props.name }
+          : undefined,
     },
     issues: {
       query: ListIssues,
@@ -410,7 +434,7 @@ export const IssuesPage = Html.component({
               : null,
           ),
         // Pinned issues head the first page of the unfiltered list.
-        before === undefined && !filtered && state !== "closed"
+        showsPinned(h.props)
           ? pinnedList(h, owner, name, h.queries.pinned)
           : null,
         AsyncResult.match(h.queries.issues, {
