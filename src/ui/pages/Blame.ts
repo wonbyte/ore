@@ -7,6 +7,7 @@ import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { GetBlame, GetRepo } from "../api";
 import { AppRoute } from "../routes";
+import { MAX_NUMBERED_LINES } from "./Blob";
 import { administers, failed, isoTime, loading, repoHeader } from "../views";
 
 export const BlamePage = Html.component({
@@ -121,8 +122,10 @@ export const BlamePage = Html.component({
                           ),
                         ),
                         h.td.class("lines").children(
-                          // Each number links to its line in the file
-                          // at the commit blamed.
+                          // Each number links to its line in the file as
+                          // of the commit whose version is blamed (not the
+                          // range's commit, where the numbers differ),
+                          // where the file page has line anchors.
                           h.pre.children(
                             Array.from({ length: range.count }, (_, i) => [
                               ...(i === 0 ? [] : ["\n"]),
@@ -132,7 +135,11 @@ export const BlamePage = Html.component({
                                   `${AppRoute.Blob.href({
                                     params: { owner, name },
                                     search: { ref: value.commit, path },
-                                  })}#L${range.start + i}`,
+                                  })}${
+                                    value.lines.length <= MAX_NUMBERED_LINES
+                                      ? `#L${range.start + i}`
+                                      : ""
+                                  }`,
                                 )
                                 .children(String(range.start + i)),
                             ]).flat(),

@@ -348,7 +348,53 @@ describe("web UI", () => {
     // Each line links to itself, for search results and blame to point at.
     expect(html).toContain('id="L1"');
     expect(html).toContain('href="#L1"');
-    expect(html).toContain("Blame");
+    expect(html).toContain(`/${owner.login}/${name}/blame?path=src%2Findex.ts`);
+  });
+
+  it("links lines from search and blame, up to 5,000 lines", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner, undefined, { visibility: "private" });
+    const small = await blob("a\nfind me\n");
+    const big = await blob(`a\nb\nfind me\n${"x\n".repeat(5000)}`);
+    const root = await tree([
+      { mode: "100644", name: "big.txt", oid: big.oid },
+      { mode: "100644", name: "small.txt", oid: small.oid },
+    ]);
+    const head = await commit({ tree: root.oid, message: "lines" });
+    const pushed = await call(
+      "POST",
+      `/${owner.login}/${name}.git/git-receive-pack`,
+      {
+        headers: {
+          authorization: basic(owner.token),
+          "content-type": "application/x-git-receive-pack-request",
+        },
+        rawBody: await pushBody(
+          [{ ref: "refs/heads/main", oldOid: ZERO, newOid: head.oid }],
+          [head, root, small, big],
+          "report-status",
+        ),
+      },
+    );
+    expect(pushed.status).toBe(200);
+    const cookie = await sessionOf(owner);
+    const base = `/${owner.login}/${name}`;
+
+    const search = (await page(`${base}/search?q=find`, cookie)).html;
+    expect(search).toContain(
+      `${base}/blob?ref=${head.oid}&amp;path=small.txt#L2"`,
+    );
+    // The long file's page has no line anchors: its link has none either.
+    expect(search).toContain(`${base}/blob?ref=${head.oid}&amp;path=big.txt"`);
+    expect(search).not.toContain("path=big.txt#L");
+
+    expect(
+      (await page(`${base}/blob?path=big.txt`, cookie)).html,
+    ).not.toContain('id="L1"');
+    const blame = (await page(`${base}/blame?path=small.txt`, cookie)).html;
+    expect(blame).toContain(
+      `${base}/blob?ref=${head.oid}&amp;path=small.txt#L2"`,
+    );
   });
 
   it("renders issues and an issue's comments", async () => {

@@ -43,6 +43,8 @@ interface FileResult {
   // Lines that match, the first MAX_LINES_PER_FILE of `count`.
   readonly lines: readonly LineMatch[];
   readonly count: number;
+  // How many lines the file has, when its text was read.
+  readonly lineCount?: number;
 }
 
 // Whether code unit `at` of `text` is the second half of a surrogate
@@ -191,6 +193,7 @@ export const search: ApiHandler = async (context) => {
       const pathMatch = fold(relative).includes(needle);
       const lines: LineMatch[] = [];
       let count = 0;
+      let lineCount: number | undefined;
       if (bytes >= MAX_SEARCH_BYTES) {
         // The answer's reading budget is spent: paths only from here.
         skipped += 1;
@@ -217,6 +220,7 @@ export const search: ApiHandler = async (context) => {
           bytes += blob.size;
           read += 1;
           const text = textLines(new Uint8Array(await blob.arrayBuffer()));
+          lineCount = text?.lines.length;
           for (const [n, line] of (text?.lines ?? []).entries()) {
             const folded = fold(line);
             const where = folded.indexOf(needle);
@@ -234,7 +238,13 @@ export const search: ApiHandler = async (context) => {
         }
       }
       if (pathMatch || count > 0)
-        found[index] = { path: file.path, pathMatch, lines, count };
+        found[index] = {
+          path: file.path,
+          pathMatch,
+          lines,
+          count,
+          ...(lineCount !== undefined ? { lineCount } : {}),
+        };
     };
     // In order, a few at a time, until enough files have matched.
     let matched = 0;
