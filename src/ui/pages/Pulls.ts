@@ -34,9 +34,8 @@ import {
   stateBadge,
   draftBadge,
   draftCheckbox,
-  startText,
-  templateKey,
-  templateOf,
+  descriptionField,
+  writes,
   writeForm,
 } from "../views";
 
@@ -70,9 +69,18 @@ export const PullsPage = Html.component({
       query: GetRepo,
       args: ({ props }) => ({ owner: props.owner, name: props.name }),
     },
+    // Only for a viewer the form is for: finding them costs storage reads.
     templates: {
       query: RepoTemplates,
-      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+      args: ({ props, queries }) =>
+        writes(
+          AsyncResult.isSuccess(queries.session) ? queries.session.value : null,
+          AsyncResult.isSuccess(queries.repo)
+            ? queries.repo.value.yourRole
+            : undefined,
+        )
+          ? { owner: props.owner, name: props.name }
+          : undefined,
     },
     // Only for a viewer the form is for: listing branches costs an
     // upstream call and a CI lookup per branch.
@@ -196,13 +204,12 @@ export const PullsPage = Html.component({
                   required: "",
                   maxlength: String(MAX_PULL_TITLE),
                 }),
-                h.label
-                  .attr("for", "pull-body")
-                  .children("Description (Markdown)"),
-                h.textarea
-                  .attrs({ id: "pull-body", name: "body", rows: "6" })
-                  .key(templateKey(h.queries.templates))
-                  .onMount(startText(templateOf(h.queries.templates, "pull"))),
+                ...descriptionField(
+                  h,
+                  "pull-body",
+                  h.queries.templates,
+                  "pull",
+                ),
                 draftCheckbox(h),
                 h.button
                   .class("primary")

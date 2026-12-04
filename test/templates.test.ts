@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import { basic, call, createRepo, createUser } from "./helpers/api";
-import { simpleCommit } from "./helpers/git-objects";
+import { blob, commit, simpleCommit, tree } from "./helpers/git-objects";
 import { pushBody, ZERO } from "./helpers/push";
 
 interface Templates {
@@ -64,6 +64,49 @@ describe("templates", () => {
     expect((await read()).issue).toEqual({
       path: "ISSUE_TEMPLATE.md",
       body: "root issue\n",
+    });
+  });
+
+  it("skip symbolic links", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const target = await blob("## Real\n");
+    const link = await blob("../docs/pr.md");
+    const github = await tree([
+      { mode: "120000", name: "PULL_REQUEST_TEMPLATE.md", oid: link.oid },
+    ]);
+    const docs = await tree([
+      { mode: "100644", name: "PULL_REQUEST_TEMPLATE.md", oid: target.oid },
+    ]);
+    const root = await tree([
+      { mode: "40000", name: ".github", oid: github.oid },
+      { mode: "40000", name: "docs", oid: docs.oid },
+    ]);
+    const head = await commit({ tree: root.oid, message: "templates" });
+    const pushed = await call(
+      "POST",
+      `/${owner.login}/${name}.git/git-receive-pack`,
+      {
+        headers: {
+          authorization: basic(owner.token),
+          "content-type": "application/x-git-receive-pack-request",
+        },
+        rawBody: await pushBody(
+          [{ ref: "refs/heads/main", oldOid: ZERO, newOid: head.oid }],
+          [head, root, github, docs, link, target],
+          "report-status",
+        ),
+      },
+    );
+    expect(pushed.status).toBe(200);
+    const response = await call(
+      "GET",
+      `/api/repos/${owner.login}/${name}/templates`,
+      { token: owner.token },
+    );
+    expect(await response.json()).toEqual({
+      issue: null,
+      pull: { path: "docs/PULL_REQUEST_TEMPLATE.md", body: "## Real\n" },
     });
   });
 });
