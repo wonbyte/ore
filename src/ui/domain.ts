@@ -373,9 +373,13 @@ export const PullCommits = Schema.Struct({
   commits: Schema.Array(Commit),
   truncated: Schema.Boolean,
 });
+// With a path: only the commits that changed it, and the commit to go on
+// from.
 export const History = Schema.Struct({
   ref: Schema.String,
   commits: Schema.Array(Commit),
+  path: Schema.optional(Schema.String),
+  next: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
 export const PullFile = Schema.Struct({

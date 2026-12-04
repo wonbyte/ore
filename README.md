@@ -451,29 +451,29 @@ network round trip. The HTML carries the settled query results;
 `/ui/client.js` hydrates them without fetching again and handles later
 navigation in the page. Pages: home (your repositories), sign-in, an
 owner's repositories, a repository's tree and README (Markdown, without
-raw HTML), its history (first-parent, from any ref; each commit has a
-page with its message, parents, checks and diff) and its branches and
-tags, a comparison of two refs (`/<owner>/<name>/compare?base=&head=`:
-the head's commits and three-dot diff, with a form to open a pull
-request between two branches), its CI runs (each with its steps and
-their logs as downloads), its activity (the event feed, newest first,
-narrowed by type), a file, pull requests (with their merge blockers, the
-head commit's checks (each posted check has a page with its summary and
-annotations), commits and changed files as unified diffs; commits show
-author names, not email addresses; the list filters by author and base
-branch) and issues (with comments; the list filters by label, assignee
-and author), and settings. Signed in, issues and pull requests can be
-edited (title and description: the author or a writer; a comment, on an
-issue or in a review thread: its author), the issue pages have forms to
-open an issue, comment, and close (as completed or not planned) or
-reopen one; writers also create labels (and change or delete them on the
-labels page, `/<owner>/<name>/labels`) and set an issue's labels,
-assignees and milestone; writers also plan milestones
-(`/<owner>/<name>/milestones`: each with its due date and progress,
-created, changed, closed, reopened or deleted there; the issue list
-filters by milestone); the pull request list has a form to open one from
-two of the repository's branches (writers); the pull request page has
-forms to comment on it, approve it or request changes (writers other
+raw HTML), its history (first-parent, from any ref, or of one file or
+directory; each commit has a page with its message, parents, checks and
+diff) and its branches and tags, a comparison of two refs
+(`/<owner>/<name>/compare?base=&head=`: the head's commits and three-dot
+diff, with a form to open a pull request between two branches), its CI
+runs (each with its steps and their logs as downloads), its activity
+(the event feed, newest first, narrowed by type), a file, pull requests
+(with their merge blockers, the head commit's checks (each posted check
+has a page with its summary and annotations), commits and changed files
+as unified diffs; commits show author names, not email addresses; the
+list filters by author and base branch) and issues (with comments; the
+list filters by label, assignee and author), and settings. Signed in,
+issues and pull requests can be edited (title and description: the
+author or a writer; a comment, on an issue or in a review thread: its
+author), the issue pages have forms to open an issue, comment, and close
+(as completed or not planned) or reopen one; writers also create labels
+(and change or delete them on the labels page, `/<owner>/<name>/labels`)
+and set an issue's labels, assignees and milestone; writers also plan
+milestones (`/<owner>/<name>/milestones`: each with its due date and
+progress, created, changed, closed, reopened or deleted there; the issue
+list filters by milestone); the pull request list has a form to open one
+from two of the repository's branches (writers); the pull request page
+has forms to comment on it, approve it or request changes (writers other
 than its author), merge it at the head commit the page showed (writers),
 close or reopen it (its author or a writer), reply to or resolve its
 threads, commit the suggestions checked in them to the head branch
@@ -846,7 +846,7 @@ route means an admin-scoped token is required.
 | `GET /api/repos/:owner/:name/ci/secrets`                                | admin            | the repository's secret names, who set each and when; never a value                                                                                                                                                                                                                                                         |
 | `PUT`/`DELETE /api/repos/:owner/:name/ci/secrets/:name`                 | admin            | `{ value }` (up to 16 KiB): set or replace a secret; delete it; 409 deleting the secret the mirror pushes with                                                                                                                                                                                                              |
 | `GET`/`PUT`/`DELETE /api/repos/:owner/:name/mirror`                     | admin            | `{ url, tokenSecret }`: copy every push to an https git remote, with the token in the named repository secret                                                                                                                                                                                                               |
-| `GET /api/repos/:owner/:name/commits?ref=&limit=`                       | read             | first-parent history from Artifacts                                                                                                                                                                                                                                                                                         |
+| `GET /api/repos/:owner/:name/commits?ref=&limit=&path=`                 | read             | first-parent history from Artifacts; with `path`, only the commits that changed that file or directory (scanning 200 commits at a time; `next` continues)                                                                                                                                                                   |
 | `GET /api/repos/:owner/:name/commits/:sha?patch=`                       | read             | one commit and its changes to its first parent (unified diffs unless `patch=false`)                                                                                                                                                                                                                                         |
 | `GET /api/repos/:owner/:name/compare?base=&head=&patch=`                | read             | what `head` adds since it forked from `base` (branch, tag or commit id): `aheadBy`, `behindBy`, commits oldest first, three-dot `files`                                                                                                                                                                                     |
 | `GET /api/repos/:owner/:name/tree?ref=&path=`                           | read             | a directory's entries (`tree`, `blob`, `symlink`, `submodule`), directories first, at a branch, tag or commit id; the root of a repository with no default branch yet is empty, with `commit: null`                                                                                                                         |
@@ -1159,6 +1159,7 @@ read for the ore-ci deploy.
 | 6ae  | Fork a repository from the API and the web UI                                                                     | done     |
 | 6af  | Star repositories, list stargazers and your own stars                                                             | done     |
 | 6ag  | Milestones: plan issues towards a date, with progress                                                             | done     |
+| 6ah  | Per-file history: the commits that changed a file or directory                                                    | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

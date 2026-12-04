@@ -42,6 +42,7 @@ export const CommitsPage = Html.component({
     name: Schema.String,
     ref: Schema.optional(Schema.String),
     from: Schema.optional(Schema.String),
+    path: Schema.optional(Schema.String),
   }),
   model: Schema.Null,
   message: Schema.Never,
@@ -50,14 +51,16 @@ export const CommitsPage = Html.component({
       query: GetRepo,
       args: ({ props }) => ({ owner: props.owner, name: props.name }),
     },
-    // One more than a page, to tell whether there is an older one.
+    // One more than a page, to tell whether there is an older one; a
+    // path's history says where to go on itself.
     history: {
       query: GetHistory,
       args: ({ props }) => ({
         owner: props.owner,
         name: props.name,
         ref: props.ref,
-        limit: PAGE + 1,
+        path: props.path,
+        limit: props.path === undefined ? PAGE + 1 : PAGE,
       }),
     },
   },
@@ -71,10 +74,10 @@ export const CommitsPage = Html.component({
       ),
     ],
     view: (h) => {
-      const { owner, name, ref, from } = h.props;
+      const { owner, name, ref, from, path } = h.props;
       const here = AppRoute.Commits.href({
         params: { owner, name },
-        search: { ref, from },
+        search: { ref, from, path },
       });
       return h.section(
         repoHeader(h, owner, name, "code", administers(h.queries.repo)),
@@ -84,14 +87,17 @@ export const CommitsPage = Html.component({
           onSuccess: ({ value }) => {
             const shown = value.commits.slice(0, PAGE);
             const older =
-              value.commits.length > PAGE
-                ? shown[shown.length - 1]?.parents[0]
-                : undefined;
+              path !== undefined
+                ? (value.next ?? undefined)
+                : value.commits.length > PAGE
+                  ? shown[shown.length - 1]?.parents[0]
+                  : undefined;
             return [
               h.p
                 .class("crumbs")
                 .children(
                   "History of ",
+                  ...(path === undefined ? [] : [h.code(path), " on "]),
                   h.span.class("badge").children(from ?? value.ref),
                   from === undefined
                     ? null
@@ -105,7 +111,15 @@ export const CommitsPage = Html.component({
                     .children("Branches and tags"),
                 ),
               shown.length === 0
-                ? h.p.class("muted").children("No commits.")
+                ? h.p
+                    .class("muted")
+                    .children(
+                      path === undefined
+                        ? "No commits."
+                        : older === undefined
+                          ? "No commits changed it."
+                          : "None in this range; older pages may have some.",
+                    )
                 : commitList(h, owner, name, shown),
               h.nav
                 .class("pager")
@@ -117,7 +131,7 @@ export const CommitsPage = Html.component({
                           "href",
                           AppRoute.Commits.href({
                             params: { owner, name },
-                            search: { ref: from },
+                            search: { ref: from, path },
                           }),
                         )
                         .children("Newest")
@@ -128,7 +142,7 @@ export const CommitsPage = Html.component({
                             "href",
                             AppRoute.Commits.href({
                               params: { owner, name },
-                              search: {},
+                              search: { path },
                             }),
                           )
                           .children("Default branch"),
@@ -139,7 +153,11 @@ export const CommitsPage = Html.component({
                           "href",
                           AppRoute.Commits.href({
                             params: { owner, name },
-                            search: { ref: older, from: from ?? value.ref },
+                            search: {
+                              ref: older,
+                              from: from ?? value.ref,
+                              path,
+                            },
                           }),
                         )
                         .children("Older"),

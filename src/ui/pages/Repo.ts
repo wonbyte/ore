@@ -291,7 +291,10 @@ export const TreePage = Html.component({
                                 "href",
                                 AppRoute.Commits.href({
                                   params: { owner, name },
-                                  search: { ref: tree.ref },
+                                  search: {
+                                    ref: tree.ref,
+                                    path: tree.path || undefined,
+                                  },
                                 }),
                               )
                               .children("History"),
