@@ -414,18 +414,25 @@ export function describeTimeline(entry: TimelineEntry): string {
       return "reopened this";
     case "merged":
       return entry.by === "" ? "merged outside ore" : "merged this";
+    // An entry from before these fields existed says only what changed.
     case "labeled":
-      return (entry.labels ?? []).length === 0
-        ? "removed every label"
-        : `set the labels to ${list(entry.labels ?? [])}`;
+      return entry.labels === undefined
+        ? "changed the labels"
+        : entry.labels.length === 0
+          ? "removed every label"
+          : `set the labels to ${list(entry.labels)}`;
     case "assigned":
-      return (entry.assignees ?? []).length === 0
-        ? "removed every assignee"
-        : `assigned ${list(entry.assignees ?? [])}`;
+      return entry.assignees === undefined
+        ? "changed the assignees"
+        : entry.assignees.length === 0
+          ? "removed every assignee"
+          : `assigned ${list(entry.assignees)}`;
     case "milestoned":
-      return entry.milestone === null || entry.milestone === undefined
-        ? "removed the milestone"
-        : `added this to ${entry.milestone}`;
+      return entry.milestone === undefined
+        ? "changed the milestone"
+        : entry.milestone === null
+          ? "removed the milestone"
+          : `added this to ${entry.milestone}`;
     case "edited":
       return entry.title === undefined
         ? "edited this"

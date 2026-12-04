@@ -1906,8 +1906,18 @@ export class Catalog {
     await withRetry(RETRIES, async () => {
       const key = keys.timeline(repo, kind, number);
       const current = parse<TimelineEntry[]>(await this.#db.get(key));
-      const next = [...(current?.value ?? []), ...entries].slice(-MAX_TIMELINE);
-      await this.#db.put(key, JSON.stringify(next), writeOptions(current));
+      // Oldest first, however the queue delivered them (a stable sort
+      // keeps entries of the same instant in arrival order).
+      const next = [...(current?.value ?? []), ...entries]
+        .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
+        .slice(-MAX_TIMELINE);
+      // Long titles and many labels: the oldest go until it fits a record.
+      let text = JSON.stringify(next);
+      while (next.length > 1 && byteLength(text) > MAX_VALUE_BYTES) {
+        next.shift();
+        text = JSON.stringify(next);
+      }
+      await this.#db.put(key, text, writeOptions(current));
     });
   }
 

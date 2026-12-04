@@ -689,7 +689,8 @@ export const updateIssue: ApiHandler = async (context) => {
         current.closeReason !== reason
       ) {
         next = { ...next, closeReason: reason as IssueCloseReason };
-        actions.push("edited");
+        // One "edited" per request, even with the title changed too.
+        if (!actions.includes("edited")) actions.push("edited");
       } else if (state === "open" && current.state === "closed") {
         const {
           closedAt: _at,
