@@ -1685,6 +1685,8 @@ export class Catalog {
   ): Promise<void> {
     if (deliveries.length === 0) return;
     await withRetry(RETRIES, async () => {
+      // A hook deleted meanwhile keeps no log (its delete removed it).
+      if (!(await this.getHooks(repo)).some((hook) => hook.id === id)) return;
       const key = keys.hookDeliveries(repo, id);
       const current = parse<HookDelivery[]>(await this.#db.get(key));
       const next = [...deliveries, ...(current?.value ?? [])]

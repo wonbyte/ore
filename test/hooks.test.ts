@@ -3,11 +3,19 @@
 
 import { env, runDurableObjectAlarm } from "cloudflare:test";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { Catalog } from "../src/catalog/catalog";
 import { artifactsRepoName } from "../src/catalog/model";
-import { BASE, call, createRepo, createUser, waitFor } from "./helpers/api";
+import { StrataClient } from "../src/catalog/stratadb";
+import {
+  basic,
+  BASE,
+  call,
+  createRepo,
+  createUser,
+  waitFor,
+} from "./helpers/api";
 import { simpleCommit } from "./helpers/git-objects";
 import { pushBody, ZERO } from "./helpers/push";
-import { basic } from "./helpers/api";
 
 interface Received {
   url: string;
@@ -84,6 +92,8 @@ describe("webhooks", () => {
       "https://[::1]/x",
       "https://intranet/x",
       "https://box.local/x",
+      "https://box.local./x",
+      "https://hooks.example./x",
       "https://user:pw@hooks.example/x",
       "nonsense",
     ])
@@ -333,5 +343,51 @@ describe("the webhooks settings", () => {
     expect((await post(`/${repo}/hooks/not-a-hook/delete`, [])).status).toBe(
       404,
     );
+  });
+});
+
+describe("webhook storage edge cases", () => {
+  it("records a secret it cannot open as unsigned, and keeps no log for a deleted hook", async () => {
+    const { owner, repo, name } = await setup();
+    const catalog = new Catalog(
+      new StrataClient(env.STRATADB, env.STRATADB_TOKEN),
+    );
+    const record = (await catalog.getRepo(owner.login, name))!;
+    const hook = (await (
+      await call("POST", `/api/repos/${repo}/hooks`, {
+        token: owner.token,
+        body: { url: "https://hooks.example/sign", secret: "a" },
+      })
+    ).json()) as HookView;
+    // A secret sealed for another hook does not open for this one.
+    await catalog.updateHooks(record, (current) =>
+      current.map((h) =>
+        h.id === hook.id && h.secret !== null
+          ? { ...h, secret: { ...h.secret, iv: btoa("x".repeat(12)) } }
+          : h,
+      ),
+    );
+    const before = received.length;
+    const ping = (await (
+      await call("POST", `/api/repos/${repo}/hooks/${hook.id}/pings`, {
+        token: owner.token,
+      })
+    ).json()) as { ok: boolean; error: string };
+    expect(ping).toMatchObject({
+      ok: false,
+      error: "could not sign: set the secret again",
+    });
+    expect(received.length).toBe(before);
+    await catalog.recordHookDeliveries(record, "aaaaaaaaaaaa", [
+      {
+        id: "d",
+        event: "ping",
+        at: new Date().toISOString(),
+        status: 200,
+        ok: true,
+        ms: 1,
+      },
+    ]);
+    expect(await catalog.getHookDeliveries(record, "aaaaaaaaaaaa")).toEqual([]);
   });
 });

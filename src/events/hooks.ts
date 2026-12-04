@@ -7,7 +7,10 @@
 // - At most once: a delivery that fails (no answer in 10 seconds, or a
 //   status outside 2xx) is recorded on the hook and not retried, and a
 //   message the consumer retries for its own reasons is delivered only
-//   when it finally succeeds.
+//   when it finally succeeds. A batch spends at most about 30 seconds on
+//   deliveries; what it could not start is recorded as not sent.
+// - An issue's or pull request's title, state and author are read when
+//   delivering, so they are the current ones, not those at the event.
 // - Each hook keeps its latest deliveries (catalog.recordHookDeliveries).
 
 import type { Catalog } from "../catalog/catalog";
@@ -27,6 +30,9 @@ import type { PushEvent } from "./push";
 export type OreEvent = PushEvent | IssueEvent | PullRequestEvent | CheckEvent;
 
 const TIMEOUT_MS = 10_000;
+// The longest a batch's deliveries may hold up the queue: a delivery not
+// started by then is recorded as not sent.
+const BATCH_BUDGET_MS = 30_000;
 // Deliveries in flight at once, across a batch.
 const PARALLEL = 6;
 
@@ -56,6 +62,9 @@ export function hookUrlProblem(url: string, publicUrl: string): string | null {
   if (parsed.hash !== "") return "url must not have a fragment";
   const host = parsed.hostname.toLowerCase();
   if (
+    // "box.local." is "box.local": a trailing dot would slip past the
+    // suffix and own-host checks.
+    host.endsWith(".") ||
     host.startsWith("[") ||
     /^[0-9.]+$/.test(host) ||
     !host.includes(".") ||
@@ -180,24 +189,35 @@ export async function deliver(
     ms: Date.now() - started,
     ...fields,
   });
+  const text = JSON.stringify({ event: kind, ...body });
+  let secret: string | null = null;
+  if (hook.secret !== null) {
+    try {
+      secret = await open(
+        env.CI_SECRETS_KEY,
+        "catalog",
+        hook.secret,
+        hookSecretContext(repo, hook.id),
+      );
+    } catch {
+      // Sealed under another CI_SECRETS_KEY, or damaged: nothing is sent
+      // unsigned in its place.
+      return done({
+        status: 0,
+        ok: false,
+        error: "could not sign: set the secret again",
+      });
+    }
+  }
   try {
-    const text = JSON.stringify({ event: kind, ...body });
     const headers: Record<string, string> = {
       "content-type": "application/json",
       "user-agent": "ore-webhooks",
       "x-ore-event": kind,
       "x-ore-delivery": id,
     };
-    if (hook.secret !== null)
-      headers["x-ore-signature-256"] = await signature(
-        await open(
-          env.CI_SECRETS_KEY,
-          "catalog",
-          hook.secret,
-          hookSecretContext(repo, hook.id),
-        ),
-        text,
-      );
+    if (secret !== null)
+      headers["x-ore-signature-256"] = await signature(secret, text);
     const response = await fetch(hook.url, {
       method: "POST",
       headers,
@@ -220,9 +240,27 @@ export async function deliver(
     return done({
       status: 0,
       ok: false,
-      error: timedOut ? "no answer in 10 seconds" : "could not connect",
+      error: timedOut
+        ? "no answer in 10 seconds"
+        : error instanceof TypeError
+          ? "could not connect"
+          : `could not send: ${error instanceof Error ? error.name : "error"}`,
     });
   }
+}
+
+// A delivery the batch had no time left for.
+function skipped(kind: string, action: string | undefined): HookDelivery {
+  return {
+    id: crypto.randomUUID(),
+    event: kind,
+    ...(action !== undefined ? { action } : {}),
+    at: new Date().toISOString(),
+    status: 0,
+    ok: false,
+    error: "not sent: slow deliveries used up the batch's time",
+    ms: 0,
+  };
 }
 
 // Delivers a batch's recorded events to the hooks that asked for them.
@@ -238,7 +276,7 @@ export async function deliverEvents(
     const key = `${e.owner}/${e.repo}/${e.generation}`;
     byRepo.set(key, [...(byRepo.get(key) ?? []), e]);
   }
-  const jobs: (() => Promise<void>)[] = [];
+  const jobs: ((late: boolean) => Promise<void>)[] = [];
   const results = new Map<
     string,
     { repo: RepoRecord; deliveries: HookDelivery[] }
@@ -261,15 +299,10 @@ export async function deliverEvents(
         const body = await payload(catalog, env, repo, e);
         const action = "action" in e ? e.action : undefined;
         for (const hook of wanted)
-          jobs.push(async () => {
-            const delivery = await deliver(
-              env,
-              repo,
-              hook,
-              event(e),
-              action,
-              body,
-            );
+          jobs.push(async (late) => {
+            const delivery = late
+              ? skipped(event(e), action)
+              : await deliver(env, repo, hook, event(e), action, body);
             const key = `${repo.owner}/${repo.name}/${hook.id}`;
             const known = results.get(key) ?? { repo, deliveries: [] };
             known.deliveries.push(delivery);
@@ -284,9 +317,10 @@ export async function deliverEvents(
       });
     }
   }
+  const deadline = Date.now() + BATCH_BUDGET_MS;
   const run = async () => {
     for (let job = jobs.shift(); job !== undefined; job = jobs.shift())
-      await job();
+      await job(Date.now() > deadline);
   };
   await Promise.all(Array.from({ length: PARALLEL }, run));
   for (const [key, { repo, deliveries }] of results) {
