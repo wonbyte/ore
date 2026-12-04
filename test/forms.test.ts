@@ -1719,6 +1719,65 @@ describe("web UI forms", () => {
     ).toBe(404);
   });
 
+  it("compares two refs and opens a pull request from the comparison", async () => {
+    const { owner, writer, repo, baseSha, headSha } = await pullFixture();
+    const read = async (query: string) =>
+      call("GET", `/api/repos/${repo}/compare${query}`, { token: owner.token });
+    const answer = (await (await read("?base=main&head=feature")).json()) as {
+      baseRef: string | null;
+      headRef: string | null;
+      baseSha: string;
+      headSha: string;
+      mergeBase: string | null;
+      aheadBy: number;
+      behindBy: number;
+      commits: { hash: string }[];
+      files: { path: string; patch?: string }[];
+    };
+    expect(answer).toMatchObject({
+      baseRef: "refs/heads/main",
+      headRef: "refs/heads/feature",
+      baseSha,
+      headSha,
+      mergeBase: baseSha,
+      aheadBy: 1,
+      behindBy: 0,
+    });
+    expect(answer.commits.map((commit) => commit.hash)).toEqual([headSha]);
+    expect(answer.files[0]?.patch).toContain("+hello again");
+    // A commit id is a side too; the reverse adds nothing.
+    const back = (await (
+      await read(`?base=${headSha}&head=${baseSha}`)
+    ).json()) as { baseRef: unknown; aheadBy: number; behindBy: number };
+    expect(back).toMatchObject({ baseRef: null, aheadBy: 0, behindBy: 1 });
+    expect((await read("?base=main&head=nope")).status).toBe(404);
+    expect((await read("?base=main")).status).toBe(422);
+    // The page, with the default branch as the base.
+    const browser = await signIn(writer);
+    const page = await (
+      await call("GET", `/${repo}/compare?head=feature`, {
+        headers: { cookie: browser.cookie },
+      })
+    ).text();
+    expect(page).toContain('value="main"');
+    expect(page).toContain(`href="/${repo}/commit/${headSha}"`);
+    expect(page).toContain("+hello again");
+    expect(page).toContain("1 commit(s) ahead of and 0 behind");
+    // A writer may open a pull request from it (the API refuses one
+    // that an open pull request already proposes).
+    expect(page).toContain("Open a pull request");
+    expect(page).toContain(
+      'name="title" required maxlength="256" value="second"',
+    );
+    // The branches page links to it.
+    const branches = await (
+      await call("GET", `/${repo}/branches`, {
+        headers: { cookie: browser.cookie },
+      })
+    ).text();
+    expect(branches).toContain(`href="/${repo}/compare?head=feature"`);
+  });
+
   it("filters the pull request list by author and base", async () => {
     const { owner, writer, repo } = await pullFixture();
     const viewer = await signIn(owner);

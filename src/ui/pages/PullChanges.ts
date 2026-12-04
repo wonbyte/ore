@@ -59,7 +59,7 @@ const OMITTED: Record<string, string> = {
 // One line of a patch, numbered as the API places a thread: an added or
 // unchanged line by its number in the head's file ("new"), a removed
 // line by its number in the base's ("old").
-export interface DiffLine {
+interface DiffLine {
   readonly text: string;
   readonly kind: "hunk" | "add" | "del" | "note" | "context";
   readonly side?: "new" | "old";
@@ -274,7 +274,7 @@ function lineView<Msg>(
 
 // One changed file: its status, path and counts, then its diff, each line
 // drawn by `line` (or why there is no diff).
-export function diffFile<Msg>(
+function diffFile<Msg>(
   h: Html.H<Msg>,
   file: PullFile,
   index: number,
@@ -312,6 +312,26 @@ export function diffFile<Msg>(
             .class("diff")
             .children(...numberLines(file.patch).flatMap(line)),
     );
+}
+
+// A changed file with numbered lines and nothing more (a commit's or a
+// comparison's, where no thread can be written).
+export function plainDiffFile<Msg>(
+  h: Html.H<Msg>,
+  file: PullFile,
+  index: number,
+) {
+  return diffFile(h, file, index, (line, i) =>
+    h.div
+      .key(String(i))
+      .class("line", line.kind)
+      .children(
+        h.span
+          .class("ln")
+          .children(line.line === undefined ? "" : String(line.line)),
+        h.span.class("code").children(line.text),
+      ),
+  );
 }
 
 function fileView<Msg>(

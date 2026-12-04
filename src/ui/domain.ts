@@ -369,6 +369,21 @@ export const CommitDetail = Schema.Struct({
     Schema.Struct({ id: Schema.NullOr(Schema.String), status: Schema.String }),
   ),
 });
+// What a head adds since it forked from a base (GET .../compare).
+export const Comparison = Schema.Struct({
+  // Full ref names; null for a side given as a commit id.
+  baseRef: Schema.NullOr(Schema.String),
+  headRef: Schema.NullOr(Schema.String),
+  baseSha: Schema.String,
+  headSha: Schema.String,
+  mergeBase: Schema.NullOr(Schema.String),
+  aheadBy: Schema.Number,
+  behindBy: Schema.Number,
+  commits: Schema.Array(Commit),
+  commitsTruncated: Schema.Boolean,
+  files: Schema.Array(PullFile),
+  truncated: Schema.Boolean,
+});
 export const CommitChecks = Schema.Struct({
   sha: Schema.String,
   checks: Schema.Array(CheckSummary),

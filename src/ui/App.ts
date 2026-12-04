@@ -19,6 +19,7 @@ import { PullPage, PullsPage } from "./pages/Pulls";
 import { BranchesPage, CommitsPage } from "./pages/History";
 import { CheckPage } from "./pages/Checks";
 import { CommitPage } from "./pages/Commit";
+import { ComparePage } from "./pages/Compare";
 import { CiRunPage, CiRunsPage } from "./pages/Ci";
 import { EditPage } from "./pages/Edit";
 import { PullCommitsPage, PullFilesPage } from "./pages/PullChanges";
@@ -228,6 +229,16 @@ export const App = Html.component({
                   ...r.params,
                   ref: r.search.ref || undefined,
                   from: r.search.from || undefined,
+                },
+              }),
+            Compare: (r) =>
+              ComparePage(h, {
+                key: AppRoute.print(r),
+                props: {
+                  ...r.params,
+                  // An empty field is no side.
+                  base: r.search.base?.trim() || undefined,
+                  head: r.search.head?.trim() || undefined,
                 },
               }),
             Commit: (r) =>
