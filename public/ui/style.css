@@ -198,6 +198,15 @@ form.write textarea {
   color: var(--closed);
   border-color: var(--closed);
 }
+.check-success {
+  color: var(--open);
+  border-color: var(--open);
+}
+.check-failure,
+.check-timed_out {
+  color: var(--closed);
+  border-color: var(--closed);
+}
 .crumbs {
   overflow-wrap: anywhere;
 }

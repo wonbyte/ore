@@ -1472,6 +1472,69 @@ describe("web UI forms", () => {
     expect(readerHtml).not.toContain('class="write"');
   });
 
+  it("shows a pull request's checks and a check's page", async () => {
+    const { owner, writer, repo, headSha } = await pullFixture();
+    const author = await signIn(owner);
+    const lint = `${writer.login}/lint`;
+    const scan = `${writer.login}/scan`;
+    await call("PUT", `/api/repos/${repo}/branch-rules`, {
+      token: owner.token,
+      body: { rules: [{ pattern: "main", requiredChecks: [lint, scan] }] },
+    });
+    const posted = await call(
+      "PUT",
+      `/api/repos/${repo}/commits/${headSha}/checks/lint`,
+      {
+        token: writer.token,
+        body: {
+          conclusion: "failure",
+          title: "2 problems",
+          summary: "Found **bad** code",
+          detailsUrl: "https://ci.example/run/1",
+          annotations: [
+            {
+              path: "README.md",
+              line: 1,
+              level: "failure",
+              message: "Avoid <greetings>",
+            },
+          ],
+        },
+      },
+    );
+    expect(posted.status).toBeLessThan(300);
+    const page = await (
+      await call("GET", `/${repo}/pulls/1`, {
+        headers: { cookie: author.cookie },
+      })
+    ).text();
+    const detail = `/${repo}/commits/${headSha}/checks/${lint}`;
+    expect(page).toContain(`<h3>Checks</h3>`);
+    expect(page).toContain(`check-failure">failure</span>`);
+    expect(page).toContain(`href="${detail}">${lint}</a>`);
+    expect(page).toContain(" · required");
+    expect(page).toContain(`<code>${scan}</code>`);
+    expect(page).toContain("required, not posted yet");
+    const check = await call("GET", detail, {
+      headers: { cookie: author.cookie },
+    });
+    expect(check.status).toBe(200);
+    const html = await check.text();
+    expect(html).toContain("<h3>2 problems</h3>");
+    expect(html).toMatch(/<strong[^>]*>bad<\/strong>/);
+    expect(html).toContain('href="https://ci.example/run/1"');
+    expect(html).toContain("Avoid &lt;greetings&gt;");
+    expect(html).toContain(`<code>README.md:1</code>`);
+    // A check that was never posted is a 404 page.
+    expect(
+      (
+        await call("GET", `/${repo}/commits/${headSha}/checks/${scan}`, {
+          headers: { cookie: author.cookie },
+        })
+      ).status,
+    ).toBe(404);
+  });
+
   it("applies checked suggestions from the pull request page", async () => {
     const { owner, writer, repo, headSha } = await pullFixture();
     const author = await signIn(owner);

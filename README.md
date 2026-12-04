@@ -437,23 +437,24 @@ owner's repositories, a repository's tree and README (Markdown, without
 raw HTML), its history (first-parent, from any ref) and its branches and
 tags, its CI runs (each with its steps and their logs as downloads), its
 activity (the event feed, newest first, narrowed by type), a file, pull
-requests (with their merge blockers, commits and changed files as
-unified diffs; commits show author names, not email addresses) and
-issues (with comments), and settings. Signed in, issues and pull
-requests can be edited (title and description: the author or a writer; a
-comment: its author), the issue pages have forms to open an issue,
-comment, and close (as completed or not planned) or reopen one; writers
-also create labels (and change or delete them on the labels page,
-`/<owner>/<name>/labels`) and set an issue's labels and assignees; the
-pull request list has a form to open one from two of the repository's
-branches (writers); the pull request page has forms to comment on it,
-approve it or request changes (writers other than its author), merge it
-at the head commit the page showed (writers), close or reopen it (its
-author or a writer), reply to or resolve its threads, commit the
-suggestions checked in them to the head branch (writers), and dismiss an
-approval or a request for changes with a reason (admins). Its Files
-changed tab numbers each line; selecting a number opens a form to start
-a review thread on that line (a removed line on the old side), and
+requests (with their merge blockers, the head commit's checks (each
+posted check has a page with its summary and annotations), commits and
+changed files as unified diffs; commits show author names, not email
+addresses) and issues (with comments), and settings. Signed in, issues
+and pull requests can be edited (title and description: the author or a
+writer; a comment: its author), the issue pages have forms to open an
+issue, comment, and close (as completed or not planned) or reopen one;
+writers also create labels (and change or delete them on the labels
+page, `/<owner>/<name>/labels`) and set an issue's labels and assignees;
+the pull request list has a form to open one from two of the
+repository's branches (writers); the pull request page has forms to
+comment on it, approve it or request changes (writers other than its
+author), merge it at the head commit the page showed (writers), close or
+reopen it (its author or a writer), reply to or resolve its threads,
+commit the suggestions checked in them to the head branch (writers), and
+dismiss an approval or a request for changes with a reason (admins). Its
+Files changed tab numbers each line; selecting a number opens a form to
+start a review thread on that line (a removed line on the old side), and
 threads written against the head show beneath their lines. Writers start
 a CI run at a branch's tip and re-run a finished one. Writers also
 create and delete branches and tags from the branches page. A
@@ -1089,6 +1090,7 @@ read for the ore-ci deploy.
 | 6s   | A labels page: change a label's colour and description, or delete it                                              | done     |
 | 6t   | Apply review suggestions from the web UI as one commit                                                            | done     |
 | 6u   | Repository activity page from the event feed                                                                      | done     |
+| 6v   | Checks on the pull request page and a page per posted check                                                       | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

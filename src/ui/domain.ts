@@ -242,6 +242,39 @@ export const Comments = Schema.Struct({
   next: Schema.NullOr(Schema.String),
 });
 
+// A check on a commit: ore's own CI (ore/ci) or one posted through the
+// checks API (<login>/<name>).
+export const CheckSummary = Schema.Struct({
+  id: Schema.String,
+  status: Schema.String,
+  conclusion: Schema.optional(Schema.String),
+  updatedAt: Schema.optional(Schema.String),
+});
+export type CheckSummary = typeof CheckSummary.Type;
+
+export const CheckAnnotation = Schema.Struct({
+  path: Schema.String,
+  line: Schema.Number,
+  endLine: Schema.optional(Schema.Number),
+  level: Schema.String,
+  message: Schema.String,
+  title: Schema.optional(Schema.String),
+});
+
+// A posted check in full.
+export const Check = Schema.Struct({
+  ...CheckSummary.fields,
+  sha: Schema.String,
+  by: Schema.String,
+  title: Schema.optional(Schema.String),
+  summary: Schema.optional(Schema.String),
+  detailsUrl: Schema.optional(Schema.String),
+  annotations: Schema.Array(CheckAnnotation),
+  startedAt: Schema.String,
+  completedAt: Schema.optional(Schema.String),
+});
+export type Check = typeof Check.Type;
+
 export const Pull = Schema.Struct({
   number: Schema.Number,
   title: Schema.String,
@@ -260,6 +293,11 @@ export const Pull = Schema.Struct({
   reviewDecision: Schema.optional(Schema.String),
   // Each blocker is described with src/api/blockers.ts's describeBlocker.
   blockers: Schema.optional(Schema.Array(Schema.Unknown)),
+  // The head commit's checks, and which the base branch's rules require.
+  checks: Schema.optional(Schema.Array(CheckSummary)),
+  requirements: Schema.optional(
+    Schema.Struct({ checks: Schema.Array(Schema.String) }),
+  ),
 });
 export type Pull = typeof Pull.Type;
 
