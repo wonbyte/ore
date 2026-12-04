@@ -439,8 +439,8 @@ export const RepoSettingsPage = Html.component({
                                 "No branch rules: writers may push to, force-push and delete any branch but the default.",
                               )
                           : h.ul.class("list").children(
-                              value.rules.map((rule) =>
-                                h.li.key(rule.pattern).children(
+                              value.rules.map((rule, index) =>
+                                h.li.key(String(index)).children(
                                   h.p(
                                     h.code(rule.pattern),
                                     h.span
