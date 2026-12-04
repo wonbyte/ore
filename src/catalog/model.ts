@@ -294,6 +294,7 @@ export interface PullRequestRecord {
     readonly head: string;
     readonly base: string | null;
   };
+  readonly locked?: ConversationLock;
   readonly reactions?: Reactions;
 }
 
@@ -326,6 +327,13 @@ export interface IssueRecord {
   // longer shown.
   readonly milestone?: string;
   readonly reactions?: Reactions;
+  // Set while only writers may comment (src/api/locks.ts).
+  readonly locked?: ConversationLock;
+}
+
+export interface ConversationLock {
+  readonly at: string;
+  readonly by: string;
 }
 
 // A milestone: a set of issues working towards a date. `dueOn` is a

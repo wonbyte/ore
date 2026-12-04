@@ -4,6 +4,8 @@
 // record's updatedAt, notifications and the event feed alone.
 
 import { HttpError } from "../errors";
+import { roleAtLeast } from "../git/policy";
+import { refuseIfLocked } from "./locks";
 import { json, readJson } from "../http";
 import {
   isReaction,
@@ -43,13 +45,15 @@ async function setReaction(
   on: boolean,
   commentId?: string,
 ): Promise<Response> {
-  const { repo, principal } = await loadRepo(context, "read");
+  const { repo, role, principal } = await loadRepo(context, "read");
   if (principal === null)
     throw new HttpError("unauthorized", "sign in to react");
   if (principal.pat.scope === "read")
     throw new HttpError("forbidden", "a read-only token cannot react");
   const login = principal.user.login;
   const number = numberOf(context, subject);
+  // A locked conversation takes reactions from writers only.
+  const writer = roleAtLeast(role, "write");
   const apply = (current: Reactions | undefined): Reactions | undefined => {
     const next = react(current, reaction, login, on);
     if (next === "full")
@@ -64,6 +68,9 @@ async function setReaction(
     const id = commentId ?? "";
     if (!COMMENT_ID.test(id))
       throw new HttpError("not_found", "comment not found");
+    const issue = await context.catalog.getIssue(repo, number);
+    if (issue === null) throw new HttpError("not_found", "issue not found");
+    refuseIfLocked(issue, writer);
     const updated = await context.catalog.updateIssueComment(
       repo,
       number,
@@ -81,6 +88,7 @@ async function setReaction(
       repo,
       number,
       (current) => {
+        refuseIfLocked(current, writer);
         const next = apply(current.reactions);
         return next === undefined || next === current.reactions
           ? current
@@ -94,6 +102,7 @@ async function setReaction(
       repo,
       number,
       (current) => {
+        refuseIfLocked(current, writer);
         const next = apply(current.reactions);
         return next === undefined || next === current.reactions
           ? current

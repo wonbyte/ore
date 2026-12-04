@@ -15,6 +15,7 @@
 //
 // A read-scoped token never writes, even where the role would allow it.
 
+import { refuseIfLocked } from "./locks";
 import { mentionField, mentions, newMentions } from "../mentions";
 import type { Principal } from "../auth/principal";
 import {
@@ -747,7 +748,7 @@ export const listComments: ApiHandler = async (context) => {
 };
 
 export const addComment: ApiHandler = async (context) => {
-  const { repo, principal: maybe } = await loadRepo(context, "read");
+  const { repo, role, principal: maybe } = await loadRepo(context, "read");
   const principal = participant(maybe);
   const issue = await loadIssue(context, repo);
   const body = await readObject(context.request);
@@ -758,10 +759,13 @@ export const addComment: ApiHandler = async (context) => {
     body: parseText(body["body"], "body", MAX_COMMENT_BYTES, true),
     createdAt: new Date().toISOString(),
   };
+  const writer = roleAtLeast(role, "write");
+  refuseIfLocked(issue, writer);
   const updated = await context.catalog.addIssueComment(
     repo,
     issue.number,
     comment,
+    (current) => refuseIfLocked(current, writer),
   );
   await emitIssue(
     context.env,

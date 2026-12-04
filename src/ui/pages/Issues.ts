@@ -27,6 +27,8 @@ import {
   pager,
   writesLocked,
   repoHeader,
+  lockBanner,
+  lockForm,
   reactionBar,
   stateBadge,
   descriptionField,
@@ -497,8 +499,11 @@ export const IssuePage = Html.component({
       // nothing, and only the author or a writer closes or reopens.
       const archived = writesLocked(h.queries.repo);
       // Who may react: anyone signed in who may write anything.
+      // A locked issue takes comments and reactions from writers only.
+      const writer = session !== null && writes(session, role);
+      const lockedOut = issue?.locked !== undefined && !writer;
       const reactor =
-        session !== null && session.scope !== "read" && !archived
+        session !== null && session.scope !== "read" && !archived && !lockedOut
           ? { login: session.login, csrf: session.csrf }
           : null;
       const mayChange =
@@ -516,16 +521,19 @@ export const IssuePage = Html.component({
         archived
           ? null
           : h.div.class("issue-forms").children(
-              writeForm(
-                h,
-                `${base}/comments`,
-                session.csrf,
-                ...bodyField(h, "comment", "Comment (Markdown)"),
-                h.button
-                  .class("primary")
-                  .attr("type", "submit")
-                  .children("Comment"),
-              ),
+              lockedOut
+                ? null
+                : writeForm(
+                    h,
+                    `${base}/comments`,
+                    session.csrf,
+                    ...bodyField(h, "comment", "Comment (Markdown)"),
+                    h.button
+                      .class("primary")
+                      .attr("type", "submit")
+                      .children("Comment"),
+                  ),
+              lockForm(h, `${base}/lock`, session.csrf, writer, issue),
               !mayChange
                 ? null
                 : issueState === "open"
@@ -730,6 +738,7 @@ export const IssuePage = Html.component({
                 : h.p
                     .class("muted")
                     .children(`Assigned to ${issue.assignees.join(", ")}`),
+              lockBanner(h, issue),
               markdown(h, issue.body, { owner, name }),
               reactionBar(h, issue.reactions, reactor, `${base}/reactions`),
               mayChange && session !== null && session.scope !== "read"

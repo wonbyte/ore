@@ -38,6 +38,8 @@ import {
   descriptionField,
   writes,
   writeForm,
+  lockBanner,
+  lockForm,
 } from "../views";
 
 const STATES = ["open", "merged", "closed", "all"] as const;
@@ -554,10 +556,15 @@ export const PullPage = Html.component({
       const pull = AsyncResult.isSuccess(h.queries.pull)
         ? h.queries.pull.value
         : null;
+      const writer = role === "write" || role === "admin";
+      // A locked conversation takes comments, reviews and reactions only
+      // from writers.
+      const lockedOut = pull?.locked !== undefined && !writer;
       const reactor =
         session !== null &&
         session.scope !== "read" &&
-        !writesLocked(h.queries.repo)
+        !writesLocked(h.queries.repo) &&
+        !lockedOut
           ? { login: session.login, csrf: session.csrf }
           : null;
       // Only what the API would accept: a read-scoped session writes
@@ -569,7 +576,7 @@ export const PullPage = Html.component({
         writesLocked(h.queries.repo)
           ? null
           : session.csrf;
-      const writer = role === "write" || role === "admin";
+      const commentCsrf = lockedOut ? null : csrf;
       const isAuthor = session !== null && pull?.author === session.login;
       // An agent and its owner are one party: neither reviews the other.
       const sameParty =
@@ -581,14 +588,14 @@ export const PullPage = Html.component({
       const mayChangeState = csrf !== null && (writer || isAuthor);
 
       const reviewForm =
-        csrf === null || pull === null || pull.state !== "open"
+        commentCsrf === null || pull === null || pull.state !== "open"
           ? null
           : h.details.class("review").children(
               h.summary("Review"),
               writeForm(
                 h,
                 `${base}/reviews`,
-                csrf,
+                commentCsrf,
                 ...(pull.headSha === undefined || pull.headSha === null
                   ? []
                   : [
@@ -775,6 +782,7 @@ export const PullPage = Html.component({
                 h.code(pull.base),
                 ` · opened ${date(pull.createdAt)}`,
               ),
+              lockBanner(h, pull),
               markdown(h, pull.body, { owner, name }),
               reactionBar(h, pull.reactions, reactor, `${base}/reactions`),
               mayChangeState
@@ -960,7 +968,7 @@ export const PullPage = Html.component({
                           h,
                           { owner, name },
                           base,
-                          csrf,
+                          commentCsrf,
                           writer ||
                             isAuthor ||
                             (session !== null &&
@@ -981,7 +989,16 @@ export const PullPage = Html.component({
                     ),
                 ],
         }),
-        h.div.class("pull-actions").children(reviewForm, draftForm, stateForm),
+        h.div
+          .class("pull-actions")
+          .children(
+            reviewForm,
+            draftForm,
+            stateForm,
+            csrf === null
+              ? null
+              : lockForm(h, `${base}/lock`, csrf, writer, pull),
+          ),
       );
     },
   })

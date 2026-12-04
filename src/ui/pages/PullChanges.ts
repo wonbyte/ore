@@ -419,10 +419,20 @@ export const PullFilesPage = Html.component({
       const open =
         AsyncResult.isSuccess(h.queries.pull) &&
         h.queries.pull.value.state === "open";
+      // A locked conversation takes new threads only from writers.
+      const role = AsyncResult.isSuccess(h.queries.repo)
+        ? h.queries.repo.value.yourRole
+        : undefined;
+      const lockedOut =
+        AsyncResult.isSuccess(h.queries.pull) &&
+        h.queries.pull.value.locked !== undefined &&
+        role !== "write" &&
+        role !== "admin";
       const csrf =
         session === null ||
         session.scope === "read" ||
         !open ||
+        lockedOut ||
         writesLocked(h.queries.repo)
           ? null
           : session.csrf;

@@ -27,6 +27,8 @@ import { MAX_BLOB_TEXT_BYTES } from "./browse";
 import * as contents from "./contents";
 import * as handlers from "./handlers";
 import type { ApiContext, ApiHandler } from "./handlers";
+import * as locks from "./locks";
+import { LOCKED_REASON } from "./locks";
 import * as reactions from "./reactions";
 import * as issues from "./issues";
 import * as automerge from "./automerge";
@@ -50,6 +52,7 @@ const MAX_FORM_BYTES = 128 * 1024;
 export type FormError =
   | "expired"
   | "archived"
+  | "locked"
   | "invalid"
   | "forbidden"
   | "missing"
@@ -222,7 +225,9 @@ function formRoute(spec: FormSpec): ApiHandler {
     const refused = (status: number, message: string) =>
       status === 403 && message === ARCHIVED_REASON
         ? "archived"
-        : (spec.refusal?.(status, message) ?? errorCode(status));
+        : status === 403 && message === LOCKED_REASON
+          ? "locked"
+          : (spec.refusal?.(status, message) ?? errorCode(status));
     const after = (code: FormError | "done") =>
       redirect(
         code === "done"
@@ -286,6 +291,23 @@ export const addIssueComment = formRoute({
     const id = (answer as { id?: unknown } | null)?.id;
     return `${issuePath(params)}${typeof id === "string" ? `#comment-${encodeURIComponent(id)}` : ""}`;
   },
+});
+
+// POST /<owner>/<name>/issues/<number>/lock: lock (`locked=1`) or unlock
+// it (writers).
+export const lockIssue = formRoute({
+  handler: locks.toggleIssueLock,
+  body: (form) => ({ locked: form.get("locked") === "1" }),
+  back: (params) => issuePath(params),
+  done: (params) => issuePath(params),
+});
+
+// POST /<owner>/<name>/pulls/<number>/lock: the same on a pull request.
+export const lockPull = formRoute({
+  handler: locks.togglePullLock,
+  body: (form) => ({ locked: form.get("locked") === "1" }),
+  back: (params) => `${repoPath(params)}/pulls/${params["number"] ?? ""}`,
+  done: (params) => `${repoPath(params)}/pulls/${params["number"] ?? ""}`,
 });
 
 // POST /<owner>/<name>/issues/<number>/reactions: add or take away a

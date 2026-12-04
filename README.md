@@ -618,6 +618,15 @@ activity: it leaves `updatedAt`, notifications and the event feed alone.
 Pages show the reactions under each text, with buttons to add or take
 yours away.
 
+### Locked conversations
+
+A collaborator with write access locks an issue's or a pull request's
+conversation (`PUT …/lock`, or the page's "Lock conversation" button) to
+end a heated or settled thread. While it is locked, only writers comment,
+review, start or answer threads and react; everyone else still reads it,
+and the page says it is locked and hides the forms they could not use.
+The record's `locked` says when and by whom; `DELETE …/lock` unlocks it.
+
 ### Blame
 
 `GET /api/repos/:owner/:name/blame?ref=&path=` says which commit last
@@ -1130,6 +1139,8 @@ route means an admin-scoped token is required.
 | `PUT`/`DELETE /api/repos/:o/:n/issues/:number/reactions/:r`             | PAT(write)       | add or take away your reaction `:r` on an issue; `{ reactions }`                                                                                                                                                                                                                                                            |
 | `PUT`/`DELETE …/issues/:number/comments/:comment/reactions/:r`          | PAT(write)       | the same on an issue comment                                                                                                                                                                                                                                                                                                |
 | `PUT`/`DELETE /api/repos/:o/:n/pulls/:number/reactions/:r`              | PAT(write)       | the same on a pull request                                                                                                                                                                                                                                                                                                  |
+| `PUT`/`DELETE /api/repos/:o/:n/issues/:number/lock`                     | PAT(write)       | writers lock or unlock an issue's conversation; `{ locked }`                                                                                                                                                                                                                                                                |
+| `PUT`/`DELETE /api/repos/:o/:n/pulls/:number/lock`                      | PAT(write)       | the same on a pull request                                                                                                                                                                                                                                                                                                  |
 | `GET`/`POST /api/repos/:owner/:name/labels`                             | read / write     | list the labels; create `{ name, color, description? }`                                                                                                                                                                                                                                                                     |
 | `PATCH`/`DELETE /api/repos/:owner/:name/labels/:name`                   | write            | change `{ color?, description? }`; delete                                                                                                                                                                                                                                                                                   |
 | `GET`/`POST /api/repos/:owner/:name/milestones`                         | read / write     | list (`state`: open (default), closed or all; by due date) with `open` and `closed` issue counts; create `{ title, description?, dueOn? }` (YYYY-MM-DD)                                                                                                                                                                     |
@@ -1572,6 +1583,7 @@ read for the ore-ci deploy.
 | 6av  | Issue and pull request templates                                                                                  | done     |
 | 6aw  | Reactions on issues, pull requests and comments                                                                   | done     |
 | 6ax  | Explore public repositories; topics                                                                               | done     |
+| 6ay  | Lock conversations                                                                                                | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

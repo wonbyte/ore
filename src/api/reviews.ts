@@ -21,6 +21,7 @@
 // posted: a review of an older commit would never count and its line
 // numbers would point nowhere.
 
+import { refuseIfLocked } from "./locks";
 import { mentionField, mentions, newMentions } from "../mentions";
 import {
   MAX_COMMENT_BYTES,
@@ -339,6 +340,8 @@ export const createReview: ApiHandler = async (context) => {
   const principal = requirePrincipal(maybe);
   const pull = await loadPull(context, repo);
   mustBeOpen(pull);
+  const writer = roleAtLeast(role, "write");
+  refuseIfLocked(pull, writer);
   const body = await readJson<Record<string, unknown>>(context.request);
   const verdict = body["verdict"] ?? "comment";
   if (!VERDICTS.has(verdict as ReviewVerdict))
@@ -425,7 +428,10 @@ export const createReview: ApiHandler = async (context) => {
     pull.number,
     review,
     withReview,
-    mustBeOpen,
+    (current) => {
+      mustBeOpen(current);
+      refuseIfLocked(current, writer);
+    },
   );
   await emit(context, repo, pull, "reviewed", by, {
     reviewId: review.id,
@@ -544,10 +550,12 @@ export const listThreads: ApiHandler = async (context) => {
 };
 
 export const createThread: ApiHandler = async (context) => {
-  const { repo, principal: maybe } = await loadRepo(context, "read");
+  const { repo, role, principal: maybe } = await loadRepo(context, "read");
   const principal = requirePrincipal(maybe);
   const pull = await loadPull(context, repo);
   mustBeOpen(pull);
+  const writer = roleAtLeast(role, "write");
+  refuseIfLocked(pull, writer);
   const body = await readJson(context.request);
   const finding = parseFinding(body, "thread");
   const head = await currentHead(context, repo, pull);
@@ -561,7 +569,10 @@ export const createThread: ApiHandler = async (context) => {
     );
   await checkLocations(context, repo, pull, head, [finding]);
   const thread = threadFrom(finding, principal, head, new Date().toISOString());
-  await context.catalog.createThread(repo, pull.number, thread, mustBeOpen);
+  await context.catalog.createThread(repo, pull.number, thread, (current) => {
+    mustBeOpen(current);
+    refuseIfLocked(current, writer);
+  });
   await emit(context, repo, pull, "commented", principal.user.login, {
     threadId: thread.id,
     ...mentionField(mentions(thread.body)),
@@ -683,9 +694,11 @@ export const updateThread: ApiHandler = async (context) => {
 };
 
 export const addComment: ApiHandler = async (context) => {
-  const { repo, principal: maybe } = await loadRepo(context, "read");
+  const { repo, role, principal: maybe } = await loadRepo(context, "read");
   const principal = requirePrincipal(maybe);
   const pull = await loadPull(context, repo);
+  const writer = roleAtLeast(role, "write");
+  refuseIfLocked(pull, writer);
   const thread = await loadThread(context, repo, pull);
   const body = await readJson<Record<string, unknown>>(context.request);
   const comment: CommentRecord = {
@@ -695,7 +708,13 @@ export const addComment: ApiHandler = async (context) => {
     body: text(body["body"], "body", MAX_COMMENT_BYTES, true),
     at: new Date().toISOString(),
   };
-  await context.catalog.addComment(repo, pull.number, thread.id, comment);
+  await context.catalog.addComment(
+    repo,
+    pull.number,
+    thread.id,
+    comment,
+    (current) => refuseIfLocked(current, writer),
+  );
   await emit(context, repo, pull, "commented", principal.user.login, {
     threadId: thread.id,
     ...mentionField(mentions(comment.body)),
