@@ -1082,6 +1082,9 @@ export const updatePull: ApiHandler = async (context) => {
     },
   );
   for (const action of actions) await emit(context, repo, updated, action, by);
+  // Closing it or changing its base ended auto-merge (catalog.updatePull).
+  if (pull.autoMerge !== undefined && updated.autoMerge === undefined)
+    await emit(context, repo, updated, "auto_merge_disabled", "");
   return json(await liveView(context, repo, updated));
 };
 

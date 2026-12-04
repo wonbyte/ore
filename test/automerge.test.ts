@@ -32,15 +32,17 @@ async function push(
   repo: string,
   ref: string,
   parent?: string,
+  old: string = ZERO,
+  file = "README.md",
 ): Promise<string> {
-  const c = await simpleCommit("README.md", `${ref}\n`, ref, parent);
+  const c = await simpleCommit(file, `${ref} ${old}\n`, ref, parent);
   const response = await call("POST", `/${repo}.git/git-receive-pack`, {
     headers: {
       authorization: basic(user.token),
       "content-type": "application/x-git-receive-pack-request",
     },
     rawBody: await pushBody(
-      [{ ref, oldOid: ZERO, newOid: c.commitOid }],
+      [{ ref, oldOid: old, newOid: c.commitOid }],
       c.objects,
       "report-status",
     ),
@@ -59,7 +61,7 @@ interface Pull {
 
 // A repository whose main needs one human approval, with a pull request
 // from `topic`, its author and two other writers.
-async function fixture(approvals = 1) {
+async function fixture(approvals = 1, adminOnly = false) {
   const [owner, author, reviewer] = await Promise.all([
     createUser(),
     createUser(),
@@ -73,14 +75,20 @@ async function fixture(approvals = 1) {
       body: { role: "write" },
     });
   const main = await push(owner, repo, "refs/heads/main");
-  await push(author, repo, "refs/heads/topic", main);
+  const topic = await push(author, repo, "refs/heads/topic", main);
   if (approvals > 0)
     expect(
       (
         await call("PUT", `/api/repos/${repo}/branch-rules`, {
           token: owner.token,
           body: {
-            rules: [{ pattern: "main", requiredApprovals: { humans: 1 } }],
+            rules: [
+              {
+                pattern: "main",
+                requiredApprovals: { humans: 1 },
+                ...(adminOnly ? { requiredRole: "admin" } : {}),
+              },
+            ],
           },
         })
       ).status,
@@ -91,7 +99,7 @@ async function fixture(approvals = 1) {
   });
   expect(opened.status).toBe(201);
   const { number } = (await opened.json()) as { number: number };
-  return { owner, author, reviewer, name, repo, number };
+  return { owner, author, reviewer, name, repo, number, main, topic };
 }
 
 async function view(user: TestUser, repo: string, number: number) {
@@ -141,6 +149,67 @@ async function waiting(repo: string, number: number): Promise<boolean> {
 }
 
 describe("auto-merge", () => {
+  it("merges into a branch only admins may push to when an admin asked", async () => {
+    const { owner, author, reviewer, repo, number } = await fixture(1, true);
+    expect((await enable(owner, repo, number)).status).toBe(200);
+    await approve(reviewer, repo, number);
+    await sweep();
+    expect((await view(author, repo, number)).state).toBe("merged");
+  });
+
+  it("ends when new commits reach the head or the base changes", async () => {
+    const { owner, author, reviewer, repo, number, main, topic } =
+      await fixture();
+    // The head the page showed must be the head now.
+    expect((await enable(author, repo, number, { sha: main })).status).toBe(
+      409,
+    );
+    expect((await enable(author, repo, number, { sha: topic })).status).toBe(
+      200,
+    );
+    await push(author, repo, "refs/heads/topic", topic, topic);
+    await approve(reviewer, repo, number);
+    await sweep();
+    let pull = await view(owner, repo, number);
+    expect(pull.state).toBe("open");
+    expect(pull.autoMerge).toBeUndefined();
+
+    // A new base is not what the writer agreed to either.
+    const second = await fixture();
+    await push(second.owner, second.repo, "refs/heads/release", second.main);
+    expect(
+      (await enable(second.author, second.repo, second.number)).status,
+    ).toBe(200);
+    expect(
+      (
+        await call(
+          "PATCH",
+          `/api/repos/${second.repo}/pulls/${second.number}`,
+          { token: second.author.token, body: { base: "release" } },
+        )
+      ).status,
+    ).toBe(200);
+    pull = await view(second.owner, second.repo, second.number);
+    expect(pull.state).toBe("open");
+    expect(pull.autoMerge).toBeUndefined();
+    expect(await waiting(second.repo, second.number)).toBe(false);
+  });
+
+  it("says why when the first attempt ends it", async () => {
+    const { owner, author, repo, number, main } = await fixture(0);
+    // The base moves on: a fast-forward is no longer possible.
+    await push(owner, repo, "refs/heads/main", main, main, "OTHER.md");
+    const refused = await enable(author, repo, number, {
+      method: "fast-forward",
+    });
+    expect(refused.status).toBe(409);
+    expect(((await refused.json()) as { reason: string }).reason).toMatch(
+      /^auto-merge was turned off: .*fast-forward is not possible/,
+    );
+    expect((await view(author, repo, number)).autoMerge).toBeUndefined();
+    expect(await waiting(repo, number)).toBe(false);
+  });
+
   it("waits on blockers, then merges on the sweep as the writer who asked", async () => {
     const { author, reviewer, repo, number } = await fixture();
     const enabled = await enable(author, repo, number, { method: "squash" });
@@ -151,6 +220,9 @@ describe("auto-merge", () => {
       by: author.login,
       method: "squash",
       at: expect.any(String),
+      head: expect.stringMatching(/^[0-9a-f]{40}$/),
+      // The test's tokens are admin-scoped.
+      scope: "admin",
     });
     expect(await waiting(repo, number)).toBe(true);
     // Still blocked: the sweep leaves it waiting.
@@ -217,7 +289,7 @@ describe("auto-merge", () => {
         ).status,
       ).toBe(200);
     expect((await view(author, repo, number)).autoMerge).toBeUndefined();
-    await sweep();
+    // Closing took it off the waiting list at once.
     expect(await waiting(repo, number)).toBe(false);
     await call("PATCH", `/api/repos/${repo}/pulls/${number}`, {
       token: author.token,
@@ -228,6 +300,18 @@ describe("auto-merge", () => {
 
   it("can be turned off", async () => {
     const { author, reviewer, repo, number } = await fixture();
+    // Turning off what is not on leaves the record as it is.
+    const before = (await view(author, repo, number)) as Pull & {
+      updatedAt: string;
+    };
+    const noop = await call(
+      "DELETE",
+      `/api/repos/${repo}/pulls/${number}/auto-merge`,
+      { token: reviewer.token },
+    );
+    expect(((await noop.json()) as { updatedAt: string }).updatedAt).toBe(
+      before.updatedAt,
+    );
     expect((await enable(author, repo, number)).status).toBe(200);
     const off = await call(
       "DELETE",
@@ -278,5 +362,25 @@ describe("auto-merge", () => {
     pull = await view(second.owner, second.repo, second.number);
     expect(pull.state).toBe("open");
     expect(pull.autoMerge).toBeUndefined();
+  });
+
+  it("rotates the entries tried behind the rest", async () => {
+    const entry = (number: number) => ({
+      owner: "nobody",
+      name: "gone",
+      generation: "rotation-test",
+      number,
+    });
+    for (const n of [1, 2, 3]) await catalog.indexAutoMerge(entry(n), true);
+    const mine = async () =>
+      (await catalog.listAutoMerges())
+        .filter((e) => e.generation === "rotation-test")
+        .map((e) => e.number);
+    expect(await mine()).toEqual([1, 2, 3]);
+    // 2 was removed meanwhile; 1 was tried, 3 was not reached.
+    await catalog.indexAutoMerge(entry(2), false);
+    await catalog.rotateAutoMerges([entry(1), entry(2)]);
+    expect(await mine()).toEqual([3, 1]);
+    for (const n of [1, 3]) await catalog.indexAutoMerge(entry(n), false);
   });
 });

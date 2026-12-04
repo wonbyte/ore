@@ -221,6 +221,11 @@ export interface AutoMerge {
   readonly by: string;
   readonly at: string;
   readonly method: MergeMethod;
+  // The head commit when it was asked: new commits end auto-merge.
+  readonly head: string;
+  // The asking token's scope, when it could do what a write token cannot
+  // (merge into a branch only admins may push to).
+  readonly scope?: "admin";
   readonly deleteHeadBranch?: true;
 }
 

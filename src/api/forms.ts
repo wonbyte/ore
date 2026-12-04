@@ -980,6 +980,8 @@ export const enableAutoMerge = formRoute({
   handler: automerge.enableAutoMerge,
   body: (form) => ({
     method: form.get("method") ?? "merge",
+    // The head the page showed: a push since is not agreed to.
+    ...(form.get("sha") ? { sha: form.get("sha") } : {}),
     deleteHeadBranch: form.get("deleteHeadBranch") === "on",
   }),
   back: pullPath,

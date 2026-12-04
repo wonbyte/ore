@@ -34,6 +34,8 @@ const ISSUE_ACTIONS: ReadonlySet<IssueAction> = new Set([
   "assigned",
   "commented",
 ]);
+// Not auto_merge_enabled or auto_merge_disabled: shown on the pull
+// request and in the activity feed, not sent.
 const PULL_ACTIONS: ReadonlySet<PullRequestAction> = new Set([
   "opened",
   "closed",
@@ -109,13 +111,6 @@ export async function notifyThreads(
         event.type === "pull_request" &&
         event.action === "opened" &&
         event.draft === true
-      )
-        continue;
-      // Auto-merge turned on or off is shown on the pull request, not sent.
-      if (
-        event.type === "pull_request" &&
-        (event.action === "auto_merge_enabled" ||
-          event.action === "auto_merge_disabled")
       )
         continue;
       const [watchers, subscribers] = await Promise.all([

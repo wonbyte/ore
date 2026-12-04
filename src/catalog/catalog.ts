@@ -1444,11 +1444,14 @@ export class Catalog {
       if (current === null)
         throw new HttpError("not_found", "pull request not found");
       const changed = change(current.value);
-      // Auto-merge ends with the pull request: a reopened one does not
-      // merge on its own until someone asks again.
-      const { autoMerge: _autoMerge, ...closed } = changed;
+      // Auto-merge ends with the pull request (a reopened one does not
+      // merge on its own until someone asks again) and when its base
+      // changes: the writer who asked meant that base.
+      const { autoMerge: _autoMerge, ...without } = changed;
       const next: PullRequestRecord = {
-        ...(changed.state === "open" ? changed : closed),
+        ...(changed.state === "open" && changed.base === current.value.base
+          ? changed
+          : without),
         number,
         updatedAt: new Date().toISOString(),
       };
@@ -1505,6 +1508,17 @@ export class Catalog {
         ],
         writes,
       );
+      // Best effort: the sweep prunes an entry left behind.
+      if (current.value.autoMerge !== undefined && next.autoMerge === undefined)
+        await this.indexAutoMerge(
+          {
+            owner: repo.owner,
+            name: repo.name,
+            generation: repo.generation,
+            number,
+          },
+          false,
+        ).catch(() => undefined);
       return next;
     });
   }
@@ -1937,19 +1951,34 @@ export class Catalog {
     );
   }
 
-  // Moves the first `count` entries to the back, as the sweep tried them.
-  async rotateAutoMerges(count: number): Promise<void> {
+  // Moves the entries the sweep tried to the back, behind those it did
+  // not reach.
+  async rotateAutoMerges(tried: readonly AutoMergeEntry[]): Promise<void> {
     await withRetry(RETRIES, async () => {
       const key = keys.autoMerges();
       const current = parse<AutoMergeEntry[]>(await this.#db.get(key));
       const entries = current?.value ?? [];
-      if (entries.length <= count) return;
-      await this.#db.put(
-        key,
-        JSON.stringify([...entries.slice(count), ...entries.slice(0, count)]),
-        writeOptions(current),
-      );
+      const wasTried = (entry: AutoMergeEntry) =>
+        tried.some(
+          (other) =>
+            other.generation === entry.generation &&
+            other.number === entry.number,
+        );
+      const next = [
+        ...entries.filter((entry) => !wasTried(entry)),
+        ...entries.filter(wasTried),
+      ];
+      if (next.every((entry, index) => entry === entries[index])) return;
+      await this.#db.put(key, JSON.stringify(next), writeOptions(current));
     });
+  }
+
+  // Whether an entry's pull request still waits to merge on its own.
+  async #stillWaiting(entry: AutoMergeEntry): Promise<boolean> {
+    const repo = await this.findRepo(entry.owner, entry.name, entry.generation);
+    if (repo === null || repo.generation !== entry.generation) return false;
+    const pull = await this.getPull(repo, entry.number);
+    return pull?.state === "open" && pull.autoMerge !== undefined;
   }
 
   // Adds or removes one pull request from that list. Adding past the
@@ -1962,13 +1991,27 @@ export class Catalog {
       const same = (other: AutoMergeEntry) =>
         other.generation === entry.generation && other.number === entry.number;
       if (entries.some(same) === waiting) return;
-      if (waiting && entries.length >= MAX_AUTO_MERGES)
+      // Entries whose pull requests no longer wait count for nothing:
+      // dropped here once the list is full.
+      let kept = entries;
+      if (waiting && entries.length >= MAX_AUTO_MERGES) {
+        const live: AutoMergeEntry[] = [];
+        for (let at = 0; at < entries.length; at += 8) {
+          const slice = entries.slice(at, at + 8);
+          const flags = await Promise.all(
+            slice.map((other) => this.#stillWaiting(other)),
+          );
+          live.push(...slice.filter((_, i) => flags[i]));
+        }
+        kept = live;
+      }
+      if (waiting && kept.length >= MAX_AUTO_MERGES)
         throw new HttpError(
           "unprocessable",
           `${MAX_AUTO_MERGES} pull requests are already waiting to merge on their own; try again later`,
         );
       const next = waiting
-        ? [...entries, entry]
+        ? [...kept, entry]
         : entries.filter((other) => !same(other));
       await this.#db.put(key, JSON.stringify(next), writeOptions(current));
     });
