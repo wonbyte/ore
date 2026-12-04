@@ -18,7 +18,7 @@ import { RESERVED_OWNER_NAMES } from "../catalog/model";
 import { csrfToken, readCookie } from "../auth/session";
 import { HttpError, isHttpError } from "../errors";
 import { json } from "../http";
-import { editedDigest } from "../ui/digest";
+import { editedDigest, rulesDigest } from "../ui/digest";
 import { pageHeaders } from "../ui/render";
 import { CI_RUN_ID, CI_SECRET_NAME } from "../ci/contract";
 import { isValidBranchName, isValidTagName } from "../git/refs";
@@ -1396,6 +1396,114 @@ export const setBranchRules = formRoute({
       return {};
     }
   },
+  back: settingsPath,
+  done: (params) => `${settingsPath(params)}?done=rules`,
+});
+
+interface RulesChange {
+  readonly shown?: unknown;
+  readonly pattern?: unknown;
+  readonly rule?: Record<string, unknown>;
+}
+
+// Reads the rules, refuses if they are not the ones the page showed (its
+// `shown` digest), then puts them back with one branch rule changed: the
+// one with the change's pattern replaced by `rule` (added at the end when
+// there is none), or removed when there is no `rule`. Tag rules are kept.
+function changeRule(context: ApiContext): Promise<Response> {
+  return (async () => {
+    const change = (await context.request.json()) as RulesChange;
+    const current = (await (await handlers.getBranchRules(context)).json()) as {
+      rules: { pattern: string }[];
+      tagRules?: unknown[];
+    };
+    if (
+      typeof change.shown === "string" &&
+      change.shown !== rulesDigest(current)
+    )
+      throw new HttpError("conflict", "the rules were changed meanwhile");
+    const pattern = change.rule?.["pattern"] ?? change.pattern;
+    const at = current.rules.findIndex((rule) => rule.pattern === pattern);
+    const rules: unknown[] = [...current.rules];
+    if (change.rule === undefined) {
+      // Already gone: nothing to save.
+      if (at < 0) return new Response(null, { status: 204 });
+      rules.splice(at, 1);
+    } else if (at < 0) rules.push(change.rule);
+    else rules[at] = change.rule;
+    return handlers.setBranchRules({
+      ...context,
+      request: new Request(context.url.toString(), {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          rules,
+          ...(current.tagRules !== undefined
+            ? { tagRules: current.tagRules }
+            : {}),
+        }),
+      }),
+    });
+  })();
+}
+
+// An approval count from a form field: empty is none; anything else goes
+// as typed, for the API to refuse if it is no count.
+function count(form: URLSearchParams, name: string): number | undefined {
+  const text = (form.get(name) ?? "").trim();
+  return text === "" ? undefined : Number(text);
+}
+
+// POST /<owner>/<name>/branch-rules/rule: add a branch rule, or replace
+// the one with its pattern, from the form's fields. Unset fields keep the
+// API's defaults, so a saved rule names only what it changes.
+export const saveBranchRule = formRoute({
+  handler: changeRule,
+  body: (form) => {
+    const checked = (name: string) => form.get(name) !== null;
+    const checks = (form.get("requiredChecks") ?? "")
+      .split(/[\s,]+/)
+      .filter((check) => check !== "");
+    const humans = count(form, "humans");
+    const agents = count(form, "agents");
+    const approvals = {
+      ...(humans ? { humans } : {}),
+      ...(agents ? { agents } : {}),
+    };
+    return {
+      shown: form.get("shown") ?? undefined,
+      rule: {
+        pattern: (form.get("pattern") ?? "").trim(),
+        ...(form.get("requiredRole") === "admin"
+          ? { requiredRole: "admin" }
+          : {}),
+        ...(checked("allowForcePush") ? { allowForcePush: true } : {}),
+        ...(checked("allowDelete") ? { allowDelete: true } : {}),
+        ...(checks.length > 0 ? { requiredChecks: checks } : {}),
+        ...(Object.keys(approvals).length > 0
+          ? { requiredApprovals: approvals }
+          : {}),
+        ...(checked("requireResolvedThreads")
+          ? { requireResolvedThreads: true }
+          : {}),
+        ...(checked("keepStaleApprovals")
+          ? { dismissStaleApprovals: false }
+          : {}),
+      },
+    };
+  },
+  back: settingsPath,
+  done: (params) => `${settingsPath(params)}?done=rules`,
+});
+
+// POST /<owner>/<name>/branch-rules/remove: remove the branch rule with
+// the form's pattern.
+export const removeBranchRule = formRoute({
+  handler: changeRule,
+  body: (form) => ({
+    shown: form.get("shown") ?? undefined,
+    pattern: form.get("pattern") ?? "",
+  }),
   back: settingsPath,
   done: (params) => `${settingsPath(params)}?done=rules`,
 });

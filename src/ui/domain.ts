@@ -131,8 +131,27 @@ export const Collaborators = Schema.Struct({
 });
 
 // Branch and tag rules, shown and edited as the API's JSON.
+// A branch rule as the API stores it (src/git/policy.ts BranchRule).
+export const BranchRule = Schema.Struct({
+  pattern: Schema.String,
+  requiredRole: Schema.optional(Schema.Literals(["write", "admin"])),
+  allowDelete: Schema.optional(Schema.Boolean),
+  allowForcePush: Schema.optional(Schema.Boolean),
+  requireCiPass: Schema.optional(Schema.Boolean),
+  requiredChecks: Schema.optional(Schema.Array(Schema.String)),
+  requiredApprovals: Schema.optional(
+    Schema.Struct({
+      humans: Schema.optional(Schema.Number),
+      agents: Schema.optional(Schema.Number),
+    }),
+  ),
+  requireResolvedThreads: Schema.optional(Schema.Boolean),
+  dismissStaleApprovals: Schema.optional(Schema.Boolean),
+});
+export type BranchRule = typeof BranchRule.Type;
+
 export const BranchRules = Schema.Struct({
-  rules: Schema.Array(Schema.Unknown),
+  rules: Schema.Array(BranchRule),
   tagRules: Schema.optional(Schema.Array(Schema.Unknown)),
 });
 

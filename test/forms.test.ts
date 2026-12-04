@@ -11,6 +11,7 @@ import {
   createUser,
   type TestUser,
 } from "./helpers/api";
+import { rulesDigest } from "../src/ui/digest";
 import { simpleCommit } from "./helpers/git-objects";
 import { pushBody, ZERO } from "./helpers/push";
 
@@ -2344,6 +2345,108 @@ describe("web UI forms", () => {
     expect(afterResponse.status).toBe(200);
     const after = await afterResponse.text();
     expect(after).toContain("requiredRole");
+  });
+
+  it("adds, changes and removes branch rules one at a time", async () => {
+    const { owner, repo } = await fixture();
+    const browser = await signIn(owner);
+    const settings = `/${repo}/settings`;
+    const read = async () =>
+      (await (
+        await call("GET", `/api/repos/${repo}/branch-rules`, {
+          token: owner.token,
+        })
+      ).json()) as { rules: unknown[]; tagRules?: unknown[] };
+    // Tag rules set through the JSON stay as they are.
+    const seeded = await call("PUT", `/api/repos/${repo}/branch-rules`, {
+      token: owner.token,
+      body: {
+        rules: [{ pattern: "*", allowDelete: true }],
+        tagRules: [{ pattern: "v/*" }],
+      },
+    });
+    expect(seeded.status).toBe(200);
+    const save = async (fields: Record<string, string>) =>
+      (
+        await post(browser, `/${repo}/branch-rules/rule`, {
+          csrf: browser.csrf,
+          shown: rulesDigest(await read()),
+          ...fields,
+        })
+      ).headers.get("location");
+    expect(
+      await save({
+        pattern: "main",
+        requiredRole: "admin",
+        humans: "2",
+        agents: "",
+        requiredChecks: "ore/ci, lint/check",
+        requireResolvedThreads: "on",
+      }),
+    ).toBe(`${settings}?done=rules`);
+    expect(await read()).toEqual({
+      rules: [
+        { pattern: "*", allowDelete: true },
+        {
+          pattern: "main",
+          requiredRole: "admin",
+          requiredChecks: ["ore/ci", "lint/check"],
+          requiredApprovals: { humans: 2 },
+          requireResolvedThreads: true,
+        },
+      ],
+      tagRules: [{ pattern: "v/*" }],
+    });
+    const page = await (
+      await call("GET", settings, { headers: { cookie: browser.cookie } })
+    ).text();
+    expect(page).toContain(
+      "Admins push; no force pushes; not deleted; merging needs 2 human approval(s), checks ore/ci, lint/check, resolved threads",
+    );
+    expect(page).toContain(`action="/${repo}/branch-rules/remove"`);
+    expect(page).toContain(`value="${rulesDigest(await read())}"`);
+    // The same pattern replaces its rule where it stands.
+    expect(
+      await save({
+        pattern: "main",
+        requiredRole: "write",
+        allowForcePush: "on",
+        keepStaleApprovals: "on",
+      }),
+    ).toBe(`${settings}?done=rules`);
+    expect((await read()).rules).toEqual([
+      { pattern: "*", allowDelete: true },
+      { pattern: "main", allowForcePush: true, dismissStaleApprovals: false },
+    ]);
+    // A form showing older rules is refused.
+    expect(
+      (
+        await post(browser, `/${repo}/branch-rules/rule`, {
+          csrf: browser.csrf,
+          shown: "0".repeat(16),
+          pattern: "dev",
+        })
+      ).headers.get("location"),
+    ).toBe(`${settings}?error=conflict`);
+    // The API still checks what the fields say.
+    expect(await save({ pattern: "main", requiredChecks: "Not A Check" })).toBe(
+      `${settings}?error=invalid`,
+    );
+    const remove = async (pattern: string) =>
+      (
+        await post(browser, `/${repo}/branch-rules/remove`, {
+          csrf: browser.csrf,
+          shown: rulesDigest(await read()),
+          pattern,
+        })
+      ).headers.get("location");
+    expect(await remove("main")).toBe(`${settings}?done=rules`);
+    // Removing a rule that is gone is done already.
+    expect(await remove("main")).toBe(`${settings}?done=rules`);
+    expect(await read()).toEqual({
+      rules: [{ pattern: "*", allowDelete: true }],
+      tagRules: [{ pattern: "v/*" }],
+    });
   });
 
   it("sets CI secrets and a mirror from settings, never showing a value", async () => {
