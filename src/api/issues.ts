@@ -358,8 +358,9 @@ export const listIssues: ApiHandler = async (context) => {
           .split(",")
           .map((name) => name.trim().toLowerCase())
           .filter((name) => name !== "");
-  const assignee = search.get("assignee");
-  const author = search.get("author");
+  // Logins are lower-case; a filter typed otherwise still finds them.
+  const assignee = search.get("assignee")?.trim().toLowerCase() || null;
+  const author = search.get("author")?.trim().toLowerCase() || null;
   const labelSet = await context.catalog.getLabels(repo);
   const byName = new Map(
     labelSet.map((label) => [label.name.toLowerCase(), label.id]),

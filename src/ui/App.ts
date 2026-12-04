@@ -160,7 +160,13 @@ export const App = Html.component({
                   before: r.search.before,
                   error: r.search.error,
                   // An empty filter field is no filter.
-                  labels: r.search.labels?.trim() || undefined,
+                  // Label names as the API reads them: split on commas.
+                  labels:
+                    (r.search.labels ?? "")
+                      .split(",")
+                      .map((label) => label.trim())
+                      .filter((label) => label !== "")
+                      .join(",") || undefined,
                   assignee: r.search.assignee?.trim() || undefined,
                   author: r.search.author?.trim() || undefined,
                 },
