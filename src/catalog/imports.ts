@@ -38,6 +38,7 @@ export async function reconcileImport(
   now = Date.now(),
 ): Promise<RepoRecord> {
   if (repo.state !== "importing") return repo;
+  const what = repo.forkedFrom === undefined ? "import" : "fork";
   const age = now - Date.parse(repo.importSource?.startedAt ?? repo.createdAt);
 
   let info: ArtifactsRepoInfo;
@@ -53,15 +54,18 @@ export async function reconcileImport(
       code === "FORK_IN_PROGRESS"
     ) {
       if (age <= IMPORT_MAX_AGE_MS) return repo;
-      failure = `the import was still running after ${Math.round(IMPORT_MAX_AGE_MS / 3_600_000)} hours and was given up`;
+      failure = `the ${what} was still running after ${Math.round(IMPORT_MAX_AGE_MS / 3_600_000)} hours and was given up`;
     } else if (code === "NOT_FOUND") {
       if (age <= IMPORT_NOT_FOUND_GRACE_MS) return repo;
       failure =
-        "the import did not complete; the source may be too large or unreachable";
+        what === "import"
+          ? "the import did not complete; the source may be too large or unreachable"
+          : "the fork did not complete";
     } else {
       failure = `storage failed: ${code ?? "unknown"}`;
     }
     logger.error("repo.import_failed", {
+      kind: what,
       owner: repo.owner,
       repo: repo.name,
       code,

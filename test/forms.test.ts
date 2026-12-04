@@ -3171,6 +3171,33 @@ describe("web UI forms", () => {
         })
       ).headers.get("location"),
     ).toBe(`/${repo}/fork?error=fork-private`);
+    // The fork of a private repository cannot be made public later.
+    expect(
+      (
+        await call("PATCH", `/api/repos/${copy}`, {
+          token: writer.token,
+          body: { visibility: "public" },
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (
+        await post(browser, `/${copy}/settings`, {
+          csrf: browser.csrf,
+          visibility: "public",
+        })
+      ).headers.get("location"),
+    ).toBe(`/${copy}/settings?error=fork-private`);
+    // Someone who reads the fork but not the source is not told its name.
+    await call("PUT", `/api/repos/${copy}/collaborators/${stranger.login}`, {
+      token: writer.token,
+      body: { role: "read" },
+    });
+    const seen = (await (
+      await call("GET", `/api/repos/${copy}`, { token: stranger.token })
+    ).json()) as Record<string, unknown>;
+    expect(seen["name"]).toBe(name);
+    expect(seen["forkedFrom"]).toBeUndefined();
     // The source's owner is untouched.
     expect(await branches(repo, owner.token)).toEqual(
       [`feature=${headSha}`, `main=${baseSha}`].sort(),

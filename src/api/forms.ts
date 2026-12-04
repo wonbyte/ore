@@ -73,7 +73,8 @@ export type FormError =
   | "too-many-members"
   | "ref-refused"
   | "repo-exists"
-  | "fork-private";
+  | "fork-private"
+  | "fork-busy";
 
 function errorCode(status: number): FormError | null {
   switch (status) {
@@ -1005,11 +1006,13 @@ export const forkRepo = formRoute({
       : "/";
   },
   refusal: (status, message) =>
-    status === 409 && / already exists$/.test(message)
-      ? "repo-exists"
-      : status === 422 && message.startsWith("a fork of a private")
-        ? "fork-private"
-        : undefined,
+    status === 409 && message.startsWith("the source is already being forked")
+      ? "fork-busy"
+      : status === 409 && / already exists$/.test(message)
+        ? "repo-exists"
+        : status === 422 && message.startsWith("a fork of a private")
+          ? "fork-private"
+          : undefined,
 });
 
 function escapeHtml(text: string): string {
@@ -1242,6 +1245,10 @@ export const updateRepo = formRoute({
   },
   back: settingsPath,
   done: (params) => `${settingsPath(params)}?done=saved`,
+  refusal: (status, message) =>
+    status === 422 && message.startsWith("a fork of a private")
+      ? "fork-private"
+      : undefined,
 });
 
 // POST /<owner>/<name>/delete: delete the repository (admins, with an

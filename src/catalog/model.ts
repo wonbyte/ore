@@ -127,8 +127,12 @@ export interface RepoRecord {
   // Present on repositories created by import or fork.
   readonly importSource?: ImportSource;
   // Present on forks: the repository this one was copied from, as it was
-  // named then.
-  readonly forkedFrom?: { readonly owner: string; readonly name: string };
+  // named then, and whether it was private then (its fork stays private).
+  readonly forkedFrom?: {
+    readonly owner: string;
+    readonly name: string;
+    readonly private?: true;
+  };
 }
 
 export type CollaboratorRole = Exclude<Role, "none">;

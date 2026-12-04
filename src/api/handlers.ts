@@ -173,10 +173,13 @@ export async function loadRepo(
   return { principal, repo, role };
 }
 
+// `forkedFrom` is the source's full name, given only to callers who can
+// read the source: a private source's name is not the fork's to tell.
 function repoView(
   repo: RepoRecord,
   env: Env,
   role: Role,
+  forkedFrom: string | null = null,
 ): Record<string, unknown> {
   return {
     owner: repo.owner,
@@ -202,9 +205,7 @@ function repoView(
           },
         }
       : {}),
-    ...(repo.forkedFrom !== undefined
-      ? { forkedFrom: `${repo.forkedFrom.owner}/${repo.forkedFrom.name}` }
-      : {}),
+    ...(forkedFrom !== null ? { forkedFrom } : {}),
     yourRole: role,
   };
 }
@@ -910,8 +911,10 @@ export const importRepo: ApiHandler = async (context) => {
       target: { name: artifactsName, opts: { description } },
     });
   } catch (error) {
-    await context.catalog.releaseRepoName(owner, name).catch(() => undefined);
     const code = artifactsErrorCode(error);
+    // As for a fork: existing storage may be a concurrent create's.
+    if (code !== "ALREADY_EXISTS")
+      await context.catalog.releaseRepoName(owner, name).catch(() => undefined);
     // Problems with the source are the caller's to fix, not ore's.
     if (code === "REMOTE_AUTH_REQUIRED")
       throw new HttpError(
@@ -1061,8 +1064,19 @@ export const forkRepo: ApiHandler = async (context) => {
       defaultBranchOnly,
     });
   } catch (error) {
-    await context.catalog.releaseRepoName(owner, name).catch(() => undefined);
-    if (artifactsErrorCode(error) === "ALREADY_EXISTS") {
+    const code = artifactsErrorCode(error);
+    // Storage that exists may be a concurrent create's of the same name,
+    // whose record is not written yet: its listed name stays (a name with
+    // no record is ignored by readers and reused by the next create).
+    if (code !== "ALREADY_EXISTS")
+      await context.catalog.releaseRepoName(owner, name).catch(() => undefined);
+    // Artifacts runs one fork of a repository at a time.
+    if (code === "FORK_IN_PROGRESS")
+      throw new HttpError(
+        "conflict",
+        "the source is already being forked; try again shortly",
+      );
+    if (code === "ALREADY_EXISTS") {
       context.logger.error("repo.storage_not_empty", {
         owner,
         repo: name,
@@ -1095,7 +1109,11 @@ export const forkRepo: ApiHandler = async (context) => {
       depth: null,
       startedAt,
     },
-    forkedFrom: { owner: source.repo.owner, name: source.repo.name },
+    forkedFrom: {
+      owner: source.repo.owner,
+      name: source.repo.name,
+      ...(source.repo.visibility !== "public" ? { private: true } : {}),
+    },
   };
   await context.catalog.createRepoRecord(repo);
   context.logger.info("repo.fork_started", {
@@ -1118,15 +1136,45 @@ export const forkRepo: ApiHandler = async (context) => {
     );
   }
   return json(
-    repoView(current, context.env, "admin"),
+    repoView(
+      current,
+      context.env,
+      "admin",
+      `${source.repo.owner}/${source.repo.name}`,
+    ),
     current.state === "importing" ? 202 : 201,
   );
 };
 
 export const getRepo: ApiHandler = async (context) => {
   const access = await loadRepo(context, "read");
-  return json(repoView(access.repo, context.env, access.role));
+  return json(
+    repoView(
+      access.repo,
+      context.env,
+      access.role,
+      await readableSource(context, access),
+    ),
+  );
 };
+
+// A fork's source as "owner/name", when the caller can read it as it
+// stands now (it may since be private, deleted, or another repository
+// under that name: then the fork names nothing).
+async function readableSource(
+  context: ApiContext,
+  access: RepoAccess,
+): Promise<string | null> {
+  const from = access.repo.forkedFrom;
+  if (from === undefined) return null;
+  const source = await context.catalog.getRepo(from.owner, from.name);
+  if (source === null || source.state !== "active") return null;
+  const role = effectiveRole(
+    access.principal,
+    await context.catalog.resolveRole(source, access.principal?.user ?? null),
+  );
+  return roleAtLeast(role, "read") ? `${from.owner}/${from.name}` : null;
+}
 
 interface UpdateRepoBody {
   description?: unknown;
@@ -1168,6 +1216,13 @@ export const updateRepo: ApiHandler = async (context) => {
         current.generation !== access.repo.generation
       )
         throw new HttpError("not_found", "repository not found");
+      // A fork of a private repository holds its code: publishing it
+      // would publish what the source's owner kept private.
+      if (body.visibility === "public" && current.forkedFrom?.private === true)
+        throw new HttpError(
+          "unprocessable",
+          "a fork of a private repository must be private",
+        );
       return {
         ...current,
         ...(description !== undefined ? { description } : {}),
@@ -1180,7 +1235,14 @@ export const updateRepo: ApiHandler = async (context) => {
       };
     },
   );
-  return json(repoView(updated, context.env, access.role));
+  return json(
+    repoView(
+      updated,
+      context.env,
+      access.role,
+      await readableSource(context, access),
+    ),
+  );
 };
 
 // Deletion order, and what each crash point leaves:
