@@ -186,6 +186,16 @@ export const App = Html.component({
                 key: AppRoute.print(r),
                 props: { ...r.params, ...r.search },
               }),
+            ThreadEdit: (r) =>
+              EditPage(h, {
+                key: AppRoute.printPath(r),
+                props: { ...r.params, kind: "thread", error: r.search.error },
+              }),
+            ThreadReplyEdit: (r) =>
+              EditPage(h, {
+                key: AppRoute.printPath(r),
+                props: { ...r.params, kind: "reply", error: r.search.error },
+              }),
             CiRuns: (r) =>
               CiRunsPage(h, {
                 key: AppRoute.printPath(r),

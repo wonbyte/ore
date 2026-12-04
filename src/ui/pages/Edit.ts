@@ -1,6 +1,6 @@
 // Editing text: an issue's or pull request's title and description (its
-// author or a writer), or an issue comment (its author). One page for the
-// three, each a form post (src/api/forms.ts) through the API's own
+// author or a writer), or a comment (its author): on an issue, or a review
+// thread's opening comment or reply. One page for them all, each a form post (src/api/forms.ts) through the API's own
 // handlers, which decide who may.
 
 import { Schema } from "effect";
@@ -13,9 +13,10 @@ import {
   GetIssueComment,
   GetPull,
   GetRepo,
+  GetThread,
 } from "../api";
 import { editedDigest } from "../digest";
-import type { ApiError } from "../domain";
+import { ApiError } from "../domain";
 import { AppRoute } from "../routes";
 import {
   administers,
@@ -31,7 +32,7 @@ const EditMessage = UiSchema.TaggedEnum({
   EditedBody: { value: Schema.String },
 });
 
-const Kind = Schema.Literals(["issue", "pull", "comment"]);
+const Kind = Schema.Literals(["issue", "pull", "comment", "thread", "reply"]);
 
 // The longest title the API takes (MAX_ISSUE_TITLE and MAX_PULL_TITLE in
 // src/catalog/model.ts).
@@ -44,6 +45,8 @@ export const EditPage = Html.component({
     name: Schema.String,
     number: Schema.Number,
     kind: Kind,
+    // The review thread, for a thread's comment or reply.
+    thread: Schema.optional(Schema.String),
     comment: Schema.optional(Schema.String),
     error: Schema.optional(Schema.String),
   }),
@@ -70,6 +73,19 @@ export const EditPage = Html.component({
           ? { owner: props.owner, name: props.name, number: props.number }
           : undefined,
     },
+    thread: {
+      query: GetThread,
+      args: ({ props }) =>
+        (props.kind === "thread" || props.kind === "reply") &&
+        props.thread !== undefined
+          ? {
+              owner: props.owner,
+              name: props.name,
+              number: props.number,
+              thread: props.thread,
+            }
+          : undefined,
+    },
     comment: {
       query: GetIssueComment,
       args: ({ props }) =>
@@ -91,11 +107,14 @@ export const EditPage = Html.component({
     },
     head: ({ props }) => [
       Head.title(
-        `Edit ${props.kind === "pull" ? "pull request" : props.kind} · #${props.number} · ${props.owner}/${props.name}`,
+        `Edit ${props.kind === "pull" ? "pull request" : props.kind === "issue" ? "issue" : "comment"} · #${props.number} · ${props.owner}/${props.name}`,
       ),
     ],
     view: (h, draft) => {
-      const { owner, name, number, kind, comment } = h.props;
+      const { owner, name, number, kind, thread, comment } = h.props;
+      // A comment of the pull request's review threads, or of an issue.
+      const onPull = kind === "pull" || kind === "thread" || kind === "reply";
+      const isComment = kind !== "issue" && kind !== "pull";
       const base = `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
       const session = AsyncResult.isSuccess(h.queries.session)
         ? h.queries.session.value
@@ -108,19 +127,32 @@ export const EditPage = Html.component({
         session.scope !== "read" &&
         (role === "write" || role === "admin");
       const params = { owner, name, number };
-      const back =
-        kind === "pull"
-          ? AppRoute.Pull.href({ params, search: {} })
-          : AppRoute.Issue.href({ params, search: {} });
+      const back = onPull
+        ? AppRoute.Pull.href({ params, search: {} })
+        : AppRoute.Issue.href({ params, search: {} });
       const here =
         kind === "issue"
           ? AppRoute.IssueEdit.href({ params, search: {} })
           : kind === "pull"
             ? AppRoute.PullEdit.href({ params, search: {} })
-            : AppRoute.IssueCommentEdit.href({
-                params: { ...params, comment: comment ?? "" },
-                search: {},
-              });
+            : kind === "thread"
+              ? AppRoute.ThreadEdit.href({
+                  params: { ...params, thread: thread ?? "" },
+                  search: {},
+                })
+              : kind === "reply"
+                ? AppRoute.ThreadReplyEdit.href({
+                    params: {
+                      ...params,
+                      thread: thread ?? "",
+                      comment: comment ?? "",
+                    },
+                    search: {},
+                  })
+                : AppRoute.IssueCommentEdit.href({
+                    params: { ...params, comment: comment ?? "" },
+                    search: {},
+                  });
       // The three as one shape: who wrote it, its text, and its title
       // (none for a comment).
       const result: AsyncResult.AsyncResult<
@@ -131,29 +163,52 @@ export const EditPage = Html.component({
           ? AsyncResult.map(h.queries.issue, (v) => ({ ...v, title: v.title }))
           : kind === "pull"
             ? AsyncResult.map(h.queries.pull, (v) => ({ ...v, title: v.title }))
-            : AsyncResult.map(h.queries.comment, (v) => ({
-                ...v,
-                title: null,
-              }));
+            : kind === "thread"
+              ? AsyncResult.map(h.queries.thread, (v) => ({
+                  author: v.author,
+                  body: v.body,
+                  title: null,
+                }))
+              : kind === "reply"
+                ? AsyncResult.flatMap(h.queries.thread, (v) => {
+                    const reply = v.replies.find((r) => r.id === comment);
+                    return reply === undefined
+                      ? AsyncResult.fail(
+                          new ApiError({
+                            status: 404,
+                            message: "comment not found",
+                          }),
+                        )
+                      : AsyncResult.success({
+                          author: reply.author,
+                          body: reply.body,
+                          title: null,
+                        });
+                  })
+                : AsyncResult.map(h.queries.comment, (v) => ({
+                    ...v,
+                    title: null,
+                  }));
       const what =
         kind === "issue"
           ? "issue"
           : kind === "pull"
             ? "pull request"
             : "comment";
+
       const editor = (saved: string) => {
         const text = draft ?? saved;
         return [
           h.label
             .attr("for", "edit-body")
-            .children(kind === "comment" ? "Comment" : "Description"),
+            .children(isComment ? "Comment" : "Description"),
           h.textarea
             .attrs({
               id: "edit-body",
               name: "body",
               rows: "12",
               // The API takes no empty comment.
-              ...(kind === "comment" ? { required: "" } : {}),
+              ...(isComment ? { required: "" } : {}),
             })
             .value(text)
             .onMount(
@@ -167,7 +222,7 @@ export const EditPage = Html.component({
           h,
           owner,
           name,
-          kind === "pull" ? "pulls" : "issues",
+          onPull ? "pulls" : "issues",
           administers(h.queries.repo),
         ),
         h.h2(`Edit ${what}`),
@@ -194,22 +249,25 @@ export const EditPage = Html.component({
             // also their writers'.
             const allowed =
               session.scope !== "read" &&
-              (value.author === session.login ||
-                (kind !== "comment" && writer));
+              (value.author === session.login || (!isComment && writer));
             if (!allowed)
               return h.p
                 .class("muted")
                 .children(
                   session.scope === "read"
                     ? "This session is read-only: sign in with a token that writes to edit."
-                    : kind === "comment"
+                    : isComment
                       ? "Only its author can edit this comment."
                       : `Only its author or a writer can edit this ${what}.`,
                 );
             const action =
               kind === "comment"
                 ? `${base}/issues/${number}/comments/${encodeURIComponent(comment ?? "")}/edit`
-                : `${base}/${kind === "pull" ? "pulls" : "issues"}/${number}/edit`;
+                : kind === "thread"
+                  ? `${base}/pulls/${number}/threads/${encodeURIComponent(thread ?? "")}/edit`
+                  : kind === "reply"
+                    ? `${base}/pulls/${number}/threads/${encodeURIComponent(thread ?? "")}/comments/${encodeURIComponent(comment ?? "")}/edit`
+                    : `${base}/${kind === "pull" ? "pulls" : "issues"}/${number}/edit`;
             const title = value.title;
             return writeForm(
               h,
@@ -253,5 +311,6 @@ export const EditPage = Html.component({
       GetIssue.layer,
       GetPull.layer,
       GetIssueComment.layer,
+      GetThread.layer,
     ]),
   );

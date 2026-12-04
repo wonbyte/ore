@@ -281,5 +281,15 @@ export function buildFormRouter(): Router<h.ApiHandler> {
       "POST",
       "/:owner/:name/pulls/:number/threads/:thread/resolve",
       forms.resolveThread,
+    )
+    .add(
+      "POST",
+      "/:owner/:name/pulls/:number/threads/:thread/edit",
+      forms.editThread,
+    )
+    .add(
+      "POST",
+      "/:owner/:name/pulls/:number/threads/:thread/comments/:comment/edit",
+      forms.editThreadReply,
     );
 }

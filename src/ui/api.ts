@@ -36,6 +36,7 @@ import {
   Reviews,
   Tokens,
   Threads,
+  Thread,
   Repo,
   Repos,
   Tree,
@@ -583,6 +584,25 @@ export class GetIssue extends Query.Service<GetIssue>()("ore/GetIssue", {
 }
 
 // One comment on an issue.
+// One review thread with all its replies, read fresh for editing.
+export class GetThread extends Query.Service<GetThread>()("ore/GetThread", {
+  args: { ...RepoArgs, number: Schema.Number, thread: Schema.String },
+  success: Thread,
+  error: ApiError,
+  staleTime: "0 millis",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, number, thread }) =>
+        ore.get(
+          `${repoPath(owner, name)}/pulls/${number}/threads/${encodeURIComponent(thread)}`,
+          Thread,
+        );
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
 export class GetIssueComment extends Query.Service<GetIssueComment>()(
   "ore/GetIssueComment",
   {

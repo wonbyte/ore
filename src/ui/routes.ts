@@ -130,6 +130,17 @@ export const AppRoute = Route.union({
     params: numbered,
     search: formResult,
   }),
+  ThreadEdit: Route.make("/:owner/:name/pulls/:number/threads/:thread/edit", {
+    params: { ...numbered, thread: Schema.String },
+    search: formResult,
+  }),
+  ThreadReplyEdit: Route.make(
+    "/:owner/:name/pulls/:number/threads/:thread/comments/:comment/edit",
+    {
+      params: { ...numbered, thread: Schema.String, comment: Schema.String },
+      search: formResult,
+    },
+  ),
   PullCommits: Route.make("/:owner/:name/pulls/:number/commits", {
     params: numbered,
   }),
