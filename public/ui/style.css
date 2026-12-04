@@ -1581,3 +1581,33 @@ progress {
 .comments > li.timeline-event strong {
   color: var(--fg);
 }
+
+/* Pinned issues: cards in a row above the list, stacked on a phone. */
+.pinned h2 {
+  margin: 1rem 0 0.5rem;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.pinned ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.75rem;
+  margin: 0 0 1rem;
+  padding: 0;
+  list-style: none;
+}
+.pinned li {
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  box-shadow: var(--shadow-sm);
+  overflow-wrap: anywhere;
+}
+.pinned li a {
+  font-weight: 600;
+}
+.pinned li p {
+  margin: 0.35rem 0 0;
+  font-size: 0.85rem;
+}

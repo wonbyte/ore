@@ -244,7 +244,7 @@ async function checkAssignees(
 // Labels are shown with their name, color and description; a label
 // deleted from the set is no longer shown on the issues that carried it.
 // Its milestone likewise, as its id, title, state and due date, or null.
-function issueView(
+export function issueView(
   issue: IssueRecord,
   labels: readonly LabelRecord[],
   milestones: readonly MilestoneRecord[],

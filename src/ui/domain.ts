@@ -133,6 +133,8 @@ export const Repo = Schema.Struct({
   forkedFrom: Schema.optional(Schema.String),
   // Words it is about; each links to the explore page.
   topics: Schema.optional(Schema.Array(Schema.String)),
+  // Issue numbers pinned above the issues list, in order.
+  pinnedIssues: Schema.optional(Schema.Array(Schema.Number)),
   // Present while archived (read-only for everyone).
   archived: Schema.optional(
     Schema.Struct({ at: Schema.String, by: Schema.String }),
@@ -428,6 +430,8 @@ export const Issues = Schema.Struct({
   issues: Schema.Array(Issue),
   next: Schema.NullOr(Schema.Number),
 });
+
+export const PinnedIssues = Schema.Struct({ issues: Schema.Array(Issue) });
 
 export const Comment = Schema.Struct({
   reactions: Schema.optional(ReactionsField),

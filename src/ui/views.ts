@@ -307,6 +307,7 @@ const FORM_ERRORS: Record<string, string> = {
   "member-exists":
     "They already belong: change their role in the list instead.",
   "too-many-members": "This organization has as many members as it may.",
+  "too-many-pins": "As many issues are pinned as may be: unpin one first.",
   "not-confirmed":
     "Type the repository's full name, owner/name, to confirm deleting it.",
   "ref-refused":
@@ -441,6 +442,10 @@ export function describeTimeline(entry: TimelineEntry): string {
       return "locked the conversation";
     case "unlocked":
       return "unlocked the conversation";
+    case "pinned":
+      return "pinned this issue";
+    case "unpinned":
+      return "unpinned this issue";
     case "ready_for_review":
       return "marked this ready for review";
     case "converted_to_draft":

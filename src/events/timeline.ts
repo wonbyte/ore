@@ -20,6 +20,8 @@ const ISSUE_ACTIONS: ReadonlySet<string> = new Set([
   "edited",
   "locked",
   "unlocked",
+  "pinned",
+  "unpinned",
 ]);
 
 const PULL_ACTIONS: ReadonlySet<string> = new Set([

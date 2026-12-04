@@ -657,6 +657,18 @@ and the page says it is locked and hides the forms they could not use.
 The record's `locked` says when and by whom; `DELETE …/lock` unlocks it.
 Locking and unlocking are `locked` and `unlocked` events in the feed.
 
+### Pinned issues
+
+A writer pins up to three issues (`PUT …/issues/:number/pin`, or the
+issue page's "Pin issue" button), and the issues list shows them as
+cards above the first page, in the order they were pinned. The order
+is the repository's `pinnedIssues`; `GET …/pinned-issues` lists them.
+`DELETE …/pin` unpins one. Pins belong to the repository record, so they
+follow a rename or a transfer and leave its `updatedAt` alone; a closed
+issue stays pinned until it is unpinned. Pull requests are never
+pinned. Pinning and unpinning are `pinned` and `unpinned` events, shown
+on the issue's timeline.
+
 ### Timelines
 
 `GET …/issues/:number/timeline` and `GET …/pulls/:number/timeline`
@@ -1188,6 +1200,8 @@ route means an admin-scoped token is required.
 | `PUT`/`DELETE /api/repos/:o/:n/pulls/:number/reactions/:r`              | PAT(write)       | the same on a pull request                                                                                                                                                                                                                                                                                                  |
 | `PUT`/`DELETE /api/repos/:o/:n/issues/:number/lock`                     | PAT(write)       | writers lock or unlock an issue's conversation; `{ locked }`                                                                                                                                                                                                                                                                |
 | `PUT`/`DELETE /api/repos/:o/:n/pulls/:number/lock`                      | PAT(write)       | the same on a pull request                                                                                                                                                                                                                                                                                                  |
+| `PUT`/`DELETE /api/repos/:o/:n/issues/:number/pin`                      | PAT(write)       | writers pin an issue above the issues list (at most 3) or unpin it; `{ pinnedIssues }`                                                                                                                                                                                                                                      |
+| `GET /api/repos/:o/:n/pinned-issues`                                    | read             | `{ issues }`: the pinned issues, in the order pinned                                                                                                                                                                                                                                                                        |
 | `GET /api/repos/:o/:n/issues/:number/timeline`                          | read             | `{ events: [{ action, by, at, labels?, assignees?, milestone?, title?, pull? }] }`, oldest first                                                                                                                                                                                                                            |
 | `GET /api/repos/:o/:n/pulls/:number/timeline`                           | read             | the same for a pull request                                                                                                                                                                                                                                                                                                 |
 | `GET`/`POST /api/repos/:owner/:name/labels`                             | read / write     | list the labels; create `{ name, color, description? }`                                                                                                                                                                                                                                                                     |
@@ -1636,6 +1650,7 @@ read for the ore-ci deploy.
 | 6az  | Update a pull request's branch; require up-to-date heads                                                          | done     |
 | 6ba  | Issue and pull request timelines                                                                                  | done     |
 | 6bb  | Review requests                                                                                                   | done     |
+| 6bc  | Pinned issues                                                                                                     | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

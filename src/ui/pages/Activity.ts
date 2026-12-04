@@ -71,6 +71,8 @@ const ISSUE_VERBS: Record<string, string> = {
   commented: "commented on",
   locked: "locked",
   unlocked: "unlocked",
+  pinned: "pinned",
+  unpinned: "unpinned",
 };
 
 function describe<Msg>(
