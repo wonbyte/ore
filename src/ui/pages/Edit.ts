@@ -1,7 +1,8 @@
 // Editing text: an issue's or pull request's title and description (its
-// author or a writer), or a comment (its author): on an issue, or a review
-// thread's opening comment or reply. One page for them all, each a form post (src/api/forms.ts) through the API's own
-// handlers, which decide who may.
+// author or a writer), or a comment (its author): on an issue, or a
+// review thread's opening comment or reply. One page for them all, each a
+// form post (src/api/forms.ts) through the API's own handlers, which
+// decide who may.
 
 import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -14,9 +15,10 @@ import {
   GetPull,
   GetRepo,
   GetThread,
+  GetThreadReply,
 } from "../api";
 import { editedDigest } from "../digest";
-import { ApiError } from "../domain";
+import type { ApiError } from "../domain";
 import { AppRoute } from "../routes";
 import {
   administers,
@@ -76,13 +78,27 @@ export const EditPage = Html.component({
     thread: {
       query: GetThread,
       args: ({ props }) =>
-        (props.kind === "thread" || props.kind === "reply") &&
-        props.thread !== undefined
+        props.kind === "thread" && props.thread !== undefined
           ? {
               owner: props.owner,
               name: props.name,
               number: props.number,
               thread: props.thread,
+            }
+          : undefined,
+    },
+    reply: {
+      query: GetThreadReply,
+      args: ({ props }) =>
+        props.kind === "reply" &&
+        props.thread !== undefined &&
+        props.comment !== undefined
+          ? {
+              owner: props.owner,
+              name: props.name,
+              number: props.number,
+              thread: props.thread,
+              comment: props.comment,
             }
           : undefined,
     },
@@ -127,8 +143,9 @@ export const EditPage = Html.component({
         session.scope !== "read" &&
         (role === "write" || role === "admin");
       const params = { owner, name, number };
+      // Back to the thread for its comments.
       const back = onPull
-        ? AppRoute.Pull.href({ params, search: {} })
+        ? `${AppRoute.Pull.href({ params, search: {} })}${isComment ? `#thread-${thread ?? ""}` : ""}`
         : AppRoute.Issue.href({ params, search: {} });
       const here =
         kind === "issue"
@@ -153,7 +170,7 @@ export const EditPage = Html.component({
                     params: { ...params, comment: comment ?? "" },
                     search: {},
                   });
-      // The three as one shape: who wrote it, its text, and its title
+      // Each kind as one shape: who wrote it, its text, and its title
       // (none for a comment).
       const result: AsyncResult.AsyncResult<
         { author: string; body: string; title: string | null },
@@ -170,21 +187,11 @@ export const EditPage = Html.component({
                   title: null,
                 }))
               : kind === "reply"
-                ? AsyncResult.flatMap(h.queries.thread, (v) => {
-                    const reply = v.replies.find((r) => r.id === comment);
-                    return reply === undefined
-                      ? AsyncResult.fail(
-                          new ApiError({
-                            status: 404,
-                            message: "comment not found",
-                          }),
-                        )
-                      : AsyncResult.success({
-                          author: reply.author,
-                          body: reply.body,
-                          title: null,
-                        });
-                  })
+                ? AsyncResult.map(h.queries.reply, (v) => ({
+                    author: v.author,
+                    body: v.body,
+                    title: null,
+                  }))
                 : AsyncResult.map(h.queries.comment, (v) => ({
                     ...v,
                     title: null,
@@ -312,5 +319,6 @@ export const EditPage = Html.component({
       GetPull.layer,
       GetIssueComment.layer,
       GetThread.layer,
+      GetThreadReply.layer,
     ]),
   );

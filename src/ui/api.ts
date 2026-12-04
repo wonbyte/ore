@@ -37,6 +37,7 @@ import {
   Tokens,
   Threads,
   Thread,
+  ThreadReply,
   Repo,
   Repos,
   Tree,
@@ -583,7 +584,6 @@ export class GetIssue extends Query.Service<GetIssue>()("ore/GetIssue", {
   ).pipe(Layer.provide(Ore.layer));
 }
 
-// One comment on an issue.
 // One review thread with all its replies, read fresh for editing.
 export class GetThread extends Query.Service<GetThread>()("ore/GetThread", {
   args: { ...RepoArgs, number: Schema.Number, thread: Schema.String },
@@ -603,6 +603,34 @@ export class GetThread extends Query.Service<GetThread>()("ore/GetThread", {
   ).pipe(Layer.provide(Ore.layer));
 }
 
+// One reply in a review thread, read fresh for editing.
+export class GetThreadReply extends Query.Service<GetThreadReply>()(
+  "ore/GetThreadReply",
+  {
+    args: {
+      ...RepoArgs,
+      number: Schema.Number,
+      thread: Schema.String,
+      comment: Schema.String,
+    },
+    success: ThreadReply,
+    error: ApiError,
+    staleTime: "0 millis",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, number, thread, comment }) =>
+        ore.get(
+          `${repoPath(owner, name)}/pulls/${number}/threads/${encodeURIComponent(thread)}/comments/${encodeURIComponent(comment)}`,
+          ThreadReply,
+        );
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// One comment on an issue.
 export class GetIssueComment extends Query.Service<GetIssueComment>()(
   "ore/GetIssueComment",
   {
