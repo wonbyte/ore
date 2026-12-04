@@ -1,35 +1,93 @@
-/* ore's web UI: one small stylesheet, light and dark. */
+/* ore's web UI: one small stylesheet, light and dark.
+
+   Tokens first, then the page frame (header, main), then the shared
+   pieces (buttons, inputs, tabs, lists, badges), then each page's own
+   parts. Colors are tokens on :root so dark mode only swaps values. */
 :root {
   color-scheme: light dark;
   --bg: #ffffff;
+  --canvas: #f6f8fa;
   --fg: #1f2328;
   --muted: #59636e;
+  --subtle: #818b98;
   --line: #d1d9e0;
+  --line-soft: #e5e9ee;
   --panel: #f6f8fa;
+  --hover: rgba(129, 139, 152, 0.12);
   --accent: #0969da;
+  --brand: #c2541f;
+  --brand-2: #e8913a;
+  --primary: #1f883d;
+  --primary-hover: #1c7a37;
+  --primary-fg: #ffffff;
+  --danger: #cf222e;
+  --warn: #9a6700;
   --open: #1a7f37;
   --merged: #8250df;
   --closed: #cf222e;
+  --add-bg: rgba(46, 164, 79, 0.14);
+  --add-ln: rgba(46, 164, 79, 0.28);
+  --del-bg: rgba(207, 34, 46, 0.12);
+  --del-ln: rgba(207, 34, 46, 0.24);
+  --hunk-bg: rgba(9, 105, 218, 0.08);
+  --btn-bg: #f6f8fa;
+  --btn-hover: #eef1f4;
+  --btn-line: rgba(31, 35, 40, 0.15);
+  --shadow-sm: 0 1px 0 rgba(31, 35, 40, 0.04);
+  --shadow: 0 1px 3px rgba(31, 35, 40, 0.08), 0 8px 24px rgba(66, 74, 83, 0.08);
+  --ring: 0 0 0 3px rgba(9, 105, 218, 0.3);
+  --radius: 8px;
+  --radius-sm: 6px;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   font-family:
     system-ui,
     -apple-system,
     "Segoe UI",
+    "Noto Sans",
+    Helvetica,
+    Arial,
     sans-serif;
+  font-size: 16px;
   line-height: 1.5;
+  -webkit-text-size-adjust: 100%;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #0d1117;
+    --canvas: #010409;
     --fg: #e6edf3;
     --muted: #9198a1;
+    --subtle: #6e7681;
     --line: #3d444d;
+    --line-soft: #262c34;
     --panel: #151b23;
+    --hover: rgba(101, 108, 118, 0.18);
     --accent: #4493f8;
+    --brand: #f0883e;
+    --brand-2: #ffb86b;
+    --primary: #238636;
+    --primary-hover: #2ea043;
+    --danger: #f85149;
+    --warn: #d29922;
     --open: #3fb950;
     --merged: #ab7df8;
     --closed: #f85149;
+    --add-bg: rgba(46, 160, 67, 0.15);
+    --add-ln: rgba(46, 160, 67, 0.3);
+    --del-bg: rgba(248, 81, 73, 0.12);
+    --del-ln: rgba(248, 81, 73, 0.26);
+    --hunk-bg: rgba(56, 139, 253, 0.1);
+    --btn-bg: #212830;
+    --btn-hover: #262c36;
+    --btn-line: rgba(240, 246, 252, 0.1);
+    --shadow-sm: 0 0 transparent;
+    --shadow: 0 0 0 1px #3d444d, 0 8px 24px rgba(1, 4, 9, 0.6);
+    --ring: 0 0 0 3px rgba(68, 147, 248, 0.4);
   }
 }
+
+/* ---- frame ---------------------------------------------------------------- */
+
 * {
   box-sizing: border-box;
 }
@@ -37,66 +95,325 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
+  font-size: 0.875rem;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 a {
   color: var(--accent);
   text-decoration: none;
+  text-underline-offset: 0.2em;
 }
 a:hover {
   text-decoration: underline;
 }
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+h1,
+h2,
+h3 {
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+h2 {
+  font-size: 1.375rem;
+  font-weight: 600;
+  margin: 1.25rem 0 0.75rem;
+}
+h3 {
+  font-size: 1rem;
+  font-weight: 600;
+}
 code,
 pre {
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 0.875em;
+  font-family: var(--mono);
+  font-size: 0.85em;
 }
+p code,
+li code {
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  background: var(--hover);
+}
+hr {
+  border: 0;
+  border-top: 1px solid var(--line-soft);
+}
+::selection {
+  background: rgba(9, 105, 218, 0.22);
+}
+
 .top {
+  position: sticky;
+  top: 0;
+  z-index: 10;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  padding: 0.75rem 1rem;
+  min-height: 3.5rem;
+  padding: 0.5rem 1.5rem;
   border-bottom: 1px solid var(--line);
-  background: var(--panel);
+  background: color-mix(in srgb, var(--canvas) 88%, transparent);
+  backdrop-filter: saturate(180%) blur(12px);
+  -webkit-backdrop-filter: saturate(180%) blur(12px);
 }
 .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
   font-weight: 700;
-  font-size: 1.25rem;
+  font-size: 1.125rem;
+  letter-spacing: -0.02em;
   color: var(--fg);
+}
+.brand:hover {
+  text-decoration: none;
+}
+/* A faceted nugget of ore: a rotated square with a lit face. */
+.brand .logo {
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: 5px;
+  transform: rotate(45deg) scale(0.8);
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.55), transparent 55%),
+    linear-gradient(135deg, var(--brand-2), var(--brand));
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
 }
 .who {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.25rem;
+}
+.who > a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.3rem 0.6rem;
+  border-radius: var(--radius-sm);
+  color: var(--fg);
+  font-weight: 500;
+}
+.who > a:hover {
+  background: var(--hover);
+  text-decoration: none;
 }
 .who form {
   margin: 0;
 }
+.avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--brand-2), var(--brand));
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
 main {
-  max-width: 64rem;
+  max-width: 72rem;
   margin: 0 auto;
-  padding: 1rem;
+  padding: 1.5rem 1.5rem 4rem;
 }
 .narrow {
   max-width: 24rem;
 }
+/* Sign in: a card in the middle of the page. */
+section.sign-in {
+  max-width: 24rem;
+  margin: 3rem auto;
+  padding: 2rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+  box-shadow: var(--shadow);
+}
+section.sign-in h1 {
+  margin-top: 0;
+  font-size: 1.5rem;
+  text-align: center;
+}
+section.sign-in button.primary {
+  width: 100%;
+}
+/* A settings page: each section a card. */
+.settings-sections > h2 {
+  margin: 2rem 0 0;
+  padding: 0.875rem 1.25rem;
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: var(--panel);
+  font-size: 1rem;
+}
+.settings-sections > h2:first-child {
+  margin-top: 0;
+}
+.settings-sections > h2 ~ :not(h2) {
+  margin-top: 0;
+  margin-bottom: 0;
+  padding: 0.5rem 1.25rem;
+  border-left: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  background: var(--bg);
+}
+.settings-sections > h2 ~ details[open] > form,
+.settings-sections > h2 ~ details[open] > div {
+  box-shadow: none;
+}
+/* The last block before the next heading closes the card. */
+.settings-sections > :has(+ h2),
+.settings-sections > :last-child {
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0 0 var(--radius) var(--radius);
+}
+
+/* ---- buttons and inputs ---------------------------------------------------- */
+
 button,
 a.button {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-height: 2rem;
+  padding: 0 0.875rem;
   font: inherit;
-  padding: 0.25rem 0.75rem;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--panel);
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+  white-space: nowrap;
+  border: 1px solid var(--btn-line);
+  border-radius: var(--radius-sm);
+  background: var(--btn-bg);
   color: var(--fg);
+  box-shadow: var(--shadow-sm);
   cursor: pointer;
+  transition:
+    background-color 0.12s,
+    border-color 0.12s,
+    box-shadow 0.12s;
 }
+button:hover,
 a.button:hover {
+  background: var(--btn-hover);
   text-decoration: none;
+}
+button:active {
+  transform: translateY(0.5px);
+}
+button:focus-visible,
+a.button:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+button[aria-pressed="true"] {
+  background: var(--hover);
+}
+button.primary {
+  background: var(--primary);
+  border-color: rgba(31, 35, 40, 0.15);
+  color: var(--primary-fg);
+  box-shadow: 0 1px 0 rgba(31, 35, 40, 0.1);
+}
+button.primary:hover {
+  background: var(--primary-hover);
+}
+button.danger {
+  color: #fff;
+  background: var(--danger);
+  border-color: var(--danger);
+}
+button.danger:hover {
+  background: color-mix(in srgb, var(--danger) 88%, #000);
+}
+button.quiet,
+a.button.quiet {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+button.quiet:hover,
+a.button.quiet:hover {
+  background: var(--hover);
+}
+
+input:not([type]),
+input[type="text"],
+input[type="search"],
+input[type="url"],
+input[type="password"],
+input[type="number"],
+input[type="email"],
+input[type="date"],
+input[type="datetime-local"],
+select,
+textarea {
+  min-height: 2rem;
+  padding: 0.3rem 0.75rem;
+  font: inherit;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: inset 0 1px 0 rgba(208, 215, 222, 0.2);
+  transition:
+    border-color 0.12s,
+    box-shadow 0.12s;
+}
+textarea {
+  line-height: 1.5;
+  padding: 0.5rem 0.75rem;
+}
+select {
+  padding-right: 2rem;
+  appearance: none;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position:
+    calc(100% - 15px) 55%,
+    calc(100% - 10px) 55%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+input:focus,
+select:focus,
+textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--ring);
+}
+::placeholder {
+  color: var(--subtle);
+}
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--accent);
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
 }
 form label {
   display: block;
   margin-bottom: 0.25rem;
+  font-weight: 600;
+}
+form label.check {
+  font-weight: 400;
 }
 form input[type="password"],
 form.write input:not([type]),
@@ -105,12 +422,6 @@ form.write textarea {
   display: block;
   width: 100%;
   margin-bottom: 0.75rem;
-  padding: 0.4rem;
-  font: inherit;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--fg);
 }
 .muted {
   color: var(--muted);
@@ -118,31 +429,270 @@ form.write textarea {
 .error {
   color: var(--closed);
 }
+/* A refused form's message, and any alert, as a callout. */
+p[role="alert"] {
+  padding: 0.75rem 1rem;
+  border: 1px solid color-mix(in srgb, var(--closed) 40%, transparent);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--closed) 8%, transparent);
+  color: var(--fg);
+}
+p[role="alert"].error::before {
+  content: "!";
+  display: inline-grid;
+  place-items: center;
+  width: 1.125rem;
+  height: 1.125rem;
+  margin-right: 0.5rem;
+  border-radius: 50%;
+  background: var(--closed);
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+/* Something done ("Saved."): a quiet success callout. */
+p[role="status"]:not(.muted) {
+  padding: 0.75rem 1rem;
+  border: 1px solid color-mix(in srgb, var(--open) 40%, transparent);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--open) 8%, transparent);
+}
+/* Something loading: a small spinner before the words. */
+p[role="status"].muted {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 1rem 0;
+}
+p[role="status"].muted::before {
+  content: "";
+  width: 0.875rem;
+  height: 0.875rem;
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  p[role="status"].muted::before {
+    animation: none;
+  }
+  * {
+    transition: none !important;
+  }
+}
+
+/* ---- repository header and tabs --------------------------------------------- */
+
+.repo-header {
+  margin-bottom: 1.25rem;
+}
 .repo-header h1 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem;
   font-size: 1.25rem;
   font-weight: 400;
-  margin: 0 0 0.5rem;
+  margin: 0 0 0.75rem;
+  overflow-wrap: anywhere;
+}
+/* A book: the repository's mark beside its name. */
+.repo-header h1::before {
+  content: "";
+  width: 1rem;
+  height: 1rem;
+  margin-right: 0.25rem;
+  background: var(--muted);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 2.5A2.5 2.5 0 0 1 4.5 0h8.75a.75.75 0 0 1 .75.75v12.5a.75.75 0 0 1-.75.75h-2.5a.75.75 0 0 1 0-1.5h1.75v-2h-8a1 1 0 0 0-.71 1.71.75.75 0 0 1-1.07 1.06A2.49 2.49 0 0 1 2 11.5Zm10.5-1h-8a1 1 0 0 0-1 1v6.71A2.49 2.49 0 0 1 4.5 9h8ZM5 12.25a.25.25 0 0 1 .25-.25h3.5a.25.25 0 0 1 .25.25v3.25a.25.25 0 0 1-.4.2l-1.45-1.09a.25.25 0 0 0-.3 0L5.4 15.7a.25.25 0 0 1-.4-.2Z'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 2.5A2.5 2.5 0 0 1 4.5 0h8.75a.75.75 0 0 1 .75.75v12.5a.75.75 0 0 1-.75.75h-2.5a.75.75 0 0 1 0-1.5h1.75v-2h-8a1 1 0 0 0-.71 1.71.75.75 0 0 1-1.07 1.06A2.49 2.49 0 0 1 2 11.5Zm10.5-1h-8a1 1 0 0 0-1 1v6.71A2.49 2.49 0 0 1 4.5 9h8ZM5 12.25a.25.25 0 0 1 .25-.25h3.5a.25.25 0 0 1 .25.25v3.25a.25.25 0 0 1-.4.2l-1.45-1.09a.25.25 0 0 0-.3 0L5.4 15.7a.25.25 0 0 1-.4-.2Z'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+.repo-header h1 strong {
+  font-weight: 600;
 }
 .tabs,
 .filters {
   display: flex;
   gap: 0.25rem;
   border-bottom: 1px solid var(--line);
-  margin-bottom: 1rem;
+  margin-bottom: 1.25rem;
   overflow-x: auto;
+  scrollbar-width: none;
+}
+.tabs::-webkit-scrollbar,
+.filters::-webkit-scrollbar {
+  display: none;
 }
 .tab,
 .filter {
-  padding: 0.4rem 0.75rem;
+  position: relative;
+  padding: 0.5rem 0.75rem 0.625rem;
   color: var(--fg);
-  border-bottom: 2px solid transparent;
   white-space: nowrap;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+}
+.tab:hover,
+.filter:hover {
+  background: var(--hover);
+  text-decoration: none;
 }
 .tab.active,
 .filter.active {
-  border-bottom-color: var(--accent);
   font-weight: 600;
 }
+.tab.active::after,
+.filter.active::after {
+  content: "";
+  position: absolute;
+  left: 0.5rem;
+  right: 0.5rem;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--brand);
+}
+/* States read "open", "merged": capitalized for show only. */
+.filter {
+  display: inline-block;
+}
+.filter::first-letter {
+  text-transform: uppercase;
+}
+
+/* ---- the repository's own page ------------------------------------------------ */
+
+.repo-meta > p:first-child {
+  font-size: 1rem;
+  margin-top: 0;
+}
+.repo-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 0 0 1.25rem;
+}
+.repo-actions,
+.repo-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.repo-actions form.write,
+.stars form.write {
+  align-items: center;
+  margin: 0;
+  gap: 0.5rem;
+}
+.stars p {
+  margin: 0;
+}
+.clone {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.clone-label {
+  display: flex;
+  align-items: center;
+  padding: 0 0.625rem;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.clone code {
+  padding: 0.35rem 0.75rem;
+  overflow-x: auto;
+  white-space: nowrap;
+  user-select: all;
+  background: var(--bg);
+  scrollbar-width: thin;
+}
+/* The branch, commit and links above the file list: the list's header. */
+.crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.375rem;
+  margin: 0;
+  padding: 0.625rem 1rem;
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: var(--panel);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.crumbs code {
+  color: var(--fg);
+}
+.crumbs + .files,
+.crumbs + details + .files {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+.crumbs + details.propose {
+  margin: 0;
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--line);
+  border-bottom: 0;
+}
+.files > li.entry-tree a,
+.files > li.entry-blob a,
+.files > li.entry-symlink a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.625rem;
+  color: var(--fg);
+}
+.files > li.entry-tree a:hover,
+.files > li.entry-blob a:hover,
+.files > li.entry-symlink a:hover {
+  color: var(--accent);
+}
+.files > li.entry-tree a::before,
+.files > li.entry-blob a::before,
+.files > li.entry-symlink a::before {
+  content: "";
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  background: var(--muted);
+  -webkit-mask: var(--icon) center / contain no-repeat;
+  mask: var(--icon) center / contain no-repeat;
+}
+.files > li.entry-tree a::before {
+  background: #54aeff;
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1.75 1A1.75 1.75 0 0 0 0 2.75v10.5C0 14.22.78 15 1.75 15h12.5A1.75 1.75 0 0 0 16 13.25v-8.5A1.75 1.75 0 0 0 14.25 3H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 1.26 5.55 1 5 1H1.75Z'/%3E%3C/svg%3E");
+}
+.files > li.entry-blob a::before,
+.files > li.entry-symlink a::before {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 1.75C2 .78 2.78 0 3.75 0h6.59c.46 0 .9.18 1.23.51l2.92 2.92c.33.33.51.77.51 1.23v9.59A1.75 1.75 0 0 1 13.25 16h-9.5A1.75 1.75 0 0 1 2 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .14.11.25.25.25h9.5a.25.25 0 0 0 .25-.25V6h-2.75A1.75 1.75 0 0 1 9 4.25V1.5Zm6.75.06V4.25c0 .14.11.25.25.25h2.69Z'/%3E%3C/svg%3E");
+}
+.entry-tree a {
+  font-weight: 400;
+}
+
+/* ---- lists ------------------------------------------------------------------ */
+
 .list,
 .files,
 .comments {
@@ -150,211 +700,225 @@ form.write textarea {
   padding: 0;
   margin: 0;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius);
+  background: var(--bg);
+  overflow: hidden;
 }
 .list > li,
 .files > li,
 .comments > li {
-  padding: 0.5rem 0.75rem;
-  border-top: 1px solid var(--line);
+  padding: 0.75rem 1rem;
+  border-top: 1px solid var(--line-soft);
   overflow-wrap: anywhere;
+  transition: background-color 0.1s;
+}
+.files > li {
+  padding: 0.5rem 1rem;
+}
+.list > li:hover,
+.files > li:hover {
+  background: color-mix(in srgb, var(--panel) 70%, transparent);
 }
 .list > li:first-child,
 .files > li:first-child,
 .comments > li:first-child {
   border-top: 0;
 }
+/* A list row's title: the first link after its badges. */
+.list > li > a:not(.label) {
+  color: var(--fg);
+  font-weight: 600;
+  font-size: 0.9375rem;
+}
+.list > li > a:not(.label):hover {
+  color: var(--accent);
+}
 .list p,
 .comments p {
   margin: 0.25rem 0 0;
 }
+.list > li > p {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.list > li > p a {
+  color: inherit;
+}
+.list > li > p a:hover {
+  color: var(--accent);
+}
 .comments {
   margin-top: 1rem;
 }
-.entry-tree a {
-  font-weight: 600;
+.comments > li {
+  padding: 1rem;
 }
+.pager {
+  display: flex;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-top: 1.25rem;
+}
+.pager a {
+  padding: 0.3rem 0.875rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+.pager a:hover {
+  background: var(--hover);
+  text-decoration: none;
+}
+
+/* ---- badges and labels -------------------------------------------------------- */
+
 .badge,
 .label {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
   padding: 0 0.5rem;
   border: 1px solid var(--line);
   border-radius: 999px;
   font-size: 0.75rem;
-  line-height: 1.5rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+  white-space: nowrap;
+  vertical-align: middle;
+  color: var(--muted);
+}
+.list > li > .badge:first-child {
+  margin-right: 0.375rem;
 }
 .label {
-  border-color: var(--label, var(--line));
+  --label-c: var(--label, var(--subtle));
+  border-color: color-mix(in srgb, var(--label-c) 55%, transparent);
+  background: color-mix(in srgb, var(--label-c) 18%, transparent);
+  color: var(--fg);
   margin-right: 0.25rem;
 }
-.state-open {
-  color: var(--open);
-  border-color: var(--open);
+a.label {
+  color: var(--fg);
+  text-decoration: none;
+}
+a.label:hover {
+  border-color: var(--label-c);
+}
+/* A state, a check or a run: a tinted pill with a dot. */
+.state-open,
+.state-merged,
+.state-closed,
+.check-success,
+.check-failure,
+.check-timed_out,
+.ci-passed,
+.ci-failed,
+.ci-not_started,
+.ci-queued,
+.ci-running {
+  --tone: var(--muted);
+  color: var(--tone);
+  border-color: color-mix(in srgb, var(--tone) 45%, transparent);
+  background: color-mix(in srgb, var(--tone) 10%, transparent);
+  text-transform: capitalize;
+}
+.state-open::before,
+.state-merged::before,
+.state-closed::before,
+.ci-passed::before,
+.ci-failed::before,
+.ci-running::before,
+.ci-queued::before,
+.check-success::before,
+.check-failure::before {
+  content: "";
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+.state-open,
+.check-success,
+.ci-passed {
+  --tone: var(--open);
 }
 .state-merged {
-  color: var(--merged);
-  border-color: var(--merged);
+  --tone: var(--merged);
 }
-.state-closed {
-  color: var(--closed);
-  border-color: var(--closed);
+.state-closed,
+.check-failure,
+.check-timed_out,
+.ci-failed,
+.ci-not_started {
+  --tone: var(--closed);
+}
+.ci-queued,
+.ci-running {
+  --tone: var(--accent);
+}
+.ci-running::before {
+  animation: pulse 1.2s ease-in-out infinite;
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.3;
+  }
 }
 .state-draft {
   color: var(--muted);
   border-style: dashed;
   margin-left: 0.25rem;
+  text-transform: capitalize;
 }
-.check-success {
-  color: var(--open);
-  border-color: var(--open);
-}
-.check-failure,
-.check-timed_out {
-  color: var(--closed);
-  border-color: var(--closed);
-}
-.filter-form {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: 0.5rem;
-  margin: 0.75rem 0;
-}
-.filter-form label {
-  display: block;
-  margin: 0;
-}
-.filter-form input {
-  width: 10rem;
-  margin: 0;
-  padding: 0.4rem;
-  font: inherit;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--fg);
-}
-.filter-form label.check {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 0.4rem 0;
-}
-.filter-form label.check input {
-  width: auto;
-}
-a.label {
-  color: inherit;
-  text-decoration: none;
-}
-.crumbs {
-  overflow-wrap: anywhere;
-}
-pre.text {
-  padding: 0.75rem;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--panel);
-  overflow-x: auto;
-}
-ol.search-results {
-  padding: 0;
-  list-style: none;
-}
-ol.search-results > li + li {
-  margin-top: 1rem;
-}
-ol.search-results p {
-  margin: 0 0 0.25rem;
-  overflow-wrap: anywhere;
-}
-table.blame {
-  display: block;
-  max-width: 100%;
-  overflow-x: auto;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  border-collapse: collapse;
-  font-size: 0.85rem;
-}
-table.blame tr + tr td {
-  border-top: 1px solid var(--line);
-}
-table.blame td {
-  padding: 0 0.5rem;
-  vertical-align: top;
-  line-height: 1.5;
-}
-table.blame td.text {
-  width: 100%;
-}
-table.blame td.who {
-  background: var(--panel);
-}
-/* A table cell ignores max-width; the block inside it does not. */
-table.blame td.who > div {
-  width: 16rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-table.blame td.lines {
+.ci-cancelled,
+.ci-unknown,
+.ci-expired {
   color: var(--muted);
-  text-align: right;
-  user-select: none;
-}
-table.blame td.lines a {
-  color: inherit;
-  text-decoration: none;
-}
-table.blame td.lines a:hover {
-  text-decoration: underline;
-}
-table.blame pre {
-  margin: 0;
-  white-space: pre;
-  font-size: 0.85rem;
-  line-height: inherit;
-}
-table.blame pre code {
-  font-size: inherit;
-}
-.readme {
-  margin-top: 1.5rem;
-  padding: 0 1rem 1rem;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-}
-.markdown img {
-  max-width: 100%;
-}
-.markdown pre {
-  padding: 0.75rem;
-  background: var(--panel);
-  border-radius: 6px;
-  overflow-x: auto;
-}
-.merge-box {
-  margin-top: 1.5rem;
-  padding: 0.75rem 1rem;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-}
-.merge-box h3 {
-  margin-top: 0;
+  border-style: dashed;
 }
 .ok {
   color: var(--open);
 }
-.pager {
+
+/* ---- filters and forms -------------------------------------------------------- */
+
+.filter-form {
   display: flex;
-  gap: 1rem;
-  margin-top: 1rem;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.625rem;
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.filter-form label {
+  display: block;
+  margin: 0 0 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.filter-form input {
+  width: 10rem;
+  margin: 0;
+}
+.filter-form label.check {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.4rem 0;
+  font-size: 0.875rem;
+  color: var(--fg);
+}
+.filter-form label.check input {
+  width: 1rem;
 }
 
 form.write {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0.5rem;
   margin: 0.75rem 0;
 }
@@ -367,51 +931,377 @@ form.write textarea {
   flex-basis: 100%;
   margin-bottom: 0;
 }
+form.write label {
+  margin-top: 0.25rem;
+}
 form.write textarea {
   resize: vertical;
-}
-details.new {
-  margin: 0.75rem 0;
-}
-.issue-forms {
-  border-top: 1px solid var(--line);
-  margin-top: 1rem;
+  min-height: 6rem;
 }
 form.write label.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
   flex-basis: auto;
   align-self: center;
+  margin: 0 0.5rem 0 0;
 }
-form.write select {
-  font: inherit;
-  padding: 0.3rem;
+form.write input[type="number"] {
+  width: 9rem;
+}
+/* Its submit button closes the form, on a line of its own when the form
+   has full-width fields. */
+form.write textarea ~ button.primary,
+form.write input:not([type]) ~ button.primary:last-child {
+  margin-top: 0.25rem;
+}
+fieldset {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 0.5rem 0.875rem 0.75rem;
+}
+legend {
+  padding: 0 0.25rem;
+  font-weight: 600;
+}
+form.write fieldset label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-right: 1rem;
+  font-weight: 400;
+}
+input.token {
+  width: 100%;
+  font-family: var(--mono);
+}
+
+/* A form that opens on demand ("New issue", "Review"): a button until
+   opened, then a card. */
+main details > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 2rem;
+  padding: 0 0.875rem;
+  border: 1px solid var(--btn-line);
+  border-radius: var(--radius-sm);
+  background: var(--btn-bg);
+  box-shadow: var(--shadow-sm);
+  font-weight: 500;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  transition: background-color 0.12s;
+}
+main details > summary::-webkit-details-marker {
+  display: none;
+}
+main details > summary::before {
+  content: "";
+  width: 0.4rem;
+  height: 0.4rem;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+  opacity: 0.7;
+}
+main details[open] > summary::before {
+  transform: rotate(45deg);
+}
+main details > summary:hover {
+  background: var(--btn-hover);
+}
+main details > summary:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+details.new > summary {
+  background: var(--primary);
+  border-color: rgba(31, 35, 40, 0.15);
+  color: var(--primary-fg);
+}
+details.new > summary:hover {
+  background: var(--primary-hover);
+}
+details.new > summary::before {
+  content: "+";
+  width: auto;
+  height: auto;
+  border: 0;
+  transform: none;
+  font-size: 1.1rem;
+  line-height: 1;
+  opacity: 1;
+}
+details.new[open] > summary::before {
+  content: "\2212";
+  transform: none;
+}
+main details {
+  margin: 0.75rem 0;
+}
+/* "New issue" beside "New label": closed ones share a line. */
+main details.new:not([open]) {
+  display: inline-block;
+  margin: 0 0.5rem 0.75rem 0;
+}
+main details.new ~ details.new > summary {
+  background: var(--btn-bg);
+  border-color: var(--btn-line);
+  color: var(--fg);
+}
+main details.new ~ details.new > summary:hover {
+  background: var(--btn-hover);
+}
+/* The row of a pull request's own actions: review, draft, close. */
+.pull-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-top: 1.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line-soft);
+}
+.pull-actions > form.write,
+.pull-actions > details {
+  margin: 0;
+}
+.pull-actions > details[open] {
+  flex-basis: 100%;
+  order: 1;
+}
+main details[open] > form,
+main details[open] > div {
+  margin-top: 0.75rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  box-shadow: var(--shadow);
+}
+.issue-forms {
+  border-top: 1px solid var(--line-soft);
+  margin-top: 1.5rem;
+  padding-top: 0.5rem;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.actions form.write {
+  margin: 0;
+}
+
+/* ---- text, markdown and code ------------------------------------------------- */
+
+pre.text {
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  overflow-x: auto;
+  line-height: 1.45;
+}
+.readme {
+  margin-top: 1.5rem;
+  padding: 0 1.5rem 1.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+/* The readme's file name: a header bar across its card. */
+.readme > h2:first-child {
+  margin: 0 -1.5rem 1rem;
+  padding: 0.625rem 1.5rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  font-size: 0.875rem;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.markdown {
+  font-size: 0.9375rem;
+  line-height: 1.6;
+  overflow-wrap: break-word;
+}
+.markdown > :first-child {
+  margin-top: 0;
+}
+.markdown h1,
+.markdown h2 {
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--line-soft);
+}
+.markdown h1 {
+  font-size: 1.875rem;
+  margin: 1.5rem 0 1rem;
+}
+.markdown h2 {
+  font-size: 1.4rem;
+  margin: 1.5rem 0 1rem;
+}
+.markdown li + li {
+  margin-top: 0.25em;
+}
+.markdown img {
+  max-width: 100%;
+}
+.markdown pre {
+  padding: 1rem;
+  background: var(--panel);
+  border-radius: var(--radius-sm);
+  overflow-x: auto;
+  line-height: 1.45;
+}
+.markdown :not(pre) > code {
+  padding: 0.15em 0.4em;
+  border-radius: 4px;
+  background: var(--hover);
+}
+.markdown blockquote {
+  margin: 1rem 0;
+  padding: 0 1rem;
+  border-left: 0.25em solid var(--line);
+  color: var(--muted);
+}
+.markdown table {
+  border-collapse: collapse;
+  display: block;
+  overflow-x: auto;
+}
+.markdown th,
+.markdown td {
+  padding: 0.375rem 0.8rem;
+  border: 1px solid var(--line);
+}
+.markdown tr:nth-child(2n) {
+  background: var(--panel);
+}
+.markdown a {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+ol.search-results {
+  padding: 0;
+  list-style: none;
+}
+ol.search-results > li + li {
+  margin-top: 1.25rem;
+}
+ol.search-results p {
+  margin: 0 0 0.375rem;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+ol.search-results p a {
+  font-family: var(--mono);
+  font-size: 0.85rem;
+}
+
+table.blame {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+}
+table.blame tr + tr td {
+  border-top: 1px solid var(--line-soft);
+}
+table.blame td {
+  padding: 0 0.625rem;
+  vertical-align: top;
+  line-height: 1.6;
+}
+table.blame td.text {
+  width: 100%;
+}
+table.blame td.who {
+  background: var(--panel);
+  border-right: 1px solid var(--line-soft);
+}
+/* A table cell ignores max-width; the block inside it does not. */
+table.blame td.who > div {
+  width: 16rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+table.blame td.lines {
+  color: var(--subtle);
+  text-align: right;
+  user-select: none;
+}
+table.blame td.lines a {
+  color: inherit;
+  text-decoration: none;
+}
+table.blame td.lines a:hover {
+  color: var(--accent);
+}
+table.blame pre {
+  margin: 0;
+  white-space: pre;
+  font-size: 0.8125rem;
+  line-height: inherit;
+}
+table.blame pre code {
+  font-size: inherit;
+}
+
+/* ---- pull requests -------------------------------------------------------------- */
+
+.merge-box {
+  margin-top: 1.5rem;
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--warn);
+  border-radius: var(--radius);
+  background: var(--bg);
+  box-shadow: var(--shadow-sm);
+}
+.merge-box:has(p.ok) {
+  border-left-color: var(--open);
+}
+.merge-box h3 {
+  margin: 0 0 0.5rem;
+}
+.merge-box ul {
+  margin: 0.5rem 0;
+  padding-left: 1.25rem;
+  color: var(--muted);
+}
+.merge-box form.write {
+  margin-bottom: 0;
 }
 .replies {
   margin: 0.5rem 0 0 1rem;
 }
 pre.suggestion {
   overflow-x: auto;
-  padding: 0.5rem;
+  padding: 0.625rem 0.75rem;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
+  background: var(--panel);
 }
-input.token {
-  width: 100%;
-  padding: 0.4rem;
-  font-family: ui-monospace, monospace;
-}
-form.write input[type="number"] {
-  font: inherit;
-  padding: 0.3rem;
-  width: 9rem;
-}
+
 div.diff {
   margin: 0.5rem 0 0;
-  padding: 0.5rem 0;
+  padding: 0.25rem 0;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
   overflow-x: auto;
-  font-family: ui-monospace, monospace;
-  font-size: 0.85rem;
+  font-family: var(--mono);
+  font-size: 0.8125rem;
+  line-height: 1.6;
 }
 div.diff > .line {
   display: flex;
@@ -421,23 +1311,35 @@ div.diff > .line {
 div.diff .ln {
   /* Wide enough for the longest number shown (--ln-digits). */
   flex: 0 0 max(3.5rem, calc(var(--ln-digits, 0) * 1ch + 1rem));
-  padding: 0 0.5rem;
+  padding: 0 0.625rem;
   text-align: right;
-  color: var(--muted);
+  color: var(--subtle);
   text-decoration: none;
   user-select: none;
 }
 div.diff a.ln:hover {
-  text-decoration: underline;
+  color: var(--accent);
+  text-decoration: none;
 }
 div.diff .code {
-  padding: 0 0.75rem 0 0.25rem;
+  padding: 0 1rem 0 0.375rem;
 }
 div.diff > .add {
-  background: color-mix(in srgb, #2da44e 18%, transparent);
+  background: var(--add-bg);
+}
+div.diff > .add .ln {
+  background: var(--add-ln);
+  color: var(--fg);
 }
 div.diff > .del {
-  background: color-mix(in srgb, #cf222e 18%, transparent);
+  background: var(--del-bg);
+}
+div.diff > .del .ln {
+  background: var(--del-ln);
+  color: var(--fg);
+}
+div.diff > .hunk {
+  background: var(--hunk-bg);
 }
 div.diff > .hunk,
 div.diff > .note {
@@ -447,17 +1349,23 @@ div.diff > .note {
    across in-page navigations. */
 div.diff:not(.file) > .line:target,
 div.diff > .line.selected {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
+  background: color-mix(in srgb, #d4a72c 22%, transparent);
+  box-shadow: inset 3px 0 0 #d4a72c;
 }
 div.diff > .inline-threads,
 div.diff > .inline-form {
-  margin: 0.25rem 0.75rem 0.5rem 4rem;
-  padding: 0.5rem 0.75rem;
+  margin: 0.375rem 1rem 0.625rem 4rem;
+  padding: 0.75rem 1rem;
   border: 1px solid var(--line);
-  border-radius: 6px;
-  font-family: system-ui, sans-serif;
-  font-size: 1rem;
+  border-radius: var(--radius);
+  background: var(--bg);
+  box-shadow: var(--shadow);
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif;
+  font-size: 0.875rem;
   white-space: normal;
   max-width: 48rem;
 }
@@ -466,41 +1374,15 @@ div.diff > .inline-threads .reply {
   padding-left: 0.75rem;
   border-left: 2px solid var(--line);
 }
-.ci-passed {
-  color: var(--open);
-  border-color: var(--open);
-}
-.ci-failed,
-.ci-not_started {
-  color: var(--closed);
-  border-color: var(--closed);
-}
-.ci-queued,
-.ci-running {
-  color: var(--accent);
-  border-color: var(--accent);
-}
-.ci-cancelled,
-.ci-unknown,
-.ci-expired {
-  color: var(--muted);
-  border-style: dashed;
-}
-button.danger {
-  color: #fff;
-  background: #cf222e;
-  border-color: #cf222e;
-}
-.stars form.write {
-  align-items: center;
-  margin: 0.25rem 0;
-}
+
+/* ---- the rest -------------------------------------------------------------------- */
+
 progress {
   width: 100%;
   max-width: 24rem;
   height: 0.5rem;
+  accent-color: var(--primary);
 }
-
 /* Notifications: an unread one is marked at its edge. */
 .notifications li.unread {
   box-shadow: inset 3px 0 0 var(--accent);
@@ -508,24 +1390,51 @@ progress {
 .notifications form.write {
   margin-top: 0.25rem;
 }
-.repo-actions {
-  display: flex;
-  flex-wrap: wrap;
-  column-gap: 1.5rem;
+
+/* ---- small screens ----------------------------------------------------------------- */
+
+@media (max-width: 640px) {
+  .top {
+    padding: 0.5rem 1rem;
+    gap: 0.5rem;
+  }
+  .who .login {
+    display: none;
+  }
+  .who > a {
+    padding: 0.3rem 0.4rem;
+  }
+  main {
+    padding: 1rem 1rem 3rem;
+  }
+  .repo-bar,
+  .repo-tools {
+    width: 100%;
+  }
+  .repo-tools {
+    flex-wrap: nowrap;
+  }
+  .repo-tools .clone {
+    flex: 1;
+  }
+  .filter-form input {
+    width: 100%;
+  }
+  .filter-form > div {
+    flex: 1 1 8rem;
+  }
+  .readme {
+    padding: 0 1rem 1rem;
+  }
+  .readme > h2:first-child {
+    margin: 0 -1rem 1rem;
+    padding: 0.625rem 1rem;
+  }
+  div.diff > .inline-threads,
+  div.diff > .inline-form {
+    margin-left: 0.75rem;
+  }
 }
-/* A row of small forms, such as a webhook's Ping, Disable and Delete. */
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-fieldset {
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 0.5rem 0.75rem;
-}
-form.write fieldset label {
-  display: inline-flex;
-  gap: 0.25rem;
-  margin-right: 1rem;
+.pull-actions:empty {
+  display: none;
 }

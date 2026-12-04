@@ -168,7 +168,10 @@ export const CiRunsPage = Html.component({
                                 )
                             : null,
                         ),
-                      h.button.attr("type", "submit").children("Run CI"),
+                      h.button
+                        .class("primary")
+                        .attr("type", "submit")
+                        .children("Run CI"),
                     ),
             }),
         AsyncResult.match(h.queries.runs, {

@@ -230,7 +230,10 @@ export const FileEditPage = Html.component({
               sha === undefined ? "Create the file" : `Update ${path}`,
           }),
           h.p(
-            h.button.attr("type", "submit").children(`Commit to ${branch}`),
+            h.button
+              .class("primary")
+              .attr("type", "submit")
+              .children(`Commit to ${branch}`),
             " ",
             h.a.attr("href", cancel).children("Cancel"),
           ),

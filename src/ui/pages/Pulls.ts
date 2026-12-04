@@ -187,7 +187,10 @@ export const PullsPage = Html.component({
                   .children("Description (Markdown)"),
                 h.textarea.attrs({ id: "pull-body", name: "body", rows: "6" }),
                 draftCheckbox(h),
-                h.button.attr("type", "submit").children("Open pull request"),
+                h.button
+                  .class("primary")
+                  .attr("type", "submit")
+                  .children("Open pull request"),
               ),
             );
       return h.section(
@@ -436,7 +439,7 @@ function threadView<Msg>(
             `${base}/threads/${thread.id}/comments`,
             csrf,
             ...bodyField(h, `reply-${thread.id}`, "Reply (Markdown)"),
-            h.button.attr("type", "submit").children("Reply"),
+            h.button.class("primary").attr("type", "submit").children("Reply"),
           ),
       csrf === null || !mayResolve
         ? null
@@ -560,6 +563,7 @@ export const PullPage = Html.component({
                     ]),
                 ...bodyField(h, "review", "Review (Markdown)"),
                 h.button
+                  .class("primary")
                   .attrs({ type: "submit", name: "verdict", value: "comment" })
                   .children("Comment"),
                 ...(!writer || sameParty
@@ -621,7 +625,10 @@ export const PullPage = Html.component({
                     ),
                   ]
                 : []),
-              h.button.attr("type", "submit").children("Merge"),
+              h.button
+                .class("primary")
+                .attr("type", "submit")
+                .children("Merge"),
             );
 
       const stateForm =
@@ -868,6 +875,7 @@ export const PullPage = Html.component({
                             autocomplete: "off",
                           }),
                           h.button
+                            .class("primary")
                             .attr("type", "submit")
                             .children("Apply checked suggestions"),
                         )
@@ -900,9 +908,7 @@ export const PullPage = Html.component({
                     ),
                 ],
         }),
-        reviewForm,
-        draftForm,
-        stateForm,
+        h.div.class("pull-actions").children(reviewForm, draftForm, stateForm),
       );
     },
   })

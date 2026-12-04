@@ -346,7 +346,10 @@ export const BranchesPage = Html.component({
                   ? h.queries.repo.value.defaultBranch
                   : "",
               }),
-              h.button.attr("type", "submit").children("Create branch"),
+              h.button
+                .class("primary")
+                .attr("type", "submit")
+                .children("Create branch"),
             ),
         h.h2("Tags"),
         AsyncResult.match(h.queries.tags, {
@@ -418,7 +421,10 @@ export const BranchesPage = Html.component({
                   ? h.queries.repo.value.defaultBranch
                   : "",
               }),
-              h.button.attr("type", "submit").children("Create tag"),
+              h.button
+                .class("primary")
+                .attr("type", "submit")
+                .children("Create tag"),
             ),
       );
     },

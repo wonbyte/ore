@@ -172,7 +172,10 @@ export const IssuesPage = Html.component({
                     maxlength: String(MAX_TITLE),
                   }),
                   ...bodyField(h, "body", "Description (Markdown)"),
-                  h.button.attr("type", "submit").children("Open issue"),
+                  h.button
+                    .class("primary")
+                    .attr("type", "submit")
+                    .children("Open issue"),
                 ),
               ),
       });
@@ -212,7 +215,10 @@ export const IssuesPage = Html.component({
                   value: "#888888",
                   "aria-label": "Colour",
                 }),
-                h.button.attr("type", "submit").children("Create label"),
+                h.button
+                  .class("primary")
+                  .attr("type", "submit")
+                  .children("Create label"),
               ),
             );
       return h.section(
@@ -484,7 +490,10 @@ export const IssuePage = Html.component({
                 `${base}/comments`,
                 session.csrf,
                 ...bodyField(h, "comment", "Comment (Markdown)"),
-                h.button.attr("type", "submit").children("Comment"),
+                h.button
+                  .class("primary")
+                  .attr("type", "submit")
+                  .children("Comment"),
               ),
               !mayChange
                 ? null
@@ -537,7 +546,7 @@ export const IssuePage = Html.component({
       const triage =
         session === null || issue === null || !writes(session, role)
           ? null
-          : h.details.class("new").children(
+          : h.details.class("triage").children(
               h.summary("Labels, assignees and milestone"),
               writeForm(
                 h,
@@ -621,7 +630,10 @@ export const IssuePage = Html.component({
                   name: "assignees",
                   value: issue.assignees.join(", "),
                 }),
-                h.button.attr("type", "submit").children("Save"),
+                h.button
+                  .class("primary")
+                  .attr("type", "submit")
+                  .children("Save"),
               ),
             );
       return h.section(

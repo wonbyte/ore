@@ -140,7 +140,10 @@ export const ForkPage = Html.component({
                 }),
                 ` Copy only the ${repo.defaultBranch} branch`,
               ),
-              h.button.attr("type", "submit").children("Fork repository"),
+              h.button
+                .class("primary")
+                .attr("type", "submit")
+                .children("Fork repository"),
             );
           },
         }),

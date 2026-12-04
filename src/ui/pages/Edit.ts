@@ -301,7 +301,10 @@ export const EditPage = Html.component({
               }),
               ...editor(value.body),
               h.p(
-                h.button.attr("type", "submit").children("Save"),
+                h.button
+                  .class("primary")
+                  .attr("type", "submit")
+                  .children("Save"),
                 " ",
                 h.a.attr("href", back).children("Cancel"),
               ),

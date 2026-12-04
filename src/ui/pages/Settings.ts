@@ -144,7 +144,10 @@ export const SettingsPage = Html.component({
                   "aria-label":
                     "Days to live (empty: as long as this session's token)",
                 }),
-                h.button.attr("type", "submit").children("Create token"),
+                h.button
+                  .class("primary")
+                  .attr("type", "submit")
+                  .children("Create token"),
               ),
             ),
         h.h2("Organizations"),
@@ -168,7 +171,10 @@ export const SettingsPage = Html.component({
                 title: "Lower case letters, digits, '.', '_' or '-'",
                 autocomplete: "off",
               }),
-              h.button.attr("type", "submit").children("Create organization"),
+              h.button
+                .class("primary")
+                .attr("type", "submit")
+                .children("Create organization"),
             ),
         h.p
           .class("muted")

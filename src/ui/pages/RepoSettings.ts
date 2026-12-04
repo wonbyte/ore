@@ -218,7 +218,7 @@ export const RepoSettingsPage = Html.component({
                   .children(
                     "Only an admin of this repository, signed in with an admin-scoped token, can change its settings.",
                   )
-              : h.div(
+              : h.div.class("settings-sections").children(
                   h.h2("General"),
                   writeForm(
                     h,
@@ -257,7 +257,10 @@ export const RepoSettingsPage = Html.component({
                             .children(v),
                         ),
                       ),
-                    h.button.attr("type", "submit").children("Save"),
+                    h.button
+                      .class("primary")
+                      .attr("type", "submit")
+                      .children("Save"),
                   ),
                   h.h2("Collaborators"),
                   AsyncResult.match(h.queries.collaborators, {
@@ -310,7 +313,10 @@ export const RepoSettingsPage = Html.component({
                       required: "",
                     }),
                     roleSelect("read", "Role"),
-                    h.button.attr("type", "submit").children("Add"),
+                    h.button
+                      .class("primary")
+                      .attr("type", "submit")
+                      .children("Add"),
                   ),
                   h.h2("Branch and tag rules"),
                   AsyncResult.match(h.queries.rules, {
@@ -449,6 +455,7 @@ export const RepoSettingsPage = Html.component({
                           ),
                           h.button
                             .attr("type", "submit")
+                            .class("primary")
                             .children(rule === null ? "Add rule" : "Save rule"),
                         );
                       };
@@ -635,7 +642,10 @@ export const RepoSettingsPage = Html.component({
                       autocomplete: "off",
                       spellcheck: "false",
                     }),
-                    h.button.attr("type", "submit").children("Save secret"),
+                    h.button
+                      .class("primary")
+                      .attr("type", "submit")
+                      .children("Save secret"),
                   ),
                   h.h2("Mirror"),
                   h.p
@@ -693,7 +703,10 @@ export const RepoSettingsPage = Html.component({
                       title: SECRET_NAME_TITLE,
                       autocomplete: "off",
                     }),
-                    h.button.attr("type", "submit").children("Save mirror"),
+                    h.button
+                      .class("primary")
+                      .attr("type", "submit")
+                      .children("Save mirror"),
                   ),
                   h.h2("Webhooks"),
                   h.p
@@ -801,7 +814,10 @@ export const RepoSettingsPage = Html.component({
                         ),
                       ),
                     ),
-                    h.button.attr("type", "submit").children("Add webhook"),
+                    h.button
+                      .class("primary")
+                      .attr("type", "submit")
+                      .children("Add webhook"),
                   ),
                   h.h2("Rename"),
                   writeForm(

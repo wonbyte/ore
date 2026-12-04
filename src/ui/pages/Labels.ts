@@ -138,6 +138,7 @@ export const LabelsPage = Html.component({
                                 "aria-label": `Colour of ${label.name}`,
                               }),
                               h.button
+                                .class("primary")
                                 .attrs({
                                   type: "submit",
                                   "aria-label": `Save ${label.name}`,
