@@ -649,13 +649,19 @@ export const listPulls: ApiHandler = async (context) => {
       "unprocessable",
       "before must be a pull request number",
     );
-  if (state === "open")
+  // Logins are lower-case; a filter typed otherwise still finds them.
+  // Branch names are kept as typed.
+  const author = search.get("author")?.trim().toLowerCase() || null;
+  const base = search.get("base")?.trim() || null;
+  // The open index lists only numbers: filters read the records.
+  if (state === "open" && author === null && base === null)
     return json(await context.catalog.listOpenPulls(repo, before, limit));
-  const states: ReadonlySet<PullRequestState> =
-    state === "all" ? STATES : new Set([state as PullRequestState]);
   const { pulls, next } = await context.catalog.listPulls(
     repo,
-    states,
+    (pull) =>
+      (state === "all" || pull.state === state) &&
+      (author === null || pull.author === author) &&
+      (base === null || pull.base === base),
     before,
     limit,
   );

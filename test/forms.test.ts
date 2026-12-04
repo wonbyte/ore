@@ -1718,6 +1718,55 @@ describe("web UI forms", () => {
     ).toBe(404);
   });
 
+  it("filters the pull request list by author and base", async () => {
+    const { owner, writer, repo } = await pullFixture();
+    const viewer = await signIn(owner);
+    // A second pull request, by the writer, into another base.
+    const made = await call("PUT", `/api/repos/${repo}/branches/release`, {
+      token: owner.token,
+      body: { target: "main" },
+    });
+    expect(made.status).toBeLessThan(300);
+    const opened = await call("POST", `/api/repos/${repo}/pulls`, {
+      token: writer.token,
+      body: { title: "Into release", head: "feature", base: "release" },
+    });
+    expect(opened.status).toBe(201);
+    const page = async (query: string) =>
+      (
+        await call("GET", `/${repo}/pulls${query}`, {
+          headers: { cookie: viewer.cookie },
+        })
+      ).text();
+    const base = `/${repo}/pulls`;
+    const all = await page("");
+    expect(all).toContain("A change");
+    expect(all).toContain("Into release");
+    expect(all).toContain(`href="${base}?author=${writer.login}"`);
+    expect(all).toContain(`href="${base}?base=release"`);
+    const theirs = await page(`?author=${writer.login.toUpperCase()}`);
+    expect(theirs).toContain("Into release");
+    expect(theirs).not.toContain("A change");
+    expect(theirs).toContain(`href="${base}">Clear filters</a>`);
+    const intoMain = await page("?base=main&state=all");
+    expect(intoMain).toContain("A change");
+    expect(intoMain).not.toContain("Into release");
+    // Switching state keeps the filters.
+    expect(intoMain).toContain(`href="${base}?base=main"`);
+    expect(await page("?base=nope")).toContain(
+      "No open pull requests match these filters.",
+    );
+    const empty = await page("?author=&base=");
+    expect(empty).toContain("Into release");
+    expect(empty).not.toContain("Clear filters");
+    const api = (await (
+      await call("GET", `/api/repos/${repo}/pulls?base=release`, {
+        token: owner.token,
+      })
+    ).json()) as { pulls: { title: string }[] };
+    expect(api.pulls.map((pull) => pull.title)).toEqual(["Into release"]);
+  });
+
   it("applies checked suggestions from the pull request page", async () => {
     const { owner, writer, repo, headSha } = await pullFixture();
     const author = await signIn(owner);
@@ -1996,6 +2045,7 @@ describe("web UI forms", () => {
       })
     ).text();
     expect(html).toContain(`action="/${repo}/pulls"`);
+    expect(html).toContain("New pull request");
     expect(html).toContain('<option value="feature" selected');
     // The fixture's pull request already proposes feature into main.
     expect(
@@ -2043,7 +2093,7 @@ describe("web UI forms", () => {
     });
     const readerHtml = await readerPage.text();
     expect(readerHtml).toContain("From the browser");
-    expect(readerHtml).not.toContain(`action="/${repo}/pulls"`);
+    expect(readerHtml).not.toContain("New pull request");
   });
 
   it("creates labels and sets an issue's labels and assignees", async () => {
