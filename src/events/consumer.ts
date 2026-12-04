@@ -114,7 +114,6 @@ export async function consumePushEvents(
       kind: event.kind,
     });
   }
-  if (threads.length > 0) await notifyThreads(catalog, threads);
   for (const group of groups.values()) {
     try {
       // Newest first, matching the stored order.
@@ -144,4 +143,5 @@ export async function consumePushEvents(
       for (const message of group.messages) message.retry();
     }
   }
+  if (threads.length > 0) await notifyThreads(catalog, threads);
 }

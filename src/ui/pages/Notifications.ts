@@ -96,15 +96,15 @@ export const NotificationsPage = Html.component({
                               : []),
                           ),
                         h.a.attr("href", href).children(h.strong(entry.title)),
-                        h.p
-                          .class("muted")
-                          .children(
-                            `${entry.by} ${ACTIONS[entry.action] ?? entry.action} it · `,
-                            h.time
-                              .attr("datetime", entry.at)
-                              .children(date(entry.at)),
-                            ` · ${entry.reason === "participating" ? "participating" : "watching"}`,
-                          ),
+                        h.p.class("muted").children(
+                          // No actor: a push merged it (or closed it, by merging a
+                          // pull request that fixes it).
+                          `${entry.by === "" ? "A push" : entry.by} ${ACTIONS[entry.action] ?? entry.action} it · `,
+                          h.time
+                            .attr("datetime", entry.at)
+                            .children(date(entry.at)),
+                          ` · ${entry.reason === "participating" ? "participating" : "watching"}`,
+                        ),
                         ...(csrf !== null && entry.unread
                           ? [
                               writeForm(
