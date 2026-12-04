@@ -585,6 +585,14 @@ edit, of a comment or review thread too, notifies only the people it adds
 `/<owner>/<name>/number/N`, which redirects to the pull request with that
 number or else to the issue.
 
+### Templates
+
+A new issue's or pull request's description starts from the repository's
+template on its default branch: `ISSUE_TEMPLATE.md` or
+`PULL_REQUEST_TEMPLATE.md` (or the same name in lower case), looked for
+in `.ore/`, `.github/`, the root, then `docs/`, as CODEOWNERS is. A
+template larger than the description it would fill (32 KiB) is skipped.
+
 ### Blame
 
 `GET /api/repos/:owner/:name/blame?ref=&path=` says which commit last
@@ -1092,6 +1100,7 @@ route means an admin-scoped token is required.
 | `GET`/`POST /api/repos/:owner/:name/issues/:number/comments`            | read / signed in | list (`after`, `limit`); comment `{ body }`                                                                                                                                                                                                                                                                                 |
 | `GET /api/repos/:owner/:name/issues/:number/comments/:id`               | read             | one comment                                                                                                                                                                                                                                                                                                                 |
 | `PATCH /api/repos/:owner/:name/issues/:number/comments/:id`             | author           | `{ body }`                                                                                                                                                                                                                                                                                                                  |
+| `GET /api/repos/:owner/:name/templates`                                 | read             | `{ issue, pull }`: each `{ path, body }` or null, from the default branch                                                                                                                                                                                                                                                   |
 | `GET`/`POST /api/repos/:owner/:name/labels`                             | read / write     | list the labels; create `{ name, color, description? }`                                                                                                                                                                                                                                                                     |
 | `PATCH`/`DELETE /api/repos/:owner/:name/labels/:name`                   | write            | change `{ color?, description? }`; delete                                                                                                                                                                                                                                                                                   |
 | `GET`/`POST /api/repos/:owner/:name/milestones`                         | read / write     | list (`state`: open (default), closed or all; by due date) with `open` and `closed` issue counts; create `{ title, description?, dueOn? }` (YYYY-MM-DD)                                                                                                                                                                     |
@@ -1531,6 +1540,7 @@ read for the ore-ci deploy.
 | 6as  | CODEOWNERS: owners on a pull request's files, and a branch rule requiring their approval                          | done     |
 | 6at  | Auto-merge: merge a pull request on its own once nothing blocks it                                                | done     |
 | 6au  | Mentions: notify `@login`, and link `@login` and `#N` in Markdown                                                 | done     |
+| 6av  | Issue and pull request templates                                                                                  | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

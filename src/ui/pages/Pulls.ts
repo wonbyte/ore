@@ -16,6 +16,7 @@ import {
   ListPulls,
   PullReviews,
   PullThreads,
+  RepoTemplates,
 } from "../api";
 import type { Thread } from "../domain";
 import { checkList } from "./Checks";
@@ -33,6 +34,9 @@ import {
   stateBadge,
   draftBadge,
   draftCheckbox,
+  startText,
+  templateKey,
+  templateOf,
   writeForm,
 } from "../views";
 
@@ -64,6 +68,10 @@ export const PullsPage = Html.component({
     session: { query: CurrentSession, args: () => ({}) },
     repo: {
       query: GetRepo,
+      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+    },
+    templates: {
+      query: RepoTemplates,
       args: ({ props }) => ({ owner: props.owner, name: props.name }),
     },
     // Only for a viewer the form is for: listing branches costs an
@@ -191,7 +199,10 @@ export const PullsPage = Html.component({
                 h.label
                   .attr("for", "pull-body")
                   .children("Description (Markdown)"),
-                h.textarea.attrs({ id: "pull-body", name: "body", rows: "6" }),
+                h.textarea
+                  .attrs({ id: "pull-body", name: "body", rows: "6" })
+                  .key(templateKey(h.queries.templates))
+                  .onMount(startText(templateOf(h.queries.templates, "pull"))),
                 draftCheckbox(h),
                 h.button
                   .class("primary")
@@ -312,6 +323,7 @@ export const PullsPage = Html.component({
       GetRepo.layer,
       ListBranches.layer,
       ListPulls.layer,
+      RepoTemplates.layer,
     ]),
   );
 

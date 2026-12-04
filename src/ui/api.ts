@@ -47,6 +47,7 @@ import {
   Tags,
   Collaborators,
   Labels,
+  Templates,
   Reviews,
   Tokens,
   SshKeys,
@@ -998,6 +999,25 @@ export class RepoLabels extends Query.Service<RepoLabels>()("ore/RepoLabels", {
       const ore = yield* Ore;
       return ({ owner, name }) =>
         ore.get(`${repoPath(owner, name)}/labels`, Labels);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A repository's issue and pull request templates.
+export class RepoTemplates extends Query.Service<RepoTemplates>()(
+  "ore/RepoTemplates",
+  {
+    args: RepoArgs,
+    success: Templates,
+    error: ApiError,
+    staleTime: "1 minute",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name }) =>
+        ore.get(`${repoPath(owner, name)}/templates`, Templates);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

@@ -14,6 +14,7 @@ import {
   ListIssues,
   RepoLabels,
   RepoMilestones,
+  RepoTemplates,
 } from "../api";
 import type { Issue } from "../domain";
 import { AppRoute } from "../routes";
@@ -27,6 +28,9 @@ import {
   writesLocked,
   repoHeader,
   stateBadge,
+  startText,
+  templateKey,
+  templateOf,
   writeForm,
   writes,
 } from "../views";
@@ -87,6 +91,10 @@ export const IssuesPage = Html.component({
     session: { query: CurrentSession, args: () => ({}) },
     repo: {
       query: GetRepo,
+      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+    },
+    templates: {
+      query: RepoTemplates,
       args: ({ props }) => ({ owner: props.owner, name: props.name }),
     },
     issues: {
@@ -173,7 +181,15 @@ export const IssuesPage = Html.component({
                     required: "",
                     maxlength: String(MAX_TITLE),
                   }),
-                  ...bodyField(h, "body", "Description (Markdown)"),
+                  h.label
+                    .attr("for", "body")
+                    .children("Description (Markdown)"),
+                  h.textarea
+                    .attrs({ id: "body", name: "body", rows: "6" })
+                    .key(templateKey(h.queries.templates))
+                    .onMount(
+                      startText(templateOf(h.queries.templates, "issue")),
+                    ),
                   h.button
                     .class("primary")
                     .attr("type", "submit")
@@ -393,7 +409,12 @@ export const IssuesPage = Html.component({
     },
   })
   .pipe(
-    Component.provide([CurrentSession.layer, GetRepo.layer, ListIssues.layer]),
+    Component.provide([
+      CurrentSession.layer,
+      GetRepo.layer,
+      ListIssues.layer,
+      RepoTemplates.layer,
+    ]),
   );
 
 export const IssuePage = Html.component({

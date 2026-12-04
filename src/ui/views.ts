@@ -4,10 +4,10 @@
 import { linkMentions } from "../mentions";
 import { Effect, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { Mount, type View } from "effect/ui";
+import { Component, Mount, type View } from "effect/ui";
 import { Markdown, MarkdownParser, type Html } from "effect/ui/html";
 import { MAX_SUGGESTIONS_PER_COMMIT } from "../catalog/limits";
-import type { ApiError, Commit } from "./domain";
+import type { ApiError, Commit, Templates } from "./domain";
 import { AppRoute } from "./routes";
 
 export type Tab = "code" | "pulls" | "issues" | "ci" | "activity" | "settings";
@@ -132,6 +132,39 @@ export function repoHeader<Msg>(
 // Markdown past this size is shown as plain text: parsing it on every
 // render would cost more than it shows.
 const MAX_MARKDOWN_CHARS = 200_000;
+
+// What a new issue's or pull request's description starts from: the
+// repository's template once it has loaded, else nothing.
+export function templateOf(
+  templates: AsyncResult.AsyncResult<typeof Templates.Type, ApiError>,
+  kind: "issue" | "pull",
+): string {
+  return AsyncResult.isSuccess(templates)
+    ? (templates.value[kind]?.body ?? "")
+    : "";
+}
+
+// A textarea's starting text, set once when it mounts (a textarea's
+// value is not an attribute); typing is never overwritten. Key the
+// textarea by `templateKey` so it mounts again once the template loads.
+const StartText = Mount.make(
+  "StartText",
+  { args: { text: Schema.String } },
+  (node: { value: string }, { text }) =>
+    Effect.sync(() => {
+      if (node.value === "") node.value = text;
+    }),
+);
+
+export function startText(text: string) {
+  return StartText({ text }).pipe(Mount.map(() => Component.noop));
+}
+
+export function templateKey(
+  templates: AsyncResult.AsyncResult<unknown, unknown>,
+): string {
+  return AsyncResult.isSuccess(templates) ? "template" : "blank";
+}
 
 // User-written Markdown, rendered without raw HTML and with only safe
 // URLs (the parser's rules). In a repository's issues, pull requests and
