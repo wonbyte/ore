@@ -1432,11 +1432,9 @@ function movedSettings(answer: unknown): string {
 function moveRefusal(status: number, message: string): FormError | undefined {
   return status === 409 && message.endsWith("is taken by another repository")
     ? "name-taken"
-    : status === 409 && message.includes("still holds the records")
-      ? "name-taken"
-      : status === 422 && message.startsWith("the repository is already")
-        ? "same-name"
-        : undefined;
+    : status === 422 && message.startsWith("the repository is already")
+      ? "same-name"
+      : undefined;
 }
 
 // POST /<owner>/<name>/rename: a new name, on the settings page.

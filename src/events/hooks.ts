@@ -284,7 +284,11 @@ export async function deliverEvents(
   for (const group of byRepo.values()) {
     const first = group[0]!;
     try {
-      const repo = await catalog.getRepo(first.owner, first.repo);
+      const repo = await catalog.findRepo(
+        first.owner,
+        first.repo,
+        first.generation,
+      );
       if (
         repo === null ||
         repo.generation !== first.generation ||

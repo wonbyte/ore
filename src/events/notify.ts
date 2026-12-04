@@ -86,7 +86,7 @@ export async function notifyThreads(
       const repoKey = `${event.owner}/${event.repo}`;
       let loading = repos.get(repoKey);
       if (loading === undefined) {
-        loading = catalog.getRepo(event.owner, event.repo);
+        loading = catalog.findRepo(event.owner, event.repo, event.generation);
         repos.set(repoKey, loading);
       }
       const repo = await loading;
@@ -187,9 +187,13 @@ export function merge(
   current: readonly NotificationEntry[],
   incoming: readonly NotificationEntry[],
 ): NotificationEntry[] {
-  const byId = new Map(current.map((entry) => [entry.id, entry]));
+  // One entry per thread: by the repository's generation, not its name,
+  // which a rename or transfer changes.
+  const thread = (entry: NotificationEntry) =>
+    `${entry.generation}/${entry.kind}/${entry.number}`;
+  const byId = new Map(current.map((entry) => [thread(entry), entry]));
   for (const entry of incoming) {
-    const known = byId.get(entry.id);
+    const known = byId.get(thread(entry));
     if (
       known !== undefined &&
       (known.at > entry.at ||
@@ -198,7 +202,7 @@ export function merge(
           known.by === entry.by))
     )
       continue;
-    byId.set(entry.id, {
+    byId.set(thread(entry), {
       ...entry,
       // Once participating, an entry stays so until the thread is read.
       reason:

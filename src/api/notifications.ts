@@ -98,7 +98,11 @@ export const listNotifications: ApiHandler = async (context) => {
     let known = repos.get(key);
     if (known === undefined) {
       known = (async () => {
-        const repo = await context.catalog.getRepo(entry.owner, entry.name);
+        const repo = await context.catalog.findRepo(
+          entry.owner,
+          entry.name,
+          entry.generation,
+        );
         if (
           repo === null ||
           repo.generation !== entry.generation ||

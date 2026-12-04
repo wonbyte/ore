@@ -126,9 +126,10 @@ export async function renderPage(
       ),
     ),
   );
+  // Temporary: another repository may take the earlier name.
   if (moved !== null && segments !== null)
     return new Response(null, {
-      status: 301,
+      status: 302,
       headers: {
         location: moved + target.slice(segments[0].length),
         "cache-control": "no-store",

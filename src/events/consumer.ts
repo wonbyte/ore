@@ -129,7 +129,11 @@ export async function consumePushEvents(
       );
       // By the name the push was made under: the repository may have been
       // renamed or transferred since, and its records live at its home.
-      const repo = await catalog.getRepo(group.owner, group.name);
+      const repo = await catalog.findRepo(
+        group.owner,
+        group.name,
+        group.generation,
+      );
       const outcome =
         repo === null || repo.generation !== group.generation
           ? "stale"

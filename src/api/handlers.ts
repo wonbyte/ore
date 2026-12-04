@@ -25,7 +25,7 @@ import {
   type UserRecord,
   type Visibility,
 } from "../catalog/model";
-import { HttpError, unauthorized } from "../errors";
+import { HttpError, isHttpError, unauthorized } from "../errors";
 import type { BranchRule, BranchRules, Role, TagRule } from "../git/policy";
 import { roleAtLeast } from "../git/policy";
 import { isValidBranchName, isValidBranchPattern } from "../git/refs";
@@ -1286,7 +1286,9 @@ export const updateRepo: ApiHandler = async (context) => {
 // POST /api/repos/:owner/:name/rename: `{ name }`, and
 // POST /api/repos/:owner/:name/transfer: `{ owner, name? }`, the new
 // owner being the caller or an organisation they administer. Admins of
-// the repository only, with an admin-scoped token. Everything moves with
+// the repository rename it; only its owner (the user, an admin of the
+// owning organisation, or a site admin) transfers it. Both need an
+// admin-scoped token. Everything moves with
 // it (issues, pull requests, collaborators, rules, CI, hooks, releases);
 // clones, links and API calls by an earlier name keep working until
 // another repository takes that name.
@@ -1326,7 +1328,21 @@ async function moveRepo(
       "unprocessable",
       `the repository is already ${owner}/${name}`,
     );
-  if (owner !== repo.owner) await authoriseOwner(context, principal, owner);
+  if (owner !== repo.owner) {
+    // Giving a repository away is its owner's call: the user, an admin of
+    // the owning organisation, or a site admin, not a collaborator with
+    // admin, who could otherwise take it into their own account.
+    try {
+      await authoriseOwner(context, principal, repo.owner);
+    } catch (error) {
+      if (!isHttpError(error) || error.status !== 403) throw error;
+      throw new HttpError(
+        "forbidden",
+        "only the repository's owner can transfer it",
+      );
+    }
+    await authoriseOwner(context, principal, owner);
+  }
   const moved = await context.catalog.moveRepo(repo, owner, name);
   context.logger.info(transfer ? "repo.transferred" : "repo.renamed", {
     from: `${repo.owner}/${repo.name}`,
