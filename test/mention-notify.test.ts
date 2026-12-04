@@ -6,6 +6,7 @@ import { env, runDurableObjectAlarm } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { artifactsRepoName } from "../src/catalog/model";
 import {
+  BASE,
   basic,
   call,
   createRepo,
@@ -145,6 +146,64 @@ describe("mentions", () => {
       action: "edited",
       reason: "mention",
     });
+
+    // So does an edit of a comment.
+    const third = await createUser();
+    await call("PUT", `/api/repos/${repo}/collaborators/${third.login}`, {
+      token: owner.token,
+      body: { role: "read" },
+    });
+    const comment = (await (
+      await call("POST", `/api/repos/${repo}/issues/${number}/comments`, {
+        token: writer.token,
+        body: { body: "first" },
+      })
+    ).json()) as { id: string };
+    expect(
+      (
+        await call(
+          "PATCH",
+          `/api/repos/${repo}/issues/${number}/comments/${comment.id}`,
+          { token: writer.token, body: { body: `first, @${third.login}` } },
+        )
+      ).status,
+    ).toBe(200);
+    await deliver(owner.login, name);
+    const edited = await inboxWhen(third, (b) => b.notifications.length > 0);
+    expect(edited.notifications[0]).toMatchObject({
+      action: "comment_edited",
+      reason: "mention",
+    });
+    // An edit that adds nobody queues nothing new for the owner.
+    expect((await inbox(owner)).notifications[0]!.action).toBe("commented");
+  });
+
+  it("redirect #n to a private pull request for a signed-in browser", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const repo = `${owner.login}/${name}`;
+    const main = await push(owner, repo, "refs/heads/main");
+    await push(owner, repo, "refs/heads/topic", main);
+    const opened = await call("POST", `/api/repos/${repo}/pulls`, {
+      token: owner.token,
+      body: { title: "T", head: "topic" },
+    });
+    const { number } = (await opened.json()) as { number: number };
+    const signedIn = await call("POST", "/login", {
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        origin: BASE,
+      },
+      rawBody: new URLSearchParams({ token: owner.token }).toString(),
+    });
+    const cookie = (signedIn.headers.get("set-cookie") ?? "").split(";")[0]!;
+    const link = await call("GET", `/${repo}/number/${number}`, {
+      headers: { cookie },
+    });
+    expect(link.headers.get("location")).toBe(`/${repo}/pulls/${number}`);
+    // Signed out, a private repository is not found: the issue page says so.
+    const anonymous = await call("GET", `/${repo}/number/${number}`);
+    expect(anonymous.headers.get("location")).toBe(`/${repo}/issues/${number}`);
   });
 
   it("are heard in a draft, which notifies nobody else", async () => {

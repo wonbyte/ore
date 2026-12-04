@@ -1,76 +1,119 @@
 // Mentions and references in user-written Markdown: `@login` names a
 // user (who is notified), `#123` an issue or pull request of the same
-// repository. Both count only in prose: not inside code (fenced blocks or
-// inline spans), links or autolinks, and only after the start of a line,
-// a space or an opening bracket, so e-mail addresses and URL fragments
-// are left alone. Kept free of imports so the web UI's browser bundle can
+// repository. Both count only in prose: not inside code (fenced or
+// indented blocks, inline spans), links or autolinks, and never right
+// after a word character, so e-mail addresses and URL fragments are left
+// alone. Kept free of imports so the web UI's browser bundle can
 // link them as the API notifies them.
 
 // Mentions per text that notify; more are linked but not notified.
 export const MAX_MENTIONS = 20;
 
-// What a mention or reference may follow.
-const BEFORE = /[\s([{]/;
+// What a mention or reference may follow: a space, an opening bracket,
+// emphasis or a quote, never a word character (so e-mail addresses and
+// URL fragments are left alone).
+const BEFORE = /[\s([{*_~"'>]/;
 
-const MENTION = /^@([a-z0-9][a-z0-9_-]*(?:\.[a-z0-9_-]+)*)/i;
+// A login's characters (NAME_PATTERN in src/catalog/model.ts); trailing
+// dots are taken as punctuation.
+const MENTION = /^@([a-z0-9][a-z0-9._-]*)/i;
+const MAX_LOGIN = 63;
 const REFERENCE = /^#([1-9][0-9]{0,8})(?![0-9a-z_])/i;
 
-type Piece =
-  | { readonly kind: "prose"; readonly text: string }
-  | { readonly kind: "kept"; readonly text: string };
+type Range = readonly [start: number, end: number];
 
-// The text cut into prose, where mentions count, and the rest (code,
-// links and autolinks), kept as written.
-function pieces(text: string): Piece[] {
-  const out: Piece[] = [];
-  let prose = "";
-  const keep = (kept: string) => {
-    if (prose !== "") out.push({ kind: "prose", text: prose });
-    prose = "";
-    out.push({ kind: "kept", text: kept });
+// The parts of the text where mentions do not count, in order: fenced and
+// indented code blocks, inline code spans, links, images, autolinks and
+// escaped characters.
+function keptRanges(text: string): Range[] {
+  const kept: Range[] = [];
+  const lines: Range[] = [];
+  for (let at = 0; at <= text.length;) {
+    const newline = text.indexOf("\n", at);
+    const end = newline === -1 ? text.length : newline;
+    lines.push([at, end]);
+    at = end + 1;
+  }
+  // Whether an indented line here starts or continues a code block (not
+  // right after a paragraph line, which it would continue).
+  let codeMayStart = true;
+  let paragraph: number | null = null;
+  const endParagraph = (end: number) => {
+    if (paragraph !== null) inline(text, paragraph, end, kept);
+    paragraph = null;
   };
-  let i = 0;
-  let lineStart = true;
-  while (i < text.length) {
-    const rest = text.slice(i);
-    // A fenced code block, to its closing fence or the end.
-    if (lineStart) {
-      const fence = /^( {0,3})(`{3,}|~{3,})[^\n]*(?:\n|$)/.exec(rest);
-      if (fence !== null) {
-        const marker = fence[2] as string;
-        const close = new RegExp(
-          `\\n {0,3}${marker[0] === "`" ? "`" : "~"}{${marker.length},}[ \\t]*(?=\\n|$)`,
-        );
-        const after = rest.slice(fence[0].length - 1);
-        const found = close.exec(after);
-        const end =
-          found === null
-            ? rest.length
-            : fence[0].length - 1 + found.index + found[0].length;
-        keep(rest.slice(0, end));
-        i += end;
-        lineStart = false;
-        continue;
+  for (let index = 0; index < lines.length; index++) {
+    const [start, end] = lines[index] as Range;
+    const line = text.slice(start, end);
+    const fence = /^[ \t]*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (
+      fence !== null &&
+      !((fence[1] as string)[0] === "`" && (fence[2] as string).includes("`"))
+    ) {
+      endParagraph(start);
+      const marker = fence[1] as string;
+      const close = new RegExp(
+        `^[ \\t]*\\${marker[0]}{${marker.length},}[ \\t]*$`,
+      );
+      let last = lines.length - 1;
+      for (let next = index + 1; next < lines.length; next++) {
+        const [s, e] = lines[next] as Range;
+        if (close.test(text.slice(s, e))) {
+          last = next;
+          break;
+        }
       }
+      kept.push([start, (lines[last] as Range)[1]]);
+      index = last;
+      codeMayStart = true;
+      continue;
     }
+    if (line.trim() === "") {
+      endParagraph(start);
+      codeMayStart = true;
+      continue;
+    }
+    if (codeMayStart && paragraph === null && /^(?: {4}|\t)/.test(line)) {
+      kept.push([start, end]);
+      continue;
+    }
+    codeMayStart = false;
+    if (paragraph === null) paragraph = start;
+  }
+  endParagraph(text.length);
+  return kept.sort((a, b) => a[0] - b[0]);
+}
+
+// Inline code, links, autolinks and escapes within one paragraph.
+function inline(text: string, from: number, to: number, kept: Range[]): void {
+  for (let i = from; i < to;) {
     const char = text[i] as string;
+    const rest = text.slice(i, to);
+    if (char === "\\" && i + 1 < to) {
+      // An escaped character is never a mention's start.
+      kept.push([i, i + 2]);
+      i += 2;
+      continue;
+    }
     if (char === "`") {
-      // An inline code span: a run of backticks to the same run.
-      const run = /^`+/.exec(rest)?.[0] as string;
-      const close = rest.indexOf(run, run.length);
-      if (close !== -1) {
-        keep(rest.slice(0, close + run.length));
-        i += close + run.length;
-        lineStart = false;
-        continue;
-      }
+      // An inline code span: a run of backticks to a run of the same
+      // length, within the paragraph.
+      const run = (/^`+/.exec(rest) as RegExpExecArray)[0];
+      const close = new RegExp(`(?<!\`)\`{${run.length}}(?!\`)`, "g");
+      close.lastIndex = run.length;
+      const found = close.exec(rest);
+      if (found !== null) {
+        const end = i + found.index + run.length;
+        kept.push([i, end]);
+        i = end;
+      } else i += run.length;
+      continue;
     }
     if (char === "<") {
       const auto = /^<[a-z][a-z0-9+.-]*:[^\s<>]*>/i.exec(rest);
       if (auto !== null) {
-        keep(auto[0]);
+        kept.push([i, i + auto[0].length]);
         i += auto[0].length;
-        lineStart = false;
         continue;
       }
     }
@@ -78,64 +121,71 @@ function pieces(text: string): Piece[] {
       // A link or image: its text and destination are the author's.
       const link = /^!?\[[^\]\n]*\](?:\([^)\n]*\)|\[[^\]\n]*\])?/.exec(rest);
       if (link !== null && link[0].length > (char === "!" ? 2 : 1)) {
-        keep(link[0]);
+        kept.push([i, i + link[0].length]);
         i += link[0].length;
-        lineStart = false;
         continue;
       }
     }
-    if (char === "\\" && i + 1 < text.length) {
-      // An escaped character is never a mention's start.
-      prose += text.slice(i, i + 2);
-      i += 2;
-      lineStart = false;
-      continue;
-    }
-    prose += char;
-    lineStart = char === "\n";
     i++;
   }
-  if (prose !== "") out.push({ kind: "prose", text: prose });
-  return out;
 }
 
-// Calls `found` for each mention or reference in a prose piece.
-function scan(
-  text: string,
-  found: (
-    at: number,
-    match: string,
-    kind: "mention" | "reference",
-    value: string,
-  ) => void,
-): void {
+interface Found {
+  readonly at: number;
+  readonly match: string;
+  readonly kind: "mention" | "reference";
+  readonly value: string;
+}
+
+// Each mention or reference in the text's prose, in order.
+function scan(text: string): Found[] {
+  const kept = keptRanges(text);
+  const out: Found[] = [];
+  let range = 0;
   for (let i = 0; i < text.length; i++) {
+    while (range < kept.length && (kept[range] as Range)[1] <= i) range++;
+    const next = kept[range];
+    if (next !== undefined && next[0] <= i) {
+      i = next[1] - 1;
+      continue;
+    }
     const char = text[i];
     if (char !== "@" && char !== "#") continue;
     if (i > 0 && !BEFORE.test(text[i - 1] as string)) continue;
-    const rest = text.slice(i);
-    const match = char === "@" ? MENTION.exec(rest) : REFERENCE.exec(rest);
+    const rest = text.slice(i, next === undefined ? text.length : next[0]);
+    if (char === "#") {
+      const match = REFERENCE.exec(rest);
+      if (match === null) continue;
+      out.push({
+        at: i,
+        match: match[0],
+        kind: "reference",
+        value: match[1] as string,
+      });
+      i += match[0].length - 1;
+      continue;
+    }
+    const match = MENTION.exec(rest);
     if (match === null) continue;
-    found(
-      i,
-      match[0],
-      char === "@" ? "mention" : "reference",
-      (match[1] as string).toLowerCase(),
-    );
+    const login = (match[1] as string).replace(/\.+$/, "");
     i += match[0].length - 1;
+    if (login.length > MAX_LOGIN) continue;
+    out.push({
+      at: i - match[0].length + 1,
+      match: `@${login}`,
+      kind: "mention",
+      value: login.toLowerCase(),
+    });
   }
+  return out;
 }
 
 // The logins a text mentions, lower case, first mention first, at most
 // MAX_MENTIONS.
 export function mentions(text: string): string[] {
   const found: string[] = [];
-  for (const piece of pieces(text)) {
-    if (piece.kind !== "prose") continue;
-    scan(piece.text, (_at, _match, kind, value) => {
-      if (kind === "mention" && !found.includes(value)) found.push(value);
-    });
-  }
+  for (const { kind, value } of scan(text))
+    if (kind === "mention" && !found.includes(value)) found.push(value);
   return found.slice(0, MAX_MENTIONS);
 }
 
@@ -160,22 +210,16 @@ export function linkMentions(
   repo: { readonly owner: string; readonly name: string } | null,
 ): string {
   let out = "";
-  for (const piece of pieces(text)) {
-    if (piece.kind !== "prose") {
-      out += piece.text;
-      continue;
-    }
-    let last = 0;
-    scan(piece.text, (at, match, kind, value) => {
-      if (kind === "reference" && repo === null) return;
-      const href =
-        kind === "mention"
-          ? `/${value}`
-          : `/${repo?.owner}/${repo?.name}/number/${value}`;
-      out += `${piece.text.slice(last, at)}[${match}](${href})`;
-      last = at + match.length;
-    });
-    out += piece.text.slice(last);
+  let last = 0;
+  for (const { at, match, kind, value } of scan(text)) {
+    if (kind === "reference" && repo === null) continue;
+    const href =
+      kind === "mention"
+        ? `/${value}`
+        : `/${repo?.owner}/${repo?.name}/number/${value}`;
+    out += `${text.slice(last, at)}[${match}](${href})`;
+    last = at + match.length;
   }
+  out += text.slice(last);
   return out;
 }

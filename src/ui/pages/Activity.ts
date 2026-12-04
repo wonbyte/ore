@@ -50,6 +50,7 @@ const PULL_VERBS: Record<string, string> = {
   ready_for_review: "marked ready for review",
   converted_to_draft: "turned into a draft",
   commented: "commented on",
+  comment_edited: "edited a comment on",
   thread_resolved: "resolved a thread on",
   thread_reopened: "reopened a thread on",
   auto_merge_enabled: "turned on auto-merge for",

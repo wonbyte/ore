@@ -21,7 +21,7 @@
 // posted: a review of an older commit would never count and its line
 // numbers would point nowhere.
 
-import { mentionField, mentions } from "../mentions";
+import { mentionField, mentions, newMentions } from "../mentions";
 import {
   MAX_COMMENT_BYTES,
   MAX_FINDINGS_PER_REVIEW,
@@ -649,12 +649,14 @@ export const updateThread: ApiHandler = async (context) => {
   const at = new Date().toISOString();
   // Whether this call, in its winning attempt, flipped the flag.
   let flipped = false;
+  let before = "";
   const updated = await context.catalog.updateThread(
     repo,
     pull.number,
     thread.id,
     (current) => {
       flipped = resolved !== undefined && resolved !== current.resolved;
+      before = current.body;
       const { resolvedBy: _by, resolvedAt: _at, ...rest } = current;
       const next: ThreadRecord =
         resolved === undefined || resolved === current.resolved
@@ -676,6 +678,7 @@ export const updateThread: ApiHandler = async (context) => {
       by,
       { threadId: thread.id },
     );
+  await mentionEdit(context, repo, pull, by, thread.id, before, edited);
   return json(updated);
 };
 
@@ -711,6 +714,7 @@ export const updateComment: ApiHandler = async (context) => {
   const body = await readJson<Record<string, unknown>>(context.request);
   const edited = text(body["body"], "body", MAX_COMMENT_BYTES, true);
   const by = principal.user.login;
+  let before = "";
   const updated = await context.catalog.updateComment(
     repo,
     pull.number,
@@ -719,8 +723,29 @@ export const updateComment: ApiHandler = async (context) => {
     (current) => {
       if (current.author !== by)
         throw new HttpError("forbidden", "only the author edits a comment");
+      before = current.body;
       return { ...current, body: edited, editedAt: new Date().toISOString() };
     },
   );
+  await mentionEdit(context, repo, pull, by, thread.id, before, edited);
   return json(updated);
 };
+
+// An edit of a thread's comment tells only the people it newly mentions.
+async function mentionEdit(
+  context: ApiContext,
+  repo: Parameters<typeof emit>[1],
+  pull: Parameters<typeof emit>[2],
+  by: string,
+  threadId: string,
+  before: string,
+  edited: string | undefined,
+): Promise<void> {
+  if (edited === undefined) return;
+  const added = newMentions(before, edited);
+  if (added.length > 0)
+    await emit(context, repo, pull, "comment_edited", by, {
+      threadId,
+      mentions: added,
+    });
+}
