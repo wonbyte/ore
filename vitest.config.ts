@@ -1,5 +1,6 @@
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
-import { defineConfig } from "vitest/config";
+import { readFile } from "node:fs/promises";
+import { defineConfig, type Plugin } from "vitest/config";
 import { FakeCi } from "./test/helpers/fake-ci.ts";
 import { FakeStrataDb } from "./test/helpers/fake-stratadb.ts";
 
@@ -18,11 +19,35 @@ process.env["ADMIN_TOKEN"] = "test-admin-token";
 process.env["PAT_PEPPER"] = "test-pat-pepper";
 process.env["CI_SECRETS_KEY"] = "test-ci-secrets-key-0123456789abcdef";
 
+// The pool sends a test file the modules it imports in one WebSocket
+// message, each module with its source map inlined, and workerd refuses a
+// message over 32 MiB, ending the run of whatever test file asked. The
+// largest graphs (pulls, forms) had grown to about 33.6 MB, three fifths
+// of it the source maps of dependencies such as effect, so dependencies
+// are loaded without them (about 13.4 MB): a stack frame inside one shows
+// its compiled code. ore's own files keep their maps.
+function withoutDependencyMaps(): Plugin {
+  return {
+    name: "ore:without-dependency-maps",
+    enforce: "pre",
+    async load(id) {
+      const file = id.split("?")[0] ?? id;
+      if (!/\/node_modules\/.*\.m?js$/.test(file)) return null;
+      const code = await readFile(file, "utf8");
+      return {
+        code: code.replace(/\n\/\/# sourceMappingURL=\S+\s*$/, "\n"),
+        map: { mappings: "" },
+      };
+    },
+  };
+}
+
 const fake = new FakeStrataDb("test-stratadb-token");
 const ci = new FakeCi();
 
 export default defineConfig({
   plugins: [
+    withoutDependencyMaps(),
     cloudflareTest({
       wrangler: { configPath: "./wrangler.jsonc" },
       miniflare: {
