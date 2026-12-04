@@ -414,7 +414,8 @@ div.diff > .line {
   min-width: max-content;
 }
 div.diff .ln {
-  flex: 0 0 3.5rem;
+  /* Wide enough for the longest number shown (--ln-digits). */
+  flex: 0 0 max(3.5rem, calc(var(--ln-digits, 0) * 1ch + 1rem));
   padding: 0 0.5rem;
   text-align: right;
   color: var(--muted);
@@ -437,7 +438,10 @@ div.diff > .hunk,
 div.diff > .note {
   color: var(--muted);
 }
-div.diff > .line:target {
+/* A file's lines are marked by the client (.selected): :target stays put
+   across in-page navigations. */
+div.diff:not(.file) > .line:target,
+div.diff > .line.selected {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }

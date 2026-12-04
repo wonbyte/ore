@@ -7,6 +7,7 @@ import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { GetRepo, SearchCode } from "../api";
 import { AppRoute } from "../routes";
+import { MAX_NUMBERED_LINES } from "./Blob";
 import { administers, failed, loading, repoHeader } from "../views";
 
 export const SearchPage = Html.component({
@@ -171,29 +172,42 @@ export const SearchPage = Html.component({
                       ),
                       result.lines.length === 0
                         ? null
-                        : h.div.class("diff").children(
-                            result.lines.map((line) =>
-                              h.div
-                                .key(String(line.line))
-                                .class("line")
-                                .children(
-                                  h.a
-                                    .class("ln")
-                                    .attr(
-                                      "href",
-                                      `${AppRoute.Blob.href({
-                                        params: { owner, name },
-                                        search: {
-                                          ref: value.commit ?? value.ref,
-                                          path: result.path,
-                                        },
-                                      })}#L${line.line}`,
-                                    )
-                                    .children(String(line.line)),
-                                  h.span.class("code").children(line.text),
-                                ),
+                        : h.div
+                            .class("diff")
+                            .attr(
+                              "style",
+                              `--ln-digits: ${String(Math.max(...result.lines.map((line) => line.line))).length}`,
+                            )
+                            .children(
+                              result.lines.map((line) =>
+                                h.div
+                                  .key(String(line.line))
+                                  .class("line")
+                                  .children(
+                                    h.a
+                                      .class("ln")
+                                      .attr(
+                                        "href",
+                                        `${AppRoute.Blob.href({
+                                          params: { owner, name },
+                                          search: {
+                                            ref: value.commit ?? value.ref,
+                                            path: result.path,
+                                          },
+                                        })}${
+                                          // Only where the file page has
+                                          // line anchors.
+                                          (result.lineCount ?? Infinity) <=
+                                          MAX_NUMBERED_LINES
+                                            ? `#L${line.line}`
+                                            : ""
+                                        }`,
+                                      )
+                                      .children(String(line.line)),
+                                    h.span.class("code").children(line.text),
+                                  ),
+                              ),
                             ),
-                          ),
                     ),
                   ),
                 ),

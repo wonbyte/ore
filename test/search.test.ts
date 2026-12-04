@@ -95,6 +95,7 @@ describe("code search", () => {
         { line: 3, text: "// HELLO again" },
       ],
       count: 2,
+      lineCount: 3,
     });
 
     const exact = await find("q=HELLO&case=sensitive");
@@ -111,6 +112,7 @@ describe("code search", () => {
         pathMatch: true,
         lines: [],
         count: 0,
+        lineCount: 3,
       },
     ]);
     // The directory searched is not part of what a path must match.

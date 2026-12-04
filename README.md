@@ -506,7 +506,7 @@ trees and 500 files (16 MiB in all, each at most 256 KiB; a file not
 read, for its size or once 16 MiB are spent, is matched by its path only
 and counted in `skipped`) and lists at most 100 matching files, in tree
 order, with up to 5 matching lines each (`count` says how many there
-were). A path matches by its part below `path`. When a bound stops it
+were, `lineCount` how long the file is). A path matches by its part below `path`. When a bound stops it
 before the end of the tree, or more files matched than are listed,
 `truncated` is true. A repository with nothing pushed answers no results
 (`commit` null). Search covers one repository;
