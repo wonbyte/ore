@@ -44,14 +44,15 @@ describe("reactions", () => {
     expect(one).toEqual({ "+1": ["a"] });
     expect(react(one as never, "+1", "a", true)).toBe(one);
     expect(react(one as never, "+1", "a", false)).toEqual({});
-    expect(
-      react(
-        { heart: Array.from({ length: 200 }, (_, i) => `u${i}`) },
-        "heart",
-        "x",
-        true,
-      ),
-    ).toBe("full");
+    // Taking away what is not there changes nothing, not even undefined.
+    expect(react(undefined, "+1", "a", false)).toBeUndefined();
+    // At most 240 across all kinds.
+    const many = {
+      heart: Array.from({ length: 120 }, (_, i) => `h${i}`),
+      rocket: Array.from({ length: 120 }, (_, i) => `r${i}`),
+    };
+    expect(react(many, "eyes", "x", true)).toBe("full");
+    expect(react(many, "heart", "h0", false)).not.toBe("full");
   });
 
   it("are added and taken away on issues, comments and pulls", async () => {
@@ -131,6 +132,7 @@ describe("reactions", () => {
     );
     expect(await onComment.json()).toEqual({
       reactions: { rocket: [reader.login] },
+      comment: comment.id,
     });
 
     // A pull request; the issue route does not reach it.
@@ -157,6 +159,10 @@ describe("reactions", () => {
     expect(await onPull.json()).toEqual({
       reactions: { eyes: [reader.login] },
     });
+    const shown = (await (
+      await call("GET", `${api}/pulls/${pull.number}`, { token: owner.token })
+    ).json()) as { reactions?: unknown };
+    expect(shown.reactions).toEqual({ eyes: [reader.login] });
 
     // The web form toggles.
     const signedIn = await call("POST", "/login", {
@@ -181,7 +187,7 @@ describe("reactions", () => {
     );
     expect(form.status).toBe(303);
     expect(form.headers.get("location")).toBe(
-      `/${repo}/issues/${issue.number}`,
+      `/${repo}/issues/${issue.number}#comment-${comment.id}`,
     );
     const comments = (await (
       await call("GET", `${api}/issues/${issue.number}/comments`, {

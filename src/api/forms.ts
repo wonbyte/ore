@@ -293,9 +293,21 @@ export const addIssueComment = formRoute({
 export const reactToIssue = formRoute({
   handler: reactions.toggleIssueReaction,
   body: reactionBody,
-  back: (params) => issuePath(params),
-  done: (params) => issuePath(params),
+  back: (params, form) => issuePath(params) + commentAnchor(form),
+  done: (params, answer) =>
+    issuePath(params) +
+    commentAnchor(
+      new URLSearchParams({
+        comment: (answer as { comment?: string } | null)?.comment ?? "",
+      }),
+    ),
 });
+
+// Back to the comment reacted to, if any.
+function commentAnchor(form: URLSearchParams | undefined): string {
+  const id = form?.get("comment") ?? "";
+  return /^[0-9a-z]{9}[0-9a-f]{8}$/.test(id) ? `#comment-${id}` : "";
+}
 
 // POST /<owner>/<name>/pulls/<number>/reactions: the same on a pull request.
 export const reactToPull = formRoute({

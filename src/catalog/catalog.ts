@@ -1446,6 +1446,7 @@ export class Catalog {
       if (current === null)
         throw new HttpError("not_found", "pull request not found");
       const changed = change(current.value);
+      if (changed === current.value) return changed;
       // Auto-merge ends with the pull request (a reopened one does not
       // merge on its own until someone asks again) and when its base
       // changes: the writer who asked meant that base.
@@ -1799,7 +1800,9 @@ export class Catalog {
       const current = parse<IssueCommentRecord>(await this.#db.get(key));
       if (current === null)
         throw new HttpError("not_found", "comment not found");
-      const next: IssueCommentRecord = { ...change(current.value), id };
+      const changed = change(current.value);
+      if (changed === current.value) return changed;
+      const next: IssueCommentRecord = { ...changed, id };
       await this.#db.put(key, JSON.stringify(next), {
         ifMatch: current.version,
       });
