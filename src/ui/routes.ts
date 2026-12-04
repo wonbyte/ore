@@ -123,6 +123,8 @@ export const AppRoute = Route.union({
     search: {
       ref: Schema.optional(Schema.String),
       from: Schema.optional(Schema.String),
+      // Only the commits that changed this file or directory.
+      path: Schema.optional(Schema.String),
     },
   }),
   Compare: Route.make("/:owner/:name/compare", {

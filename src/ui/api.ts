@@ -392,6 +392,7 @@ export class GetHistory extends Query.Service<GetHistory>()("ore/GetHistory", {
   args: {
     ...RepoArgs,
     ref: Schema.optional(Schema.String),
+    path: Schema.optional(Schema.String),
     limit: Schema.Number,
   },
   success: History,
@@ -401,9 +402,9 @@ export class GetHistory extends Query.Service<GetHistory>()("ore/GetHistory", {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const ore = yield* Ore;
-      return ({ owner, name, ref, limit }) =>
+      return ({ owner, name, ref, path, limit }) =>
         ore.get(
-          `${repoPath(owner, name)}/commits${query({ ref, limit: String(limit) })}`,
+          `${repoPath(owner, name)}/commits${query({ ref, path, limit: String(limit) })}`,
           History,
         );
     }),

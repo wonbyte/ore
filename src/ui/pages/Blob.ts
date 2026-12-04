@@ -79,6 +79,16 @@ export const BlobPage = Html.component({
             )
             .children(dir ?? name),
           ` / ${path.slice(at + 1)}`,
+          " · ",
+          h.a
+            .attr(
+              "href",
+              AppRoute.Commits.href({
+                params: { owner, name },
+                search: { ref, path },
+              }),
+            )
+            .children("History"),
           editable
             ? [
                 " · ",

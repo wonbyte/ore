@@ -12,7 +12,14 @@ import {
   type TestUser,
 } from "./helpers/api";
 import { rulesDigest } from "../src/ui/digest";
-import { simpleCommit } from "./helpers/git-objects";
+import {
+  blob,
+  commit,
+  simpleCommit,
+  tree,
+  type GitObject,
+  type TreeEntry,
+} from "./helpers/git-objects";
 import { pushBody, ZERO } from "./helpers/push";
 
 const FORM = "application/x-www-form-urlencoded";
@@ -3556,5 +3563,115 @@ describe("web UI forms", () => {
       await api("GET", `/issues/${a.number}`, owner.token)
     ).json()) as { milestone: unknown };
     expect(after.milestone).toBeNull();
+  });
+
+  it("lists the commits that changed a file or directory", async () => {
+    const { owner, name, repo } = await fixture();
+    const objects: GitObject[] = [];
+    const keep = async (object: Promise<GitObject>) => {
+      const made = await object;
+      objects.push(made);
+      return made;
+    };
+    const docs = async (text: string) =>
+      keep(
+        tree([
+          {
+            mode: "100644",
+            name: "x.md",
+            oid: (await keep(blob(text))).oid,
+          },
+        ]),
+      );
+    const snapshot = async (a: string | null, doc: string) => {
+      const entries: TreeEntry[] = [];
+      if (a !== null)
+        entries.push({
+          mode: "100644",
+          name: "a.txt",
+          oid: (await keep(blob(a))).oid,
+        });
+      entries.push({ mode: "40000", name: "docs", oid: (await docs(doc)).oid });
+      return keep(tree(entries));
+    };
+    const shas: string[] = [];
+    for (const [i, [a, doc]] of (
+      [
+        ["1", "x"],
+        ["2", "x"],
+        ["2", "y"],
+        ["3", "y"],
+        [null, "y"],
+      ] as const
+    ).entries()) {
+      const made = await keep(
+        commit({
+          tree: (await snapshot(a, doc)).oid,
+          parents: shas.length === 0 ? [] : [shas[shas.length - 1]!],
+          message: `c${i + 1}`,
+          timestamp: 1_700_000_000 + i,
+        }),
+      );
+      shas.push(made.oid);
+    }
+    const pushed = await call(
+      "POST",
+      `/${owner.login}/${name}.git/git-receive-pack`,
+      {
+        headers: {
+          authorization: basic(owner.token),
+          "content-type": "application/x-git-receive-pack-request",
+        },
+        rawBody: await pushBody(
+          [{ ref: "refs/heads/main", oldOid: ZERO, newOid: shas[4]! }],
+          objects,
+          "report-status",
+        ),
+      },
+    );
+    await pushed.arrayBuffer();
+    expect(pushed.status).toBe(200);
+    const history = async (query: string) =>
+      (await (
+        await call("GET", `/api/repos/${repo}/commits?${query}`, {
+          token: owner.token,
+        })
+      ).json()) as { commits: { hash: string }[]; next: string | null };
+    const [c1, c2, c3, c4, c5] = shas;
+    // A file: changed, and deleted at the tip.
+    const first = await history("ref=main&path=a.txt&limit=2");
+    expect(first.commits.map((c) => c.hash)).toEqual([c5, c4]);
+    expect(first.next).toBe(c3);
+    const second = await history(`ref=${c3}&path=a.txt&limit=2`);
+    expect(second.commits.map((c) => c.hash)).toEqual([c2, c1]);
+    expect(second.next).toBeNull();
+    // A directory, and a path that never existed.
+    expect(
+      (await history("ref=main&path=docs")).commits.map((c) => c.hash),
+    ).toEqual([c3, c1]);
+    expect((await history("ref=main&path=nope")).commits).toEqual([]);
+    expect(
+      (
+        await call("GET", `/api/repos/${repo}/commits?ref=main&path=../x`, {
+          token: owner.token,
+        })
+      ).status,
+    ).toBe(422);
+    // The page: a file's History link, and its list.
+    const browser = await signIn(owner);
+    const blobPage = await (
+      await call("GET", `/${repo}/blob?path=docs/x.md`, {
+        headers: { cookie: browser.cookie },
+      })
+    ).text();
+    expect(blobPage).toContain(`href="/${repo}/commits?path=docs%2Fx.md"`);
+    const page = await (
+      await call("GET", `/${repo}/commits?ref=main&path=docs`, {
+        headers: { cookie: browser.cookie },
+      })
+    ).text();
+    expect(page).toContain("History of <code>docs</code>");
+    expect(page).toContain(c3!.slice(0, 7));
+    expect(page).not.toContain(`/commit/${c2}"`);
   });
 });

@@ -257,3 +257,98 @@ export const getBlob: ApiHandler = async (context) => {
     });
   });
 };
+
+// ---- the history of one path ----------------------------------------------
+
+// Commits read per request, and trees read for them (each distinct tree
+// once): what bounds one page's work.
+const HISTORY_SCAN = 200;
+const HISTORY_TREE_READS = 400;
+
+// The commits on the first-parent line from `ref` that changed what is at
+// `path` (a file or a directory: its mode or object changed, it appeared
+// or it went), newest first, as `git log --first-parent -- <path>` lists
+// them. A page reads at most HISTORY_SCAN commits and HISTORY_TREE_READS
+// trees; `next` is the commit to go on from (the first one not looked
+// at), or null at the root commit.
+export async function pathHistory(
+  context: ApiContext,
+  repo: RepoRecord,
+  ref: string,
+  path: string,
+  limit: number,
+): Promise<Response> {
+  return withArtifacts(context, repo, async (artifacts) => {
+    const log = await artifacts.log({ ref, limit: HISTORY_SCAN });
+    const byHash = new Map(log.map((commit) => [commit.hash, commit]));
+    const trees = new Map<string, ArtifactsTreeEntry[]>();
+    let reads = 0;
+    const readTree = async (hash: string) => {
+      const known = trees.get(hash);
+      if (known !== undefined) return known;
+      reads += 1;
+      const entries = await artifacts.readTree(hash);
+      if (entries === null)
+        throw new HttpError(
+          "upstream_error",
+          "repository storage could not read a tree",
+          {},
+          hash,
+        );
+      trees.set(hash, entries);
+      return entries;
+    };
+    // What is at `path` under a root tree, as "mode oid", or null.
+    const at = async (root: string): Promise<string | null> => {
+      let current = root;
+      const parts = path.split("/");
+      for (const [index, part] of parts.entries()) {
+        const entry = (await readTree(current)).find((e) => e.name === part);
+        if (entry === undefined) return null;
+        if (index === parts.length - 1) return `${entry.mode} ${entry.hash}`;
+        if (entryType(entry.mode) !== "tree") return null;
+        current = entry.hash;
+      }
+      return null;
+    };
+    const commits: ArtifactsCommitMetadata[] = [];
+    let commit = log[0];
+    let next: string | null = null;
+    // The entry in the commit being looked at, carried down the line so
+    // each tree is walked once.
+    let here = commit === undefined ? null : await at(commit.treeHash);
+    while (commit !== undefined) {
+      const parentHash = commit.parents[0];
+      const parent =
+        parentHash === undefined ? undefined : byHash.get(parentHash);
+      if (
+        parentHash !== undefined &&
+        parent === undefined &&
+        log.length >= HISTORY_SCAN &&
+        commit !== log[0]
+      ) {
+        // The line leaves what this page read: the commit stays to be
+        // compared on the next page, which starts from it.
+        next = commit.hash;
+        break;
+      }
+      // A parent the log does not hold otherwise is missing (a shallow
+      // import): the commit is compared with nothing, as a root is.
+      const there = parent === undefined ? null : await at(parent.treeHash);
+      if (here !== there) {
+        commits.push(commit);
+        if (commits.length >= limit) {
+          next = parent?.hash ?? null;
+          break;
+        }
+      }
+      if (parent !== undefined && reads >= HISTORY_TREE_READS) {
+        next = parent.hash;
+        break;
+      }
+      commit = parent;
+      here = there;
+    }
+    return json({ ref, path, commits, next });
+  });
+}

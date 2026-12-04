@@ -45,6 +45,7 @@ import {
 } from "../auth/principal";
 import { json, noContent, readJson } from "../http";
 import { reconcileImport } from "../catalog/imports";
+import { parsePath, pathHistory } from "./browse";
 import type { RequestLogger } from "../log";
 import type { RouteParams } from "./router";
 
@@ -1585,6 +1586,13 @@ export const listCommits: ApiHandler = async (context) => {
     throw new HttpError("unprocessable", "limit must be from 1 to 200");
   if (ref.length === 0 || ref.length > 256)
     throw new HttpError("unprocessable", "invalid ref");
+  // With a path: only the commits that changed it.
+  const rawPath = context.url.searchParams.get("path");
+  if (rawPath !== null && rawPath !== "") {
+    const path = parsePath(rawPath);
+    if (path !== "")
+      return pathHistory(context, access.repo, ref, path, Math.min(limit, 100));
+  }
   try {
     using repo = await context.env.ARTIFACTS.get(access.repo.artifactsName);
     const commits = await repo.log({ ref, limit });
