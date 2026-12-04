@@ -313,8 +313,19 @@ export const IssuesPage = Html.component({
                         )
                         .children(issue.title),
                       " ",
+                      // A label narrows the filter by one more.
                       ...labels(h, issue, (label) =>
-                        listHref({ labels: label }),
+                        listHref({
+                          labels:
+                            wanted === undefined
+                              ? label
+                              : wanted
+                                    .toLowerCase()
+                                    .split(",")
+                                    .includes(label.toLowerCase())
+                                ? wanted
+                                : `${wanted},${label}`,
+                        }),
                       ),
                       h.p
                         .class("muted")

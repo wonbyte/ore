@@ -304,6 +304,20 @@ describe("web UI", () => {
     expect(assigned.html).not.toContain("Docs typo");
     // Switching state keeps the filters.
     expect(assigned.html).toContain(`href="${base}?assignee=${other.login}"`);
+    // Logins match whatever their case.
+    const shouted = await page(
+      `${base}?author=${other.login.toUpperCase()}`,
+      cookie,
+    );
+    expect(shouted.html).toContain("Docs typo");
+    expect(shouted.html).not.toContain("Crash on start");
+    // A label already filtered by keeps the link where it is.
+    expect(bugs.html).toMatch(
+      new RegExp(`<a href="${base}\\?labels=bug"[^>]*class="label"`),
+    );
+    expect((await page(`${base}?labels=,%20,`, cookie)).html).not.toContain(
+      "Clear filters",
+    );
     const none = await page(`${base}?labels=nope`, cookie);
     expect(none.html).toContain("No open issues match these filters.");
     // Empty fields from the form are no filter.
