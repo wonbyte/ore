@@ -294,11 +294,13 @@ export const IssuesPage = Html.component({
           onFailure: (result) => failed(h, result, "repository", here(before)),
           onSuccess: ({ value }) => [
             value.issues.length === 0
-              ? h.p
-                  .class("muted")
-                  .children(
-                    `No ${state === "all" ? "" : `${state} `}issues${filtered ? " match these filters" : ""}.`,
-                  )
+              ? h.p.class("muted").children(
+                  // A filtered page reads a run of numbers: an empty one can
+                  // still have older matches.
+                  value.next !== null
+                    ? "None in this range; older pages may have some."
+                    : `No ${state === "all" ? "" : `${state} `}issues${filtered ? " match these filters" : ""}.`,
+                )
               : h.ul.class("list").children(
                   value.issues.map((issue) =>
                     h.li.key(String(issue.number)).children(
