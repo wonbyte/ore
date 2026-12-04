@@ -53,7 +53,7 @@ import { isValidBranchName, isValidOid } from "../git/refs";
 import type { PullRequestAction, PullRequestEvent } from "../events/pull";
 import { json, readJson } from "../http";
 import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
-import { applyAsPush, exactRefs, tipRuns } from "./refs";
+import { applyAsPush, commitOrNull, exactRefs, tipRuns } from "./refs";
 import { checkView, checksView, commitChecks, type CheckState } from "./checks";
 import { closeLinkedIssues } from "./issues";
 import {
@@ -883,20 +883,32 @@ export const getCommit: ApiHandler = async (context) => {
   const sha = param(context, "sha");
   if (!isValidOid(sha)) throw new HttpError("not_found", "commit not found");
   const withPatches = context.url.searchParams.get("patch") !== "false";
+  // A blob's or tree's id is no commit either.
+  const [commit, runs] = await Promise.all([
+    commitOrNull(context, repo, sha),
+    tipRuns(context, repo, [{ name: sha, oid: sha }]),
+  ]);
+  if (commit === null) throw new HttpError("not_found", "commit not found");
+  const ci = runs.get(sha);
   const answer = await withArtifacts(context, repo, async (artifacts) => {
-    const commit = await artifacts.readCommit(sha);
-    if (commit === null) throw new HttpError("not_found", "commit not found");
-    const parent = commit.parents[0];
-    const from =
-      parent === undefined
-        ? null
-        : (await readCommitOrFail(artifacts, parent)).treeHash;
+    const first = commit.parents[0];
+    // A shallow history's oldest commit names a parent it does not hold:
+    // its files are then shown as added.
+    const parent =
+      first === undefined ? null : await artifacts.readCommit(first);
     return {
-      commit,
-      ...(await patchedFiles(artifacts, from, commit.treeHash, withPatches)),
+      ...(first !== undefined && parent === null
+        ? { parentMissing: true }
+        : {}),
+      ...(await patchedFiles(
+        artifacts,
+        parent?.treeHash ?? null,
+        commit.treeHash,
+        withPatches,
+      )),
     };
   });
-  return json(answer);
+  return json({ commit, ...(ci !== undefined ? { ci } : {}), ...answer });
 };
 
 export const listPullFiles: ApiHandler = async (context) => {
