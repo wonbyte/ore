@@ -640,6 +640,20 @@ Because no repository code runs, the mirror token reaches mirror runs for
 any branch, unlike CI secrets. Pushing to GitHub's `main` this way also
 starts GitHub's own workflows there.
 
+### Releases
+
+A release names a tag, with notes (Markdown) and attached files. Writers
+make one from the Releases page (linked from the repository's page) or
+the API. If the tag does not exist yet, the release creates it at a
+target branch or commit, through the same push rules as any tag. A
+release saved as a draft is shown only to writers until it is
+published. Files are uploaded through the API (raw bytes, up to 100 MB,
+streamed into the R2 bucket that holds Git LFS objects) or from the
+release page (up to 25 MiB). They download from
+`/api/repos/<owner>/<name>/releases/<id>/assets/<file>` for anyone who
+can read the repository. Deleting a release deletes its files but keeps
+its tag. Deleting the repository purges every file with its LFS objects.
+
 ### Webhooks
 
 A repository's admins can add up to 10 webhooks (on its settings page or
@@ -787,6 +801,10 @@ route means an admin-scoped token is required.
 | `POST /:owner/:name/secrets`                                            | session + CSRF   | form `csrf`, `name`, `value`: set or replace a CI secret (admins); the value is never shown again                                                                                                                                                                                                                           |
 | `POST /:owner/:name/hooks`                                              | session + CSRF   | form `csrf`, `url`, `secret?`, `events` (repeated): add a webhook (admins); 303 to settings                                                                                                                                                                                                                                 |
 | `POST /:owner/:name/hooks/:hook/ping`, `/enable`, `/disable`, `/delete` | session + CSRF   | form `csrf`: ping, turn on or off, or delete a webhook (admins); 303 to settings                                                                                                                                                                                                                                            |
+| `POST /:owner/:name/releases`                                           | session + CSRF   | form `csrf`, `tag`, `target?`, `name`, `body`, `draft?`, `prerelease?`: make a release; 303 to it                                                                                                                                                                                                                           |
+| `POST /:owner/:name/releases/:release/edit`, `/delete`                  | session + CSRF   | form `csrf` (and `name`, `body`, `draft?`, `prerelease?` to edit): change or delete a release; 303                                                                                                                                                                                                                          |
+| `POST /:owner/:name/releases/:release/assets`                           | session + CSRF   | multipart form `csrf`, `file` (up to 25 MiB): attach a file; 303 to the release                                                                                                                                                                                                                                             |
+| `POST /:owner/:name/releases/:release/assets/:asset/delete`             | session + CSRF   | form `csrf`: delete a file; 303 to the release                                                                                                                                                                                                                                                                              |
 | `POST /:owner/:name/secrets/:secret/delete`                             | session + CSRF   | form `csrf`: delete a CI secret (admins); `?error=secret-in-use` while the mirror pushes with it                                                                                                                                                                                                                            |
 | `POST /:owner/:name/mirror`                                             | session + CSRF   | form `csrf`, `url`, `tokenSecret`: set the push mirror (admins)                                                                                                                                                                                                                                                             |
 | `POST /:owner/:name/mirror/remove`                                      | session + CSRF   | form `csrf`: remove the push mirror (admins)                                                                                                                                                                                                                                                                                |
@@ -891,6 +909,10 @@ route means an admin-scoped token is required.
 | `PATCH`/`DELETE /api/repos/:owner/:name/hooks/:hook`                    | admin            | change any of `{ url, events, secret, active }` (a null secret removes it); delete it                                                                                                                                                                                                                                       |
 | `GET /api/repos/:owner/:name/hooks/:hook/deliveries`                    | admin            | its latest 20 deliveries, newest first: `{ event, action?, at, status, ok, error?, ms }`                                                                                                                                                                                                                                    |
 | `POST /api/repos/:owner/:name/hooks/:hook/pings`                        | admin            | deliver a `ping` now and answer the delivery                                                                                                                                                                                                                                                                                |
+| `GET`/`POST /api/repos/:owner/:name/releases`                           | read / write     | list releases newest first (drafts only to writers); make one: `{ tag, target?, name?, body?, draft?, prerelease? }` (a new tag is created at `target` through the push rules; one release per tag); 201                                                                                                                    |
+| `GET /api/repos/:owner/:name/releases/latest`                           | read             | the newest published release that is not a prerelease                                                                                                                                                                                                                                                                       |
+| `GET`/`PATCH`/`DELETE /api/repos/:owner/:name/releases/:id`             | read / write     | one release with `body` and `assets`; change any of `{ name, body, draft, prerelease }`; delete it and its files (the tag stays)                                                                                                                                                                                            |
+| `GET`/`PUT`/`DELETE /api/repos/:owner/:name/releases/:id/assets/:file`  | read / write     | download a file; upload one (raw body with Content-Length, up to 100 MB; replaces one of the same name); delete it                                                                                                                                                                                                          |
 | `GET`/`PUT`/`DELETE /api/repos/:owner/:name/mirror`                     | admin            | `{ url, tokenSecret }`: copy every push to an https git remote, with the token in the named repository secret                                                                                                                                                                                                               |
 | `GET /api/repos/:owner/:name/commits?ref=&limit=&path=`                 | read             | first-parent history from Artifacts; with `path` (up to 32 levels deep), only the commits that changed that file or directory, at most 100 a page, scanning 200 commits at a time; `next` continues                                                                                                                         |
 | `GET /api/repos/:owner/:name/commits/:sha?patch=`                       | read             | one commit and its changes to its first parent (unified diffs unless `patch=false`)                                                                                                                                                                                                                                         |
@@ -960,6 +982,7 @@ with their own type, and everything else (SVG included) as
 | Issues closed by one merge                         | 20                                                                         | ore                                                                      |
 | Watching and notifications                         | 250 watchers per repository; 50 threads per inbox                          | ore                                                                      |
 | Webhooks                                           | 10 per repository, 20 deliveries kept each, 10 s per delivery              | ore                                                                      |
+| Releases                                           | 100 per repository; 20 files each, 100 MB per file; notes 32 KiB           | ore                                                                      |
 | Git LFS object                                     | 100 MB (uploads stream through the Worker); 100 objects per batch          | Workers request body limit on ore's plan; ore                            |
 
 Not supported: SSH, Git LFS file locking, signed pushes (`push-cert`), partial clone
@@ -1210,6 +1233,7 @@ read for the ore-ci deploy.
 | 6ah  | Per-file history: the commits that changed a file or directory                                                    | done     |
 | 6ai  | Watch repositories; notifications of issue and pull request activity                                              | done     |
 | 6aj  | Outgoing webhooks: signed JSON deliveries of a repository's events                                                | done     |
+| 6ak  | Releases: tags with notes and downloadable files                                                                  | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

@@ -1,0 +1,407 @@
+// Releases: a tag with a name, notes and attached files. Readers see
+// published releases; writers also see and change drafts. A release's
+// tag must exist, or `target` names where to create it (through the push
+// rules, as POST .../tags does). Asset bytes go to the LFS bucket under
+// the repository's prefix (src/git/lfs.ts), which deleting the
+// repository purges.
+
+import {
+  MAX_ASSETS_PER_RELEASE,
+  MAX_RELEASE_ASSET_BYTES,
+  MAX_RELEASE_BODY_BYTES,
+  MAX_RELEASES_PER_REPO,
+  type ReleaseAsset,
+  type ReleaseRecord,
+  type ReleaseSummary,
+  type RepoRecord,
+} from "../catalog/model";
+import { HttpError } from "../errors";
+import { roleAtLeast, type Role } from "../git/policy";
+import { isValidTagName } from "../git/refs";
+import { repoPrefix } from "../git/lfs";
+import { json, noContent, readJson } from "../http";
+import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
+import { createRef, exactRefs } from "./refs";
+
+const MAX_NAME = 100;
+
+function releasePrefix(repo: RepoRecord, id: string): string {
+  return `${repoPrefix(repo)}releases/${id}/`;
+}
+
+function assetKey(repo: RepoRecord, id: string, name: string): string {
+  return `${releasePrefix(repo, id)}${name}`;
+}
+
+function idParam(context: ApiContext): string {
+  const id = param(context, "release");
+  if (!/^[0-9a-f]{12}$/.test(id))
+    throw new HttpError("not_found", "release not found");
+  return id;
+}
+
+function assetParam(context: ApiContext): string {
+  const name = param(context, "asset");
+  if (
+    name.length === 0 ||
+    name.length > 128 ||
+    name === "." ||
+    name === ".." ||
+    /[\\/\0-\x1f\x7f"]/.test(name)
+  )
+    throw new HttpError(
+      "unprocessable",
+      "an asset name is 1 to 128 characters, without slashes, quotes or control characters",
+    );
+  return name;
+}
+
+// Whether the caller sees drafts.
+function writes(role: Role): boolean {
+  return roleAtLeast(role, "write");
+}
+
+function summaryView(release: ReleaseSummary) {
+  return {
+    id: release.id,
+    tag: release.tag,
+    name: release.name,
+    draft: release.draft,
+    prerelease: release.prerelease,
+    author: release.author,
+    createdAt: release.createdAt,
+    publishedAt: release.publishedAt,
+  };
+}
+
+function releaseView(repo: RepoRecord, env: Env, release: ReleaseRecord) {
+  return {
+    ...summaryView(release),
+    body: release.body,
+    assets: release.assets.map((asset) => ({
+      ...asset,
+      url: `${env.PUBLIC_URL}/api/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/releases/${release.id}/assets/${encodeURIComponent(asset.name)}`,
+    })),
+  };
+}
+
+// A release the caller may see, or 404.
+async function visible(
+  context: ApiContext,
+  repo: RepoRecord,
+  role: Role,
+  id: string,
+): Promise<ReleaseRecord> {
+  const release = await context.catalog.getRelease(repo, id);
+  if (release === null || (release.draft && !writes(role)))
+    throw new HttpError("not_found", "release not found");
+  return release;
+}
+
+async function readObject(
+  context: ApiContext,
+): Promise<Record<string, unknown>> {
+  const body = await readJson<unknown>(
+    context.request,
+    MAX_RELEASE_BODY_BYTES + 4096,
+  );
+  if (typeof body !== "object" || body === null || Array.isArray(body))
+    throw new HttpError("unprocessable", "the body must be a JSON object");
+  return body as Record<string, unknown>;
+}
+
+function parseName(raw: unknown, fallback: string): string {
+  if (raw === undefined) return fallback;
+  if (typeof raw !== "string" || [...raw.trim()].length > MAX_NAME)
+    throw new HttpError(
+      "unprocessable",
+      `name must be a string of at most ${MAX_NAME} characters`,
+    );
+  return raw.trim() === "" ? fallback : raw.trim();
+}
+
+function parseBody(raw: unknown): string {
+  if (raw === undefined) return "";
+  if (
+    typeof raw !== "string" ||
+    new TextEncoder().encode(raw).byteLength > MAX_RELEASE_BODY_BYTES
+  )
+    throw new HttpError(
+      "unprocessable",
+      `body must be a string of at most ${MAX_RELEASE_BODY_BYTES} bytes`,
+    );
+  return raw;
+}
+
+function parseFlag(raw: unknown, name: string): boolean | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "boolean")
+    throw new HttpError("unprocessable", `${name} must be true or false`);
+  return raw;
+}
+
+// GET /api/repos/:owner/:name/releases: newest first; drafts only to
+// writers.
+export const listReleases: ApiHandler = async (context) => {
+  const { repo, role } = await loadRepo(context, "read");
+  const releases = await context.catalog.getReleases(repo);
+  return json({
+    releases: releases
+      .filter((release) => !release.draft || writes(role))
+      .map(summaryView),
+  });
+};
+
+// GET /api/repos/:owner/:name/releases/latest: the newest published
+// release that is not a prerelease.
+export const latestRelease: ApiHandler = async (context) => {
+  const { repo, role } = await loadRepo(context, "read");
+  const latest = (await context.catalog.getReleases(repo)).find(
+    (release) => !release.draft && !release.prerelease,
+  );
+  if (latest === undefined)
+    throw new HttpError("not_found", "no published release");
+  return json(
+    releaseView(
+      repo,
+      context.env,
+      await visible(context, repo, role, latest.id),
+    ),
+  );
+};
+
+// GET /api/repos/:owner/:name/releases/:release
+export const getRelease: ApiHandler = async (context) => {
+  const { repo, role } = await loadRepo(context, "read");
+  return json(
+    releaseView(
+      repo,
+      context.env,
+      await visible(context, repo, role, idParam(context)),
+    ),
+  );
+};
+
+// POST /api/repos/:owner/:name/releases: `{ tag, target?, name?, body?,
+// draft?, prerelease? }`. One release per tag.
+export const createRelease: ApiHandler = async (context) => {
+  const access = await loadRepo(context, "write");
+  const { repo, principal } = access;
+  const body = await readObject(context);
+  const tag = typeof body["tag"] === "string" ? body["tag"].trim() : "";
+  if (!isValidTagName(tag))
+    throw new HttpError("unprocessable", "tag must be a valid tag name");
+  const name = parseName(body["name"], tag);
+  const notes = parseBody(body["body"]);
+  const draft = parseFlag(body["draft"], "draft") ?? false;
+  const prerelease = parseFlag(body["prerelease"], "prerelease") ?? false;
+  const existing = await context.catalog.getReleases(repo);
+  if (existing.some((release) => release.tag === tag))
+    throw new HttpError("conflict", "that tag already has a release");
+  if (existing.length >= MAX_RELEASES_PER_REPO)
+    throw new HttpError(
+      "unprocessable",
+      `a repository may have at most ${MAX_RELEASES_PER_REPO} releases`,
+    );
+  const tagged = (await exactRefs(context, repo, [`refs/tags/${tag}`])).has(
+    `refs/tags/${tag}`,
+  );
+  if (!tagged) {
+    if (body["target"] === undefined)
+      throw new HttpError(
+        "unprocessable",
+        "the tag does not exist; give a target to create it",
+      );
+    await createRef(context, access, "tag", tag, body["target"]);
+  }
+  const id = [...crypto.getRandomValues(new Uint8Array(6))]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  const now = new Date().toISOString();
+  const release = await context.catalog.updateRelease(
+    repo,
+    id,
+    (_current, index) => {
+      if (index.some((entry) => entry.tag === tag))
+        throw new HttpError("conflict", "that tag already has a release");
+      if (index.length >= MAX_RELEASES_PER_REPO)
+        throw new HttpError(
+          "unprocessable",
+          `a repository may have at most ${MAX_RELEASES_PER_REPO} releases`,
+        );
+      return {
+        id,
+        tag,
+        name,
+        body: notes,
+        draft,
+        prerelease,
+        author: principal?.user.login ?? "",
+        createdAt: now,
+        publishedAt: draft ? null : now,
+        assets: [],
+      };
+    },
+  );
+  context.logger.info("release.created", {
+    owner: repo.owner,
+    repo: repo.name,
+    release: id,
+    tag,
+  });
+  return json(releaseView(repo, context.env, release!), 201);
+};
+
+// PATCH /api/repos/:owner/:name/releases/:release: any of `{ name, body,
+// draft, prerelease }`. Publishing a draft stamps publishedAt.
+export const updateRelease: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "write");
+  const id = idParam(context);
+  const body = await readObject(context);
+  const notes =
+    body["body"] === undefined ? undefined : parseBody(body["body"]);
+  const draft = parseFlag(body["draft"], "draft");
+  const prerelease = parseFlag(body["prerelease"], "prerelease");
+  const release = await context.catalog.updateRelease(repo, id, (current) => {
+    if (current === null) throw new HttpError("not_found", "release not found");
+    const nextDraft = draft ?? current.draft;
+    return {
+      ...current,
+      name: parseName(body["name"], current.name),
+      ...(notes !== undefined ? { body: notes } : {}),
+      draft: nextDraft,
+      ...(prerelease !== undefined ? { prerelease } : {}),
+      publishedAt: nextDraft
+        ? null
+        : (current.publishedAt ?? new Date().toISOString()),
+    };
+  });
+  return json(releaseView(repo, context.env, release!));
+};
+
+// DELETE /api/repos/:owner/:name/releases/:release: the release and its
+// files; the tag stays.
+export const deleteRelease: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "write");
+  const id = idParam(context);
+  const gone = await context.catalog.updateRelease(repo, id, (current) => {
+    if (current === null) throw new HttpError("not_found", "release not found");
+    return null;
+  });
+  void gone;
+  const listed = await context.env.LFS.list({
+    prefix: releasePrefix(repo, id),
+    limit: MAX_ASSETS_PER_RELEASE * 2,
+  });
+  if (listed.objects.length > 0)
+    await context.env.LFS.delete(listed.objects.map((object) => object.key));
+  return noContent();
+};
+
+// PUT /api/repos/:owner/:name/releases/:release/assets/:asset: the raw
+// bytes, with a Content-Length (up to 100 MB) and a Content-Type. An
+// asset of the same name is replaced.
+export const uploadAsset: ApiHandler = async (context) => {
+  const { repo, principal } = await loadRepo(context, "write");
+  const id = idParam(context);
+  const name = assetParam(context);
+  const release = await context.catalog.getRelease(repo, id);
+  if (release === null) throw new HttpError("not_found", "release not found");
+  if (
+    !release.assets.some((asset) => asset.name === name) &&
+    release.assets.length >= MAX_ASSETS_PER_RELEASE
+  )
+    throw new HttpError(
+      "unprocessable",
+      `a release may have at most ${MAX_ASSETS_PER_RELEASE} assets`,
+    );
+  const size = Number(context.request.headers.get("content-length") ?? "NaN");
+  if (!Number.isSafeInteger(size) || size < 0)
+    throw new HttpError("bad_request", "a Content-Length is required");
+  if (size > MAX_RELEASE_ASSET_BYTES)
+    throw new HttpError(
+      "payload_too_large",
+      `assets larger than ${MAX_RELEASE_ASSET_BYTES} bytes are refused`,
+    );
+  const contentType = (
+    context.request.headers.get("content-type") ?? "application/octet-stream"
+  ).slice(0, 100);
+  const body = (context.request.body ?? new Uint8Array(0)) as
+    ReadableStream | Uint8Array;
+  await context.env.LFS.put(
+    assetKey(repo, id, name),
+    body instanceof ReadableStream
+      ? body.pipeThrough(new FixedLengthStream(size))
+      : body,
+    { httpMetadata: { contentType } },
+  );
+  const asset: ReleaseAsset = {
+    name,
+    size,
+    contentType,
+    uploadedAt: new Date().toISOString(),
+    uploader: principal?.user.login ?? "",
+  };
+  try {
+    await context.catalog.updateRelease(repo, id, (current) => {
+      if (current === null)
+        throw new HttpError("not_found", "release not found");
+      const others = current.assets.filter((a) => a.name !== name);
+      if (others.length >= MAX_ASSETS_PER_RELEASE)
+        throw new HttpError(
+          "unprocessable",
+          `a release may have at most ${MAX_ASSETS_PER_RELEASE} assets`,
+        );
+      return { ...current, assets: [...others, asset] };
+    });
+  } catch (error) {
+    // The bytes without their record would be unreachable: drop them.
+    await context.env.LFS.delete(assetKey(repo, id, name)).catch(
+      () => undefined,
+    );
+    throw error;
+  }
+  return json(asset, 201);
+};
+
+// DELETE /api/repos/:owner/:name/releases/:release/assets/:asset
+export const deleteAsset: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "write");
+  const id = idParam(context);
+  const name = assetParam(context);
+  await context.catalog.updateRelease(repo, id, (current) => {
+    if (current === null || !current.assets.some((a) => a.name === name))
+      throw new HttpError("not_found", "asset not found");
+    return {
+      ...current,
+      assets: current.assets.filter((a) => a.name !== name),
+    };
+  });
+  await context.env.LFS.delete(assetKey(repo, id, name));
+  return noContent();
+};
+
+// GET /api/repos/:owner/:name/releases/:release/assets/:asset: the file,
+// as a download.
+export const downloadAsset: ApiHandler = async (context) => {
+  const { repo, role } = await loadRepo(context, "read");
+  const id = idParam(context);
+  const name = assetParam(context);
+  const release = await visible(context, repo, role, id);
+  const asset = release.assets.find((a) => a.name === name);
+  if (asset === undefined) throw new HttpError("not_found", "asset not found");
+  const object = await context.env.LFS.get(assetKey(repo, id, name));
+  if (object === null) throw new HttpError("not_found", "asset not found");
+  return new Response(object.body, {
+    headers: {
+      "content-type": "application/octet-stream",
+      "content-length": String(object.size),
+      "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(name)}`,
+      "cache-control":
+        repo.visibility === "public"
+          ? "public, max-age=300"
+          : "private, max-age=0",
+      "x-content-type-options": "nosniff",
+    },
+  });
+};

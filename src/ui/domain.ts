@@ -296,6 +296,39 @@ export const Milestone = Schema.Struct({
   closed: Schema.Number,
 });
 export type Milestone = typeof Milestone.Type;
+const ReleaseSummary = Schema.Struct({
+  id: Schema.String,
+  tag: Schema.String,
+  name: Schema.String,
+  draft: Schema.Boolean,
+  prerelease: Schema.Boolean,
+  author: Schema.String,
+  createdAt: Schema.String,
+  publishedAt: Schema.NullOr(Schema.String),
+});
+
+// A repository's releases, newest first (drafts only for writers).
+export const Releases = Schema.Struct({
+  releases: Schema.Array(ReleaseSummary),
+});
+
+// One release, with its notes and files.
+export const Release = Schema.Struct({
+  ...ReleaseSummary.fields,
+  body: Schema.String,
+  assets: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      size: Schema.Number,
+      contentType: Schema.String,
+      uploadedAt: Schema.String,
+      uploader: Schema.String,
+      url: Schema.String,
+    }),
+  ),
+});
+export type Release = typeof Release.Type;
+
 export const Milestones = Schema.Struct({
   milestones: Schema.Array(Milestone),
 });

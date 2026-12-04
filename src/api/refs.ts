@@ -29,9 +29,10 @@ import {
 import { CiClient } from "../ci/client";
 import { MAX_STATUS_IDS, type CiRunSummary } from "../ci/contract";
 import { json, noContent, readJson } from "../http";
+import type { Principal } from "../auth/principal";
 import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
 
-type Kind = "branch" | "tag";
+export type Kind = "branch" | "tag";
 
 const PREFIX: Record<Kind, string> = {
   branch: "refs/heads/",
@@ -332,9 +333,28 @@ export async function applyAsPush(
 }
 
 async function create(context: ApiContext, kind: Kind): Promise<Response> {
-  const { repo, role, principal } = await loadRepo(context, "write");
-  const fullName = `${PREFIX[kind]}${refParam(context, kind, true)}`;
+  const access = await loadRepo(context, "write");
+  const short = refParam(context, kind, true);
   const { target } = await readJson<{ target?: unknown }>(context.request);
+  const made = await createRef(context, access, kind, short, target);
+  return json(made, 201);
+}
+
+// Creates a branch or tag named `short` at `target` (a branch, tag or
+// commit id) through the push rules, as a push would. Answers its view.
+export async function createRef(
+  context: ApiContext,
+  access: {
+    readonly repo: RepoRecord;
+    readonly role: Role;
+    readonly principal: Principal | null;
+  },
+  kind: Kind,
+  short: string,
+  target: unknown,
+) {
+  const { repo, role, principal } = access;
+  const fullName = `${PREFIX[kind]}${short}`;
   if (typeof target !== "string" || target.length === 0 || target.length > 256)
     throw new HttpError("unprocessable", BAD_TARGET);
   const byId = isValidOid(target);
@@ -373,7 +393,7 @@ async function create(context: ApiContext, kind: Kind): Promise<Response> {
     newOid: oid,
     kind: "create",
   });
-  return json({ ...view(kind, repo, { name: fullName, oid }), commit }, 201);
+  return { ...view(kind, repo, { name: fullName, oid }), commit };
 }
 
 async function remove(context: ApiContext, kind: Kind): Promise<Response> {

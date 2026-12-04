@@ -617,6 +617,40 @@ export interface HookDelivery {
   readonly ms: number;
 }
 
+// Releases: a named, described tag, with files attached. The index keeps
+// a summary of each, newest first; a release's text and assets are its
+// own record. Asset bytes live in the LFS bucket under the repository's
+// prefix, so deleting the repository purges them too.
+export const MAX_RELEASES_PER_REPO = 100;
+export const MAX_ASSETS_PER_RELEASE = 20;
+export const MAX_RELEASE_ASSET_BYTES = 100 * 1000 * 1000;
+export const MAX_RELEASE_BODY_BYTES = 32 * 1024;
+
+export interface ReleaseSummary {
+  readonly id: string;
+  readonly tag: string;
+  readonly name: string;
+  readonly draft: boolean;
+  readonly prerelease: boolean;
+  readonly author: string;
+  readonly createdAt: string;
+  // Null while a draft.
+  readonly publishedAt: string | null;
+}
+
+export interface ReleaseAsset {
+  readonly name: string;
+  readonly size: number;
+  readonly contentType: string;
+  readonly uploadedAt: string;
+  readonly uploader: string;
+}
+
+export interface ReleaseRecord extends ReleaseSummary {
+  readonly body: string;
+  readonly assets: readonly ReleaseAsset[];
+}
+
 export const keys = {
   userProfile: (login: string) => `{ore:user:${login}}:profile`,
   userPats: (login: string) => `{ore:user:${login}}:pats`,
@@ -664,6 +698,10 @@ export const keys = {
   threadSubscribers: (repo: RepoRef, kind: string, number: number) =>
     `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:${kind}:${number}:subscribers`,
   userNotifications: (login: string) => `{ore:user:${login}}:notifications`,
+  repoReleases: (repo: RepoRef) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:releases`,
+  repoRelease: (repo: RepoRef, id: string) =>
+    `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:release:${id}`,
   repoHooks: (repo: RepoRef) =>
     `{ore:repo:${repo.owner}/${repo.name}}:${repo.generation}:hooks`,
   hookDeliveries: (repo: RepoRef, id: string) =>
