@@ -355,6 +355,24 @@ export function writeForm<Msg>(
     );
 }
 
+// A repository's topics, each linking to the explore page's list of it.
+export function topicChips<Msg>(
+  h: Html.H<Msg>,
+  topics: readonly string[],
+): View.Content<Msg> | null {
+  return topics.length === 0
+    ? null
+    : h.p.class("topics").children(
+        topics.map((topic) =>
+          h.a
+            .key(topic)
+            .class("topic")
+            .attr("href", AppRoute.Explore.href({ search: { topic } }))
+            .children(topic),
+        ),
+      );
+}
+
 // The reactions on an issue, pull request or comment: each with its
 // count, named in its title. With a session that may react they are
 // buttons that add or take away the viewer's reaction, and a picker adds

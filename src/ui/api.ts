@@ -48,6 +48,7 @@ import {
   Collaborators,
   Labels,
   Templates,
+  Explored,
   Reviews,
   Tokens,
   SshKeys,
@@ -1093,6 +1094,31 @@ export class GetForks extends Query.Service<GetForks>()("ore/GetForks", {
         ore.get(
           `${repoPath(owner, name)}/forks${query({ before: before?.toString() })}`,
           Forks,
+        );
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// Public repositories, recently active or under a topic.
+export class ListExplore extends Query.Service<ListExplore>()(
+  "ore/ListExplore",
+  {
+    args: {
+      topic: Schema.optional(Schema.String),
+      page: Schema.optional(Schema.Number),
+    },
+    success: Explored,
+    error: ApiError,
+    staleTime: "30 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ topic, page }) =>
+        ore.get(
+          `/explore${query({ topic, page: page?.toString() })}`,
+          Explored,
         );
     }),
   ).pipe(Layer.provide(Ore.layer));

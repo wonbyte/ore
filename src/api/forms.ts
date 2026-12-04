@@ -1498,6 +1498,9 @@ export const updateRepo = formRoute({
     if (visibility !== null) out["visibility"] = visibility;
     const defaultBranch = form.get("defaultBranch");
     if (defaultBranch !== null) out["defaultBranch"] = defaultBranch.trim();
+    const topics = form.get("topics");
+    if (topics !== null)
+      out["topics"] = topics.split(/[\s,]+/).filter((t) => t !== "");
     return out;
   },
   back: settingsPath,

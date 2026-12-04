@@ -131,6 +131,8 @@ export const Repo = Schema.Struct({
   ),
   // "owner/name" of the repository a fork was copied from.
   forkedFrom: Schema.optional(Schema.String),
+  // Words it is about; each links to the explore page.
+  topics: Schema.optional(Schema.Array(Schema.String)),
   // Present while archived (read-only for everyone).
   archived: Schema.optional(
     Schema.Struct({ at: Schema.String, by: Schema.String }),
@@ -741,6 +743,23 @@ export const Notifications = Schema.Struct({
 export type Notifications = typeof Notifications.Type;
 
 // The viewer's starred repositories, newest first; `next` pages back.
+// The explore page's repositories (src/api/explore.ts).
+export const Explored = Schema.Struct({
+  topic: Schema.NullOr(Schema.String),
+  repos: Schema.Array(
+    Schema.Struct({
+      owner: Schema.String,
+      name: Schema.String,
+      description: Schema.String,
+      topics: Schema.Array(Schema.String),
+      lastPushAt: Schema.NullOr(Schema.String),
+      fork: Schema.Boolean,
+      archived: Schema.Boolean,
+    }),
+  ),
+  next: Schema.NullOr(Schema.Number),
+});
+
 export const Starred = Schema.Struct({
   repos: Schema.Array(
     Schema.Struct({

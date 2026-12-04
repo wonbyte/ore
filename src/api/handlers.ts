@@ -17,8 +17,10 @@ import {
   artifactsRepoName,
   isValidLogin,
   isValidName,
+  MAX_TOPICS,
   repoHome,
   RESERVED_OWNER_NAMES,
+  TOPIC_PATTERN,
   type CollaboratorRole,
   type OrgRole,
   type RepoRecord,
@@ -241,6 +243,7 @@ function repoView(
       : {}),
     ...(forkedFrom !== null ? { forkedFrom } : {}),
     ...(repo.archived !== undefined ? { archived: repo.archived } : {}),
+    topics: repo.topics ?? [],
     yourRole: role,
   };
 }
@@ -1262,6 +1265,29 @@ interface UpdateRepoBody {
   description?: unknown;
   visibility?: unknown;
   defaultBranch?: unknown;
+  topics?: unknown;
+}
+
+// Topics as given: lower-cased, each once, in order.
+function parseTopics(value: unknown): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.some((t) => typeof t !== "string"))
+    throw new HttpError("unprocessable", "topics must be an array of strings");
+  const topics = [
+    ...new Set((value as string[]).map((t) => t.trim().toLowerCase())),
+  ].filter((t) => t !== "");
+  if (topics.length > MAX_TOPICS)
+    throw new HttpError(
+      "unprocessable",
+      `a repository has at most ${MAX_TOPICS} topics`,
+    );
+  const bad = topics.find((t) => !TOPIC_PATTERN.test(t));
+  if (bad !== undefined)
+    throw new HttpError(
+      "unprocessable",
+      `invalid topic ${JSON.stringify(bad.slice(0, 40))}: use lower-case letters, digits and hyphens, at most 35`,
+    );
+  return topics;
 }
 
 // Archives or unarchives a repository (admins). Archiving changes nothing
@@ -1335,6 +1361,7 @@ export const updateRepo: ApiHandler = async (context) => {
   ) {
     throw new HttpError("unprocessable", "invalid default branch name");
   }
+  const topics = parseTopics(body.topics);
   const updated = await context.catalog.updateRepo(access.repo, (current) => {
     if (
       current.state === "deleting" ||
@@ -1357,6 +1384,7 @@ export const updateRepo: ApiHandler = async (context) => {
       ...(body.defaultBranch !== undefined
         ? { defaultBranch: body.defaultBranch as string }
         : {}),
+      ...(topics !== undefined ? { topics } : {}),
     };
   });
   return json(
