@@ -228,7 +228,7 @@ func wantsV2(protocol string) bool {
 	return false
 }
 
-var errNeedV2 = errors.New("ore's SSH gateway fetches with git protocol version 2: use git 2.26 or later, or run `git config --global protocol.version 2`")
+var errNeedV2 = errors.New("ore's SSH gateway fetches with git protocol version 2: run `git config --global protocol.version 2` (current git uses it by default)")
 
 func (s *session) uploadPack(ctx context.Context, cmd gitCommand) error {
 	if !wantsV2(s.protocol) {
@@ -267,12 +267,18 @@ func (s *session) receivePack(ctx context.Context, cmd gitCommand) error {
 	request := commands
 	needPack := false
 	pushOptions := false
-	for i, p := range commands {
+	first := true
+	for _, p := range commands {
 		if p.special != -1 {
 			continue
 		}
-		line := string(p.payload)
-		if i == 0 {
+		line := strings.TrimSuffix(string(p.payload), "\n")
+		// A shallow clone names its shallow commits before the commands.
+		if strings.HasPrefix(line, "shallow ") {
+			continue
+		}
+		if first {
+			first = false
 			if nul := strings.IndexByte(line, 0); nul >= 0 {
 				for _, capability := range strings.Fields(line[nul+1:]) {
 					if capability == "push-options" {
@@ -281,16 +287,15 @@ func (s *session) receivePack(ctx context.Context, cmd gitCommand) error {
 				}
 				line = line[:nul]
 			}
+			// A push certificate's lines are not commands.
+			if strings.HasPrefix(line, "push-cert") {
+				return errors.New("signed pushes are not supported over SSH")
+			}
 		}
 		fields := strings.Fields(line)
 		// "<old> <new> <ref>": a pack follows unless every update deletes.
-		if len(fields) >= 2 && fields[1] != zeroID && fields[1] != zeroID256 {
+		if len(fields) == 3 && fields[1] != zeroID && fields[1] != zeroID256 {
 			needPack = true
-		}
-		// A push certificate's lines are not commands; it ends in its own
-		// flush, read below with the commands.
-		if strings.HasPrefix(line, "push-cert") {
-			return errors.New("signed pushes are not supported over SSH")
 		}
 	}
 	if pushOptions {

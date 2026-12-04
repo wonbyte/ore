@@ -1122,9 +1122,13 @@ then replays git over ore's own smart HTTP endpoints, so every rule
 HTTPS. A key acts with write scope, never admin. The gateway holds no
 token: each request it makes carries `Authorization: OreSSH
 <key digest>.<time>.<HMAC>`, signed with a secret it shares with the
-Worker, for one method and path, valid five minutes. Fetches use git
-protocol version 2 (git's default since 2.26); a shell gets a greeting
-naming the user and exits.
+Worker, for one method, path and query, valid five minutes. Fetches use
+git protocol version 2, current git's default (`git config --global
+protocol.version 2` on older clients); a shell gets a greeting naming the
+user and exits. Git LFS does not run over SSH: an LFS repository keeps
+an HTTPS remote (or `lfs.url`) with a token for its objects. A silent
+connection is dropped after 10 seconds before authenticating, and after
+5 minutes idle.
 
 It stays shut unless all of these are in place; until then the Worker's
 connect handler closes every connection and refuses every `OreSSH`
@@ -1156,6 +1160,10 @@ credential:
 3. A Spectrum application on the zone with the Worker as its origin
    (public beta on Pro and Business zones, a paid add-on), on the port
    clients will use.
+
+The container receives the secret and host key when it starts; after
+either is rotated, the next connection restarts it with the new values,
+ending connections still open.
 
 Clone with `git clone ssh://git@<host>:<port>/<owner>/<name>.git`.
 `scripts/e2e.sh` runs `ore-ssh` beside `wrangler dev` and clones, pushes

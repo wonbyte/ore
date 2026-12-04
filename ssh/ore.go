@@ -27,10 +27,11 @@ type oreClient struct {
 	now    func() time.Time
 }
 
-// signature is the header value for one request (see src/ssh/gateway.ts).
-func signature(secret []byte, digest string, seconds int64, method, path string) string {
+// signature is the header value for one request (see src/ssh/gateway.ts);
+// target is the path with its query, as sent.
+func signature(secret []byte, digest string, seconds int64, method, target string) string {
 	mac := hmac.New(sha256.New, secret)
-	fmt.Fprintf(mac, "ore-ssh-v1\n%s\n%d\n%s\n%s", digest, seconds, strings.ToUpper(method), path)
+	fmt.Fprintf(mac, "ore-ssh-v1\n%s\n%d\n%s\n%s", digest, seconds, strings.ToUpper(method), target)
 	return fmt.Sprintf("%s %s.%d.%s", scheme, digest, seconds, hex.EncodeToString(mac.Sum(nil)))
 }
 
@@ -39,7 +40,7 @@ func (o *oreClient) request(ctx context.Context, method, path, digest string, bo
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", signature(o.secret, digest, o.now().Unix(), method, req.URL.EscapedPath()))
+	req.Header.Set("Authorization", signature(o.secret, digest, o.now().Unix(), method, req.URL.RequestURI()))
 	req.Header.Set("User-Agent", "ore-ssh-gateway")
 	return req, nil
 }

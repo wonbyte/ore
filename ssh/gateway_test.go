@@ -120,7 +120,7 @@ func (f *fakeOre) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for _, c := range parts[1] {
 		seconds = seconds*10 + int64(c-'0')
 	}
-	if signature(f.secret, parts[0], seconds, r.Method, r.URL.EscapedPath()) != auth {
+	if signature(f.secret, parts[0], seconds, r.Method, r.URL.RequestURI()) != auth {
 		http.Error(w, `{"reason":"invalid gateway credential"}`, http.StatusUnauthorized)
 		return
 	}
@@ -364,5 +364,69 @@ func TestConfigurationIsChecked(t *testing.T) {
 	}
 	if _, err := newServer("http://ore", strings.Repeat("k", 40), "not a key"); err == nil {
 		t.Error("bad host key accepted")
+	}
+}
+
+func TestShallowDeleteOnlyPushSendsNoPack(t *testing.T) {
+	h := newHarness(t)
+	client, err := ssh.Dial("tcp", h.addr, h.client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	session, _ := client.NewSession()
+	stdin, _ := session.StdinPipe()
+	var stdout bytes.Buffer
+	session.Stdout = &stdout
+	if err := session.Start("git-receive-pack 'alice/hello.git'"); err != nil {
+		t.Fatal(err)
+	}
+	// A shallow clone names its shallow commit first; the capabilities
+	// ride on the first command after it.
+	commands := pkt("shallow "+strings.Repeat("2", 40)) +
+		pkt(strings.Repeat("1", 40)+" "+strings.Repeat("0", 40)+" refs/heads/gone\x00report-status push-options\n") + "0000"
+	options := pkt("ci.skip\n") + "0000"
+	_, _ = io.WriteString(stdin, commands+options)
+	done := make(chan error, 1)
+	go func() { done <- session.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the gateway waited for a pack after a shallow delete-only push")
+	}
+	if got := string(h.ore.posts["/alice/hello.git/git-receive-pack"]); got != commands+options {
+		t.Fatalf("posted %q", got)
+	}
+}
+
+func TestSilentConnectionsAreDropped(t *testing.T) {
+	saved := handshakeTimeout
+	handshakeTimeout = 200 * time.Millisecond
+	defer func() { handshakeTimeout = saved }()
+	h := newHarness(t)
+	conn, err := net.Dial("tcp", h.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	// The server sends its version line, then nothing; the connection must
+	// close once the handshake deadline passes.
+	_, err = io.ReadAll(conn)
+	if ne, ok := err.(net.Error); ok && ne.Timeout() {
+		t.Fatal("a silent connection was kept open past the handshake deadline")
+	}
+}
+
+func TestSignatureCoversTheQuery(t *testing.T) {
+	secret := []byte(strings.Repeat("s", 32))
+	digest := strings.Repeat("ab", 32)
+	a := signature(secret, digest, 1, "GET", "/a/b.git/info/refs?service=git-upload-pack")
+	b := signature(secret, digest, 1, "GET", "/a/b.git/info/refs?service=git-receive-pack")
+	if a == b {
+		t.Fatal("the query is not signed")
 	}
 }

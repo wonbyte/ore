@@ -1,6 +1,6 @@
 module github.com/wonbyte/ore/ssh
 
-go 1.24.7
+go 1.24.0
 
 require golang.org/x/crypto v0.48.0
 

@@ -16,9 +16,10 @@
 //   Authorization: OreSSH <digest>.<unix seconds>.<signature>
 // where digest is the key's SHA-256 in hex (as the catalog keys it) and
 // signature is the hex HMAC-SHA256, under SSH_GATEWAY_SECRET, of
-//   "ore-ssh-v1\n" digest "\n" seconds "\n" METHOD "\n" path
-// A signature lives five minutes and names one method and path, so one
-// that leaks cannot be turned on another repository or endpoint.
+//   "ore-ssh-v1\n" digest "\n" seconds "\n" METHOD "\n" path and query
+// A signature lives five minutes and names one method, path and query, so
+// one that leaks cannot be turned on another repository, endpoint or
+// service.
 
 import type { Catalog } from "../catalog/catalog";
 import type { SshKeyRecord } from "../catalog/model";
@@ -59,10 +60,10 @@ function signedText(
   digest: string,
   seconds: string,
   method: string,
-  path: string,
+  target: string,
 ): Uint8Array {
   return new TextEncoder().encode(
-    `ore-ssh-v1\n${digest}\n${seconds}\n${method.toUpperCase()}\n${path}`,
+    `ore-ssh-v1\n${digest}\n${seconds}\n${method.toUpperCase()}\n${target}`,
   );
 }
 
@@ -88,12 +89,12 @@ function fromHex(text: string): Uint8Array | null {
 }
 
 // The header the container sends; here for tests and for reference (the
-// Go server computes the same).
+// Go server computes the same). target is the path with its query.
 export async function gatewayAuthorization(
   secret: string,
   digest: string,
   method: string,
-  path: string,
+  target: string,
   now = new Date(),
 ): Promise<string> {
   const seconds = String(Math.floor(now.getTime() / 1000));
@@ -102,7 +103,7 @@ export async function gatewayAuthorization(
     await crypto.subtle.sign(
       "HMAC",
       key,
-      signedText(digest, seconds, method, path),
+      signedText(digest, seconds, method, target),
     ),
   );
   return `${GATEWAY_SCHEME} ${digest}.${seconds}.${hex(signature)}`;
@@ -132,12 +133,12 @@ export async function verifyGatewayRequest(
     throw unauthorized("expired gateway credential");
   const signature = fromHex(signatureHex) as Uint8Array;
   const key = await hmacKey(config.secret, "verify");
-  const path = new URL(request.url).pathname;
+  const url = new URL(request.url);
   const valid = await crypto.subtle.verify(
     "HMAC",
     key,
     signature,
-    signedText(digest, seconds, request.method, path),
+    signedText(digest, seconds, request.method, url.pathname + url.search),
   );
   if (!valid) throw unauthorized("invalid gateway credential");
   return digest;
