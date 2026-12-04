@@ -131,6 +131,7 @@ async function payload(
           title: pull?.title ?? null,
           state: pull?.state ?? null,
           author: pull?.author ?? null,
+          draft: pull?.draft === true,
           base: e.base,
           head: e.head,
           // The ref the head commit is read from in this repository.

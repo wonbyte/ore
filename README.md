@@ -313,6 +313,14 @@ body, state, author) lives in the catalog; the branches are read live
 from Artifacts, so pushing to the head branch updates the pull request.
 Numbers count up per repository and will be shared with issues.
 
+A pull request can be opened as a draft (`draft: true`, or "Open as a
+draft" on the forms): it shows a draft badge and cannot merge, a blocker
+like the others, until its author or a writer marks it ready for review
+(`PATCH` with `draft: false`, or the button on its page). An open pull
+request can be turned back into a draft the same way. Each change is a
+`ready_for_review` or `converted_to_draft` event, and webhooks' pull
+request payload carries `draft`.
+
 Reading one pull request compares the branches: the merge base, the
 commits only the head has, how many the base gained meanwhile, whether it
 merges cleanly and the head commit's CI run. The comparison walks both
@@ -958,9 +966,9 @@ route means an admin-scoped token is required.
 | `GET /api/repos/:owner/:name/tags/<tag>`                                | read             | one tag with its commit                                                                                                                                                                                                                                                                                                     |
 | `PUT`/`DELETE /api/repos/:owner/:name/tags/<tag>`                       | write            | `{ target }`: create a lightweight tag at a commit; delete a tag                                                                                                                                                                                                                                                            |
 | `GET /api/repos/:owner/:name/pulls?state=&author=&base=&before=&limit=` | read             | pull requests, newest first: `state` is `open` (default), `closed`, `merged` or `all`; `author` and `base` (a branch) filter; `next` is the `before` cursor of the following page                                                                                                                                           |
-| `POST /api/repos/:owner/:name/pulls`                                    | write            | `{ title, body?, head, base?, headRepo? }` (base defaults to the default branch; `headRepo`: a fork whose branch `head` is, then write on the fork suffices); 409 if an open pull request already proposes that head into that base                                                                                         |
+| `POST /api/repos/:owner/:name/pulls`                                    | write            | `{ title, body?, head, base?, headRepo?, draft? }` (base defaults to the default branch; `headRepo`: a fork whose branch `head` is, then write on the fork suffices); 409 if an open pull request already proposes that head into that base                                                                                 |
 | `GET /api/repos/:owner/:name/pulls/:number`                             | read             | one pull request with `baseSha`, `headSha`, `mergeBase`, `commits`, `behindBy`, `mergeable`, the head's `ci` and, while open, `reviewDecision` and `blockers`                                                                                                                                                               |
-| `PATCH /api/repos/:owner/:name/pulls/:number`                           | author/write     | `{ title?, body?, base?, state?: "open" \| "closed" }`                                                                                                                                                                                                                                                                      |
+| `PATCH /api/repos/:owner/:name/pulls/:number`                           | author/write     | `{ title?, body?, base?, state?: "open" \| "closed", draft? }` (`draft` only while not merged)                                                                                                                                                                                                                              |
 | `GET /api/repos/:owner/:name/pulls/:number/commits`                     | read             | the head's commits, oldest first (up to 250)                                                                                                                                                                                                                                                                                |
 | `GET /api/repos/:owner/:name/pulls/:number/files?patch=`                | read             | changed files with unified diffs (`patch=false` for the list alone); up to 300 files and 1 MiB of patches                                                                                                                                                                                                                   |
 | `PUT /api/repos/:owner/:name/pulls/:number/merge`                       | write            | `{ method?: "merge" \| "squash" \| "fast-forward", sha?, title?, message?, deleteHeadBranch? }`; 409 with `conflicts` when files clash, `blockers` when rules are unmet                                                                                                                                                     |
@@ -1329,6 +1337,7 @@ read for the ore-ci deploy.
 | 6an  | Pull requests from forks                                                                                          | done     |
 | 6ao  | Blame                                                                                                             | done     |
 | 6ap  | Code search within a repository                                                                                   | done     |
+| 6aq  | Draft pull requests                                                                                               | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

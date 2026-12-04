@@ -2538,6 +2538,57 @@ describe("web UI forms", () => {
     expect(readerHtml).not.toContain("New pull request");
   });
 
+  it("opens a draft and marks it ready from the pull request page", async () => {
+    const { owner, writer, repo } = await pullFixture();
+    const browser = await signIn(writer);
+    expect(
+      await (
+        await call("GET", `/${repo}/pulls`, {
+          headers: { cookie: browser.cookie },
+        })
+      ).text(),
+    ).toContain('name="draft"');
+    await call("PATCH", `/api/repos/${repo}/pulls/1`, {
+      token: owner.token,
+      body: { state: "closed" },
+    });
+    const opened = await post(browser, `/${repo}/pulls`, {
+      csrf: browser.csrf,
+      title: "Not yet",
+      head: "feature",
+      base: "main",
+      draft: "on",
+    });
+    expect(opened.headers.get("location")).toBe(`/${repo}/pulls/2`);
+    const page = async () =>
+      (
+        await call("GET", `/${repo}/pulls/2`, {
+          headers: { cookie: browser.cookie },
+        })
+      ).text();
+    let html = await page();
+    expect(html).toContain("state-draft");
+    expect(html).toContain("Ready for review");
+    expect(html).toContain("it is a draft");
+    const ready = await post(browser, `/${repo}/pulls/2/draft`, {
+      csrf: browser.csrf,
+      draft: "false",
+    });
+    expect(ready.headers.get("location")).toBe(`/${repo}/pulls/2`);
+    html = await page();
+    expect(html).not.toContain("state-draft");
+    expect(html).toContain("Convert to draft");
+    await post(browser, `/${repo}/pulls/2/draft`, {
+      csrf: browser.csrf,
+      draft: "true",
+    });
+    expect(
+      await (
+        await call("GET", `/api/repos/${repo}/pulls/2`, { token: owner.token })
+      ).json(),
+    ).toMatchObject({ draft: true });
+  });
+
   it("creates labels and sets an issue's labels and assignees", async () => {
     const { owner, repo } = await fixture();
     const helper = await createUser();

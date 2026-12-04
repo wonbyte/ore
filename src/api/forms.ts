@@ -644,6 +644,8 @@ export const createPull = formRoute({
       body: field(form, "body"),
       head: form.get("head") ?? "",
       ...(base !== "" ? { base } : {}),
+      // "Open as a draft" ticked.
+      ...(form.get("draft") !== null ? { draft: true } : {}),
       // A branch of a fork, proposed from the fork's page.
       ...(headRepo !== "" ? { headRepo } : {}),
     };
@@ -967,6 +969,15 @@ export const mergePull = formRoute({
 export const setPullState = formRoute({
   handler: pulls.updatePull,
   body: (form) => ({ state: form.get("state") }),
+  back: pullPath,
+  done: pullPath,
+});
+
+// POST /<owner>/<name>/pulls/<number>/draft: mark it ready for review
+// (draft=false) or turn it back into a draft (draft=true).
+export const setPullDraft = formRoute({
+  handler: pulls.updatePull,
+  body: (form) => ({ draft: form.get("draft") === "true" }),
   back: pullPath,
   done: pullPath,
 });

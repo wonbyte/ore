@@ -39,6 +39,7 @@ const PULL_ACTIONS: ReadonlySet<PullRequestAction> = new Set([
   "closed",
   "reopened",
   "merged",
+  "ready_for_review",
   "reviewed",
   "review_dismissed",
   "commented",

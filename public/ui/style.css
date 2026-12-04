@@ -199,6 +199,11 @@ form.write textarea {
   color: var(--closed);
   border-color: var(--closed);
 }
+.state-draft {
+  color: var(--muted);
+  border-style: dashed;
+  margin-left: 0.25rem;
+}
 .check-success {
   color: var(--open);
   border-color: var(--open);

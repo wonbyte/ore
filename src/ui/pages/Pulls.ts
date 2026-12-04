@@ -6,6 +6,7 @@
 import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Head } from "effect/ui";
+import type { View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { describeBlocker, type Blocker } from "../../api/blocker";
 import {
@@ -31,6 +32,7 @@ import {
   administers,
   repoHeader,
   stateBadge,
+  draftBadge,
   writeForm,
 } from "../views";
 
@@ -184,6 +186,7 @@ export const PullsPage = Html.component({
                   .attr("for", "pull-body")
                   .children("Description (Markdown)"),
                 h.textarea.attrs({ id: "pull-body", name: "body", rows: "6" }),
+                draftCheckbox(h),
                 h.button.attr("type", "submit").children("Open pull request"),
               ),
             );
@@ -263,6 +266,7 @@ export const PullsPage = Html.component({
                   value.pulls.map((pull) =>
                     h.li.key(String(pull.number)).children(
                       stateBadge(h, pull.state),
+                      draftBadge(h, pull),
                       " ",
                       h.a
                         .attr(
@@ -642,6 +646,29 @@ export const PullPage = Html.component({
                 ),
             );
 
+      // Mark it ready for review, or turn it back into a draft.
+      const draftForm =
+        !mayChangeState ||
+        csrf === null ||
+        pull === null ||
+        pull.state !== "open"
+          ? null
+          : writeForm(
+              h,
+              `${base}/draft`,
+              csrf,
+              h.input.attrs({
+                type: "hidden",
+                name: "draft",
+                value: pull.draft === true ? "false" : "true",
+              }),
+              h.button
+                .attr("type", "submit")
+                .children(
+                  pull.draft === true ? "Ready for review" : "Convert to draft",
+                ),
+            );
+
       return h.section(
         repoHeader(h, owner, name, "pulls", administers(h.queries.repo)),
         pullTabs(h, owner, name, number, "conversation"),
@@ -658,6 +685,7 @@ export const PullPage = Html.component({
               ),
               h.p(
                 stateBadge(h, pull.state),
+                draftBadge(h, pull),
                 ` ${pull.author} wants to merge `,
                 pull.commits === undefined ? "" : `${pull.commits} commit(s) `,
                 "from ",
@@ -873,6 +901,7 @@ export const PullPage = Html.component({
                 ],
         }),
         reviewForm,
+        draftForm,
         stateForm,
       );
     },
@@ -886,3 +915,12 @@ export const PullPage = Html.component({
       PullThreads.layer,
     ]),
   );
+
+function draftCheckbox<Msg>(h: Html.H<Msg>): View.Content<Msg> {
+  return h.label
+    .class("check")
+    .children(
+      h.input.attrs({ type: "checkbox", name: "draft" }),
+      " Open as a draft",
+    );
+}

@@ -491,6 +491,7 @@ async function decide(
       head,
       checks: states,
       ...(extra.conflicts !== undefined ? { conflicts: extra.conflicts } : {}),
+      draft: pull.draft === true,
     }),
     reviewDecision: reviewDecision(state, requirements),
     // A required check whose poster can no longer write does not count.
@@ -686,6 +687,7 @@ export const createPull: ApiHandler = async (context) => {
     body["base"] === undefined
       ? repo.defaultBranch
       : parseBranch(body["base"], "base");
+  const draft = optionalBoolean(body["draft"], "draft");
   const fork =
     body["headRepo"] === undefined
       ? null
@@ -729,6 +731,7 @@ export const createPull: ApiHandler = async (context) => {
           }
         : {}),
       trackedHead: trackedHead!,
+      ...(draft === true ? { draft: true as const } : {}),
       createdAt: now,
       updatedAt: now,
     });
@@ -905,6 +908,12 @@ export const updatePull: ApiHandler = async (context) => {
   const state = body["state"];
   if (state !== undefined && state !== "open" && state !== "closed")
     throw new HttpError("unprocessable", "state must be open or closed");
+  const draft = optionalBoolean(body["draft"], "draft");
+  if (draft !== undefined && pull.state === "merged")
+    throw new HttpError(
+      "unprocessable",
+      "a merged pull request cannot become a draft or stop being one",
+    );
   if (pull.state === "merged" && (state !== undefined || base !== undefined))
     throw new HttpError(
       "unprocessable",
@@ -930,7 +939,7 @@ export const updatePull: ApiHandler = async (context) => {
     );
 
   const now = new Date().toISOString();
-  let action: PullRequestAction | null = null;
+  let actions: PullRequestAction[] = [];
   const updated = await context.catalog.updatePull(
     repo,
     pull.number,
@@ -950,22 +959,36 @@ export const updatePull: ApiHandler = async (context) => {
         ...(base !== undefined ? { base } : {}),
         ...(trackedHead !== undefined ? { trackedHead } : {}),
       };
-      action =
+      // Worked out again on each attempt, from the record as it is.
+      actions =
         title !== undefined || text !== undefined || base !== undefined
-          ? "edited"
-          : null;
+          ? ["edited"]
+          : [];
+      if (current.state === "merged" && draft !== undefined)
+        throw new HttpError(
+          "conflict",
+          "the pull request was merged meanwhile",
+        );
+      if (draft === true && current.draft !== true) {
+        next = { ...next, draft: true };
+        actions.push("converted_to_draft");
+      } else if (draft === false && current.draft === true) {
+        const { draft: _draft, ...rest } = next;
+        next = rest;
+        actions.push("ready_for_review");
+      }
       if (state === "closed" && current.state === "open") {
         next = { ...next, state: "closed", closedAt: now, closedBy: by };
-        action = "closed";
+        actions.push("closed");
       } else if (state === "open" && current.state === "closed") {
         const { closedAt: _at, closedBy: _by, ...rest } = next;
         next = { ...rest, state: "open" };
-        action = "reopened";
+        actions.push("reopened");
       }
       return next;
     },
   );
-  if (action !== null) await emit(context, repo, updated, action, by);
+  for (const action of actions) await emit(context, repo, updated, action, by);
   return json(await liveView(context, repo, updated));
 };
 
@@ -1254,6 +1277,13 @@ export async function identityOf(
     email: user?.email ?? "",
     at,
   };
+}
+
+function optionalBoolean(value: unknown, field: string): boolean | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "boolean")
+    throw new HttpError("unprocessable", `${field} must be a boolean`);
+  return value;
 }
 
 function optionalText(

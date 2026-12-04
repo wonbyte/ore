@@ -340,6 +340,16 @@ export function stateBadge<Msg>(
   return h.span.class("badge", `state-${state}`).children(state);
 }
 
+// "draft" beside an open pull request's state, when it is one.
+export function draftBadge<Msg>(
+  h: Html.H<Msg>,
+  pull: { readonly state: string; readonly draft?: boolean | undefined },
+): View.Content<Msg> | null {
+  return pull.draft === true && pull.state === "open"
+    ? h.span.class("badge", "state-draft").children("draft")
+    : null;
+}
+
 export function date(iso: string): string {
   return iso.slice(0, 10);
 }

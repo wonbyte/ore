@@ -194,6 +194,13 @@ export const ComparePage = Html.component({
                               name: "body",
                               rows: "6",
                             }),
+                            h.label.class("check").children(
+                              h.input.attrs({
+                                type: "checkbox",
+                                name: "draft",
+                              }),
+                              " Open as a draft",
+                            ),
                             h.button
                               .attr("type", "submit")
                               .children("Open pull request"),

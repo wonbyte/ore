@@ -13,6 +13,8 @@ export type PullRequestAction =
   | "closed"
   | "reopened"
   | "merged"
+  | "ready_for_review"
+  | "converted_to_draft"
   | "reviewed"
   | "review_dismissed"
   | "commented"
