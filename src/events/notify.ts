@@ -6,6 +6,9 @@
 //   (its author, assignees, and whoever opened, commented on or reviewed
 //   it), less whoever acted. In a private repository only those who can
 //   still read it.
+// - Users the event's text @mentions (src/mentions.ts), even for actions
+//   that notify nobody else (an edit that adds a mention); they then
+//   follow the thread.
 // - Runs after the batch's pushes are recorded, so its subrequests never
 //   cost them theirs.
 // - An inbox is written once per batch per user. A failed write retries
@@ -21,6 +24,7 @@ import {
   type RepoRecord,
 } from "../catalog/model";
 import { roleAtLeast } from "../git/policy";
+import { MAX_MENTIONS } from "../mentions";
 import { log } from "../log";
 import type { IssueAction, IssueEvent } from "./issue";
 import type { PullRequestAction, PullRequestEvent } from "./pull";
@@ -81,11 +85,30 @@ export async function notifyThreads(
   for (const { event, message } of items) {
     try {
       const kind: NotificationKind = event.type === "issue" ? "issue" : "pull";
+      // A draft opens quietly (marking it ready for review tells
+      // everyone), but its mentions are still heard.
+      const quiet =
+        event.type === "pull_request" &&
+        event.action === "opened" &&
+        event.draft === true;
       const wanted =
-        kind === "issue"
+        !quiet &&
+        (kind === "issue"
           ? ISSUE_ACTIONS.has(event.action as IssueAction)
-          : PULL_ACTIONS.has(event.action as PullRequestAction);
-      if (!wanted || typeof event.generation !== "string") continue;
+          : PULL_ACTIONS.has(event.action as PullRequestAction));
+      // Whoever the text mentions hears of it, whatever the action (an
+      // edit that adds a mention too); never the actor themselves.
+      const mentioned = new Set(
+        (Array.isArray(event.mentions) ? event.mentions : [])
+          .filter((login): login is string => typeof login === "string")
+          .filter((login) => login !== event.by)
+          .slice(0, MAX_MENTIONS),
+      );
+      if (
+        (!wanted && mentioned.size === 0) ||
+        typeof event.generation !== "string"
+      )
+        continue;
       const repoKey = `${event.owner}/${event.repo}`;
       let loading = repos.get(repoKey);
       if (loading === undefined) {
@@ -104,25 +127,32 @@ export async function notifyThreads(
           ? await catalog.getIssue(repo, event.number)
           : await catalog.getPull(repo, event.number);
       if (thread === null) continue;
-      if (JOINS.has(event.action))
+      if (wanted && JOINS.has(event.action))
         await catalog.addThreadSubscriber(repo, kind, event.number, event.by);
-      // A draft opens quietly; marking it ready for review tells everyone.
-      if (
-        event.type === "pull_request" &&
-        event.action === "opened" &&
-        event.draft === true
-      )
-        continue;
-      const [watchers, subscribers] = await Promise.all([
-        catalog.getWatchers(repo),
-        catalog.getThreadSubscribers(repo, kind, event.number),
-      ]);
+      const [watchers, subscribers] = wanted
+        ? await Promise.all([
+            catalog.getWatchers(repo),
+            catalog.getThreadSubscribers(repo, kind, event.number),
+          ])
+        : [[], []];
       const participants = new Set([
         thread.author,
         ...("assignees" in thread ? thread.assignees : []),
         ...subscribers,
       ]);
-      const everyone = new Set([...watchers, ...participants]);
+      // Only users are notified: a name that is no account (or is an
+      // organisation) is skipped.
+      const users = await Promise.all(
+        [...mentioned].map(async (login) =>
+          (await catalog.getUser(login)) === null ? null : login,
+        ),
+      );
+      const mentionedUsers = new Set(
+        users.filter((login): login is string => login !== null),
+      );
+      const everyone = wanted
+        ? new Set([...watchers, ...participants, ...mentionedUsers])
+        : new Set(mentionedUsers);
       // An empty actor is ore itself (a push merged it), never a person.
       if (event.by !== "") everyone.delete(event.by);
       let reader = access.get(repoKey);
@@ -133,6 +163,11 @@ export async function notifyThreads(
       const recipients = [...everyone];
       const checked = await Promise.all(recipients.map(reader));
       const allowed = recipients.filter((_, index) => checked[index]);
+      // A mentioned reader follows the thread from now on, as a
+      // participant.
+      for (const login of allowed)
+        if (mentionedUsers.has(login))
+          await catalog.addThreadSubscriber(repo, kind, event.number, login);
       const title = [...thread.title].slice(0, NOTIFICATION_TITLE).join("");
       for (const login of allowed) {
         const entry: NotificationEntry = {
@@ -146,7 +181,11 @@ export async function notifyThreads(
           action: event.action,
           by: event.by,
           at: event.at,
-          reason: participants.has(login) ? "participating" : "watching",
+          reason: mentionedUsers.has(login)
+            ? "mention"
+            : participants.has(login)
+              ? "participating"
+              : "watching",
           unread: true,
         };
         let inbox = inboxes.get(login);
@@ -189,6 +228,12 @@ export async function notifyThreads(
   return failed;
 }
 
+const RANK: Record<NotificationEntry["reason"], number> = {
+  watching: 0,
+  participating: 1,
+  mention: 2,
+};
+
 // Folds new entries into an inbox: a thread keeps one entry, the newest;
 // the list stays oldest first. Of two at the same instant (one request
 // that assigned and closed), the later in the batch wins; the same event
@@ -214,10 +259,11 @@ export function merge(
       continue;
     byId.set(thread(entry), {
       ...entry,
-      // Once participating, an entry stays so until the thread is read.
+      // Until the thread is read, an entry keeps its strongest reason: a
+      // mention, then participating, then watching.
       reason:
-        known?.unread === true && known.reason === "participating"
-          ? "participating"
+        known?.unread === true && RANK[known.reason] > RANK[entry.reason]
+          ? known.reason
           : entry.reason,
     });
   }

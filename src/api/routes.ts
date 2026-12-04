@@ -178,6 +178,7 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("GET", "/api/repos/:owner/:name/issues", issues.listIssues)
     .add("POST", "/api/repos/:owner/:name/issues", issues.createIssue)
     .add("GET", "/api/repos/:owner/:name/issues/:number", issues.getIssue)
+    .add("GET", "/:owner/:name/number/:number", issues.numberPage)
     .add("PATCH", "/api/repos/:owner/:name/issues/:number", issues.updateIssue)
     .add(
       "GET",

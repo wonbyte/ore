@@ -247,7 +247,7 @@ export const ReleasePage = Html.component({
                       )
                       .children("Browse files"),
               ),
-              markdown(h, release.body),
+              markdown(h, release.body, { owner, name }),
               h.h3("Files"),
               release.assets.length === 0
                 ? h.p.class("muted").children("No files.")

@@ -15,8 +15,10 @@
 //
 // A read-scoped token never writes, even where the role would allow it.
 
+import { mentionField, mentions, newMentions } from "../mentions";
 import type { Principal } from "../auth/principal";
 import {
+  isValidName,
   MAX_ASSIGNEES_PER_ISSUE,
   MAX_CLOSED_BY_PULL,
   MAX_COMMENT_BYTES,
@@ -330,7 +332,7 @@ async function emitIssue(
   issue: IssueRecord,
   action: IssueAction,
   by: string,
-  about: Pick<IssueEvent, "commentId" | "pull"> = {},
+  about: Pick<IssueEvent, "commentId" | "pull" | "mentions"> = {},
 ): Promise<void> {
   const event: IssueEvent = {
     type: "issue",
@@ -431,7 +433,15 @@ export const createIssue: ApiHandler = async (context) => {
       (({ milestone: _set, ...rest }) => rest)(issue),
       issue,
     );
-  await emitIssue(context.env, context.logger, repo, issue, "opened", by);
+  await emitIssue(
+    context.env,
+    context.logger,
+    repo,
+    issue,
+    "opened",
+    by,
+    mentionField(mentions(issue.body)),
+  );
   return json(issueView(issue, labelSet, milestones), 201);
 };
 
@@ -491,6 +501,35 @@ export const listIssues: ApiHandler = async (context) => {
   return json({
     issues: issues.map((issue) => issueView(issue, labelSet, milestones)),
     next,
+  });
+};
+
+// GET /<owner>/<name>/number/<n>: where a "#n" link goes. Issues and
+// pull requests share numbers, so this redirects to whichever has it; a
+// reader who cannot see the repository lands on the issue page, which
+// says it is not found, rather than learning which kind it is.
+export const numberPage: ApiHandler = async (context) => {
+  const owner = param(context, "owner");
+  const name = param(context, "name");
+  const raw = param(context, "number");
+  if (
+    !isValidName(owner) ||
+    !isValidName(name) ||
+    !/^[1-9][0-9]{0,8}$/.test(raw)
+  )
+    throw new HttpError("not_found", "no such page");
+  let target = `/${owner}/${name}/issues/${raw}`;
+  try {
+    const { repo } = await loadRepo(context, "read");
+    if ((await context.catalog.getPull(repo, Number(raw))) !== null)
+      target = `/${repo.owner}/${repo.name}/pulls/${raw}`;
+    else target = `/${repo.owner}/${repo.name}/issues/${raw}`;
+  } catch (error) {
+    if (!(error instanceof HttpError)) throw error;
+  }
+  return new Response(null, {
+    status: 302,
+    headers: { location: target, "cache-control": "no-store" },
   });
 };
 
@@ -653,7 +692,17 @@ export const updateIssue: ApiHandler = async (context) => {
   );
   await syncMilestone(context.catalog, context.logger, repo, before, updated);
   for (const action of actions)
-    await emitIssue(context.env, context.logger, repo, updated, action, by);
+    await emitIssue(
+      context.env,
+      context.logger,
+      repo,
+      updated,
+      action,
+      by,
+      action === "edited"
+        ? mentionField(newMentions(before.body, updated.body))
+        : {},
+    );
   return json(issueView(updated, labelSet, milestones));
 };
 
@@ -721,7 +770,7 @@ export const addComment: ApiHandler = async (context) => {
     updated,
     "commented",
     comment.author,
-    { commentId: comment.id },
+    { commentId: comment.id, ...mentionField(mentions(comment.body)) },
   );
   return json(comment, 201);
 };

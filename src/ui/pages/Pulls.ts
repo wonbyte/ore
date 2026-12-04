@@ -339,6 +339,7 @@ function applicable(thread: Thread): boolean {
 
 function threadView<Msg>(
   h: Html.H<Msg>,
+  repo: { readonly owner: string; readonly name: string },
   base: string,
   csrf: string | null,
   mayResolve: boolean,
@@ -372,7 +373,7 @@ function threadView<Msg>(
             ? edit(`${base}/threads/${thread.id}/edit`)
             : null,
         ),
-      markdown(h, thread.body),
+      markdown(h, thread.body, repo),
       thread.suggestion === undefined
         ? null
         : h.pre.class("suggestion").children(h.code(thread.suggestion)),
@@ -434,7 +435,7 @@ function threadView<Msg>(
                             )
                           : null,
                       ),
-                    markdown(h, reply.body),
+                    markdown(h, reply.body, repo),
                   ),
               ),
             ),
@@ -748,7 +749,7 @@ export const PullPage = Html.component({
                 h.code(pull.base),
                 ` · opened ${date(pull.createdAt)}`,
               ),
-              markdown(h, pull.body),
+              markdown(h, pull.body, { owner, name }),
               mayChangeState
                 ? h.p(
                     h.a
@@ -832,7 +833,7 @@ export const PullPage = Html.component({
                                     .class("badge state-closed")
                                     .children("dismissed"),
                             ),
-                          markdown(h, review.body),
+                          markdown(h, review.body, { owner, name }),
                           review.dismissal === undefined
                             ? null
                             : h.p
@@ -930,6 +931,7 @@ export const PullPage = Html.component({
                       value.threads.map((thread) =>
                         threadView(
                           h,
+                          { owner, name },
                           base,
                           csrf,
                           writer ||

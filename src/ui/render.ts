@@ -59,7 +59,9 @@ export function isPagePath(method: string, pathname: string): boolean {
     // Asked for by browsers and crawlers on their own; they are not
     // owners' pages.
     pathname === "/favicon.ico" ||
-    pathname === "/robots.txt"
+    pathname === "/robots.txt" ||
+    // A "#n" link, redirected to the issue or pull request.
+    /^\/[^/]+\/[^/]+\/number\/[^/]+$/.test(pathname)
   );
 }
 

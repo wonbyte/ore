@@ -1,6 +1,7 @@
 // View functions the pages share: a repository's header and tabs,
 // Markdown, and how a failed or loading query reads.
 
+import { linkMentions } from "../mentions";
 import { Effect, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Mount, type View } from "effect/ui";
@@ -133,12 +134,19 @@ export function repoHeader<Msg>(
 const MAX_MARKDOWN_CHARS = 200_000;
 
 // User-written Markdown, rendered without raw HTML and with only safe
-// URLs (the parser's rules).
-export function markdown<Msg>(h: Html.H<Msg>, text: string): View.Content<Msg> {
+// URLs (the parser's rules). In a repository's issues, pull requests and
+// releases, @mentions link to profiles and #numbers to the issue or pull
+// request (src/mentions.ts).
+export function markdown<Msg>(
+  h: Html.H<Msg>,
+  text: string,
+  repo?: { readonly owner: string; readonly name: string },
+): View.Content<Msg> {
   if (text.trim() === "") return h.p.class("muted").children("No description.");
   if (text.length > MAX_MARKDOWN_CHARS)
     return h.pre.class("text").children(text);
-  const parsed = MarkdownParser.parseMarkdownLenient(text, { islands: {} });
+  const linked = repo === undefined ? text : linkMentions(text, repo);
+  const parsed = MarkdownParser.parseMarkdownLenient(linked, { islands: {} });
   return h.div.class("markdown").children(Markdown.view(h, parsed.document));
 }
 

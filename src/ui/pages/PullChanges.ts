@@ -118,6 +118,7 @@ function inlineThread<Msg>(
   h: Html.H<Msg>,
   conversation: string,
   thread: Thread,
+  repo: { readonly owner: string; readonly name: string },
 ) {
   return h.li
     .key(thread.id)
@@ -132,7 +133,7 @@ function inlineThread<Msg>(
           ` ${thread.author} · ${date(thread.at)}`,
           thread.severity === undefined ? "" : ` · ${thread.severity}`,
         ),
-      markdown(h, thread.body),
+      markdown(h, thread.body, repo),
       thread.suggestion === undefined
         ? null
         : h.pre.class("suggestion").children(h.code(thread.suggestion)),
@@ -149,7 +150,7 @@ function inlineThread<Msg>(
           .class("reply")
           .children(
             h.p.class("muted").children(`${reply.author} · ${date(reply.at)}`),
-            markdown(h, reply.body),
+            markdown(h, reply.body, repo),
           ),
       ),
       h.p(
@@ -211,7 +212,11 @@ function lineView<Msg>(
       : h.ol
           .key(`threads-${index}`)
           .class("inline-threads comments")
-          .children(threads.map((t) => inlineThread(h, conversation, t))),
+          .children(
+            threads.map((t) =>
+              inlineThread(h, conversation, t, { owner, name }),
+            ),
+          ),
     !writing || notes.csrf === null || place === undefined
       ? null
       : h.div

@@ -21,6 +21,7 @@
 // posted: a review of an older commit would never count and its line
 // numbers would point nowhere.
 
+import { mentionField, mentions } from "../mentions";
 import {
   MAX_COMMENT_BYTES,
   MAX_FINDINGS_PER_REVIEW,
@@ -426,7 +427,14 @@ export const createReview: ApiHandler = async (context) => {
     withReview,
     mustBeOpen,
   );
-  await emit(context, repo, pull, "reviewed", by, { reviewId: review.id });
+  await emit(context, repo, pull, "reviewed", by, {
+    reviewId: review.id,
+    ...mentionField(
+      mentions(
+        [review.body, ...withReview.map((thread) => thread.body)].join("\n\n"),
+      ),
+    ),
+  });
   return json({ ...review, findings: withReview }, 201);
 };
 
@@ -556,6 +564,7 @@ export const createThread: ApiHandler = async (context) => {
   await context.catalog.createThread(repo, pull.number, thread, mustBeOpen);
   await emit(context, repo, pull, "commented", principal.user.login, {
     threadId: thread.id,
+    ...mentionField(mentions(thread.body)),
   });
   return json(thread, 201);
 };
@@ -686,6 +695,7 @@ export const addComment: ApiHandler = async (context) => {
   await context.catalog.addComment(repo, pull.number, thread.id, comment);
   await emit(context, repo, pull, "commented", principal.user.login, {
     threadId: thread.id,
+    ...mentionField(mentions(comment.body)),
   });
   return json(comment, 201);
 };

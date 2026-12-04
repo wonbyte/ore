@@ -665,9 +665,10 @@ export interface NotificationEntry {
   readonly action: string;
   readonly by: string;
   readonly at: string;
-  // "participating": the user is the author, an assignee, or commented or
-  // reviewed; "watching": only through watching the repository.
-  readonly reason: "participating" | "watching";
+  // "mention": the event's text @mentioned the user; "participating": the
+  // user is the author, an assignee, or commented or reviewed;
+  // "watching": only through watching the repository.
+  readonly reason: "mention" | "participating" | "watching";
   readonly unread: boolean;
 }
 

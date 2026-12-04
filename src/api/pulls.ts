@@ -18,6 +18,7 @@
 // and commit itself and pushes them in a small packfile, so no container
 // is involved.
 
+import { mentionField, mentions, newMentions } from "../mentions";
 import type { Principal } from "../auth/principal";
 import { artifactsErrorCode, httpErrorForArtifacts } from "../artifacts/errors";
 import {
@@ -674,7 +675,7 @@ export async function emit(
   pull: PullRequestRecord,
   action: PullRequestAction,
   by: string,
-  about: Pick<PullRequestEvent, "reviewId" | "threadId"> = {},
+  about: Pick<PullRequestEvent, "reviewId" | "threadId" | "mentions"> = {},
 ): Promise<void> {
   const event: PullRequestEvent = {
     type: "pull_request",
@@ -845,7 +846,14 @@ export const createPull: ApiHandler = async (context) => {
         }),
       );
     }
-    await emit(context, repo, pull, "opened", login(principal));
+    await emit(
+      context,
+      repo,
+      pull,
+      "opened",
+      login(principal),
+      mentionField(mentions(pull.body)),
+    );
     return json(await liveView(context, repo, pull), 201);
   } finally {
     if (staged !== null)
@@ -1081,7 +1089,17 @@ export const updatePull: ApiHandler = async (context) => {
       return next;
     },
   );
-  for (const action of actions) await emit(context, repo, updated, action, by);
+  for (const action of actions)
+    await emit(
+      context,
+      repo,
+      updated,
+      action,
+      by,
+      action === "edited"
+        ? mentionField(newMentions(pull.body, updated.body))
+        : {},
+    );
   // Closing it or changing its base ended auto-merge (catalog.updatePull).
   if (pull.autoMerge !== undefined && updated.autoMerge === undefined)
     await emit(context, repo, updated, "auto_merge_disabled", "");

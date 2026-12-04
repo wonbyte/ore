@@ -570,6 +570,20 @@ A pull request whose title or body says `closes #N`, `fixes #N` or
 is merged into the default branch, by ore or outside it, recording
 `closedByPull`. Issue activity is in the event feed as `issue` events.
 
+### Mentions
+
+`@login` in an issue, pull request, comment, review or review thread
+notifies that user (reason `mention`, ranked above `participating` and
+`watching` while unread) if they can read the repository, and makes them
+follow the thread from then on; a draft pull request, which notifies
+nobody else when opened, still tells the people it mentions. Mentions
+count only in prose (not in code, links or autolinks, and only after a
+space, an opening bracket or the start of a line, so e-mail addresses are
+left alone), at most 20 per text, and an edit notifies only the people it
+adds. Rendered Markdown links `@login` to the user's page and `#N` to
+`/<owner>/<name>/number/N`, which redirects to the pull request with that
+number or else to the issue.
+
 ### Blame
 
 `GET /api/repos/:owner/:name/blame?ref=&path=` says which commit last
@@ -1072,6 +1086,7 @@ route means an admin-scoped token is required.
 | `POST /api/repos/:owner/:name/pulls/:number/suggestions`                | write            | `{ threads: [ids], message? }`: apply suggestions as one commit on the head branch                                                                                                                                                                                                                                          |
 | `GET /api/repos/:owner/:name/events?after=&limit=&wait=&types=`         | read             | the repository's events after a cursor (up to 100, held up to 25 s with `wait`)                                                                                                                                                                                                                                             |
 | `GET`/`POST /api/repos/:owner/:name/issues`                             | read / signed in | list (`state`, `labels`, `assignee`, `author`, `milestone` (a title), `before`, `limit`); open `{ title, body?, labels?, assignees?, milestone? }` (labels, assignees and milestone need write)                                                                                                                             |
+| `GET /<owner>/<name>/number/:number`                                    | read             | 302 to the pull request with that number, else to the issue (`/<owner>/<name>/issues/:number`)                                                                                                                                                                                                                              |
 | `GET`/`PATCH /api/repos/:owner/:name/issues/:number`                    | read / author    | one issue; change `{ title?, body?, state?, reason?: "completed" \| "not_planned", labels?, assignees?, milestone? }` (a title, or null to clear; labels, assignees and milestone need write)                                                                                                                               |
 | `GET`/`POST /api/repos/:owner/:name/issues/:number/comments`            | read / signed in | list (`after`, `limit`); comment `{ body }`                                                                                                                                                                                                                                                                                 |
 | `GET /api/repos/:owner/:name/issues/:number/comments/:id`               | read             | one comment                                                                                                                                                                                                                                                                                                                 |
@@ -1514,6 +1529,7 @@ read for the ore-ci deploy.
 | 6ar  | Archive a repository: read-only until unarchived                                                                  | done     |
 | 6as  | CODEOWNERS: owners on a pull request's files, and a branch rule requiring their approval                          | done     |
 | 6at  | Auto-merge: merge a pull request on its own once nothing blocks it                                                | done     |
+| 6au  | Mentions: notify `@login`, and link `@login` and `#N` in Markdown                                                 | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be
