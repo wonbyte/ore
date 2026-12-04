@@ -488,21 +488,7 @@ export const editThread = formRoute({
 // POST /<owner>/<name>/pulls/<n>/threads/<id>/comments/<id>/edit: change
 // a reply in a review thread (its author).
 export const editThreadReply = formRoute({
-  handler: unlessChanged(
-    async (context) => {
-      const thread = (await (await reviews.getThread(context)).json()) as {
-        replies: { id: string; body: string }[];
-      };
-      const reply = thread.replies.find(
-        (entry) => entry.id === context.params["comment"],
-      );
-      if (reply === undefined)
-        throw new HttpError("not_found", "comment not found");
-      return Response.json(reply);
-    },
-    reviews.updateComment,
-    false,
-  ),
+  handler: unlessChanged(reviews.getComment, reviews.updateComment, false),
   body: (form) => edited(form, false),
   back: (params) =>
     `${threadPath(params)}/comments/${params["comment"] ?? ""}/edit`,

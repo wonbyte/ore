@@ -587,6 +587,25 @@ export const getThread: ApiHandler = async (context) => {
   return json({ ...thread, replies });
 };
 
+// One reply of a thread, read on its own.
+export const getComment: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "read");
+  const pull = await loadPull(context, repo);
+  const thread = await loadThread(context, repo, pull);
+  const id = param(context, "comment");
+  if (!thread.replies.includes(id))
+    throw new HttpError("not_found", "comment not found");
+  const [reply] = await context.catalog.getComments(
+    repo,
+    pull.number,
+    thread.id,
+    [id],
+  );
+  if (reply === undefined)
+    throw new HttpError("not_found", "comment not found");
+  return json(reply);
+};
+
 // Resolves or reopens a thread (the pull request's author, the thread's
 // author or a writer), or edits its opening comment (its author).
 export const updateThread: ApiHandler = async (context) => {

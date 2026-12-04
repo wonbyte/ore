@@ -1589,6 +1589,27 @@ describe("web UI forms", () => {
     const shown = /name="shown" value="([0-9a-f]{16})"/.exec(editing)?.[1];
     expect(shown).toBeDefined();
     expect(await get(author, replyEdit)).toContain(">Also tihs</textarea>");
+    // Cancel goes back to the thread.
+    expect(editing).toContain(`href="${pull}#thread-${id}">Cancel</a>`);
+    // The reply's own read.
+    const one = await call(
+      "GET",
+      `/api/repos/${repo}/pulls/1/threads/${id}/comments/${reply.id}`,
+      { token: owner.token },
+    );
+    expect(await one.json()).toMatchObject({
+      id: reply.id,
+      body: "Also tihs",
+    });
+    expect(
+      (
+        await call(
+          "GET",
+          `/api/repos/${repo}/pulls/1/threads/${id}/comments/000000000000`,
+          { token: owner.token },
+        )
+      ).status,
+    ).toBe(404);
     expect(
       (
         await post(author, threadEdit, {

@@ -196,6 +196,11 @@ export function buildRouter(): Router<h.ApiHandler> {
       reviews.addComment,
     )
     .add(
+      "GET",
+      "/api/repos/:owner/:name/pulls/:number/threads/:thread/comments/:comment",
+      reviews.getComment,
+    )
+    .add(
       "PATCH",
       "/api/repos/:owner/:name/pulls/:number/threads/:thread/comments/:comment",
       reviews.updateComment,
