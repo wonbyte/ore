@@ -28,6 +28,7 @@ import {
   CiRunDetail,
   CiRuns,
   History,
+  Check,
   Feed,
   Tags,
   Collaborators,
@@ -434,6 +435,30 @@ export class GetPull extends Query.Service<GetPull>()("ore/GetPull", {
       const ore = yield* Ore;
       return ({ owner, name, number }) =>
         ore.get(`${repoPath(owner, name)}/pulls/${number}`, Pull);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A check posted on a commit, with its summary and annotations.
+export class GetCheck extends Query.Service<GetCheck>()("ore/GetCheck", {
+  args: {
+    ...RepoArgs,
+    sha: Schema.String,
+    checkOwner: Schema.String,
+    checkName: Schema.String,
+  },
+  success: Check,
+  error: ApiError,
+  staleTime: "15 seconds",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, sha, checkOwner, checkName }) =>
+        ore.get(
+          `${repoPath(owner, name)}/commits/${segment(sha)}/checks/${segment(checkOwner)}/${segment(checkName)}`,
+          Check,
+        );
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

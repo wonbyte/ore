@@ -18,6 +18,7 @@ import {
   PullThreads,
 } from "../api";
 import type { Thread } from "../domain";
+import { checkList } from "./Checks";
 import { AppRoute } from "../routes";
 import {
   date,
@@ -609,6 +610,18 @@ export const PullPage = Html.component({
                           ),
                       mergeForm,
                     ),
+              typeof pull.headSha === "string"
+                ? checkList(
+                    h,
+                    owner,
+                    name,
+                    pull.headSha,
+                    pull.checks ?? [],
+                    pull.state === "open"
+                      ? (pull.requirements?.checks ?? [])
+                      : [],
+                  )
+                : null,
             ),
         }),
         AsyncResult.match(h.queries.reviews, {
