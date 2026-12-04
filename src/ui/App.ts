@@ -159,6 +159,10 @@ export const App = Html.component({
                   state: r.search.state ?? "open",
                   before: r.search.before,
                   error: r.search.error,
+                  // An empty filter field is no filter.
+                  labels: r.search.labels?.trim() || undefined,
+                  assignee: r.search.assignee?.trim() || undefined,
+                  author: r.search.author?.trim() || undefined,
                 },
               }),
             Issue: (r) =>

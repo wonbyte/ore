@@ -443,51 +443,52 @@ activity (the event feed, newest first, narrowed by type), a file, pull
 requests (with their merge blockers, the head commit's checks (each
 posted check has a page with its summary and annotations), commits and
 changed files as unified diffs; commits show author names, not email
-addresses) and issues (with comments), and settings. Signed in, issues
-and pull requests can be edited (title and description: the author or a
-writer; a comment, on an issue or in a review thread: its author), the
-issue pages have forms to open an issue, comment, and close (as
-completed or not planned) or reopen one; writers also create labels (and
-change or delete them on the labels page, `/<owner>/<name>/labels`) and
-set an issue's labels and assignees; the pull request list has a form to
-open one from two of the repository's branches (writers); the pull
-request page has forms to comment on it, approve it or request changes
-(writers other than its author), merge it at the head commit the page
-showed (writers), close or reopen it (its author or a writer), reply to
-or resolve its threads, commit the suggestions checked in them to the
-head branch (writers), and dismiss an approval or a request for changes
-with a reason (admins). Its Files changed tab numbers each line;
-selecting a number opens a form to start a review thread on that line (a
-removed line on the old side), and threads written against the head show
-beneath their lines. Writers start a CI run at a branch's tip and re-run
-a finished one. Writers also create and delete branches and tags from
-the branches page. A repository's admins get a settings page
-(`/<owner>/<name>/settings`) with forms for its description, visibility
-and default branch, its collaborators, its branch and tag rules (edited
-as the API's JSON), its CI secrets (names only once set; a value is
-never shown again), its push mirror, and deleting it (once its full name
-is typed). The home page has forms to create a repository (for yourself
-or an organization) and to import one from a public https remote (its
-page shows the import while it runs, and a failed one with a link to
-delete it), settings have one to create an organization, whose page
-(`/settings/orgs/<org>`, linked from its owner page for its members)
-lists its members, with forms for its admins to add, re-role and remove
-them; and settings list your tokens with forms to create and revoke them
-(admin-scoped sessions only, as in the API). A new token's secret is
-shown once at `/settings/new-token`: the form's answer carries it there
-in a five-minute cookie sealed to the session and sent only to that
-path, which the first view clears, so it never goes in a URL and
-reloading cannot mint another. Every form, sign-in and sign-out
-included, is a plain form post that answers with a redirect, so it works
-before the script loads; a form the API refuses comes back to its page
-with a fixed error code (`expired`, `invalid`, `forbidden`, `missing`,
-`conflict`, `too-large`, `cannot-merge` when a merge is blocked or the
-branch moved, `no-pipeline` when a ref has nothing to run, `run-active`
-for a re-run of an unfinished run, `ci-secrets` when the pipeline's
-secrets are missing or withheld from that ref, `ci-unavailable`, and
-`branch-kept` when a merged branch could not be deleted). Pages are
-`no-store` and send a Content-Security-Policy that allows scripts and
-styles from ore only.
+addresses) and issues (with comments; the list filters by label,
+assignee and author), and settings. Signed in, issues and pull requests
+can be edited (title and description: the author or a writer; a comment,
+on an issue or in a review thread: its author), the issue pages have
+forms to open an issue, comment, and close (as completed or not planned)
+or reopen one; writers also create labels (and change or delete them on
+the labels page, `/<owner>/<name>/labels`) and set an issue's labels and
+assignees; the pull request list has a form to open one from two of the
+repository's branches (writers); the pull request page has forms to
+comment on it, approve it or request changes (writers other than its
+author), merge it at the head commit the page showed (writers), close or
+reopen it (its author or a writer), reply to or resolve its threads,
+commit the suggestions checked in them to the head branch (writers), and
+dismiss an approval or a request for changes with a reason (admins). Its
+Files changed tab numbers each line; selecting a number opens a form to
+start a review thread on that line (a removed line on the old side), and
+threads written against the head show beneath their lines. Writers start
+a CI run at a branch's tip and re-run a finished one. Writers also
+create and delete branches and tags from the branches page. A
+repository's admins get a settings page (`/<owner>/<name>/settings`)
+with forms for its description, visibility and default branch, its
+collaborators, its branch and tag rules (edited as the API's JSON), its
+CI secrets (names only once set; a value is never shown again), its push
+mirror, and deleting it (once its full name is typed). The home page has
+forms to create a repository (for yourself or an organization) and to
+import one from a public https remote (its page shows the import while
+it runs, and a failed one with a link to delete it), settings have one
+to create an organization, whose page (`/settings/orgs/<org>`, linked
+from its owner page for its members) lists its members, with forms for
+its admins to add, re-role and remove them; and settings list your
+tokens with forms to create and revoke them (admin-scoped sessions only,
+as in the API). A new token's secret is shown once at
+`/settings/new-token`: the form's answer carries it there in a
+five-minute cookie sealed to the session and sent only to that path,
+which the first view clears, so it never goes in a URL and reloading
+cannot mint another. Every form, sign-in and sign-out included, is a
+plain form post that answers with a redirect, so it works before the
+script loads; a form the API refuses comes back to its page with a fixed
+error code (`expired`, `invalid`, `forbidden`, `missing`, `conflict`,
+`too-large`, `cannot-merge` when a merge is blocked or the branch moved,
+`no-pipeline` when a ref has nothing to run, `run-active` for a re-run
+of an unfinished run, `ci-secrets` when the pipeline's secrets are
+missing or withheld from that ref, `ci-unavailable`, and `branch-kept`
+when a merged branch could not be deleted). Pages are `no-store` and
+send a Content-Security-Policy that allows scripts and styles from ore
+only.
 
 The browser bundle is built by `npm run build:ui` (Vite, `ui/`) into
 `public/ui/`, which Workers static assets serve; `check`, `test`, `dev`,
@@ -1098,6 +1099,7 @@ read for the ore-ci deploy.
 | 6u   | Repository activity page from the event feed                                                                      | done     |
 | 6v   | Checks on the pull request page and a page per posted check                                                       | done     |
 | 6w   | Edit review thread comments and replies from the web UI                                                           | done     |
+| 6x   | Filter the issue list by label, assignee and author                                                               | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be
