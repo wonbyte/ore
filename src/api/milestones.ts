@@ -11,7 +11,7 @@ import {
   MAX_MILESTONES_PER_REPO,
   type MilestoneRecord,
 } from "../catalog/model";
-import { byteLength } from "../catalog/stratadb";
+import { byteLength, MAX_VALUE_BYTES } from "../catalog/stratadb";
 import { HttpError } from "../errors";
 import { json, noContent, readJson } from "../http";
 import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
@@ -30,14 +30,19 @@ function parseTitle(value: unknown): string {
   return title;
 }
 
+// One line, as the form's field holds it, counted in characters as the
+// form counts them.
 function parseDescription(value: unknown): string {
   if (value === undefined) return "";
   if (typeof value !== "string")
     throw new HttpError("unprocessable", "description must be a string");
-  if (byteLength(value) > MAX_MILESTONE_DESCRIPTION)
+  if (
+    value.length > MAX_MILESTONE_DESCRIPTION ||
+    /[\u0000-\u001f\u007f]/.test(value)
+  )
     throw new HttpError(
       "unprocessable",
-      `description must be at most ${MAX_MILESTONE_DESCRIPTION} bytes`,
+      `description must be at most ${MAX_MILESTONE_DESCRIPTION} characters, on one line`,
     );
   return value;
 }
@@ -45,10 +50,14 @@ function parseDescription(value: unknown): string {
 // A calendar date, YYYY-MM-DD, that exists; null for none.
 function parseDue(value: unknown): string | null {
   if (value === null || value === undefined || value === "") return null;
+  const date =
+    typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)
+      ? new Date(`${value}T00:00:00Z`)
+      : null;
   if (
-    typeof value !== "string" ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
-    new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) !== value
+    date === null ||
+    Number.isNaN(date.getTime()) ||
+    date.toISOString().slice(0, 10) !== value
   )
     throw new HttpError("unprocessable", "dueOn must be a date (YYYY-MM-DD)");
   return value;
@@ -72,6 +81,24 @@ function writer(context: ApiContext) {
 
 function sameTitle(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase();
+}
+
+async function readObject(request: Request): Promise<Record<string, unknown>> {
+  const body = await readJson<unknown>(request);
+  if (typeof body !== "object" || body === null || Array.isArray(body))
+    throw new HttpError("unprocessable", "the body must be a JSON object");
+  return body as Record<string, unknown>;
+}
+
+// The whole set is one catalog value: titles and descriptions in scripts
+// that take several bytes a character must still fit.
+function fits(set: readonly MilestoneRecord[]): MilestoneRecord[] {
+  if (byteLength(JSON.stringify(set)) > MAX_VALUE_BYTES)
+    throw new HttpError(
+      "unprocessable",
+      "the repository's milestones hold as much text as they can",
+    );
+  return [...set];
 }
 
 // GET /api/repos/:owner/:name/milestones?state=open|closed|all: open by
@@ -105,7 +132,7 @@ export const listMilestones: ApiHandler = async (context) => {
 // POST /api/repos/:owner/:name/milestones: { title, description?, dueOn? }
 export const createMilestone: ApiHandler = async (context) => {
   const { repo } = await writer(context);
-  const body = await readJson<Record<string, unknown>>(context.request);
+  const body = await readObject(context.request);
   const milestone: MilestoneRecord = {
     id: milestoneId(),
     title: parseTitle(body["title"]),
@@ -125,7 +152,7 @@ export const createMilestone: ApiHandler = async (context) => {
         "unprocessable",
         `a repository may have at most ${MAX_MILESTONES_PER_REPO} milestones`,
       );
-    return [...current, milestone];
+    return fits([...current, milestone]);
   });
   return json({ ...milestone, open: 0, closed: 0 }, 201);
 };
@@ -135,7 +162,7 @@ export const createMilestone: ApiHandler = async (context) => {
 export const updateMilestone: ApiHandler = async (context) => {
   const { repo } = await writer(context);
   const id = param(context, "id");
-  const body = await readJson<Record<string, unknown>>(context.request);
+  const body = await readObject(context.request);
   const title =
     body["title"] === undefined ? undefined : parseTitle(body["title"]);
   const description =
@@ -171,7 +198,7 @@ export const updateMilestone: ApiHandler = async (context) => {
       next = { ...rest, state: "open" };
     }
     changed = next;
-    return current.map((each) => (each.id === id ? next : each));
+    return fits(current.map((each) => (each.id === id ? next : each)));
   });
   const entries = await context.catalog.getMilestoneIssues(repo, id);
   const closed = entries.filter((entry) => entry.closed).length;

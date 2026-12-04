@@ -297,9 +297,10 @@ async function resolveMilestone(
   return found.id;
 }
 
-// Milestone indexes are kept after the issue is written; a failure there
-// leaves the issue right and only the progress counts behind, which the
-// next write to the issue repairs.
+// Milestone indexes are kept after the issue is written, after every
+// write to an issue with a milestone (an index already right is left
+// alone); a failure there leaves the issue right and only the progress
+// counts behind, which the next write to the issue repairs.
 async function syncMilestone(
   catalog: Catalog,
   logger: RequestLogger,
@@ -307,11 +308,7 @@ async function syncMilestone(
   before: IssueRecord,
   after: IssueRecord,
 ): Promise<void> {
-  if (
-    before.milestone === after.milestone &&
-    (after.milestone === undefined || before.state === after.state)
-  )
-    return;
+  if (before.milestone === undefined && after.milestone === undefined) return;
   try {
     await catalog.syncMilestoneIssue(repo, after.number, before.milestone);
   } catch (error) {

@@ -3380,6 +3380,24 @@ describe("web UI forms", () => {
         })
       ).status,
     ).toBe(422);
+    for (const bad of [
+      { title: "v1", dueOn: "2027-13-01" },
+      { title: "v1", dueOn: "2027-00-10" },
+      { title: "v1", description: "two\nlines" },
+      { title: "" },
+    ])
+      expect((await api("POST", "/milestones", writer.token, bad)).status).toBe(
+        422,
+      );
+    expect(
+      (
+        await call("POST", `/api/repos/${repo}/milestones`, {
+          token: writer.token,
+          rawBody: "null",
+          headers: { "content-type": "application/json" },
+        })
+      ).status,
+    ).toBe(422);
     const made = await api("POST", "/milestones", writer.token, {
       title: "v1",
       dueOn: "2027-03-01",

@@ -1587,28 +1587,38 @@ export class Catalog {
 
   // Brings milestone indexes in line with an issue as it is now, after a
   // write that may have changed its milestone or state. `previous` names
-  // the milestone the write saw before it. The issue is read afresh, so
-  // of two writes racing, the sync that runs last leaves every index it
-  // touches right: the issue is in its milestone's index with its state,
-  // and in no other index named.
+  // the milestone the write saw before it. Each index is read, then the
+  // issue, then the index written only if unchanged: a write to the issue
+  // and its own sync that land in between change the index, so this one
+  // retries and reads the issue again. Every index named thus ends right:
+  // the issue is in its milestone's index with its state, and in no other.
+  // A milestone deleted since is skipped, so its index is not made again.
+  // The issue limit is checked before the issue write (resolveMilestone),
+  // so two writes racing may take a milestone one or two over it.
   async syncMilestoneIssue(
     repo: RepoRef,
     number: number,
     previous: string | undefined,
   ): Promise<void> {
-    const issue = await this.getIssue(repo, number);
-    const now = issue?.milestone;
+    const [first, milestones] = await Promise.all([
+      this.getIssue(repo, number),
+      this.getMilestones(repo),
+    ]);
+    const live = new Set(milestones.map((each) => each.id));
     const touched = new Set(
-      [previous, now].filter((id): id is string => id !== undefined),
+      [previous, first?.milestone].filter(
+        (id): id is string => id !== undefined && live.has(id),
+      ),
     );
     for (const id of touched) {
       await withRetry(RETRIES, async () => {
         const key = keys.milestoneIssues(repo, id);
         const current = parse<MilestoneIssue[]>(await this.#db.get(key));
+        const issue = await this.getIssue(repo, number);
         const entries = current?.value ?? [];
         const others = entries.filter((entry) => entry.n !== number);
         const next =
-          id === now && issue !== null
+          issue !== null && issue.milestone === id
             ? [...others, { n: number, closed: issue.state === "closed" }]
             : others;
         const same =
