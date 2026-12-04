@@ -119,6 +119,7 @@ export const OrgMembersPage = Html.component({
                               }),
                               roleSelect(`role-${member.login}`, member.role),
                               h.button
+                                .class("primary")
                                 .attrs({
                                   type: "submit",
                                   "aria-label": `Save ${member.login}'s role`,
@@ -170,7 +171,10 @@ export const OrgMembersPage = Html.component({
                         placeholder: "login",
                       }),
                       roleSelect("member-role", "member"),
-                      h.button.attr("type", "submit").children("Add"),
+                      h.button
+                        .class("primary")
+                        .attr("type", "submit")
+                        .children("Add"),
                     ),
               ],
             }),

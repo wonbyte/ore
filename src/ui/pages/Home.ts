@@ -66,7 +66,10 @@ function importRepo<Msg>(h: Html.H<Msg>, csrf: string, login: string) {
           h.option.attr("value", "private").children("Private"),
           h.option.attr("value", "public").children("Public"),
         ),
-      h.button.attr("type", "submit").children("Import repository"),
+      h.button
+        .class("primary")
+        .attr("type", "submit")
+        .children("Import repository"),
     ),
   );
 }
@@ -143,6 +146,7 @@ export const HomePage = Html.component({
                         h.option.attr("value", "public").children("Public"),
                       ),
                     h.button
+                      .class("primary")
                       .attr("type", "submit")
                       .children("Create repository"),
                   ),

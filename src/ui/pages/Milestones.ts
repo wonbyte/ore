@@ -149,7 +149,10 @@ export const MilestonesPage = Html.component({
                   base,
                   csrf,
                   ...fields("new-milestone", null),
-                  h.button.attr("type", "submit").children("Create milestone"),
+                  h.button
+                    .class("primary")
+                    .attr("type", "submit")
+                    .children("Create milestone"),
                 ),
               ),
         AsyncResult.match(h.queries.milestones, {
@@ -232,6 +235,7 @@ export const MilestonesPage = Html.component({
                                 }),
                                 ...fields(`milestone-${i}`, milestone),
                                 h.button
+                                  .class("primary")
                                   .attr("type", "submit")
                                   .children("Save"),
                               ),

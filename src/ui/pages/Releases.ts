@@ -308,7 +308,10 @@ export const ReleasePage = Html.component({
                           type: "file",
                           required: "",
                         }),
-                        h.button.attr("type", "submit").children("Upload"),
+                        h.button
+                          .class("primary")
+                          .attr("type", "submit")
+                          .children("Upload"),
                       ),
                     h.h3("Edit"),
                     writeForm(
@@ -347,7 +350,10 @@ export const ReleasePage = Html.component({
                         }),
                         " Prerelease",
                       ),
-                      h.button.attr("type", "submit").children("Save"),
+                      h.button
+                        .class("primary")
+                        .attr("type", "submit")
+                        .children("Save"),
                     ),
                     writeForm(
                       h,
@@ -457,7 +463,10 @@ export const NewReleasePage = Html.component({
                       h.input.attrs({ type: "checkbox", name: "prerelease" }),
                       " Prerelease",
                     ),
-                  h.button.attr("type", "submit").children("Publish release"),
+                  h.button
+                    .class("primary")
+                    .attr("type", "submit")
+                    .children("Publish release"),
                 ),
         }),
       );

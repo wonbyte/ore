@@ -197,6 +197,7 @@ export const ComparePage = Html.component({
                             }),
                             draftCheckbox(h),
                             h.button
+                              .class("primary")
                               .attr("type", "submit")
                               .children("Open pull request"),
                           ),

@@ -255,7 +255,10 @@ function lineView<Msg>(
                 autofocus: "",
               }),
               h.p(
-                h.button.attr("type", "submit").children("Comment"),
+                h.button
+                  .class("primary")
+                  .attr("type", "submit")
+                  .children("Comment"),
                 " ",
                 h.a
                   .attr(

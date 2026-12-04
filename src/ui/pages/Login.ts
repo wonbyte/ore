@@ -60,7 +60,7 @@ export const LoginPage = Html.component({
               )
             : null,
       });
-      return h.section.class("narrow").children(
+      return h.section.class("narrow", "sign-in").children(
         h.h1("Sign in"),
         error === undefined
           ? null
@@ -86,7 +86,10 @@ export const LoginPage = Html.component({
                   name: "next",
                   value: h.props.next,
                 }),
-            h.button.attr("type", "submit").children("Sign in"),
+            h.button
+              .class("primary")
+              .attr("type", "submit")
+              .children("Sign in"),
           ),
         h.p
           .class("muted")

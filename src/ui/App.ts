@@ -62,7 +62,10 @@ export const App = Html.component({
     view: (h, { route }) =>
       h.div.class("app").children(
         h.header.class("top").children(
-          h.a.class("brand").attr("href", AppRoute.Home.href()).children("ore"),
+          h.a
+            .class("brand")
+            .attr("href", AppRoute.Home.href())
+            .children(h.span.class("logo").attr("aria-hidden", "true"), "ore"),
           AsyncResult.match(h.queries.me, {
             onInitial: () => null,
             onFailure: () => null,
@@ -80,13 +83,20 @@ export const App = Html.component({
                       .children("Sign in")
                 : h.div.class("who").children(
                     h.a
+                      .class("me")
                       .attr(
                         "href",
                         AppRoute.Owner.href({
                           params: { owner: value.user.login },
                         }),
                       )
-                      .children(value.user.login),
+                      .children(
+                        h.span
+                          .class("avatar")
+                          .attr("aria-hidden", "true")
+                          .children(value.user.login.slice(0, 1).toUpperCase()),
+                        h.span.class("login").children(value.user.login),
+                      ),
                     h.a
                       .attr("href", AppRoute.Settings.href({ search: {} }))
                       .children("Settings"),
@@ -96,7 +106,10 @@ export const App = Html.component({
                       .attr("method", "post")
                       .attr("action", "/logout")
                       .children(
-                        h.button.attr("type", "submit").children("Sign out"),
+                        h.button
+                          .class("quiet")
+                          .attr("type", "submit")
+                          .children("Sign out"),
                       ),
                   ),
           }),

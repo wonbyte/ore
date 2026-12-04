@@ -134,7 +134,10 @@ function proposeToSource<Msg>(
         .children("Into branch (its default if empty)"),
       h.input.attrs({ id: "propose-base", name: "base", maxlength: "255" }),
       draftCheckbox(h),
-      h.button.attr("type", "submit").children("Open pull request"),
+      h.button
+        .class("primary")
+        .attr("type", "submit")
+        .children("Open pull request"),
     ),
   );
 }
@@ -337,9 +340,8 @@ export const TreePage = Html.component({
                         .attr("href", `/${value.forkedFrom}`)
                         .children(value.forkedFrom),
                     ),
-              h.div
-                .class("repo-actions")
-                .children(
+              h.div.class("repo-bar").children(
+                h.div.class("repo-actions").children(
                   stars(h, owner, name, h.queries.session, h.queries.gazers),
                   watch(
                     h,
@@ -348,35 +350,11 @@ export const TreePage = Html.component({
                     h.queries.session,
                     h.queries.subscription,
                   ),
-                ),
-              h.p.class("muted").children(
-                h.code(value.cloneUrl),
-                " · ",
-                h.a
-                  .attr(
-                    "href",
-                    AppRoute.Forks.href({
-                      params: { owner, name },
-                      search: {},
-                    }),
-                  )
-                  .children("Forks"),
-                " · ",
-                h.a
-                  .attr(
-                    "href",
-                    AppRoute.Search.href({
-                      params: { owner, name },
-                      search: {},
-                    }),
-                  )
-                  .children("Search"),
-                ...((value.state ?? "active") === "active" &&
-                AsyncResult.isSuccess(h.queries.session) &&
-                h.queries.session.value !== null
-                  ? [
-                      " · ",
-                      h.a
+                  (value.state ?? "active") === "active" &&
+                    AsyncResult.isSuccess(h.queries.session) &&
+                    h.queries.session.value !== null
+                    ? h.a
+                        .class("button")
                         .attr(
                           "href",
                           AppRoute.RepoFork.href({
@@ -384,9 +362,37 @@ export const TreePage = Html.component({
                             search: {},
                           }),
                         )
-                        .children("Fork"),
-                    ]
-                  : []),
+                        .children("Fork")
+                    : null,
+                  h.a
+                    .class("button", "quiet")
+                    .attr(
+                      "href",
+                      AppRoute.Forks.href({
+                        params: { owner, name },
+                        search: {},
+                      }),
+                    )
+                    .children("Forks"),
+                ),
+                h.div.class("repo-tools").children(
+                  h.a
+                    .class("button", "quiet")
+                    .attr(
+                      "href",
+                      AppRoute.Search.href({
+                        params: { owner, name },
+                        search: {},
+                      }),
+                    )
+                    .children("Search"),
+                  h.div
+                    .class("clone")
+                    .children(
+                      h.span.class("clone-label").children("Clone"),
+                      h.code(value.cloneUrl),
+                    ),
+                ),
               ),
             ),
         }),
