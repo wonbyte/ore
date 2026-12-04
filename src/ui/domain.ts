@@ -450,6 +450,7 @@ export const TimelineEntry = Schema.Struct({
   title: Schema.optional(
     Schema.Struct({ from: Schema.String, to: Schema.String }),
   ),
+  reviewers: Schema.optional(Schema.Array(Schema.String)),
   pull: Schema.optional(Schema.Number),
 });
 export type TimelineEntry = typeof TimelineEntry.Type;
@@ -521,6 +522,8 @@ export const Pull = Schema.Struct({
   ),
   createdAt: Schema.String,
   commits: Schema.optional(Schema.Number),
+  // Users asked to review it who have not reviewed since.
+  reviewers: Schema.optional(Schema.Array(Schema.String)),
   // How many commits of the base the head lacks, and where they forked.
   behindBy: Schema.optional(Schema.Number),
   mergeBase: Schema.optional(Schema.NullOr(Schema.String)),

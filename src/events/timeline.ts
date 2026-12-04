@@ -31,6 +31,7 @@ const PULL_ACTIONS: ReadonlySet<string> = new Set([
   "review_dismissed",
   "auto_merge_enabled",
   "auto_merge_disabled",
+  "review_requested",
   "edited",
   "locked",
   "unlocked",
@@ -45,6 +46,7 @@ export function timelineEntry(
   if (!actions.has(event.action)) return null;
   if (event.action === "edited" && event.title === undefined) return null;
   const issue = event.type === "issue" ? event : null;
+  const pull = event.type === "pull_request" ? event : null;
   return {
     action: event.action,
     by: event.by,
@@ -54,6 +56,7 @@ export function timelineEntry(
     ...(issue?.assignees !== undefined ? { assignees: issue.assignees } : {}),
     ...(issue?.milestone !== undefined ? { milestone: issue.milestone } : {}),
     ...(issue?.pull !== undefined ? { pull: issue.pull } : {}),
+    ...(pull?.reviewers !== undefined ? { reviewers: pull.reviewers } : {}),
   };
 }
 

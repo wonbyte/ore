@@ -23,6 +23,7 @@ import type { Principal } from "../auth/principal";
 import { artifactsErrorCode, httpErrorForArtifacts } from "../artifacts/errors";
 import {
   MAX_BASE_MERGES,
+  MAX_REVIEWERS,
   MAX_PULL_BODY_BYTES,
   MAX_PULL_TITLE,
   type MergeMethod,
@@ -717,7 +718,7 @@ export async function emit(
   by: string,
   about: Pick<
     PullRequestEvent,
-    "reviewId" | "threadId" | "mentions" | "title"
+    "reviewId" | "threadId" | "mentions" | "title" | "reviewers"
   > = {},
 ): Promise<void> {
   const event: PullRequestEvent = {
@@ -965,6 +966,52 @@ async function proposingFork(
   return fork;
 }
 
+// `reviewers` for a pull request: a list of users who can read the
+// repository, the author never among them, replacing the list.
+async function parseReviewers(
+  context: ApiContext,
+  repo: RepoRecord,
+  pull: PullRequestRecord,
+  value: unknown,
+): Promise<string[]> {
+  if (!Array.isArray(value) || !value.every((item) => typeof item === "string"))
+    throw new HttpError("unprocessable", "reviewers must be a list of logins");
+  const logins = [
+    ...new Set(value.map((login) => login.trim().toLowerCase())),
+  ].filter((login) => login !== "");
+  if (logins.length > MAX_REVIEWERS)
+    throw new HttpError(
+      "unprocessable",
+      `at most ${MAX_REVIEWERS} reviewers may be asked`,
+    );
+  for (const login of logins)
+    if (login === pull.author)
+      throw new HttpError(
+        "unprocessable",
+        "the author cannot be asked to review their own pull request",
+      );
+  // Only those newly asked are checked: one who lost access since can
+  // still be taken off.
+  const added = logins.filter(
+    (login) => !(pull.reviewers ?? []).includes(login),
+  );
+  await Promise.all(
+    added.map(async (login) => {
+      const user = /^[a-z0-9][a-z0-9._-]{0,62}$/.test(login)
+        ? await context.catalog.getUser(login)
+        : null;
+      const role =
+        user === null ? "none" : await context.catalog.resolveRole(repo, user);
+      if (!roleAtLeast(role, "read"))
+        throw new HttpError(
+          "unprocessable",
+          `${login} cannot review: no such user with access to this repository`,
+        );
+    }),
+  );
+  return logins;
+}
+
 export const listPulls: ApiHandler = async (context) => {
   const { repo } = await loadRepo(context, "read");
   const search = context.url.searchParams;
@@ -988,8 +1035,14 @@ export const listPulls: ApiHandler = async (context) => {
   // Branch names are kept as typed.
   const author = search.get("author")?.trim().toLowerCase() || null;
   const base = search.get("base")?.trim() || null;
+  const reviewer = search.get("reviewer")?.trim().toLowerCase() || null;
   // The open index lists only numbers: filters read the records.
-  if (state === "open" && author === null && base === null) {
+  if (
+    state === "open" &&
+    author === null &&
+    base === null &&
+    reviewer === null
+  ) {
     const open = await context.catalog.listOpenPulls(repo, before, limit);
     return json({ ...open, pulls: open.pulls.map(listed) });
   }
@@ -998,7 +1051,8 @@ export const listPulls: ApiHandler = async (context) => {
     (pull) =>
       (state === "all" || pull.state === state) &&
       (author === null || pull.author === author) &&
-      (base === null || pull.base === base),
+      (base === null || pull.base === base) &&
+      (reviewer === null || (pull.reviewers ?? []).includes(reviewer)),
     before,
     limit,
   );
@@ -1053,6 +1107,10 @@ export const updatePull: ApiHandler = async (context) => {
   if (editsText) refuseIfLocked(pull, writer);
   const base =
     body["base"] === undefined ? undefined : parseBranch(body["base"], "base");
+  const reviewers =
+    body["reviewers"] === undefined
+      ? undefined
+      : await parseReviewers(context, repo, pull, body["reviewers"]);
   const state = body["state"];
   if (state !== undefined && state !== "open" && state !== "closed")
     throw new HttpError("unprocessable", "state must be open or closed");
@@ -1110,6 +1168,10 @@ export const updatePull: ApiHandler = async (context) => {
         ...(base !== undefined ? { base } : {}),
         ...(trackedHead !== undefined ? { trackedHead } : {}),
       };
+      if (reviewers !== undefined) {
+        const { reviewers: _old, ...rest } = next;
+        next = reviewers.length === 0 ? rest : { ...rest, reviewers };
+      }
       // Worked out again on each attempt, from the record as it is.
       actions =
         title !== undefined || text !== undefined || base !== undefined
@@ -1139,6 +1201,14 @@ export const updatePull: ApiHandler = async (context) => {
       return next;
     },
   );
+  // Those newly asked to review hear of it.
+  const asked = (updated.reviewers ?? []).filter(
+    (login) => !(before.reviewers ?? []).includes(login),
+  );
+  if (asked.length > 0)
+    await emit(context, repo, updated, "review_requested", by, {
+      reviewers: asked,
+    });
   for (const action of actions)
     await emit(
       context,

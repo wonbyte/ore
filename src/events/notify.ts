@@ -104,8 +104,20 @@ export async function notifyThreads(
           .filter((login) => login !== event.by)
           .slice(0, MAX_MENTIONS),
       );
+      // Those newly asked to review a pull request hear of it, as the
+      // mentioned do.
+      const requested = new Set(
+        event.type === "pull_request" &&
+          event.action === "review_requested" &&
+          Array.isArray(event.reviewers)
+          ? event.reviewers
+              .filter((login): login is string => typeof login === "string")
+              .filter((login) => login !== event.by)
+              .slice(0, MAX_MENTIONS)
+          : [],
+      );
       if (
-        (!wanted && mentioned.size === 0) ||
+        (!wanted && mentioned.size === 0 && requested.size === 0) ||
         typeof event.generation !== "string"
       )
         continue;
@@ -138,21 +150,33 @@ export async function notifyThreads(
       const participants = new Set([
         thread.author,
         ...("assignees" in thread ? thread.assignees : []),
+        ...("reviewers" in thread ? (thread.reviewers ?? []) : []),
         ...subscribers,
       ]);
       // Only users are notified: a name that is no account (or is an
       // organisation) is skipped.
       const users = await Promise.all(
-        [...mentioned].map(async (login) =>
+        [...new Set([...mentioned, ...requested])].map(async (login) =>
           (await catalog.getUser(login)) === null ? null : login,
         ),
       );
-      const mentionedUsers = new Set(
+      const known = new Set(
         users.filter((login): login is string => login !== null),
       );
+      const mentionedUsers = new Set(
+        [...mentioned].filter((login) => known.has(login)),
+      );
+      const requestedUsers = new Set(
+        [...requested].filter((login) => known.has(login)),
+      );
       const everyone = wanted
-        ? new Set([...watchers, ...participants, ...mentionedUsers])
-        : new Set(mentionedUsers);
+        ? new Set([
+            ...watchers,
+            ...participants,
+            ...mentionedUsers,
+            ...requestedUsers,
+          ])
+        : new Set([...mentionedUsers, ...requestedUsers]);
       // An empty actor is ore itself (a push merged it), never a person.
       if (event.by !== "") everyone.delete(event.by);
       let reader = access.get(repoKey);
@@ -166,7 +190,7 @@ export async function notifyThreads(
       // A mentioned reader follows the thread from now on, as a
       // participant.
       for (const login of allowed)
-        if (mentionedUsers.has(login))
+        if (mentionedUsers.has(login) || requestedUsers.has(login))
           await catalog.addThreadSubscriber(repo, kind, event.number, login);
       const title = [...thread.title].slice(0, NOTIFICATION_TITLE).join("");
       for (const login of allowed) {
@@ -181,11 +205,13 @@ export async function notifyThreads(
           action: event.action,
           by: event.by,
           at: event.at,
-          reason: mentionedUsers.has(login)
-            ? "mention"
-            : participants.has(login)
-              ? "participating"
-              : "watching",
+          reason: requestedUsers.has(login)
+            ? "review_requested"
+            : mentionedUsers.has(login)
+              ? "mention"
+              : participants.has(login)
+                ? "participating"
+                : "watching",
           unread: true,
         };
         let inbox = inboxes.get(login);
@@ -232,6 +258,7 @@ const RANK: Record<NotificationEntry["reason"], number> = {
   watching: 0,
   participating: 1,
   mention: 2,
+  review_requested: 3,
 };
 
 // Folds new entries into an inbox: a thread keeps one entry, the newest;

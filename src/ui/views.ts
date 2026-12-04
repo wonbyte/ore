@@ -447,6 +447,8 @@ export function describeTimeline(entry: TimelineEntry): string {
       return "turned this into a draft";
     case "review_dismissed":
       return "dismissed a review";
+    case "review_requested":
+      return `asked ${(entry.reviewers ?? []).join(", ") || "someone"} to review`;
     case "auto_merge_enabled":
       return "turned on auto-merge";
     case "auto_merge_disabled":
