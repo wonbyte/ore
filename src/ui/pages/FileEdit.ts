@@ -11,7 +11,6 @@ import { CurrentSession, GetBlob, GetRepo, GetTree } from "../api";
 import type { Blob } from "../domain";
 import { AppRoute } from "../routes";
 import {
-  administers,
   failed,
   formError,
   loading,
@@ -257,7 +256,7 @@ export const FileEditPage = Html.component({
                   )
               : body();
       return h.section(
-        repoHeader(h, owner, name, "code", administers(h.queries.repo)),
+        repoHeader(h, owner, name, "code", h.queries.repo),
         h.h2(editing ? `Edit ${path}` : "New file"),
         branch === undefined
           ? null

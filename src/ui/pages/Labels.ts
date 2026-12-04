@@ -11,7 +11,6 @@ import { CurrentSession, GetRepo, RepoLabels } from "../api";
 import { AppRoute } from "../routes";
 import { MAX_LABEL_DESCRIPTION } from "../../catalog/limits";
 import {
-  administers,
   failed,
   formError,
   loading,
@@ -75,7 +74,7 @@ export const LabelsPage = Html.component({
           ? DONE[h.props.done]
           : undefined;
       return h.section(
-        repoHeader(h, owner, name, "issues", administers(h.queries.repo)),
+        repoHeader(h, owner, name, "issues", h.queries.repo),
         h.h2("Labels"),
         formError(h, h.props.error),
         done === undefined ? null : h.p.attr("role", "status").children(done),

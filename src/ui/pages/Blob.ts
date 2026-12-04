@@ -9,7 +9,6 @@ import { MAX_BLAME_BYTES } from "../../catalog/limits";
 import { AppRoute } from "../routes";
 import { REGULAR_FILE, uneditable } from "./FileEdit";
 import {
-  administers,
   failed,
   formError,
   loading,
@@ -94,7 +93,7 @@ export const BlobPage = Html.component({
         AsyncResult.isSuccess(h.queries.blob) &&
         uneditable(h.queries.blob.value) === null;
       return h.section(
-        repoHeader(h, owner, name, "code", administers(h.queries.repo)),
+        repoHeader(h, owner, name, "code", h.queries.repo),
         formError(h, h.props.error),
         h.p.class("crumbs").children(
           h.a

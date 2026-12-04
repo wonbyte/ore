@@ -145,10 +145,16 @@ export interface RepoAccess {
 // being deleted is invisible to everyone, except to the delete route
 // itself (`allowDeleting`), which must be able to finish an interrupted
 // delete.
+//
+// An archived repository is read-only: any request but a GET or HEAD is
+// refused (403), whatever the caller's role, unless the route passes
+// `allowArchived` (archiving and unarchiving, deleting, starring,
+// watching, forking: nothing that changes the repository's own content).
 export async function loadRepo(
   context: ApiContext,
   required: Role,
   allowDeleting = false,
+  allowArchived = false,
 ): Promise<RepoAccess> {
   const principal = await callerOf(context);
   const owner = param(context, "owner");
@@ -191,7 +197,21 @@ export async function loadRepo(
       throw new HttpError("not_found", "repository not found");
     throw new HttpError("forbidden", `${required} access required`);
   }
+  if (
+    repo.archived !== undefined &&
+    !allowArchived &&
+    context.request.method !== "GET" &&
+    context.request.method !== "HEAD"
+  )
+    throw archivedError();
   return { principal, repo, role };
+}
+
+export const ARCHIVED_REASON =
+  "this repository is archived and read-only; an admin can unarchive it";
+
+export function archivedError(): HttpError {
+  return new HttpError("forbidden", ARCHIVED_REASON);
 }
 
 // `forkedFrom` is the source's full name, given only to callers who can
@@ -227,6 +247,7 @@ function repoView(
         }
       : {}),
     ...(forkedFrom !== null ? { forkedFrom } : {}),
+    ...(repo.archived !== undefined ? { archived: repo.archived } : {}),
     yourRole: role,
   };
 }
@@ -1066,7 +1087,8 @@ interface ForkRepoBody {
 // private source never gives a public fork: that would publish code its
 // owner kept private. Order and crash points are as for importRepo.
 export const forkRepo: ApiHandler = async (context) => {
-  const source = await loadRepo(context, "read");
+  // Forking an archived repository is allowed: it changes only the copy.
+  const source = await loadRepo(context, "read", false, true);
   if (source.repo.state !== "active")
     throw new HttpError("conflict", "only an active repository can be forked");
   const principal = await requirePrincipal(context);
@@ -1249,6 +1271,43 @@ interface UpdateRepoBody {
   defaultBranch?: unknown;
 }
 
+// Archives or unarchives a repository (admins). Archiving changes nothing
+// but the flag: the repository stays readable, cloneable and forkable,
+// and every write is refused until it is unarchived.
+async function setArchived(
+  context: ApiContext,
+  archived: boolean,
+): Promise<Response> {
+  const access = await loadRepo(context, "admin", false, true);
+  const login = (access.principal as Principal).user.login;
+  if (access.repo.state !== "active")
+    throw new HttpError("conflict", "the repository is not ready");
+  const updated = await context.catalog.updateRepo(access.repo, (current) => {
+    if (
+      current.state !== "active" ||
+      current.generation !== access.repo.generation
+    )
+      throw new HttpError("not_found", "repository not found");
+    if (archived)
+      return current.archived !== undefined
+        ? current
+        : { ...current, archived: { at: new Date().toISOString(), by: login } };
+    const { archived: _, ...rest } = current;
+    return rest;
+  });
+  context.logger.info(archived ? "repo.archived" : "repo.unarchived", {
+    by: login,
+  });
+  return json(repoView(updated, context.env, access.role));
+}
+
+// PUT /api/repos/:owner/:name/archive
+export const archiveRepo: ApiHandler = (context) => setArchived(context, true);
+
+// DELETE /api/repos/:owner/:name/archive
+export const unarchiveRepo: ApiHandler = (context) =>
+  setArchived(context, false);
+
 export const updateRepo: ApiHandler = async (context) => {
   const access = await loadRepo(context, "admin");
   const body = await readJson<UpdateRepoBody>(context.request);
@@ -1385,7 +1444,7 @@ async function moveRepo(
 //      the client gets the error and the tombstone stays for a retry.
 //   3. remove the catalog records and free the name.
 export const deleteRepo: ApiHandler = async (context) => {
-  const access = await loadRepo(context, "admin", true);
+  const access = await loadRepo(context, "admin", true, true);
   const { repo } = access;
   if (repo.state !== "deleting") {
     await context.catalog.updateRepo(repo, (current) => {

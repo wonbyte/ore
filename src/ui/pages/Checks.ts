@@ -9,7 +9,7 @@ import { Html } from "effect/ui/html";
 import { GetCheck, GetRepo } from "../api";
 import type { CheckSummary } from "../domain";
 import { AppRoute } from "../routes";
-import { administers, failed, loading, markdown, repoHeader } from "../views";
+import { failed, loading, markdown, repoHeader } from "../views";
 
 const ORE_CI = "ore/ci";
 
@@ -139,7 +139,7 @@ export const CheckPage = Html.component({
       const { owner, name, checkOwner, checkName } = h.props;
       const here = AppRoute.Check.href({ params: h.props });
       return h.section(
-        repoHeader(h, owner, name, "code", administers(h.queries.repo)),
+        repoHeader(h, owner, name, "code", h.queries.repo),
         AsyncResult.match(h.queries.check, {
           onInitial: () => loading(h, "check"),
           onFailure: (result) => failed(h, result, "check", here),

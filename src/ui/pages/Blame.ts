@@ -8,7 +8,7 @@ import { Html } from "effect/ui/html";
 import { GetBlame, GetRepo } from "../api";
 import { AppRoute } from "../routes";
 import { MAX_NUMBERED_LINES } from "./Blob";
-import { administers, failed, isoTime, loading, repoHeader } from "../views";
+import { failed, isoTime, loading, repoHeader } from "../views";
 
 export const BlamePage = Html.component({
   name: "BlamePage",
@@ -49,7 +49,7 @@ export const BlamePage = Html.component({
         search: { ref, path },
       });
       return h.section(
-        repoHeader(h, owner, name, "code", administers(h.queries.repo)),
+        repoHeader(h, owner, name, "code", h.queries.repo),
         h.p.class("crumbs").children(
           "Blame of ",
           h.a

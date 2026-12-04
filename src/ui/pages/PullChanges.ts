@@ -20,7 +20,6 @@ import {
 import type { PullFile, Thread } from "../domain";
 import { AppRoute } from "../routes";
 import {
-  administers,
   commitList,
   date,
   failed,
@@ -28,6 +27,7 @@ import {
   loading,
   markdown,
   pullTabs,
+  isArchived,
   repoHeader,
   writeForm,
 } from "../views";
@@ -403,7 +403,10 @@ export const PullFilesPage = Html.component({
         AsyncResult.isSuccess(h.queries.pull) &&
         h.queries.pull.value.state === "open";
       const csrf =
-        session === null || session.scope === "read" || !open
+        session === null ||
+        session.scope === "read" ||
+        !open ||
+        isArchived(h.queries.repo)
           ? null
           : session.csrf;
       const target =
@@ -415,7 +418,7 @@ export const PullFilesPage = Html.component({
             }
           : undefined;
       return h.section(
-        repoHeader(h, owner, name, "pulls", administers(h.queries.repo)),
+        repoHeader(h, owner, name, "pulls", h.queries.repo),
         pullTabs(h, owner, name, number, "files"),
         formError(h, h.props.error),
         AsyncResult.match(h.queries.files, {
@@ -588,7 +591,7 @@ export const PullCommitsPage = Html.component({
     view: (h) => {
       const { owner, name, number } = h.props;
       return h.section(
-        repoHeader(h, owner, name, "pulls", administers(h.queries.repo)),
+        repoHeader(h, owner, name, "pulls", h.queries.repo),
         pullTabs(h, owner, name, number, "commits"),
         AsyncResult.match(h.queries.commits, {
           onInitial: () => loading(h, "commits"),

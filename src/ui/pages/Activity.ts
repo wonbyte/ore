@@ -11,7 +11,7 @@ import { Html } from "effect/ui/html";
 import { GetRepo, ListEvents } from "../api";
 import type { FeedEvent } from "../domain";
 import { AppRoute } from "../routes";
-import { administers, failed, loading, repoHeader } from "../views";
+import { failed, loading, repoHeader } from "../views";
 
 const PAGE = 50;
 
@@ -210,7 +210,7 @@ export const ActivityPage = Html.component({
         type?: EventType | undefined;
       }) => AppRoute.Activity.href({ params: { owner, name }, search });
       return h.section(
-        repoHeader(h, owner, name, "activity", administers(h.queries.repo)),
+        repoHeader(h, owner, name, "activity", h.queries.repo),
         h.nav
           .class("filters")
           .attr("aria-label", "Event type")

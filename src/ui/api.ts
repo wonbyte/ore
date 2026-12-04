@@ -270,7 +270,16 @@ export class GetRepo extends Query.Service<GetRepo>()("ore/GetRepo", {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const ore = yield* Ore;
-      return ({ owner, name }) => ore.get(repoPath(owner, name), Repo);
+      return ({ owner, name }) =>
+        ore
+          .get(repoPath(owner, name), Repo)
+          .pipe(
+            Effect.map((repo) =>
+              repo.archived === undefined
+                ? repo
+                : { ...repo, yourRole: "read", archivedRole: repo.yourRole },
+            ),
+          );
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

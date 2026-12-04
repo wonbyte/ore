@@ -131,6 +131,14 @@ export const Repo = Schema.Struct({
   ),
   // "owner/name" of the repository a fork was copied from.
   forkedFrom: Schema.optional(Schema.String),
+  // Present while archived (read-only for everyone).
+  archived: Schema.optional(
+    Schema.Struct({ at: Schema.String, by: Schema.String }),
+  ),
+  // Set by the UI, not the API: an archived repository's yourRole reads
+  // as "read" so no page offers a write, and this keeps the role the
+  // viewer really has (its admins still see Settings, to unarchive).
+  archivedRole: Schema.optional(Schema.String),
 });
 export type Repo = typeof Repo.Type;
 

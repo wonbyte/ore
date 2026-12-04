@@ -10,7 +10,6 @@ import { Html } from "effect/ui/html";
 import { CurrentSession, GetComparison, GetRepo } from "../api";
 import { AppRoute } from "../routes";
 import {
-  administers,
   commitList,
   failed,
   formError,
@@ -94,7 +93,7 @@ export const ComparePage = Html.component({
         ? h.queries.repo
         : null;
       return h.section(
-        repoHeader(h, owner, name, "code", administers(h.queries.repo)),
+        repoHeader(h, owner, name, "code", h.queries.repo),
         h.h2("Compare"),
         formError(h, h.props.error),
         // A plain GET form: it works before the script loads.

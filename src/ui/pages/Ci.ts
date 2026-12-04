@@ -17,14 +17,7 @@ import {
 } from "../api";
 import type { CiRun } from "../domain";
 import { AppRoute } from "../routes";
-import {
-  administers,
-  failed,
-  formError,
-  loading,
-  repoHeader,
-  writeForm,
-} from "../views";
+import { failed, formError, loading, repoHeader, writeForm } from "../views";
 
 const Props = Schema.Struct({
   owner: Schema.String,
@@ -122,7 +115,7 @@ export const CiRunsPage = Html.component({
         ? h.queries.session.value
         : null;
       return h.section(
-        repoHeader(h, owner, name, "ci", administers(h.queries.repo)),
+        repoHeader(h, owner, name, "ci", h.queries.repo),
         formError(h, h.props.error),
         session === null || !canWrite(h.queries.session, h.queries.repo)
           ? null
@@ -264,7 +257,7 @@ export const CiRunPage = Html.component({
         ? h.queries.session.value
         : null;
       return h.section(
-        repoHeader(h, owner, name, "ci", administers(h.queries.repo)),
+        repoHeader(h, owner, name, "ci", h.queries.repo),
         formError(h, h.props.error),
         AsyncResult.match(h.queries.detail, {
           onInitial: () => loading(h, "run"),

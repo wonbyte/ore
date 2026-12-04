@@ -15,7 +15,6 @@ import {
   MAX_MILESTONE_TITLE,
 } from "../../catalog/limits";
 import {
-  administers,
   failed,
   formError,
   loading,
@@ -121,7 +120,7 @@ export const MilestonesPage = Html.component({
         }),
       ];
       return h.section(
-        repoHeader(h, owner, name, "issues", administers(h.queries.repo)),
+        repoHeader(h, owner, name, "issues", h.queries.repo),
         h.h2("Milestones"),
         formError(h, h.props.error),
         done === undefined ? null : h.p.attr("role", "status").children(done),

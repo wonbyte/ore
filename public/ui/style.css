@@ -407,6 +407,15 @@ form.write textarea {
 .error {
   color: var(--closed);
 }
+/* Under an archived repository's tabs: it is read-only. */
+.archived-banner {
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  color: var(--fg);
+}
 /* A refused form's message, and any alert, as a callout. */
 p[role="alert"] {
   padding: 0.75rem 1rem;

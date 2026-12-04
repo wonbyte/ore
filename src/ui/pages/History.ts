@@ -17,7 +17,6 @@ import {
 import { type BranchRules, refusedCommands, type Role } from "../../git/policy";
 import { AppRoute } from "../routes";
 import {
-  administers,
   commitList,
   failed,
   formError,
@@ -80,7 +79,7 @@ export const CommitsPage = Html.component({
         search: { ref, from, path },
       });
       return h.section(
-        repoHeader(h, owner, name, "code", administers(h.queries.repo)),
+        repoHeader(h, owner, name, "code", h.queries.repo),
         AsyncResult.match(h.queries.history, {
           onInitial: () => loading(h, "history"),
           onFailure: (result) => failed(h, result, "history", here),
@@ -250,7 +249,7 @@ export const BranchesPage = Html.component({
       const history = (ref: string) =>
         AppRoute.Commits.href({ params: { owner, name }, search: { ref } });
       return h.section(
-        repoHeader(h, owner, name, "code", administers(h.queries.repo)),
+        repoHeader(h, owner, name, "code", h.queries.repo),
         formError(h, h.props.error),
         done === undefined ? null : h.p.attr("role", "status").children(done),
         h.h2("Branches"),

@@ -24,7 +24,7 @@ import {
   loading,
   markdown,
   pager,
-  administers,
+  isArchived,
   repoHeader,
   stateBadge,
   writeForm,
@@ -156,7 +156,9 @@ export const IssuesPage = Html.component({
         onFailure: () => null,
         onSuccess: ({ value: session }) =>
           // A read-scoped session cannot write: no form it would lose.
-          session === null || session.scope === "read"
+          session === null ||
+          session.scope === "read" ||
+          isArchived(h.queries.repo)
             ? null
             : h.details.class("new").children(
                 h.summary("New issue"),
@@ -222,7 +224,7 @@ export const IssuesPage = Html.component({
               ),
             );
       return h.section(
-        repoHeader(h, owner, name, "issues", administers(h.queries.repo)),
+        repoHeader(h, owner, name, "issues", h.queries.repo),
         formError(h, h.props.error),
         newIssue,
         newLabel,
@@ -474,15 +476,20 @@ export const IssuePage = Html.component({
         : undefined;
       // Only what the API would accept: a read-scoped session writes
       // nothing, and only the author or a writer closes or reopens.
+      const archived = isArchived(h.queries.repo);
       const mayChange =
         session !== null &&
+        !archived &&
         issue !== null &&
         (issue.author === session.login ||
           role === "write" ||
           role === "admin");
       const issueState = issue?.state ?? null;
       const forms =
-        session === null || session.scope === "read" || issueState === null
+        session === null ||
+        session.scope === "read" ||
+        issueState === null ||
+        archived
           ? null
           : h.div.class("issue-forms").children(
               writeForm(
@@ -637,7 +644,7 @@ export const IssuePage = Html.component({
               ),
             );
       return h.section(
-        repoHeader(h, owner, name, "issues", administers(h.queries.repo)),
+        repoHeader(h, owner, name, "issues", h.queries.repo),
         formError(h, h.props.error),
         AsyncResult.match(h.queries.issue, {
           onInitial: () => loading(h, "issue"),
@@ -737,6 +744,7 @@ export const IssuePage = Html.component({
                       `${comment.author} · ${date(comment.createdAt)}`,
                       session !== null &&
                         session.scope !== "read" &&
+                        !archived &&
                         comment.author === session.login
                         ? [
                             " · ",

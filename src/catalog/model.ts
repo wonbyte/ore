@@ -146,6 +146,8 @@ export interface RepoRecord {
   // Present once renamed or transferred: "<owner>/<name>" it was created
   // under, whose slot still holds its records (repoHome).
   readonly home?: string;
+  // Present while archived: read-only for everyone (README, "Archiving").
+  readonly archived?: { readonly at: string; readonly by: string };
 }
 
 export type CollaboratorRole = Exclude<Role, "none">;

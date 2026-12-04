@@ -30,7 +30,7 @@ async function star(context: ApiContext, starred: boolean): Promise<Response> {
   if (principal.pat.scope === "read")
     throw new HttpError("forbidden", "a read-only token cannot star");
   const repo = starred
-    ? (await loadRepo(context, "read")).repo
+    ? (await loadRepo(context, "read", false, true)).repo
     : await unstarrable(context, principal.user.login);
   if (repo.state !== "active")
     throw new HttpError("conflict", "the repository is not ready");
@@ -46,7 +46,7 @@ async function unstarrable(
   login: string,
 ): Promise<RepoRecord> {
   try {
-    return (await loadRepo(context, "read")).repo;
+    return (await loadRepo(context, "read", false, true)).repo;
   } catch (error) {
     if (!isHttpError(error) || error.status !== 404) throw error;
     const repo = await context.catalog.getRepo(
