@@ -328,7 +328,7 @@ async function reconcile(
       current.state !== "open"
         ? current
         : {
-            ...current,
+            ...withoutDraft(current),
             state: "merged",
             merge: {
               at: new Date().toISOString(),
@@ -574,6 +574,12 @@ async function reviewSummary(
   };
 }
 
+// A merged pull request is no draft, whatever it was.
+function withoutDraft(pull: PullRequestRecord): PullRequestRecord {
+  const { draft: _draft, ...rest } = pull;
+  return rest;
+}
+
 // ---- events ------------------------------------------------------------------
 
 export async function emit(
@@ -599,6 +605,7 @@ export async function emit(
     ...(pull.headRepo !== undefined
       ? { headRepo: `${pull.headRepo.owner}/${pull.headRepo.name}` }
       : {}),
+    ...(pull.draft === true ? { draft: true as const } : {}),
     requestId: context.logger.requestId,
   };
   context.logger.info(`pull.${action}`, {
@@ -909,10 +916,10 @@ export const updatePull: ApiHandler = async (context) => {
   if (state !== undefined && state !== "open" && state !== "closed")
     throw new HttpError("unprocessable", "state must be open or closed");
   const draft = optionalBoolean(body["draft"], "draft");
-  if (draft !== undefined && pull.state === "merged")
+  if (draft !== undefined && (state ?? pull.state) !== "open")
     throw new HttpError(
       "unprocessable",
-      "a merged pull request cannot become a draft or stop being one",
+      "only an open pull request can become a draft or stop being one",
     );
   if (pull.state === "merged" && (state !== undefined || base !== undefined))
     throw new HttpError(
@@ -964,10 +971,10 @@ export const updatePull: ApiHandler = async (context) => {
         title !== undefined || text !== undefined || base !== undefined
           ? ["edited"]
           : [];
-      if (current.state === "merged" && draft !== undefined)
+      if (draft !== undefined && (state ?? current.state) !== "open")
         throw new HttpError(
           "conflict",
-          "the pull request was merged meanwhile",
+          "the pull request was merged or closed meanwhile",
         );
       if (draft === true && current.draft !== true) {
         next = { ...next, draft: true };
@@ -1463,6 +1470,14 @@ export const mergePull: ApiHandler = async (context) => {
     );
   }
 
+  // Turned into a draft, or closed, while the merge was planned: the
+  // record is read again just before the base moves.
+  const fresh = await context.catalog.getPull(repo, pull.number);
+  if (fresh === null || fresh.state !== "open" || fresh.draft === true)
+    throw new HttpError(
+      "conflict",
+      "the pull request changed while the merge was prepared; reload it and try again",
+    );
   await applyAsPush(
     context,
     repo,
@@ -1475,7 +1490,7 @@ export const mergePull: ApiHandler = async (context) => {
     repo,
     pull.number,
     (current) => ({
-      ...current,
+      ...withoutDraft(current),
       state: "merged",
       merge: {
         at: new Date(now * 1000).toISOString(),

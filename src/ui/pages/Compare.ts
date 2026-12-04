@@ -18,6 +18,7 @@ import {
   repoHeader,
   writeForm,
   writes,
+  draftCheckbox,
 } from "../views";
 import { plainDiffFile } from "./PullChanges";
 
@@ -194,13 +195,7 @@ export const ComparePage = Html.component({
                               name: "body",
                               rows: "6",
                             }),
-                            h.label.class("check").children(
-                              h.input.attrs({
-                                type: "checkbox",
-                                name: "draft",
-                              }),
-                              " Open as a draft",
-                            ),
+                            draftCheckbox(h),
                             h.button
                               .attr("type", "submit")
                               .children("Open pull request"),

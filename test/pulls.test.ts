@@ -685,6 +685,20 @@ describe("pull requests", () => {
     expect(opened.status).toBe(201);
     expect(opened.body).toMatchObject({ draft: true, state: "open" });
     expect(opened.body["blockers"]).toContainEqual({ kind: "draft" });
+    // A draft opens quietly: the owner, who watches, hears nothing yet.
+    const deliver = () =>
+      runDurableObjectAlarm(
+        env.REPO_OBJECT.getByName(
+          artifactsRepoName(repo.owner.login, repo.name),
+        ),
+      );
+    const inbox = async () =>
+      (await (
+        await call("GET", "/api/user/notifications", {
+          token: repo.owner.token,
+        })
+      ).json()) as { notifications: { action: string }[] };
+    await deliver();
     expect((await api("GET", repo, "/pulls", repo.reader)).body).toMatchObject({
       pulls: [{ number: 1, draft: true }],
     });
@@ -706,6 +720,13 @@ describe("pull requests", () => {
     expect(ready.status).toBe(200);
     expect(ready.body["draft"]).toBeUndefined();
     expect(ready.body["blockers"]).toEqual([]);
+    await deliver();
+    expect(
+      await waitFor(async () => {
+        const box = await inbox();
+        return box.notifications.length > 0 ? box : undefined;
+      }),
+    ).toMatchObject({ notifications: [{ action: "ready_for_review" }] });
     const again = await api("PATCH", repo, "/pulls/1", repo.writer, {
       draft: true,
     });
@@ -721,6 +742,34 @@ describe("pull requests", () => {
       (await api("PATCH", repo, "/pulls/1", repo.writer, { draft: true }))
         .status,
     ).toBe(422);
+  });
+
+  it("change a draft only while open, and drop it when merged outside ore", async () => {
+    const repo = await fixture();
+    const head = await commitOn(repo, "topic", { "b.txt": "b\n" }, "b");
+    await api("POST", repo, "/pulls", repo.writer, {
+      title: "D",
+      head: "topic",
+      draft: true,
+    });
+    await api("PATCH", repo, "/pulls/1", repo.writer, { state: "closed" });
+    expect(
+      (await api("PATCH", repo, "/pulls/1", repo.writer, { draft: false }))
+        .status,
+    ).toBe(422);
+    // Reopening in the same request is fine.
+    expect(
+      (
+        await api("PATCH", repo, "/pulls/1", repo.writer, {
+          state: "open",
+          draft: true,
+        })
+      ).body,
+    ).toMatchObject({ state: "open", draft: true });
+    await push(repo, "main", [], head);
+    const view = await api("GET", repo, "/pulls/1", repo.reader);
+    expect(view.body).toMatchObject({ state: "merged" });
+    expect(view.body["draft"]).toBeUndefined();
   });
 
   it("hold a merge until CI passes when a rule demands it", async () => {

@@ -35,6 +35,8 @@ export interface PullRequestEvent {
   // A pull request from a fork: the fork ("owner/name" when the event
   // happened); its head is read here from refs/pull/<number>/head.
   readonly headRepo?: string;
+  // The pull request was a draft when the event happened.
+  readonly draft?: true;
   readonly requestId: string;
   // For review activity: the review or thread concerned.
   readonly reviewId?: string;

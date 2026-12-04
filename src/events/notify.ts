@@ -104,6 +104,13 @@ export async function notifyThreads(
       if (thread === null) continue;
       if (JOINS.has(event.action))
         await catalog.addThreadSubscriber(repo, kind, event.number, event.by);
+      // A draft opens quietly; marking it ready for review tells everyone.
+      if (
+        event.type === "pull_request" &&
+        event.action === "opened" &&
+        event.draft === true
+      )
+        continue;
       const [watchers, subscribers] = await Promise.all([
         catalog.getWatchers(repo),
         catalog.getThreadSubscribers(repo, kind, event.number),

@@ -6,7 +6,6 @@
 import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Head } from "effect/ui";
-import type { View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { describeBlocker, type Blocker } from "../../api/blocker";
 import {
@@ -33,6 +32,7 @@ import {
   repoHeader,
   stateBadge,
   draftBadge,
+  draftCheckbox,
   writeForm,
 } from "../views";
 
@@ -915,12 +915,3 @@ export const PullPage = Html.component({
       PullThreads.layer,
     ]),
   );
-
-function draftCheckbox<Msg>(h: Html.H<Msg>): View.Content<Msg> {
-  return h.label
-    .class("check")
-    .children(
-      h.input.attrs({ type: "checkbox", name: "draft" }),
-      " Open as a draft",
-    );
-}
