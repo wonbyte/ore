@@ -7,7 +7,7 @@ import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { CurrentSession, LinkedGithub, ListTokens } from "../api";
+import { CurrentSession, LinkedGithub, ListSshKeys, ListTokens } from "../api";
 import { AppRoute } from "../routes";
 import { date, failed, formError, loading, writeForm } from "../views";
 
@@ -29,6 +29,8 @@ const DONE: Record<string, string> = {
   linked: "GitHub account linked. You can now sign in with GitHub.",
   unlinked: "GitHub account unlinked.",
   revoked: "Token revoked.",
+  "key-added": "SSH key added.",
+  "key-deleted": "SSH key deleted.",
 };
 
 function known(table: Record<string, string>, code: string | undefined) {
@@ -48,6 +50,7 @@ export const SettingsPage = Html.component({
   queries: {
     session: { query: CurrentSession, args: () => ({}) },
     tokens: { query: ListTokens, args: () => ({}) },
+    keys: { query: ListSshKeys, args: () => ({}) },
     github: { query: LinkedGithub, args: () => ({}) },
   },
 })
@@ -150,6 +153,80 @@ export const SettingsPage = Html.component({
                   .children("Create token"),
               ),
             ),
+        h.h2("SSH keys"),
+        AsyncResult.match(h.queries.keys, {
+          onInitial: () => loading(h, "your SSH keys"),
+          onFailure: (result) =>
+            failed(h, result, "page", AppRoute.Settings.href({ search: {} })),
+          onSuccess: ({ value }) =>
+            value.keys.length === 0
+              ? h.p.class("muted").children("No SSH keys.")
+              : h.ul
+                  .class("list", "ssh-keys")
+                  .children(
+                    value.keys.map((key) =>
+                      h.li
+                        .key(key.id)
+                        .children(
+                          h.strong(key.title),
+                          h.p.children(
+                            h.code(key.fingerprint),
+                            h.span
+                              .class("muted")
+                              .children(
+                                ` · ${key.type} · added ${date(key.createdAt)}`,
+                              ),
+                          ),
+                          admin === null
+                            ? null
+                            : writeForm(
+                                h,
+                                `/settings/keys/${key.id}/delete`,
+                                admin,
+                                h.button
+                                  .attr("type", "submit")
+                                  .children("Delete"),
+                              ),
+                        ),
+                    ),
+                  ),
+        }),
+        admin === null
+          ? h.p
+              .class("muted")
+              .children(
+                "Adding and deleting SSH keys needs a session started with an admin-scoped token.",
+              )
+          : h.details.class("new").children(
+              h.summary("New SSH key"),
+              writeForm(
+                h,
+                "/settings/keys",
+                admin,
+                h.label.attr("for", "key-title").children("Title"),
+                h.input.attrs({
+                  id: "key-title",
+                  name: "title",
+                  maxlength: "100",
+                  placeholder: "Laptop",
+                }),
+                h.label
+                  .attr("for", "key-text")
+                  .children("Public key (the .pub file's line)"),
+                h.textarea.attrs({
+                  id: "key-text",
+                  name: "key",
+                  required: "",
+                  rows: "4",
+                  spellcheck: "false",
+                  placeholder: "ssh-ed25519 AAAA... you@host",
+                }),
+                h.button
+                  .class("primary")
+                  .attr("type", "submit")
+                  .children("Add SSH key"),
+              ),
+            ),
         h.h2("Organizations"),
         admin === null
           ? h.p
@@ -216,6 +293,7 @@ export const SettingsPage = Html.component({
     Component.provide([
       CurrentSession.layer,
       ListTokens.layer,
+      ListSshKeys.layer,
       LinkedGithub.layer,
     ]),
   );

@@ -89,6 +89,16 @@ export const Token = Schema.Struct({
 });
 export const Tokens = Schema.Struct({ tokens: Schema.Array(Token) });
 
+export const SshKey = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  type: Schema.String,
+  fingerprint: Schema.String,
+  key: Schema.String,
+  createdAt: Schema.String,
+});
+export const SshKeys = Schema.Struct({ keys: Schema.Array(SshKey) });
+
 export const GithubLink = Schema.Struct({
   available: Schema.Boolean,
   account: Schema.NullOr(

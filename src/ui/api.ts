@@ -49,6 +49,7 @@ import {
   Labels,
   Reviews,
   Tokens,
+  SshKeys,
   Threads,
   Thread,
   ThreadReply,
@@ -222,6 +223,22 @@ export class ListTokens extends Query.Service<ListTokens>()("ore/ListTokens", {
     Effect.gen(function* () {
       const ore = yield* Ore;
       return () => ore.get("/user/tokens", Tokens);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+export class ListSshKeys extends Query.Service<ListSshKeys>()(
+  "ore/ListSshKeys",
+  {
+    success: SshKeys,
+    error: ApiError,
+    staleTime: "0 millis",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return () => ore.get("/user/keys", SshKeys);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

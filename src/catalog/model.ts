@@ -9,6 +9,8 @@
 //   {ore:user:<login>}:github                     GithubLink: the GitHub account the user signs in with
 //   {ore:pat:<id>}                                PatRecord (looked up straight from a token)
 //   {ore:github:<id>}                             login of the user a GitHub account id is linked to
+//   {ore:user:<login>}:ssh-keys                   SshKeyRecord[]: the user's SSH public keys
+//   {ore:ssh-key:<sha256 hex>}                    SshKeyClaim: whose key a fingerprint is
 //   {ore:owner:<name>}                            OwnerRecord: reserves a name for a user or an org
 //   {ore:generation:<id>}                         home ("<owner>/<name>") of a moved repository
 //   {ore:owner:<name>}:repos                      string[] of repository names under the owner
@@ -367,6 +369,31 @@ export interface SessionRecord {
 // The GitHub account a user may sign in with (src/api/oauth.ts). The id
 // is GitHub's numeric user id, which never changes; the login is as it
 // was when the account was linked, for display only.
+// An SSH public key a user added (src/auth/sshkey.ts parses it). The
+// user's list is the truth; the claim, keyed by the key's SHA-256,
+// finds the user from a key the SSH gateway was shown, and keeps one
+// key from belonging to two users.
+export interface SshKeyRecord {
+  readonly id: string;
+  readonly title: string;
+  readonly type: string;
+  // The key blob, base64 (the second field of a .pub line).
+  readonly key: string;
+  // "SHA256:..." as ssh-keygen prints it.
+  readonly fingerprint: string;
+  // The same SHA-256 in hex: the claim's key.
+  readonly digest: string;
+  readonly createdAt: string;
+}
+
+export interface SshKeyClaim {
+  readonly login: string;
+  readonly id: string;
+}
+
+export const MAX_SSH_KEYS_PER_USER = 50;
+export const MAX_SSH_KEY_TITLE = 100;
+
 export interface GithubLink {
   readonly id: string;
   readonly login: string;
@@ -695,6 +722,8 @@ export const keys = {
   pat: (id: string) => `{ore:pat:${id}}`,
   userGithub: (login: string) => `{ore:user:${login}}:github`,
   github: (id: string) => `{ore:github:${id}}`,
+  userSshKeys: (login: string) => `{ore:user:${login}}:ssh-keys`,
+  sshKey: (digest: string) => `{ore:ssh-key:${digest}}`,
   session: (id: string) => `{ore:session:${id}}`,
   userSessions: (login: string) => `{ore:user:${login}}:sessions`,
   owner: (name: string) => `{ore:owner:${name}}`,

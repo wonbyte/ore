@@ -936,6 +936,9 @@ route means an admin-scoped token is required.
 | `GET /api/user/tokens`                                                  | PAT              | list the caller's tokens (no secrets; `current: true` on the one in use)                                                                                                                                                                                                                                                    |
 | `POST /api/user/tokens`                                                 | PAT (admin)      | `{ label?, scope, expiresInDays? }`; the token is returned once                                                                                                                                                                                                                                                             |
 | `DELETE /api/user/tokens/:id`                                           | PAT (admin)      | revoke a token                                                                                                                                                                                                                                                                                                              |
+| `GET /api/user/keys`                                                    | PAT              | list the caller's SSH keys (`id`, `title`, `type`, `fingerprint`, `key`, `createdAt`)                                                                                                                                                                                                                                       |
+| `POST /api/user/keys`                                                   | PAT (admin)      | `{ key, title? }`: add a public key (one `.pub` line; the title defaults to its comment); 409 if the key is in use                                                                                                                                                                                                          |
+| `DELETE /api/user/keys/:id`                                             | PAT (admin)      | delete an SSH key                                                                                                                                                                                                                                                                                                           |
 | `POST /api/orgs`                                                        | PAT (admin)      | `{ name }`; the caller becomes its admin                                                                                                                                                                                                                                                                                    |
 | `GET /api/orgs/:org`                                                    | public           | `{ name, createdAt, yourRole, mayManage }`: whether an owner is an organisation, your membership (`null` for none), and whether you may manage its members                                                                                                                                                                  |
 | `GET /api/orgs/:org/members`                                            | member           | the organisation's members and roles                                                                                                                                                                                                                                                                                        |
@@ -1087,11 +1090,25 @@ Not supported: SSH, Git LFS file locking, signed pushes (`push-cert`), partial c
 (`filter`), the dumb HTTP protocol, and push over protocol v2 (git itself
 uses v1 for push).
 
-SSH is deferred. A Worker cannot accept inbound TCP, and Spectrum, the
-Cloudflare product that can, forwards only to an origin server, not to a
-Worker: SSH would need an always-on server outside ore's Cloudflare-only
-design, plus a Spectrum plan. HTTPS with a token (and a credential
-helper) covers every git operation in the meantime.
+SSH is planned (5d). Users can already add their public keys (below);
+the gateway that serves git over SSH is built behind a flag and needs a
+Spectrum application with the Worker as its origin, which Cloudflare
+offers in public beta on Pro and Business zones as a paid add-on. HTTPS
+with a token (and a credential helper) covers every git operation in the
+meantime.
+
+### SSH keys
+
+A user adds the public keys they will use over SSH on their settings
+page or with `POST /api/user/keys`: one line of a `.pub` file. ore accepts
+Ed25519, ECDSA (P-256, P-384, P-521), security keys (`sk-ssh-ed25519`,
+`sk-ecdsa-sha2-nistp256`) and RSA of 2048 bits or more; DSA and private
+keys are refused. Each key shows its fingerprint as `ssh-keygen -lf`
+prints it (`SHA256:...`). A key belongs to one user at a time; up to 50
+per user. Adding or deleting a key takes an admin-scoped token, as
+minting a token does. An operator's revoke-all
+(`POST /admin/users/:login/tokens` with `revokeExisting`) deletes the
+user's keys along with their tokens.
 
 ## Develop
 
@@ -1294,7 +1311,8 @@ read for the ore-ci deploy.
 | 4d-3 | Web UI rendered by the Worker with Effect UI: repositories, files, pull requests, issues; hydrated in the browser | done     |
 | 5a   | Git LFS: batch API and basic transfers, objects in R2                                                             | done     |
 | 5b   | Sign in with GitHub: OAuth with PKCE for linked accounts; a settings page to link and unlink                      | done     |
-| 5    | SSH keys                                                                                                          | deferred |
+| 5c   | SSH keys: users add, list and delete public keys (settings page and API)                                          | done     |
+| 5d   | SSH gateway: git over SSH through Spectrum, a Worker connect() handler and a Container                            | upcoming |
 | 6a   | Writes from the web UI: CSRF-checked forms; open, comment on, close and reopen issues                             | done     |
 | 6b   | Pull requests from the web UI: review, approve, merge, close and reopen; reply to and resolve threads             | done     |
 | 6c   | Accounts from the web UI: create repositories; list, create and revoke tokens                                     | done     |

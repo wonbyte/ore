@@ -44,6 +44,7 @@ import {
   isAdminRequest,
   type Principal,
 } from "../auth/principal";
+import { pruneDeadKeys } from "./sshkeys";
 import { json, noContent, readJson } from "../http";
 import { reconcileImport } from "../catalog/imports";
 import { parsePath, pathHistory } from "./browse";
@@ -456,11 +457,17 @@ export const issueUserToken: ApiHandler = async (context) => {
   let revokedBefore: string | null = null;
   let removed: string[] = [];
   let cleanupFailed: string[] = [];
+  let removedKeys: string[] = [];
+  let failedKeys: string[] = [];
   if (body.revokeExisting === true) {
     revokedBefore = await context.catalog.revokeAllPats(login);
     const pruned = await context.catalog.pruneAllPats(login);
     removed = pruned.removed;
     cleanupFailed = pruned.failed;
+    // SSH keys are access as lasting as tokens: they go too.
+    const keys = await pruneDeadKeys(context.catalog, login, revokedBefore);
+    removedKeys = keys.removed;
+    failedKeys = keys.failed;
   }
 
   const pat = await newPat(context, login, label, scope, expiresAt);
@@ -471,7 +478,9 @@ export const issueUserToken: ApiHandler = async (context) => {
     expiresAt,
     revokedBefore,
     removedTokenIds: removed,
+    removedSshKeys: removedKeys,
     cleanupFailedTokenIds: cleanupFailed,
+    cleanupFailedSshKeys: failedKeys,
   });
   return json(
     {

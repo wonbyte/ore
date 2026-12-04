@@ -33,6 +33,9 @@ import {
   type CiRunRecord,
   type CiSecretIndex,
   type GithubLink,
+  type SshKeyClaim,
+  type SshKeyRecord,
+  MAX_SSH_KEYS_PER_USER,
   type MirrorConfig,
   MAX_CI_SECRETS,
   MAX_OPEN_PULLS,
@@ -206,6 +209,133 @@ export class Catalog {
         ifMatch: current.version,
       });
     });
+  }
+
+  // ---- SSH keys ---------------------------------------------------------
+
+  async listSshKeys(login: string): Promise<SshKeyRecord[]> {
+    return (
+      parse<SshKeyRecord[]>(await this.#db.get(keys.userSshKeys(login)))
+        ?.value ?? []
+    );
+  }
+
+  // The user a key belongs to, with its record, or null. Both records
+  // must agree: an add or delete that crashed between its two writes
+  // leaves one of them, which lets no one in.
+  async sshKeyOwner(
+    digest: string,
+  ): Promise<{ login: string; key: SshKeyRecord } | null> {
+    const claim = parse<SshKeyClaim>(await this.#db.get(keys.sshKey(digest)));
+    if (claim === null) return null;
+    const key = (await this.listSshKeys(claim.value.login)).find(
+      (entry) => entry.id === claim.value.id && entry.digest === digest,
+    );
+    return key === undefined ? null : { login: claim.value.login, key };
+  }
+
+  // Adds a key to a user. The key's claim is written first, so two users
+  // cannot both add one key; a claim left by a crash (no matching entry
+  // in its user's list) is taken over. Since a takeover can race the
+  // holder's second write, the claim is read again once the list is
+  // written, and the loser backs out, as linkGithub does.
+  async addSshKey(
+    login: string,
+    key: SshKeyRecord,
+  ): Promise<"added" | "taken" | "full"> {
+    const listed = await this.listSshKeys(login);
+    if (listed.some((entry) => entry.digest === key.digest)) return "taken";
+    if (listed.length >= MAX_SSH_KEYS_PER_USER) return "full";
+    const claim: SshKeyClaim = { login, id: key.id };
+    const claimed = await withRetry(RETRIES, async () => {
+      const current = parse<SshKeyClaim>(
+        await this.#db.get(keys.sshKey(key.digest)),
+      );
+      if (current !== null) {
+        const holder = await this.listSshKeys(current.value.login);
+        if (
+          holder.some(
+            (entry) =>
+              entry.id === current.value.id && entry.digest === key.digest,
+          )
+        )
+          return false;
+      }
+      await this.#db.put(
+        keys.sshKey(key.digest),
+        JSON.stringify(claim),
+        writeOptions(current),
+      );
+      return true;
+    });
+    if (!claimed) return "taken";
+    const added = await withRetry(RETRIES, async () => {
+      const current = parse<SshKeyRecord[]>(
+        await this.#db.get(keys.userSshKeys(login)),
+      );
+      const list = current?.value ?? [];
+      if (list.some((entry) => entry.digest === key.digest)) return "taken";
+      if (list.length >= MAX_SSH_KEYS_PER_USER) return "full";
+      await this.#db.put(
+        keys.userSshKeys(login),
+        JSON.stringify([...list, key]),
+        writeOptions(current),
+      );
+      return "added";
+    });
+    if (added !== "added") {
+      await this.#releaseSshKey(key.digest, claim);
+      return added;
+    }
+    const after = parse<SshKeyClaim>(
+      await this.#db.get(keys.sshKey(key.digest)),
+    );
+    if (after?.value.login !== login || after.value.id !== key.id) {
+      await this.#dropSshKey(login, key.id);
+      return "taken";
+    }
+    return "added";
+  }
+
+  // Deletes one of a user's keys: the list entry goes first, so the key
+  // stops letting anyone in before its claim is released.
+  async deleteSshKey(login: string, id: string): Promise<SshKeyRecord | null> {
+    const removed = await this.#dropSshKey(login, id);
+    if (removed !== null)
+      await this.#releaseSshKey(removed.digest, { login, id });
+    return removed;
+  }
+
+  async #dropSshKey(login: string, id: string): Promise<SshKeyRecord | null> {
+    return withRetry(RETRIES, async () => {
+      const current = parse<SshKeyRecord[]>(
+        await this.#db.get(keys.userSshKeys(login)),
+      );
+      const found = current?.value.find((entry) => entry.id === id);
+      if (current === null || found === undefined) return null;
+      await this.#db.put(
+        keys.userSshKeys(login),
+        JSON.stringify(current.value.filter((entry) => entry.id !== id)),
+        { ifMatch: current.version },
+      );
+      return found;
+    });
+  }
+
+  async #releaseSshKey(digest: string, claim: SshKeyClaim): Promise<void> {
+    const current = parse<SshKeyClaim>(await this.#db.get(keys.sshKey(digest)));
+    if (
+      current === null ||
+      current.value.login !== claim.login ||
+      current.value.id !== claim.id
+    )
+      return;
+    try {
+      await this.#db.delete(keys.sshKey(digest), { ifMatch: current.version });
+    } catch (error) {
+      // Claimed again meanwhile: theirs now.
+      if (!(error instanceof StrataConflict)) throw error;
+    }
   }
 
   // ---- linked GitHub accounts -------------------------------------------

@@ -179,6 +179,10 @@ const FORM_ERRORS: Record<string, string> = {
     "This cannot merge now: see what blocks it, or reload the page if the branch moved.",
   "branch-kept": "Merged, but the branch could not be deleted.",
   "pull-exists": "An open pull request already proposes these branches.",
+  "key-invalid":
+    "That is not a public key ore accepts: paste one line of a .pub file (Ed25519, ECDSA, a security key, or RSA of 2048 bits or more), never the private key.",
+  "key-taken": "That key is already in use, by you or by someone else.",
+  "too-many-keys": "You have as many SSH keys as you may: delete one first.",
   "label-exists": "A label with that name already exists.",
   "no-pipeline":
     "Nothing to run there: it has no .ore/ci.json, the file is not valid, or no step runs on that ref.",
