@@ -470,6 +470,10 @@ export const Pull = Schema.Struct({
   headRepo: Schema.optional(Schema.String),
   // Not ready for review: it cannot merge until it is marked ready.
   draft: Schema.optional(Schema.Boolean),
+  // Set to merge on its own once nothing blocks it.
+  autoMerge: Schema.optional(
+    Schema.Struct({ by: Schema.String, method: Schema.String }),
+  ),
   createdAt: Schema.String,
   commits: Schema.optional(Schema.Number),
   // The head branch's commit now, which a merge form names so a push

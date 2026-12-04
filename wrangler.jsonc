@@ -61,6 +61,9 @@
       },
     ],
   },
+  // Every minute: try the pull requests waiting to merge on their own
+  // (src/api/automerge.ts), which is what notices a CI run finishing.
+  "triggers": { "crons": ["* * * * *"] },
   // Declarative Durable Object class lifecycle. This replaces the legacy
   // `migrations` array; the two cannot be combined. Because of this field,
   // every deploy must use `wrangler deploy`: `wrangler versions upload` and
@@ -121,6 +124,7 @@
           },
         ],
       },
+      "triggers": { "crons": ["* * * * *"] },
       "vars": {
         "PUBLIC_URL": "https://git.wonbyte.dev",
         "ARTIFACTS_TOKEN_TTL_SECONDS": "3600",

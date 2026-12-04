@@ -28,6 +28,7 @@ import * as contents from "./contents";
 import * as handlers from "./handlers";
 import type { ApiContext, ApiHandler } from "./handlers";
 import * as issues from "./issues";
+import * as automerge from "./automerge";
 import * as pulls from "./pulls";
 import * as refs from "./refs";
 import * as reviews from "./reviews";
@@ -971,6 +972,26 @@ export const mergePull = formRoute({
       : / is now merged$/.test(message)
         ? "done"
         : "cannot-merge",
+});
+
+// POST /<owner>/<name>/pulls/<number>/auto-merge: merge on its own once
+// nothing blocks it (the merge form's "Merge when ready").
+export const enableAutoMerge = formRoute({
+  handler: automerge.enableAutoMerge,
+  body: (form) => ({
+    method: form.get("method") ?? "merge",
+    deleteHeadBranch: form.get("deleteHeadBranch") === "on",
+  }),
+  back: pullPath,
+  done: pullPath,
+});
+
+// POST /<owner>/<name>/pulls/<number>/auto-merge/disable: turn it off.
+export const disableAutoMerge = formRoute({
+  handler: automerge.disableAutoMerge,
+  body: () => ({}),
+  back: pullPath,
+  done: pullPath,
 });
 
 // POST /<owner>/<name>/pulls/<number>/state: close or reopen it.

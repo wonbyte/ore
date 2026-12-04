@@ -492,6 +492,29 @@ with `code_owners_unchecked`; either way `reviewDecision` stays
 does not count: an author cannot approve their pull request, so a file
 only they own needs another owner named.
 
+### Auto-merge
+
+A writer can ask for an open pull request to merge on its own once
+nothing blocks it: `PUT …/pulls/:number/auto-merge` with a `method` and
+`deleteHeadBranch`, or "Merge when ready" beside the merge button. If
+nothing blocks it already, it merges at once (the answer says `merged`).
+Otherwise the pull request shows `autoMerge: { by, at, method }` and ore
+tries again after each review, dismissal, resolved thread, edit or
+"ready for review", and on a sweep every minute (the Worker's scheduled
+trigger), which is what notices a CI run or a posted check finishing.
+The merge is ore's own merge route, run as the writer who asked, so it
+is refused for the same reasons and its commit names them. A conflict
+or a moved head waits, as on GitHub.
+
+Auto-merge ends when the pull request closes or merges (reopening does
+not bring it back), when a writer turns it off (`DELETE`, or "Turn off"),
+when the writer who asked can no longer write or has revoked all their
+tokens since, and when a merge fails for a reason waiting will not fix.
+Turning it on or off is an `auto_merge_enabled` or `auto_merge_disabled`
+event (`by` is empty when ore ended it), shown in the activity feed and
+sent to webhooks but not notified. At most 500 pull requests wait
+site-wide; each sweep tries 25, oldest first.
+
 ### Checks
 
 A check is a result posted on a commit by a user or an agent with write
@@ -978,6 +1001,8 @@ route means an admin-scoped token is required.
 | `POST /:owner/:name/pulls/:number/suggestions`                          | session + CSRF   | form `csrf`, `threads` (repeated), `message?`: commit the checked suggestions to the head branch (writers); a refusal comes back as its own `?error=` code                                                                                                                                                                  |
 | `POST /:owner/:name/pulls/:number/reviews/:review/dismiss`              | session + CSRF   | form `csrf`, `reason`: dismiss an approval or a request for changes (admins); 303 to the review                                                                                                                                                                                                                             |
 | `POST /:owner/:name/pulls/:number/merge`                                | session + CSRF   | form `csrf`, `method`, `sha`, `deleteHeadBranch?` (`on`): merge; a blocked merge or a moved head comes back as `cannot-merge`                                                                                                                                                                                               |
+| `POST /:owner/:name/pulls/:number/auto-merge`                           | session + CSRF   | form `csrf`, `method`, `deleteHeadBranch?` (`on`): merge on its own once nothing blocks it ("Merge when ready")                                                                                                                                                                                                             |
+| `POST /:owner/:name/pulls/:number/auto-merge/disable`                   | session + CSRF   | form `csrf`: turn auto-merge off                                                                                                                                                                                                                                                                                            |
 | `POST /:owner/:name/pulls/:number/state`                                | session + CSRF   | form `csrf`, `state`: close or reopen; 303 to the pull request                                                                                                                                                                                                                                                              |
 | `POST /:owner/:name/pulls/:number/threads/:id/comments`                 | session + CSRF   | form `csrf`, `body`: reply; 303 to the thread                                                                                                                                                                                                                                                                               |
 | `POST /:owner/:name/pulls/:number/threads/:id/resolve`                  | session + CSRF   | form `csrf`, `resolved` (`true`, `false`); 303 to the thread                                                                                                                                                                                                                                                                |
@@ -1034,6 +1059,8 @@ route means an admin-scoped token is required.
 | `GET /api/repos/:owner/:name/pulls/:number/commits`                     | read             | the head's commits, oldest first (up to 250)                                                                                                                                                                                                                                                                                |
 | `GET /api/repos/:owner/:name/pulls/:number/files?patch=`                | read             | changed files with unified diffs (`patch=false` for the list alone) and each file's code `owners`; up to 300 files and 1 MiB of patches                                                                                                                                                                                     |
 | `PUT /api/repos/:owner/:name/pulls/:number/merge`                       | write            | `{ method?: "merge" \| "squash" \| "fast-forward", sha?, title?, message?, deleteHeadBranch? }`; 409 with `conflicts` when files clash, `blockers` when rules are unmet                                                                                                                                                     |
+| `PUT /api/repos/:owner/:name/pulls/:number/auto-merge`                  | write            | `{ method?, deleteHeadBranch? }`: merge on its own once nothing blocks it, as the caller; merges at once if it can (`merged: true`)                                                                                                                                                                                         |
+| `DELETE /api/repos/:owner/:name/pulls/:number/auto-merge`               | write            | turn auto-merge off                                                                                                                                                                                                                                                                                                         |
 | `GET`/`POST /api/repos/:owner/:name/pulls/:number/reviews`              | read / read      | list reviews; post `{ verdict?: "approve" \| "request_changes" \| "comment", body?, commit?, findings?: [{ path?, line?, side?, severity?, category?, suggestion?, body }] }` (verdicts need write and not the author)                                                                                                      |
 | `PUT /api/repos/:owner/:name/pulls/:number/reviews/:id/dismiss`         | admin            | `{ reason }`                                                                                                                                                                                                                                                                                                                |
 | `POST /api/repos/:owner/:name/pulls/:number/suggestions`                | write            | `{ threads: [ids], message? }`: apply suggestions as one commit on the head branch                                                                                                                                                                                                                                          |
@@ -1480,6 +1507,7 @@ read for the ore-ci deploy.
 | 6aq  | Draft pull requests                                                                                               | done     |
 | 6ar  | Archive a repository: read-only until unarchived                                                                  | done     |
 | 6as  | CODEOWNERS: owners on a pull request's files, and a branch rule requiring their approval                          | done     |
+| 6at  | Auto-merge: merge a pull request on its own once nothing blocks it                                                | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

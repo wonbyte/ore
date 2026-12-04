@@ -1,6 +1,8 @@
 // Pull request events: opened, edited, closed, reopened and merged, and
 // the review activity on one (reviewed, review_dismissed, commented,
-// thread_resolved, thread_reopened). They
+// thread_resolved, thread_reopened) and auto-merge being turned on or off
+// (auto_merge_enabled, auto_merge_disabled; `by` is empty when ore ended
+// it). They
 // travel through the repository's Durable Object outbox to the same queue
 // as push events, so later consumers (notifications, webhooks, the web
 // UI's activity) read one ordered stream per repository. The consumer
@@ -19,7 +21,9 @@ export type PullRequestAction =
   | "review_dismissed"
   | "commented"
   | "thread_resolved"
-  | "thread_reopened";
+  | "thread_reopened"
+  | "auto_merge_enabled"
+  | "auto_merge_disabled";
 
 export interface PullRequestEvent {
   readonly type: "pull_request";

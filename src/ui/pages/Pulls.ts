@@ -38,6 +38,12 @@ import {
 
 const STATES = ["open", "merged", "closed", "all"] as const;
 
+const METHOD_NAMES: Record<string, string> = {
+  merge: "merge commit",
+  squash: "squash",
+  "fast-forward": "fast-forward",
+};
+
 // The longest title the API takes (MAX_PULL_TITLE in src/catalog/model.ts).
 const MAX_PULL_TITLE = 256;
 
@@ -633,7 +639,40 @@ export const PullPage = Html.component({
                 .class("primary")
                 .attr("type", "submit")
                 .children("Merge"),
+              // While something blocks it: merge on its own once nothing
+              // does, with the method and branch choice above.
+              ...((pull.blockers ?? []).length === 0 ||
+              pull.autoMerge !== undefined
+                ? []
+                : [
+                    h.button
+                      .attrs({
+                        type: "submit",
+                        formaction: `${base}/auto-merge`,
+                      })
+                      .children("Merge when ready"),
+                  ]),
             );
+
+      const autoMergeView =
+        pull === null || pull.state !== "open" || pull.autoMerge === undefined
+          ? null
+          : h.div
+              .class("auto-merge")
+              .children(
+                h.p(
+                  h.strong("Auto-merge is on: "),
+                  `it merges (${METHOD_NAMES[pull.autoMerge.method] ?? pull.autoMerge.method}) once nothing blocks it, as ${pull.autoMerge.by}.`,
+                ),
+                csrf === null || !writer
+                  ? null
+                  : writeForm(
+                      h,
+                      `${base}/auto-merge/disable`,
+                      csrf,
+                      h.button.attr("type", "submit").children("Turn off"),
+                    ),
+              );
 
       const stateForm =
         !mayChangeState ||
@@ -743,6 +782,7 @@ export const PullPage = Html.component({
                                 .children(describeBlocker(blocker as Blocker)),
                             ),
                           ),
+                      autoMergeView,
                       mergeForm,
                     ),
               typeof pull.headSha === "string"
