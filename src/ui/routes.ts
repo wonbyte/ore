@@ -90,6 +90,10 @@ export const AppRoute = Route.union({
       from: Schema.optional(Schema.String),
     },
   }),
+  // `sha` is a full commit id; the API answers 404 for anything else.
+  Commit: Route.make("/:owner/:name/commit/:sha", {
+    params: { ...repo, sha: Schema.String },
+  }),
   Check: Route.make(
     "/:owner/:name/commits/:sha/checks/:checkOwner/:checkName",
     {

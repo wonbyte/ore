@@ -135,6 +135,7 @@ export function buildRouter(): Router<h.ApiHandler> {
     )
     .add("PUT", "/api/repos/:owner/:name/pulls/:number/merge", pulls.mergePull)
     .add("GET", "/api/repos/:owner/:name/events", events.listEvents)
+    .add("GET", "/api/repos/:owner/:name/commits/:sha", pulls.getCommit)
     .add(
       "GET",
       "/api/repos/:owner/:name/commits/:sha/checks",

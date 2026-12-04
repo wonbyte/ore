@@ -335,6 +335,20 @@ export const PullFile = Schema.Struct({
   patchOmitted: Schema.optional(Schema.String),
 });
 export type PullFile = typeof PullFile.Type;
+// One commit with the changes it made to its first parent.
+export const CommitDetail = Schema.Struct({
+  commit: Schema.Struct({
+    ...Commit.fields,
+    committer: Schema.Struct({ name: Schema.String }),
+  }),
+  files: Schema.Array(PullFile),
+  truncated: Schema.Boolean,
+});
+export const CommitChecks = Schema.Struct({
+  sha: Schema.String,
+  checks: Schema.Array(CheckSummary),
+});
+
 export const PullFiles = Schema.Struct({
   headSha: Schema.String,
   files: Schema.Array(PullFile),

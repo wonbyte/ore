@@ -49,7 +49,7 @@ const FilesProps = Schema.Struct({
   error: Schema.optional(Schema.String),
 });
 
-const OMITTED: Record<string, string> = {
+export const OMITTED: Record<string, string> = {
   too_large: "This diff is too large to show.",
   binary: "Binary file.",
   submodule: "A submodule.",

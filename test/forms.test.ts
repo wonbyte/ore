@@ -507,7 +507,7 @@ describe("web UI forms", () => {
     const commits = await get(`/${repo}/pulls/1/commits`);
     expect(commits).toContain("second");
     expect(commits).toContain(headSha.slice(0, 7));
-    expect(commits).toContain(`href="/${repo}/tree?ref=${headSha}"`);
+    expect(commits).toContain(`href="/${repo}/commit/${headSha}"`);
     // Names only: no author's email address.
     expect(commits).not.toContain("@example");
     expect(commits).toContain('aria-current="page">Commits</a>');
@@ -1655,6 +1655,60 @@ describe("web UI forms", () => {
         })
       ).headers.get("location"),
     ).toContain("error=missing");
+  });
+
+  it("shows a commit with its diff, parents and checks", async () => {
+    const { owner, writer, repo, baseSha, headSha } = await pullFixture();
+    const author = await signIn(owner);
+    const read = async (sha: string) =>
+      call("GET", `/api/repos/${repo}/commits/${sha}`, { token: owner.token });
+    const head = (await (await read(headSha)).json()) as {
+      commit: { hash: string; parents: string[]; message: string };
+      files: { path: string; status: string; patch?: string }[];
+      truncated: boolean;
+    };
+    expect(head.commit.hash).toBe(headSha);
+    expect(head.commit.parents).toEqual([baseSha]);
+    expect(head.files).toHaveLength(1);
+    expect(head.files[0]).toMatchObject({ path: "README.md" });
+    expect(head.files[0]?.patch).toContain("+hello again");
+    // A root commit's files are all added.
+    const root = (await (await read(baseSha)).json()) as {
+      files: { status: string }[];
+    };
+    expect(root.files.map((file) => file.status)).toEqual(["added"]);
+    expect((await read("not-a-sha")).status).toBe(404);
+    expect((await read("1".repeat(40))).status).toBe(404);
+    await call("PUT", `/api/repos/${repo}/commits/${headSha}/checks/lint`, {
+      token: writer.token,
+      body: { conclusion: "success" },
+    });
+    const page = await call("GET", `/${repo}/commit/${headSha}`, {
+      headers: { cookie: author.cookie },
+    });
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    expect(html).toContain("<h2>second</h2>");
+    expect(html).toContain(`href="/${repo}/commit/${baseSha}"`);
+    expect(html).toContain("+hello again");
+    expect(html).toContain(`>${writer.login}/lint</a>`);
+    expect(html).toContain(
+      `href="/${repo}/tree?ref=${headSha}">Browse files</a>`,
+    );
+    // History links to it.
+    const history = await (
+      await call("GET", `/${repo}/commits?ref=feature`, {
+        headers: { cookie: author.cookie },
+      })
+    ).text();
+    expect(history).toContain(`href="/${repo}/commit/${headSha}"`);
+    expect(
+      (
+        await call("GET", `/${repo}/commit/${"1".repeat(40)}`, {
+          headers: { cookie: author.cookie },
+        })
+      ).status,
+    ).toBe(404);
   });
 
   it("applies checked suggestions from the pull request page", async () => {
