@@ -34,6 +34,7 @@ import {
   CommitDetail,
   Comparison,
   Stargazers,
+  Forks,
   Starred,
   Subscription,
   Notifications,
@@ -982,6 +983,25 @@ export class GetStargazers extends Query.Service<GetStargazers>()(
         ore.get(
           `${repoPath(owner, name)}/stargazers${query({ before: before?.toString() })}`,
           Stargazers,
+        );
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A repository's forks.
+export class GetForks extends Query.Service<GetForks>()("ore/GetForks", {
+  args: { ...RepoArgs, before: Schema.optional(Schema.Number) },
+  success: Forks,
+  error: ApiError,
+  staleTime: "30 seconds",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, before }) =>
+        ore.get(
+          `${repoPath(owner, name)}/forks${query({ before: before?.toString() })}`,
+          Forks,
         );
     }),
   ).pipe(Layer.provide(Ore.layer));

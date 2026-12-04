@@ -114,6 +114,10 @@ export const AppRoute = Route.union({
     params: repo,
     search: before,
   }),
+  Forks: Route.make("/:owner/:name/forks", {
+    params: repo,
+    search: before,
+  }),
   // Forking the repository; `error` is a refused fork.
   RepoFork: Route.make("/:owner/:name/fork", {
     params: repo,

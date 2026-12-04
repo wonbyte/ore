@@ -28,6 +28,7 @@
 //   {ore:repo:<owner>/<name>}:<generation>:issue:<n>      IssueRecord
 //   {ore:repo:<owner>/<name>}:<generation>:issue:<n>:comments      string[]: comment ids, oldest first
 //   {ore:repo:<owner>/<name>}:<generation>:issue:<n>:comment:<id>  IssueCommentRecord
+//   {ore:repo:<owner>/<name>}:<generation>:forks          ForkEntry[]: its forks, oldest first
 //   {ore:repo:<owner>/<name>}:<generation>:labels         LabelRecord[]
 //   {ore:repo:<owner>/<name>}:<generation>:checks:<sha>             CheckSummary[] for a commit
 //   {ore:repo:<owner>/<name>}:<generation>:check:<sha>:<login>/<name>  CheckRecord
@@ -553,6 +554,14 @@ export interface StarEntry {
   readonly at: string;
 }
 
+// Forks of one repository its list remembers, oldest first; entries are
+// sized like StarEntry. Forks beyond the cap still exist, unlisted, until
+// listed forks are deleted (their entries are dropped when the list is
+// full).
+export const MAX_FORKS_LISTED = 250;
+
+export type ForkEntry = StarEntry;
+
 // Watching: a repository's watchers hear of every issue and pull request
 // in it; the people taking part in one (its author, assignees, and anyone
 // who commented or reviewed) hear of that one. Each list is a value of
@@ -715,6 +724,8 @@ export const keys = {
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:issue:${number}:comment:${id}`,
   repoStars: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:stars`,
+  repoForks: (repo: RepoRef) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:forks`,
   userStars: (login: string) => `{ore:user:${login}}:stars`,
   repoWatchers: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:watchers`,

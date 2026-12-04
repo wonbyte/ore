@@ -21,7 +21,7 @@ import { CheckPage } from "./pages/Checks";
 import { CommitPage } from "./pages/Commit";
 import { FileEditPage } from "./pages/FileEdit";
 import { ComparePage } from "./pages/Compare";
-import { ForkPage } from "./pages/Fork";
+import { ForkPage, ForksPage } from "./pages/Fork";
 import { MilestonesPage } from "./pages/Milestones";
 import { StargazersPage, StarsPage } from "./pages/Stars";
 import { NotificationsPage } from "./pages/Notifications";
@@ -294,6 +294,11 @@ export const App = Html.component({
               }),
             Stargazers: (r) =>
               StargazersPage(h, {
+                key: AppRoute.print(r),
+                props: { ...r.params, before: r.search.before },
+              }),
+            Forks: (r) =>
+              ForksPage(h, {
                 key: AppRoute.print(r),
                 props: { ...r.params, before: r.search.before },
               }),
