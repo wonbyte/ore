@@ -17,6 +17,8 @@ import {
   repoHome,
   type RepoAlias,
   MAX_COLLABORATORS,
+  MAX_TIMELINE,
+  type TimelineEntry,
   MAX_ORG_MEMBERS,
   MAX_PATS_PER_USER,
   MAX_CI_RUN_HISTORY_BYTES,
@@ -1876,6 +1878,36 @@ export class Catalog {
           [{ key, value: JSON.stringify(next) }],
         );
       return next;
+    });
+  }
+
+  // ---- timelines -------------------------------------------------------------
+
+  async getTimeline(
+    repo: RepoRef,
+    kind: "issue" | "pull",
+    number: number,
+  ): Promise<TimelineEntry[]> {
+    return (
+      parse<TimelineEntry[]>(
+        await this.#db.get(keys.timeline(repo, kind, number)),
+      )?.value ?? []
+    );
+  }
+
+  // Adds entries at the end, keeping the newest MAX_TIMELINE.
+  async appendTimeline(
+    repo: RepoRef,
+    kind: "issue" | "pull",
+    number: number,
+    entries: readonly TimelineEntry[],
+  ): Promise<void> {
+    if (entries.length === 0) return;
+    await withRetry(RETRIES, async () => {
+      const key = keys.timeline(repo, kind, number);
+      const current = parse<TimelineEntry[]>(await this.#db.get(key));
+      const next = [...(current?.value ?? []), ...entries].slice(-MAX_TIMELINE);
+      await this.#db.put(key, JSON.stringify(next), writeOptions(current));
     });
   }
 

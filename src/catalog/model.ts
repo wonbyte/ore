@@ -363,6 +363,25 @@ export interface MilestoneIssue {
 export const MAX_MILESTONES_PER_REPO = 100;
 export const MAX_BASE_MERGES = 20;
 
+// What happened to an issue or pull request besides its comments and
+// reviews, newest last, at most MAX_TIMELINE (src/events/timeline.ts).
+export const MAX_TIMELINE = 200;
+
+export interface TimelineEntry {
+  readonly action: string;
+  readonly by: string;
+  readonly at: string;
+  // The state after the change: label names, assignees, the milestone's
+  // title (null when cleared).
+  readonly labels?: readonly string[];
+  readonly assignees?: readonly string[];
+  readonly milestone?: string | null;
+  // A renamed title.
+  readonly title?: { readonly from: string; readonly to: string };
+  // Closed by this pull request's merge.
+  readonly pull?: number;
+}
+
 export interface BaseMerge {
   readonly commit: string;
   readonly parent: string;
@@ -857,6 +876,8 @@ export const keys = {
   topicRepos: (topic: string) => `{ore:topic:${topic}}:repos`,
   repoWatchers: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:watchers`,
+  timeline: (repo: RepoRef, kind: "issue" | "pull", number: number) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:${kind}:${number}:timeline`,
   threadSubscribers: (repo: RepoRef, kind: string, number: number) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:${kind}:${number}:subscribers`,
   userNotifications: (login: string) => `{ore:user:${login}}:notifications`,

@@ -643,6 +643,21 @@ review, start, answer, edit or resolve threads, edit the title and text
 and react; everyone else still reads it,
 and the page says it is locked and hides the forms they could not use.
 The record's `locked` says when and by whom; `DELETE …/lock` unlocks it.
+Locking and unlocking are `locked` and `unlocked` events in the feed.
+
+### Timelines
+
+`GET …/issues/:number/timeline` and `GET …/pulls/:number/timeline`
+list what happened to an issue or a pull request besides its comments
+and reviews, oldest first: closed, reopened, merged, renamed (`title:
+{ from, to }`), labels set (`labels`, the names after the change),
+assignees set, milestone set or cleared, locked, unlocked, draft and
+ready for review, a review dismissed, auto-merge turned on or off. The
+entries are written from the event feed once each event settles, so
+they appear a moment after the change; the newest 200 are kept. Issue
+events in the feed now carry those `labels`, `assignees`, `milestone`
+and `title` fields too. The issue page shows the entries among the
+comments, and the pull request page lists them under History.
 
 ### Blame
 
@@ -1160,6 +1175,8 @@ route means an admin-scoped token is required.
 | `PUT`/`DELETE /api/repos/:o/:n/pulls/:number/reactions/:r`              | PAT(write)       | the same on a pull request                                                                                                                                                                                                                                                                                                  |
 | `PUT`/`DELETE /api/repos/:o/:n/issues/:number/lock`                     | PAT(write)       | writers lock or unlock an issue's conversation; `{ locked }`                                                                                                                                                                                                                                                                |
 | `PUT`/`DELETE /api/repos/:o/:n/pulls/:number/lock`                      | PAT(write)       | the same on a pull request                                                                                                                                                                                                                                                                                                  |
+| `GET /api/repos/:o/:n/issues/:number/timeline`                          | read             | `{ events: [{ action, by, at, labels?, assignees?, milestone?, title?, pull? }] }`, oldest first                                                                                                                                                                                                                            |
+| `GET /api/repos/:o/:n/pulls/:number/timeline`                           | read             | the same for a pull request                                                                                                                                                                                                                                                                                                 |
 | `GET`/`POST /api/repos/:owner/:name/labels`                             | read / write     | list the labels; create `{ name, color, description? }`                                                                                                                                                                                                                                                                     |
 | `PATCH`/`DELETE /api/repos/:owner/:name/labels/:name`                   | write            | change `{ color?, description? }`; delete                                                                                                                                                                                                                                                                                   |
 | `GET`/`POST /api/repos/:owner/:name/milestones`                         | read / write     | list (`state`: open (default), closed or all; by due date) with `open` and `closed` issue counts; create `{ title, description?, dueOn? }` (YYYY-MM-DD)                                                                                                                                                                     |
@@ -1604,6 +1621,7 @@ read for the ore-ci deploy.
 | 6ax  | Explore public repositories; topics                                                                               | done     |
 | 6ay  | Lock conversations                                                                                                | done     |
 | 6az  | Update a pull request's branch; require up-to-date heads                                                          | done     |
+| 6ba  | Issue and pull request timelines                                                                                  | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

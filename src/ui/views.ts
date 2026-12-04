@@ -8,7 +8,7 @@ import { AsyncResult } from "effect/reactivity";
 import { Component, Mount, type View } from "effect/ui";
 import { Markdown, MarkdownParser, type Html } from "effect/ui/html";
 import { MAX_SUGGESTIONS_PER_COMMIT } from "../catalog/limits";
-import type { ApiError, Commit, Templates } from "./domain";
+import type { ApiError, Commit, Templates, TimelineEntry } from "./domain";
 import { AppRoute } from "./routes";
 
 export type Tab = "code" | "pulls" | "issues" | "ci" | "activity" | "settings";
@@ -401,6 +401,131 @@ export function lockForm<Msg>(
       .attr("type", "submit")
       .children(locked ? "Unlock conversation" : "Lock conversation"),
   );
+}
+
+// A timeline entry in words, after who did it. `by` is empty for what
+// ore found done outside it (a merge pushed from elsewhere).
+export function describeTimeline(entry: TimelineEntry): string {
+  const list = (items: readonly string[]) => items.join(", ");
+  switch (entry.action) {
+    case "closed":
+      return entry.pull === undefined ? "closed this" : "closed this with";
+    case "reopened":
+      return "reopened this";
+    case "merged":
+      return entry.by === "" ? "merged outside ore" : "merged this";
+    case "labeled":
+      return (entry.labels ?? []).length === 0
+        ? "removed every label"
+        : `set the labels to ${list(entry.labels ?? [])}`;
+    case "assigned":
+      return (entry.assignees ?? []).length === 0
+        ? "removed every assignee"
+        : `assigned ${list(entry.assignees ?? [])}`;
+    case "milestoned":
+      return entry.milestone === null || entry.milestone === undefined
+        ? "removed the milestone"
+        : `added this to ${entry.milestone}`;
+    case "edited":
+      return entry.title === undefined
+        ? "edited this"
+        : `renamed this from “${entry.title.from}” to “${entry.title.to}”`;
+    case "locked":
+      return "locked the conversation";
+    case "unlocked":
+      return "unlocked the conversation";
+    case "ready_for_review":
+      return "marked this ready for review";
+    case "converted_to_draft":
+      return "turned this into a draft";
+    case "review_dismissed":
+      return "dismissed a review";
+    case "auto_merge_enabled":
+      return "turned on auto-merge";
+    case "auto_merge_disabled":
+      return "turned off auto-merge";
+    default:
+      return entry.action.replaceAll("_", " ");
+  }
+}
+
+export function timelineItem<Msg>(
+  h: Html.H<Msg>,
+  entry: TimelineEntry,
+  repo: { readonly owner: string; readonly name: string },
+  key: string,
+): View.Content<Msg> {
+  const who =
+    entry.by === "" ? (entry.action === "merged" ? "It was" : "ore") : entry.by;
+  return h.li
+    .key(key)
+    .class("timeline-event")
+    .children(
+      h.p.children(
+        h.strong(who),
+        ` ${describeTimeline(entry)}`,
+        entry.pull === undefined
+          ? null
+          : [
+              " ",
+              h.a
+                .attr(
+                  "href",
+                  AppRoute.Pull.href({
+                    params: { ...repo, number: entry.pull },
+                  }),
+                )
+                .children(`#${entry.pull}`),
+            ],
+        h.span.class("muted").children(` · ${date(entry.at)}`),
+      ),
+    );
+}
+
+// Comments and timeline entries in time order, a comment first on a tie.
+// With only the first comments shown, entries after the last are left out.
+export function interleave<
+  C extends { readonly createdAt: string; readonly id: string },
+>(
+  comments: readonly C[],
+  events: readonly TimelineEntry[],
+  truncated: boolean,
+): (
+  | { readonly kind: "comment"; readonly comment: C }
+  | {
+      readonly kind: "event";
+      readonly entry: TimelineEntry;
+      readonly key: string;
+    }
+)[] {
+  const last = comments.at(-1)?.createdAt;
+  const shown =
+    truncated && last !== undefined
+      ? events.filter((entry) => entry.at <= last)
+      : events;
+  const out: ReturnType<typeof interleave<C>> = [];
+  let e = 0;
+  for (const comment of comments) {
+    while (
+      e < shown.length &&
+      (shown[e] as TimelineEntry).at < comment.createdAt
+    ) {
+      out.push({
+        kind: "event",
+        entry: shown[e] as TimelineEntry,
+        key: `event-${e}`,
+      });
+      e++;
+    }
+    out.push({ kind: "comment", comment });
+  }
+  for (; e < shown.length; e++)
+    out.push({
+      kind: "event",
+      entry: shown[e] as TimelineEntry,
+      key: `event-${e}`,
+    });
+  return out;
 }
 
 // A repository's topics, each linking to the explore page's list of it.

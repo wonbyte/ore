@@ -7,6 +7,8 @@ import { HttpError } from "../errors";
 import { roleAtLeast } from "../git/policy";
 import { json } from "../http";
 import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
+import { emitIssue } from "./issues";
+import { emit } from "./pulls";
 
 export const LOCKED_REASON =
   "the conversation is locked: only collaborators with write access may comment";
@@ -44,28 +46,39 @@ async function setLock(
     at: new Date().toISOString(),
     by: principal.user.login,
   };
+  let changed = false;
   const change = <T extends { readonly locked?: ConversationLock }>(
     current: T,
   ): T => {
-    if ((current.locked !== undefined) === locked) return current;
+    changed = (current.locked !== undefined) !== locked;
+    if (!changed) return current;
     if (locked) return { ...current, locked: lock };
     const { locked: _gone, ...rest } = current;
     return rest as T;
   };
-  const updated =
-    kind === "issue"
-      ? await context.catalog.updateIssue(
-          repo,
-          numberOf(context, "issue"),
-          change,
-          { touch: false },
-        )
-      : await context.catalog.updatePull(
-          repo,
-          numberOf(context, "pull request"),
-          change,
-          { touch: false },
-        );
+  const action = locked ? "locked" : "unlocked";
+  const by = principal.user.login;
+  let updated: { readonly locked?: ConversationLock };
+  if (kind === "issue") {
+    const issue = await context.catalog.updateIssue(
+      repo,
+      numberOf(context, "issue"),
+      change,
+      { touch: false },
+    );
+    if (changed)
+      await emitIssue(context.env, context.logger, repo, issue, action, by);
+    updated = issue;
+  } else {
+    const pull = await context.catalog.updatePull(
+      repo,
+      numberOf(context, "pull request"),
+      change,
+      { touch: false },
+    );
+    if (changed) await emit(context, repo, pull, action, by);
+    updated = pull;
+  }
   return json({ locked: updated.locked ?? null });
 }
 

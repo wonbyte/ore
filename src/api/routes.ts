@@ -289,6 +289,16 @@ export function buildRouter(): Router<h.ApiHandler> {
       pulls.updateBranch,
     )
     .add(
+      "GET",
+      "/api/repos/:owner/:name/pulls/:number/timeline",
+      pulls.getPullTimeline,
+    )
+    .add(
+      "GET",
+      "/api/repos/:owner/:name/issues/:number/timeline",
+      issues.getIssueTimeline,
+    )
+    .add(
       "PUT",
       "/api/repos/:owner/:name/pulls/:number/auto-merge",
       automerge.enableAutoMerge,
