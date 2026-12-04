@@ -3,19 +3,26 @@
 
 import { env, runDurableObjectAlarm } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { artifactsRepoName } from "../src/catalog/model";
-import type { NotificationEntry } from "../src/catalog/model";
+import { Catalog } from "../src/catalog/catalog";
+import {
+  artifactsRepoName,
+  type NotificationEntry,
+  type RepoRecord,
+} from "../src/catalog/model";
+import { StrataClient } from "../src/catalog/stratadb";
 import { merge } from "../src/events/notify";
 import {
   BASE,
   call,
   createRepo,
   createUser,
+  unique,
   waitFor,
   type TestUser,
 } from "./helpers/api";
 
 const FORM = "application/x-www-form-urlencoded";
+const catalog = new Catalog(new StrataClient(env.STRATADB, env.STRATADB_TOKEN));
 
 interface Inbox {
   unread: number;
@@ -116,6 +123,10 @@ describe("watching", () => {
         })
       ).status,
     ).toBe(403);
+    expect(
+      (await call("GET", "/api/user/notifications", { token: minted.token }))
+        .status,
+    ).toBe(200);
     // Losing access still lets a watcher stop watching.
     await call("DELETE", `/api/repos/${repo}/collaborators/${writer.login}`, {
       token: owner.token,
@@ -326,5 +337,47 @@ describe("merging into an inbox", () => {
     expect(merge([read], [entry("2026-01-01T00:00:02Z")])).toEqual([
       entry("2026-01-01T00:00:02Z"),
     ]);
+    // Another action at the same instant (one request that assigned and
+    // closed) is newer news.
+    const closed = { ...entry("2026-01-01T00:00:01Z"), action: "closed" };
+    expect(merge([read], [closed])).toEqual([closed]);
+  });
+});
+
+describe("watching a repository that is not ready", () => {
+  it("can be stopped, but not started", async () => {
+    const owner = await createUser();
+    const name = unique("imp");
+    const now = new Date().toISOString();
+    const repo: RepoRecord = {
+      owner: owner.login,
+      name,
+      generation: crypto.randomUUID(),
+      state: "import_failed",
+      description: "",
+      visibility: "private",
+      defaultBranch: "main",
+      artifactsName: artifactsRepoName(owner.login, name),
+      artifactsId: "pending",
+      artifactsRemote: "http://127.0.0.1/pending",
+      createdAt: now,
+      updatedAt: now,
+      lastPushAt: null,
+      importSource: {
+        url: "https://example.com/x.git",
+        branch: null,
+        depth: null,
+        startedAt: now,
+      },
+    };
+    await catalog.reserveRepoName(owner.login, name);
+    await catalog.createRepoRecord(repo);
+    await catalog.setWatch(repo, owner.login, true);
+    const path = `/api/repos/${owner.login}/${name}/subscription`;
+    expect((await call("PUT", path, { token: owner.token })).status).toBe(409);
+    expect((await call("DELETE", path, { token: owner.token })).status).toBe(
+      204,
+    );
+    expect(await catalog.getWatchers(repo)).toEqual([]);
   });
 });

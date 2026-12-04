@@ -2,7 +2,7 @@
 // and hears of every issue and pull request in it; they also hear of the
 // threads they take part in (src/events/notify.ts writes the inboxes).
 // GET /api/user/notifications shows only entries whose repository the
-// caller can still read, and drops the ones whose repository is gone.
+// caller can still read.
 
 import { effectiveRole } from "../auth/principal";
 import type { NotificationEntry, RepoRecord } from "../catalog/model";
@@ -38,7 +38,9 @@ async function watch(
   const repo = watching
     ? (await loadRepo(context, "read")).repo
     : await unwatchable(context, principal.user.login);
-  if (repo.state !== "active")
+  // Stopping is always possible: a creator watches an import from its
+  // start, and may not want to wait for it, or for a failed one.
+  if (watching && repo.state !== "active")
     throw new HttpError("conflict", "the repository is not ready");
   await context.catalog.setWatch(repo, principal.user.login, watching);
   return noContent();
@@ -75,9 +77,9 @@ export const watchRepo: ApiHandler = (context) => watch(context, true);
 export const unwatchRepo: ApiHandler = (context) => watch(context, false);
 
 // GET /api/user/notifications: the caller's inbox, newest first, with how
-// many are unread. Entries from repositories they cannot read now are
-// left out (access may come back); entries from repositories that are
-// gone are dropped.
+// many are unread. Entries from repositories they cannot read now (access
+// may come back) or that are gone are left out; reading never writes, and
+// gone entries age out of the inbox as newer ones arrive.
 export const listNotifications: ApiHandler = async (context) => {
   const principal = await requirePrincipal(context);
   const login = principal.user.login;
@@ -105,17 +107,6 @@ export const listNotifications: ApiHandler = async (context) => {
     return known;
   };
   const verdicts = await Promise.all(entries.map(verdict));
-  const gone = new Set(
-    entries.filter((_, i) => verdicts[i] === "gone").map((e) => e.id),
-  );
-  if (gone.size > 0)
-    await context.catalog.updateNotifications(login, (current) =>
-      current.filter(
-        (entry) =>
-          !gone.has(entry.id) ||
-          !entries.some((e) => e.id === entry.id && e.at === entry.at),
-      ),
-    );
   const shown = entries
     .filter((_, i) => verdicts[i] === "shown")
     .reverse()

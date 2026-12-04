@@ -6,6 +6,8 @@
 //   (its author, assignees, and whoever opened, commented on or reviewed
 //   it), less whoever acted. In a private repository only those who can
 //   still read it.
+// - Runs after the batch's pushes are recorded, so its subrequests never
+//   cost them theirs.
 // - An inbox is written once per batch per user. A failed write retries
 //   the messages that fed it; an entry already as new as the event is left
 //   alone, so a retry neither repeats nor re-marks a read entry unread.
@@ -41,6 +43,8 @@ const PULL_ACTIONS: ReadonlySet<PullRequestAction> = new Set([
   "review_dismissed",
   "commented",
 ]);
+// Inboxes written at once.
+const INBOX_WRITERS = 6;
 // Actions that make the actor a participant.
 const JOINS: ReadonlySet<string> = new Set(["opened", "commented", "reviewed"]);
 
@@ -65,6 +69,7 @@ export async function notifyThreads(
   items: readonly ThreadMessage[],
 ): Promise<void> {
   const repos = new Map<string, Promise<RepoRecord | null>>();
+  const access = new Map<string, Reader>();
   const inboxes = new Map<
     string,
     { entries: NotificationEntry[]; messages: Set<Message<unknown>> }
@@ -108,8 +113,16 @@ export async function notifyThreads(
         ...subscribers,
       ]);
       const everyone = new Set([...watchers, ...participants]);
-      everyone.delete(event.by);
-      const allowed = await readers(catalog, repo, [...everyone]);
+      // An empty actor is ore itself (a push merged it), never a person.
+      if (event.by !== "") everyone.delete(event.by);
+      let reader = access.get(repoKey);
+      if (reader === undefined) {
+        reader = readerOf(catalog, repo);
+        access.set(repoKey, reader);
+      }
+      const recipients = [...everyone];
+      const checked = await Promise.all(recipients.map(reader));
+      const allowed = recipients.filter((_, index) => checked[index]);
       const title = [...thread.title].slice(0, NOTIFICATION_TITLE).join("");
       for (const login of allowed) {
         const entry: NotificationEntry = {
@@ -144,19 +157,25 @@ export async function notifyThreads(
       failed.add(message);
     }
   }
-  for (const [login, inbox] of inboxes) {
-    try {
-      await catalog.updateNotifications(login, (current) =>
-        merge(current, inbox.entries),
-      );
-    } catch (error) {
-      log("error", "events.inbox_failed", {
-        login,
-        message: error instanceof Error ? error.message : String(error),
-      });
-      for (const message of inbox.messages) failed.add(message);
+  // A few inboxes at a time: each is its own key.
+  const pending = [...inboxes];
+  const write = async () => {
+    for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+      const [login, inbox] = next;
+      try {
+        await catalog.updateNotifications(login, (current) =>
+          merge(current, inbox.entries),
+        );
+      } catch (error) {
+        log("error", "events.inbox_failed", {
+          login,
+          message: error instanceof Error ? error.message : String(error),
+        });
+        for (const message of inbox.messages) failed.add(message);
+      }
     }
-  }
+  };
+  await Promise.all(Array.from({ length: INBOX_WRITERS }, write));
   for (const { message } of items) {
     if (failed.has(message)) message.retry();
     else message.ack();
@@ -164,7 +183,9 @@ export async function notifyThreads(
 }
 
 // Folds new entries into an inbox: a thread keeps one entry, the newest;
-// the list stays oldest first.
+// the list stays oldest first. Of two at the same instant (one request
+// that assigned and closed), the later in the batch wins; the same event
+// again (a retry) changes nothing.
 export function merge(
   current: readonly NotificationEntry[],
   incoming: readonly NotificationEntry[],
@@ -172,7 +193,14 @@ export function merge(
   const byId = new Map(current.map((entry) => [entry.id, entry]));
   for (const entry of incoming) {
     const known = byId.get(entry.id);
-    if (known !== undefined && known.at >= entry.at) continue;
+    if (
+      known !== undefined &&
+      (known.at > entry.at ||
+        (known.at === entry.at &&
+          known.action === entry.action &&
+          known.by === entry.by))
+    )
+      continue;
     byId.set(entry.id, {
       ...entry,
       // Once participating, an entry stays so until the thread is read.
@@ -187,32 +215,39 @@ export function merge(
   );
 }
 
-// The logins that can read the repository: everyone for a public one;
-// for a private one, its owner, collaborators, an owning organisation's
-// members, and site administrators. The owner and collaborator lists are
-// read once for all of them.
-async function readers(
-  catalog: Catalog,
-  repo: RepoRecord,
-  logins: readonly string[],
-): Promise<string[]> {
-  if (repo.visibility === "public" || logins.length === 0) return [...logins];
-  const [owner, collaborators] = await Promise.all([
-    catalog.getOwner(repo.owner),
-    catalog.getCollaborators(repo),
-  ]);
-  const checked = await Promise.all(
-    logins.map(async (login) => {
-      if (login === repo.owner) return true;
-      const role = collaborators[login];
-      if (role !== undefined) return roleAtLeast(role, "read");
-      if (
-        owner?.kind === "org" &&
-        (await catalog.getMembership(repo.owner, login)) !== null
-      )
-        return true;
-      return (await catalog.getUser(login))?.siteAdmin === true;
-    }),
-  );
-  return logins.filter((_, index) => checked[index]);
+type Reader = (login: string) => Promise<boolean>;
+
+// Whether a login can read the repository: anyone for a public one; for a
+// private one, its owner, collaborators, an owning organisation's members
+// and site administrators. The owner, collaborator and member records are
+// read once per repository per batch, and each login's answer once.
+function readerOf(catalog: Catalog, repo: RepoRecord): Reader {
+  if (repo.visibility === "public") return async () => true;
+  const records = (async () => {
+    const [owner, collaborators] = await Promise.all([
+      catalog.getOwner(repo.owner),
+      catalog.getCollaborators(repo),
+    ]);
+    const members =
+      owner?.kind === "org" ? await catalog.getMembers(repo.owner) : {};
+    return { collaborators, members };
+  })();
+  const answers = new Map<string, Promise<boolean>>();
+  return (login) => {
+    let answer = answers.get(login);
+    if (answer === undefined) {
+      answer = (async () => {
+        if (login === repo.owner) return true;
+        const { collaborators, members } = await records;
+        const role = collaborators[login];
+        if (role !== undefined) return roleAtLeast(role, "read");
+        if (members[login] !== undefined) return true;
+        // Someone else: a site administrator, or a watcher or participant
+        // who lost access.
+        return (await catalog.getUser(login))?.siteAdmin === true;
+      })();
+      answers.set(login, answer);
+    }
+    return answer;
+  };
 }
