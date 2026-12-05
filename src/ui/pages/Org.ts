@@ -1,19 +1,21 @@
-// An organisation's members. Members see who belongs; its admins, with
-// a session from an admin-scoped token, add people, change their role
-// and remove them (form posts, src/api/forms.ts). The API decides who
-// may, and keeps at least one admin.
+// An organisation's members and teams. Members see who belongs and its
+// teams; its admins, with a session from an admin-scoped token, add
+// people, change their role and remove them, and create teams (form
+// posts, src/api/forms.ts). The API decides who may, and keeps at least
+// one admin.
 
 import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { CurrentSession, GetOrg, ListOrgMembers } from "../api";
+import { CurrentSession, GetOrg, ListOrgMembers, ListOrgTeams } from "../api";
 import { AppRoute } from "../routes";
 import { failed, formError, loading, writeForm } from "../views";
 
 const DONE: Record<string, string> = {
   created: "Organization created. You are its admin.",
   members: "Members updated.",
+  "team-deleted": "Team deleted.",
 };
 
 const ROLES = ["member", "admin"] as const;
@@ -33,6 +35,12 @@ export const OrgMembersPage = Html.component({
     members: {
       query: ListOrgMembers,
       args: ({ props }) => ({ org: props.org }),
+    },
+    // Asked once the members list shows the viewer may see them.
+    teams: {
+      query: ListOrgTeams,
+      args: ({ props, queries }) =>
+        AsyncResult.isSuccess(queries.members) ? { org: props.org } : undefined,
     },
   },
 })
@@ -176,6 +184,78 @@ export const OrgMembersPage = Html.component({
                         .attr("type", "submit")
                         .children("Add"),
                     ),
+                h.h2.attr("id", "teams").children("Teams"),
+                AsyncResult.match(h.queries.teams, {
+                  onInitial: () => loading(h, "teams"),
+                  onFailure: (result) => failed(h, result, "teams", here),
+                  onSuccess: ({ value: { teams } }) =>
+                    teams.length === 0
+                      ? h.p
+                          .class("muted")
+                          .children(
+                            "No teams yet. A team groups members so a repository can grant them access together, and CODEOWNERS can name it as @",
+                            org,
+                            "/team.",
+                          )
+                      : h.ul.class("list").children(
+                          ...teams.map((team) =>
+                            h.li.key(team.slug).children(
+                              h.a
+                                .attr(
+                                  "href",
+                                  AppRoute.OrgTeam.href({
+                                    params: { org, team: team.slug },
+                                    search: {},
+                                  }),
+                                )
+                                .children(h.strong(team.name)),
+                              " ",
+                              h.code
+                                .class("muted")
+                                .children(`@${org}/${team.slug}`),
+                              " ",
+                              h.span
+                                .class("badge")
+                                .children(
+                                  team.members === 1
+                                    ? "1 member"
+                                    : `${team.members} members`,
+                                ),
+                              team.description === ""
+                                ? null
+                                : h.p.class("muted").children(team.description),
+                            ),
+                          ),
+                        ),
+                }),
+                csrf === null
+                  ? null
+                  : writeForm(
+                      h,
+                      `${base}/teams`,
+                      csrf,
+                      h.label.attr("for", "team-name").children("New team"),
+                      h.input.attrs({
+                        id: "team-name",
+                        name: "name",
+                        required: "",
+                        maxlength: "80",
+                        autocomplete: "off",
+                        placeholder: "Name",
+                      }),
+                      h.input.attrs({
+                        id: "team-description",
+                        name: "description",
+                        maxlength: "280",
+                        autocomplete: "off",
+                        placeholder: "Description (optional)",
+                        "aria-label": "Description",
+                      }),
+                      h.button
+                        .class("primary")
+                        .attr("type", "submit")
+                        .children("Create team"),
+                    ),
               ],
             }),
       );
@@ -186,5 +266,6 @@ export const OrgMembersPage = Html.component({
       CurrentSession.layer,
       GetOrg.layer,
       ListOrgMembers.layer,
+      ListOrgTeams.layer,
     ]),
   );

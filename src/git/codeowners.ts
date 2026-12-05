@@ -19,10 +19,11 @@
 // for a space, `\#` for a leading "#"). A pattern whose last segment has
 // no wildcard also matches everything under a directory it names; as on
 // GitHub, `docs/*` matches docs/a.md but not docs/a/b.md. The last
-// matching line wins. Owners are `@login` of a user or
-// `@name` of an organisation (any of its members); GitHub's teams, e-mail
-// owners, `!` negation and `[...]` ranges are reported as errors and the
-// line is skipped.
+// matching line wins. Owners are `@login` of a user, `@name` of an
+// organisation (any of its members) or `@org/team` of one of an
+// organisation's teams (any of its members still in the organisation);
+// e-mail owners, `!` negation and `[...]` ranges are reported as errors
+// and the line is skipped.
 
 // GitHub's order (.github/, the root, docs/), after ore's own place.
 export const CODEOWNERS_PATHS = [
@@ -39,12 +40,14 @@ export const MAX_CODEOWNERS_RULES = 1000;
 export const MAX_OWNERS_PER_RULE = 50;
 const MAX_PATTERN_LENGTH = 512;
 
-const OWNER = /^@([a-z0-9][a-z0-9._-]{0,62})$/;
+const OWNER =
+  /^@([a-z0-9][a-z0-9._-]{0,62}(?:\/[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?)?)$/;
 
 export interface OwnerRule {
   readonly line: number;
   readonly pattern: string;
-  // Logins and organisation names, lower case, without the "@".
+  // Logins, organisation names and "org/team", lower case, without the
+  // "@".
   readonly owners: readonly string[];
   readonly match: RegExp;
 }
@@ -143,9 +146,7 @@ export function parseCodeOwners(text: string): CodeOwners {
     for (const owner of rest) {
       const found = OWNER.exec(owner.toLowerCase());
       if (found === null) {
-        bad = owner.includes("/")
-          ? `${owner}: teams are not supported; name a user or an organisation`
-          : `${owner}: owners are @login of a user or @name of an organisation`;
+        bad = `${owner}: owners are @login of a user, @name of an organisation or @org/team of a team`;
         break;
       }
       const name = found[1] as string;
@@ -181,7 +182,8 @@ export interface OwnedFile {
 }
 
 // The owned files no owner has approved: an owner approves by their own
-// approval, an organisation by the approval of any of its members.
+// approval, an organisation or a team ("org/team") by the approval of any
+// of its members in `members`.
 export function unapprovedFiles(
   files: readonly OwnedFile[],
   approvers: ReadonlySet<string>,

@@ -98,6 +98,26 @@ export async function ownedChanges(
 // Distinct owners looked up as organisations, at most.
 export const MAX_OWNER_LOOKUPS = 100;
 
+// The logins an owner stands for besides itself: an organisation's
+// members, or those of a team ("org/team") who are still in its
+// organisation.
+async function ownerMembers(
+  catalog: Catalog,
+  owner: string,
+): Promise<Set<string>> {
+  const slash = owner.indexOf("/");
+  if (slash === -1)
+    return new Set(Object.keys(await catalog.getMembers(owner)));
+  const org = owner.slice(0, slash);
+  const [team, members] = await Promise.all([
+    catalog.getTeam(org, owner.slice(slash + 1)),
+    catalog.getMembers(org),
+  ]);
+  return new Set(
+    (team?.members ?? []).filter((login) => members[login] !== undefined),
+  );
+}
+
 // The owned files no owner has approved, or why that is unknown.
 // `approvers` are the logins whose approval of the head counts.
 export async function codeOwnerGaps(
@@ -136,8 +156,8 @@ export async function codeOwnerGaps(
   for (let at = 0; at < candidates.length; at += 8)
     await Promise.all(
       candidates.slice(at, at + 8).map(async (owner) => {
-        const found = Object.keys(await catalog.getMembers(owner));
-        if (found.length > 0) members.set(owner, new Set(found));
+        const found = await ownerMembers(catalog, owner);
+        if (found.size > 0) members.set(owner, found);
       }),
     );
   return { unapproved: unapprovedFiles(changes, approved, members) };

@@ -327,6 +327,11 @@ const FORM_ERRORS: Record<string, string> = {
   "member-exists":
     "They already belong: change their role in the list instead.",
   "too-many-members": "This organization has as many members as it may.",
+  "team-exists":
+    "A team with that name already exists: names that differ only in case or punctuation are the same team.",
+  "too-many-teams": "As many teams or members as may be: remove one first.",
+  "not-org-member":
+    "Only members of the organization can join its teams: add them to the organization first.",
   "transfer-refused":
     "The issue cannot move there: name another repository of the same owner (a private repository's issues cannot move to a public one).",
   "too-many-pins": "As many issues are pinned as may be: unpin one first.",

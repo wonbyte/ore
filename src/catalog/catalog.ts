@@ -7,7 +7,7 @@
 // says how.
 
 import { archivedError, HttpError } from "../errors";
-import type { BranchRules, Role } from "../git/policy";
+import { roleAtLeast, type BranchRules, type Role } from "../git/policy";
 import { isValidBranchPattern } from "../git/refs";
 import type { PatRecord } from "../auth/pat";
 import type { Sealed } from "../ci/sealed";
@@ -20,6 +20,12 @@ import {
   MAX_TIMELINE,
   type TimelineEntry,
   MAX_ORG_MEMBERS,
+  MAX_REPO_TEAMS,
+  MAX_TEAM_MEMBERS,
+  MAX_TEAMS,
+  type OrgTeam,
+  type RepoTeams,
+  type TeamMembers,
   MAX_PATS_PER_USER,
   MAX_CI_RUN_HISTORY_BYTES,
   MAX_CI_RUN_RECORDS,
@@ -693,6 +699,255 @@ export class Catalog {
         writeOptions(current),
       );
     });
+    if (role === null) await this.#leaveTeams(org, login);
+  }
+
+  // ---- teams -----------------------------------------------------------
+  //
+  // An organisation's teams are an index (OrgTeam[]) and one members
+  // record per team, all under the organisation's hash tag, so creating,
+  // deleting and changing a team commit the index and the team together.
+  // A team grant only counts while its member is still in the
+  // organisation (resolveRole), so the member record left behind by a
+  // failed cleanup grants nothing.
+
+  async listTeams(org: string): Promise<OrgTeam[]> {
+    return (
+      parse<OrgTeam[]>(await this.#db.get(keys.orgTeams(org)))?.value ?? []
+    );
+  }
+
+  async getTeam(
+    org: string,
+    slug: string,
+  ): Promise<{ team: OrgTeam; members: string[] } | null> {
+    const team = (await this.listTeams(org)).find((each) => each.slug === slug);
+    if (team === undefined) return null;
+    const record = parse<TeamMembers>(
+      await this.#db.get(keys.orgTeam(org, team.id)),
+    );
+    return { team, members: [...(record?.value.members ?? [])] };
+  }
+
+  async createTeam(org: string, team: OrgTeam): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const index = parse<OrgTeam[]>(await this.#db.get(keys.orgTeams(org)));
+      const teams = index?.value ?? [];
+      if (teams.some((each) => each.slug === team.slug))
+        throw new HttpError("conflict", `team ${team.slug} already exists`);
+      if (teams.length >= MAX_TEAMS)
+        throw new HttpError(
+          "unprocessable",
+          `an organisation may have at most ${MAX_TEAMS} teams`,
+        );
+      await this.#db.commit(
+        [
+          { key: keys.orgTeams(org), version: index?.version ?? null },
+          { key: keys.orgTeam(org, team.id), version: null },
+        ],
+        [
+          {
+            key: keys.orgTeams(org),
+            value: JSON.stringify([...teams, { ...team, members: 0 }]),
+          },
+          {
+            key: keys.orgTeam(org, team.id),
+            value: JSON.stringify({ members: [] } satisfies TeamMembers),
+          },
+        ],
+      );
+    });
+  }
+
+  // Changes a team's name or description; its slug and id stay.
+  async updateTeam(
+    org: string,
+    slug: string,
+    change: { readonly name?: string; readonly description?: string },
+  ): Promise<OrgTeam> {
+    return withRetry(RETRIES, async () => {
+      const index = parse<OrgTeam[]>(await this.#db.get(keys.orgTeams(org)));
+      const teams = index?.value ?? [];
+      const team = teams.find((each) => each.slug === slug);
+      if (index === null || team === undefined)
+        throw new HttpError("not_found", "team not found");
+      const next: OrgTeam = { ...team, ...change };
+      await this.#db.put(
+        keys.orgTeams(org),
+        JSON.stringify(
+          teams.map((each) => (each.id === team.id ? next : each)),
+        ),
+        { ifMatch: index.version },
+      );
+      return next;
+    });
+  }
+
+  async deleteTeam(org: string, slug: string): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const index = parse<OrgTeam[]>(await this.#db.get(keys.orgTeams(org)));
+      const teams = index?.value ?? [];
+      const team = teams.find((each) => each.slug === slug);
+      if (index === null || team === undefined)
+        throw new HttpError("not_found", "team not found");
+      await this.#db.commit(
+        [{ key: keys.orgTeams(org), version: index.version }],
+        [
+          {
+            key: keys.orgTeams(org),
+            value: JSON.stringify(teams.filter((each) => each.id !== team.id)),
+          },
+          { key: keys.orgTeam(org, team.id), delete: true },
+        ],
+      );
+    });
+  }
+
+  // Adds (`add`) or removes a member. Committed with the index read, so a
+  // team deleted meanwhile is not written back, and its count stays true.
+  // Adding needs organisation membership, checked by the caller and again
+  // by resolveRole on every use.
+  async setTeamMember(
+    org: string,
+    slug: string,
+    login: string,
+    add: boolean,
+  ): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const index = parse<OrgTeam[]>(await this.#db.get(keys.orgTeams(org)));
+      const teams = index?.value ?? [];
+      const team = teams.find((each) => each.slug === slug);
+      if (index === null || team === undefined)
+        throw new HttpError("not_found", "team not found");
+      const record = parse<TeamMembers>(
+        await this.#db.get(keys.orgTeam(org, team.id)),
+      );
+      const current = record?.value.members ?? [];
+      if (current.includes(login) === add) return;
+      const members = add
+        ? [...current, login]
+        : current.filter((each) => each !== login);
+      if (members.length > MAX_TEAM_MEMBERS)
+        throw new HttpError(
+          "unprocessable",
+          `a team may have at most ${MAX_TEAM_MEMBERS} members`,
+        );
+      await this.#db.commit(
+        [
+          { key: keys.orgTeams(org), version: index.version },
+          {
+            key: keys.orgTeam(org, team.id),
+            version: record?.version ?? null,
+          },
+        ],
+        [
+          {
+            key: keys.orgTeams(org),
+            value: JSON.stringify(
+              teams.map((each) =>
+                each.id === team.id
+                  ? { ...each, members: members.length }
+                  : each,
+              ),
+            ),
+          },
+          {
+            key: keys.orgTeam(org, team.id),
+            value: JSON.stringify({ members } satisfies TeamMembers),
+          },
+        ],
+      );
+    });
+  }
+
+  // The teams of an organisation a user is in, by id.
+  async teamsOf(org: string, login: string): Promise<Set<string>> {
+    const teams = await this.listTeams(org);
+    const records = await Promise.all(
+      teams.map((team) => this.#db.get(keys.orgTeam(org, team.id))),
+    );
+    const ids = new Set<string>();
+    teams.forEach((team, i) => {
+      if (parse<TeamMembers>(records[i] ?? null)?.value.members.includes(login))
+        ids.add(team.id);
+    });
+    return ids;
+  }
+
+  // Takes a departed member out of every team (best effort: a member
+  // record that keeps them grants nothing once they left).
+  async #leaveTeams(org: string, login: string): Promise<void> {
+    const teams = await this.listTeams(org);
+    for (const team of teams) {
+      const record = parse<TeamMembers>(
+        await this.#db.get(keys.orgTeam(org, team.id)),
+      );
+      if (record?.value.members.includes(login) === true)
+        await this.setTeamMember(org, team.slug, login, false).catch(
+          () => undefined,
+        );
+    }
+  }
+
+  // The roles the repository grants its current owner's teams, by id.
+  async getRepoTeams(
+    repo: RepoRef,
+  ): Promise<{ readonly [teamId: string]: CollaboratorRole }> {
+    const record = parse<RepoTeams>(await this.#db.get(keys.repoTeams(repo)));
+    return record?.value.org === repo.owner ? record.value.grants : {};
+  }
+
+  async setRepoTeam(
+    repo: RepoRef,
+    teamId: string,
+    role: CollaboratorRole | null,
+  ): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const current = parse<RepoTeams>(
+        await this.#db.get(keys.repoTeams(repo)),
+      );
+      // Grants made under an earlier owner are dropped.
+      const next: Record<string, CollaboratorRole> = {
+        ...(current?.value.org === repo.owner ? current.value.grants : {}),
+      };
+      if (role === null) {
+        if (!(teamId in next)) return;
+        delete next[teamId];
+      } else next[teamId] = role;
+      if (Object.keys(next).length > MAX_REPO_TEAMS)
+        throw new HttpError(
+          "unprocessable",
+          `a repository may grant at most ${MAX_REPO_TEAMS} teams`,
+        );
+      await this.#db.put(
+        keys.repoTeams(repo),
+        JSON.stringify({ org: repo.owner, grants: next } satisfies RepoTeams),
+        writeOptions(current),
+      );
+    });
+  }
+
+  // The strongest role a repository grants any team `login` is in, or
+  // null for none. Only the granted teams' member records are read.
+  async #teamRole(
+    repo: RepoRecord,
+    login: string,
+  ): Promise<CollaboratorRole | null> {
+    const grants = Object.entries(await this.getRepoTeams(repo));
+    if (grants.length === 0) return null;
+    const records = await Promise.all(
+      grants.map(([id]) => this.#db.get(keys.orgTeam(repo.owner, id))),
+    );
+    let best: CollaboratorRole | null = null;
+    grants.forEach(([, role], i) => {
+      const members = parse<TeamMembers>(records[i] ?? null)?.value.members;
+      if (
+        members?.includes(login) === true &&
+        (best === null || !roleAtLeast(best, role))
+      )
+        best = role;
+    });
+    return best;
   }
 
   // ---- repositories ----------------------------------------------------
@@ -977,6 +1232,11 @@ export class Catalog {
         );
       }
     }
+    // Team grants were the old owner's teams'. Ignored under another
+    // owner already (getRepoTeams), and removed so that they do not come
+    // back with a transfer back.
+    if (owner !== before.owner)
+      await this.#db.delete(keys.repoTeams(repo)).catch(() => undefined);
     await this.releaseRepoName(before.owner, before.name);
     return moved;
   }
@@ -1023,6 +1283,7 @@ export class Catalog {
     await Promise.all([
       this.#db.delete(keys.repoRules(repo)),
       this.#db.delete(keys.repoCollaborators(repo)),
+      this.#db.delete(keys.repoTeams(repo)),
       this.#db.delete(keys.repoPushes(repo)),
       this.#db.delete(keys.repoForks(repo)),
       this.#db.delete(keys.repoStars(repo)),
@@ -1137,9 +1398,18 @@ export class Catalog {
     if (owner?.kind === "org") {
       const membership = await this.getMembership(repo.owner, user.login);
       if (membership === "admin") return "admin";
-      // An explicit collaborator role overrides the member default, in
-      // either direction.
-      if (collaborator !== undefined) return collaborator;
+      // Explicit grants (a collaborator role, the teams of a current
+      // member) override the member default, in either direction; the
+      // strongest of them wins.
+      const team =
+        membership === null ? null : await this.#teamRole(repo, user.login);
+      const explicit = [collaborator, team].filter(
+        (role): role is CollaboratorRole => role !== undefined && role !== null,
+      );
+      if (explicit.length > 0)
+        return explicit.reduce((best, role) =>
+          roleAtLeast(best, role) ? best : role,
+        );
       if (membership === "member") return "write";
     }
     if (collaborator !== undefined) return collaborator;

@@ -14,7 +14,7 @@
 // the API said is put in the URL.
 
 import { sessionAndOwner } from "../auth/principal";
-import { RESERVED_OWNER_NAMES } from "../catalog/model";
+import { RESERVED_OWNER_NAMES, TEAM_SLUG } from "../catalog/model";
 import { csrfToken, readCookie } from "../auth/session";
 import { ARCHIVED_REASON, HttpError, isHttpError } from "../errors";
 import { json } from "../http";
@@ -29,6 +29,7 @@ import * as handlers from "./handlers";
 import type { ApiContext, ApiHandler } from "./handlers";
 import * as locks from "./locks";
 import * as pins from "./pins";
+import * as teams from "./teams";
 import * as transfer from "./transfer";
 import { LOCKED_REASON } from "./locks";
 import * as reactions from "./reactions";
@@ -89,6 +90,9 @@ export type FormError =
   | "suggestion-unchanged"
   | "suggestion-local"
   | "too-many-members"
+  | "team-exists"
+  | "too-many-teams"
+  | "not-org-member"
   | "ref-refused"
   | "repo-exists"
   | "fork-private"
@@ -174,7 +178,9 @@ function formRoute(spec: FormSpec): ApiHandler {
     const review = context.params["review"];
     const hook = context.params["hook"];
     const release = context.params["release"];
+    const team = context.params["team"];
     if (
+      (team !== undefined && !TEAM_SLUG.test(team)) ||
       RESERVED_OWNER_NAMES.has(context.params["owner"] ?? "") ||
       (org !== undefined && !/^[a-z0-9][a-z0-9._-]{0,62}$/.test(org)) ||
       (review !== undefined && !/^[0-9a-f]{12}$/.test(review)) ||
@@ -1778,6 +1784,127 @@ export const removeOrgMember = formRoute({
       ? "/"
       : `${orgPath(params)}?done=members`,
   refusal: orgRefusal,
+});
+
+// ---- teams -------------------------------------------------------------
+
+function teamPath(params: RouteParams): string {
+  return `${orgPath(params)}/teams/${encodeURIComponent(params["team"] ?? "")}`;
+}
+
+function teamRefusal(status: number, message: string): FormError | undefined {
+  if (status === 409 && message.includes("already exists"))
+    return "team-exists";
+  if (status === 422 && message.includes("at most")) return "too-many-teams";
+  if (status === 422 && message.includes("is not a member of"))
+    return "not-org-member";
+  return undefined;
+}
+
+// A JSON API call with `params` added to the route's, for a form whose
+// fields name what the API takes from its path.
+function withParams(
+  handler: ApiHandler,
+  method: string,
+  params: (body: Record<string, unknown>) => Record<string, string>,
+  body: (body: Record<string, unknown>) => unknown,
+): ApiHandler {
+  return (context) =>
+    context.request.json().then((given) => {
+      const fields = given as Record<string, unknown>;
+      return handler({
+        ...context,
+        params: { ...context.params, ...params(fields) },
+        request: new Request(context.url.toString(), {
+          method,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body(fields)),
+        }),
+      });
+    });
+}
+
+// POST /settings/orgs/<org>/teams: create a team (organisation admins).
+export const createTeam = formRoute({
+  handler: teams.createTeam,
+  body: (form) => ({
+    name: form.get("name") ?? "",
+    description: (form.get("description") ?? "").trim(),
+  }),
+  back: orgPath,
+  done: (params, answer) =>
+    `${orgPath(params)}/teams/${encodeURIComponent(String((answer as { slug?: unknown } | null)?.slug ?? ""))}?done=created`,
+  refusal: teamRefusal,
+});
+
+// POST /settings/orgs/<org>/teams/<team>: change its name or description.
+export const updateTeam = formRoute({
+  handler: teams.updateTeam,
+  body: (form) => ({
+    name: form.get("name") ?? "",
+    description: (form.get("description") ?? "").trim(),
+  }),
+  back: teamPath,
+  done: (params) => `${teamPath(params)}?done=updated`,
+  refusal: teamRefusal,
+});
+
+// POST /settings/orgs/<org>/teams/<team>/delete.
+export const deleteTeam = formRoute({
+  handler: teams.deleteTeam,
+  body: () => ({}),
+  back: teamPath,
+  done: (params) => `${orgPath(params)}?done=team-deleted`,
+});
+
+// POST /settings/orgs/<org>/teams/<team>/members: add an organisation
+// member to the team.
+export const addTeamMember = formRoute({
+  handler: withParams(
+    teams.addTeamMember,
+    "PUT",
+    (body) => ({ login: String(body["login"] ?? "") }),
+    () => ({}),
+  ),
+  body: (form) => ({
+    login: (form.get("login") ?? "").trim().replace(/^@/, "").toLowerCase(),
+  }),
+  back: teamPath,
+  done: (params) => `${teamPath(params)}?done=members`,
+  refusal: teamRefusal,
+});
+
+// POST /settings/orgs/<org>/teams/<team>/members/<login>/remove.
+export const removeTeamMember = formRoute({
+  handler: teams.removeTeamMember,
+  body: () => ({}),
+  back: teamPath,
+  done: (params) => `${teamPath(params)}?done=members`,
+});
+
+// POST /<owner>/<name>/teams: grant a team a role, or change it.
+export const setRepoTeam = formRoute({
+  handler: withParams(
+    teams.setRepoTeam,
+    "PUT",
+    (body) => ({ team: String(body["team"] ?? "") }),
+    (body) => ({ role: body["role"] }),
+  ),
+  body: (form) => ({
+    team: form.get("team") ?? "",
+    role: form.get("role") ?? "",
+  }),
+  back: settingsPath,
+  done: (params) => `${settingsPath(params)}?done=teams`,
+  refusal: teamRefusal,
+});
+
+// POST /<owner>/<name>/teams/<team>/remove.
+export const removeRepoTeam = formRoute({
+  handler: teams.removeRepoTeam,
+  body: () => ({}),
+  back: settingsPath,
+  done: (params) => `${settingsPath(params)}?done=teams`,
 });
 
 // POST /<owner>/<name>/collaborators: add one or change their role.

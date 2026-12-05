@@ -104,10 +104,14 @@ describe("parseCodeOwners", () => {
       [2, ["alice"]],
       [3, ["docs-org"]],
       [4, []],
+      [5, ["team/backend"]],
       [8, ["bob"]],
     ]);
-    expect(parsed.errors.map((error) => error.line)).toEqual([5, 6, 7]);
-    expect(parsed.errors[0]!.message).toMatch(/teams are not supported/);
+    expect(parsed.errors.map((error) => error.line)).toEqual([6, 7]);
+    expect(parsed.errors[0]!.message).toMatch(/@org\/team of a team/);
+    // A team slug is lower-case letters, digits and inner hyphens.
+    expect(parseCodeOwners("* @acme/-bad\n").errors).toHaveLength(1);
+    expect(parseCodeOwners("* @acme/a/b\n").errors).toHaveLength(1);
     expect(ownersOf(parsed, "src/a.ts")).toEqual(["alice"]);
     expect(ownersOf(parsed, "docs/guide.md")).toEqual(["docs-org"]);
     // A later line with no owners leaves its files unowned.
@@ -256,6 +260,36 @@ describe("codeOwnerGaps", () => {
       unapproved: [],
     });
   });
+
+  it("counts a team's members who are still in its organisation", async () => {
+    const teams = {
+      getMembers: async (name: string) =>
+        name === "org" ? { dave: "member", erin: "admin" } : {},
+      getTeam: async (org: string, slug: string) =>
+        org === "org" && slug === "core"
+          ? { team: { slug }, members: ["dave", "gone"] }
+          : null,
+    } as unknown as Catalog;
+    const owned = {
+      kind: "found" as const,
+      path: "CODEOWNERS",
+      codeOwners: parseCodeOwners("* @org/core\n"),
+    };
+    const files = [{ path: "a", owners: ["org/core"] }];
+    expect(await codeOwnerGaps(teams, owned, files, ["dave"])).toEqual({
+      unapproved: [],
+    });
+    // An organisation member outside the team, and a team member who left
+    // the organisation, approve nothing for it.
+    for (const login of ["erin", "gone"])
+      expect(await codeOwnerGaps(teams, owned, files, [login])).toEqual({
+        unapproved: files,
+      });
+    const missing = [{ path: "a", owners: ["org/none"] }];
+    expect(await codeOwnerGaps(teams, owned, missing, ["dave"])).toEqual({
+      unapproved: missing,
+    });
+  });
 });
 
 // ---- through the API ---------------------------------------------------------
@@ -365,7 +399,7 @@ describe("code owner review", () => {
         ).status,
       ).toBeLessThan(300);
     const base: Files = {
-      ".github/CODEOWNERS": `*.ts @${alice.login}\n/docs/ @${org}\nbad @x/y\n`,
+      ".github/CODEOWNERS": `*.ts @${alice.login}\n/docs/ @${org}\nbad bob@example.com\n`,
       "src/a.ts": "a\n",
       "docs/guide.md": "guide\n",
       "README.md": "hi\n",
