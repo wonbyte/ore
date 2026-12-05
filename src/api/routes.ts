@@ -4,6 +4,7 @@
 import * as automerge from "./automerge";
 import * as ci from "./ci";
 import * as h from "./handlers";
+import * as sitesearch from "./sitesearch";
 import * as teams from "./teams";
 import * as pulls from "./pulls";
 import * as issues from "./issues";
@@ -53,6 +54,7 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("GET", "/api/user/notifications", notifications.listNotifications)
     .add("GET", "/api/user/work", work.listWork)
     .add("GET", "/api/explore", exploreApi.explore)
+    .add("GET", "/api/search", sitesearch.search)
     .add("PUT", "/api/user/notifications", notifications.markNotificationsRead)
     .add("GET", "/api/user/tokens", h.listTokens)
     .add("POST", "/api/user/tokens", h.createToken)

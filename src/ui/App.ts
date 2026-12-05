@@ -29,6 +29,7 @@ import { ForkPage, ForksPage } from "./pages/Fork";
 import { MilestonesPage } from "./pages/Milestones";
 import { StargazersPage, StarsPage } from "./pages/Stars";
 import { ExplorePage } from "./pages/Explore";
+import { SiteSearchPage } from "./pages/SiteSearch";
 import { NotificationsPage } from "./pages/Notifications";
 import { WorkPage } from "./pages/Work";
 import { NewReleasePage, ReleasePage, ReleasesPage } from "./pages/Releases";
@@ -87,6 +88,24 @@ export const App = Html.component({
                     .attr("data-hotkey", "g w")
                     .children("Your work")
                 : null,
+            ),
+          // Search across ore; a plain GET form, so it works before the
+          // page's script runs.
+          h.form
+            .class("site-search")
+            .attrs({ method: "get", action: "/search", role: "search" })
+            .children(
+              h.input.attrs({
+                type: "search",
+                name: "q",
+                placeholder: "Search ore",
+                "aria-label": "Search ore",
+                autocomplete: "off",
+                "data-hotkey": "s",
+                ...(route._tag === "SiteSearch" && route.search.q !== undefined
+                  ? { value: route.search.q }
+                  : {}),
+              }),
             ),
           AsyncResult.match(h.queries.me, {
             onInitial: () => null,
@@ -171,6 +190,16 @@ export const App = Html.component({
               ExplorePage(h, {
                 key: AppRoute.print(r),
                 props: { topic: r.search.topic, page: r.search.page },
+              }),
+            SiteSearch: (r) =>
+              SiteSearchPage(h, {
+                key: AppRoute.print(r),
+                props: {
+                  // An empty field is no query.
+                  q: r.search.q === "" ? undefined : r.search.q,
+                  type: r.search.type ?? "repositories",
+                  before: r.search.before,
+                },
               }),
             Stars: (r) =>
               StarsPage(h, {

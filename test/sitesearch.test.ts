@@ -1,0 +1,330 @@
+// Search across ore: repositories by name, description and topic, and
+// issues and pull requests within a repository or among the caller's own.
+
+import { env, runDurableObjectAlarm } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { parseQuery, SCAN } from "../src/api/sitesearch";
+import { artifactsRepoName } from "../src/catalog/model";
+import { HttpError } from "../src/errors";
+import {
+  basic,
+  call,
+  createRepo,
+  createUser,
+  unique,
+  waitFor,
+  type TestUser,
+} from "./helpers/api";
+import { simpleCommit } from "./helpers/git-objects";
+import { pushBody, ZERO } from "./helpers/push";
+
+interface RepoHit {
+  owner: string;
+  name: string;
+  description: string;
+  visibility: string;
+  topics: string[];
+}
+
+interface IssueHit {
+  owner: string;
+  name: string;
+  kind: string;
+  number: number;
+  title: string;
+  state: string;
+}
+
+interface Found {
+  type: string;
+  scope: string;
+  complete?: boolean;
+  repositories?: RepoHit[];
+  items?: IssueHit[];
+  next?: number | null;
+}
+
+async function search(
+  query: string,
+  user?: TestUser,
+  status = 200,
+): Promise<Found> {
+  const response = await call(
+    "GET",
+    `/api/search?${query}`,
+    user === undefined ? {} : { token: user.token },
+  );
+  expect(response.status).toBe(status);
+  return (await response.json()) as Found;
+}
+
+const q = (text: string, extra = "") => `q=${encodeURIComponent(text)}${extra}`;
+
+const repoNames = (found: Found) =>
+  (found.repositories ?? []).map((repo) => `${repo.owner}/${repo.name}`);
+
+const word = () =>
+  unique("w")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+
+async function push(
+  user: TestUser,
+  repo: string,
+  ref: string,
+  parent?: string,
+) {
+  const c = await simpleCommit("README.md", `${ref}\n`, ref, parent);
+  const response = await call("POST", `/${repo}.git/git-receive-pack`, {
+    headers: {
+      authorization: basic(user.token),
+      "content-type": "application/x-git-receive-pack-request",
+    },
+    rawBody: await pushBody(
+      [{ ref, oldOid: ZERO, newOid: c.commitOid }],
+      c.objects,
+      "report-status",
+    ),
+  });
+  expect(response.status).toBe(200);
+  return c.commitOid;
+}
+
+async function issue(user: TestUser, repo: string, title: string, body = "") {
+  const response = await call("POST", `/api/repos/${repo}/issues`, {
+    token: user.token,
+    body: { title, body },
+  });
+  expect(response.status).toBe(201);
+  return ((await response.json()) as { number: number }).number;
+}
+
+describe("parseQuery", () => {
+  it("splits words and qualifiers", () => {
+    expect(parseQuery("  Fix  is:PR is:open repo:Acme/Web owner:bob ")).toEqual(
+      {
+        terms: ["fix"],
+        repo: { owner: "acme", name: "web" },
+        owner: "bob",
+        kind: "pull",
+        state: "open",
+      },
+    );
+    expect(parseQuery("is:merged")).toMatchObject({
+      kind: "pull",
+      state: "merged",
+    });
+    // An unknown qualifier is a word.
+    expect(parseQuery("is:spam lang:go").terms).toEqual(["is:spam", "lang:go"]);
+    expect(parseQuery("").terms).toEqual([]);
+  });
+
+  it("refuses what it cannot read", () => {
+    for (const text of [
+      "repo:acme",
+      "repo:acme/web/x",
+      "repo:/web",
+      "owner:",
+      "org:-x",
+      "a ".repeat(11),
+      "x".repeat(257),
+    ])
+      expect(() => parseQuery(text)).toThrow(HttpError);
+  });
+});
+
+describe("search", () => {
+  it("finds repositories by name, description and topic, among those the caller can read", async () => {
+    const [owner, other] = await Promise.all([createUser(), createUser()]);
+    const key = word();
+    const topic = word();
+    const byName = await createRepo(owner, `${key}-tool`, {
+      visibility: "public",
+    });
+    const byDescription = await createRepo(owner, undefined, {
+      visibility: "public",
+      description: `A ${key} helper`,
+    });
+    const hidden = await createRepo(owner, `${key}-secret`);
+    const topical = await createRepo(owner, undefined, {
+      visibility: "public",
+    });
+    expect(
+      (
+        await call("PATCH", `/api/repos/${owner.login}/${topical}`, {
+          token: owner.token,
+          body: { topics: [topic] },
+        })
+      ).status,
+    ).toBe(200);
+
+    // The owner sees their own, the private one too; name matches first.
+    const mine = await search(q(key), owner);
+    expect(mine.scope).toBe("yours");
+    expect(mine.complete).toBe(true);
+    expect(repoNames(mine).slice(0, 2).sort()).toEqual(
+      [`${owner.login}/${byName}`, `${owner.login}/${hidden}`].sort(),
+    );
+    expect(repoNames(mine)).toContain(`${owner.login}/${byDescription}`);
+    expect(mine.repositories!.find((r) => r.name === hidden)!.visibility).toBe(
+      "private",
+    );
+
+    // Someone else, and the signed-out, see only the public ones.
+    for (const viewer of [other, undefined]) {
+      const theirs = await search(q(key), viewer);
+      expect(theirs.scope).toBe(viewer === undefined ? "public" : "yours");
+      expect(repoNames(theirs)).toContain(`${owner.login}/${byName}`);
+      expect(repoNames(theirs)).toContain(`${owner.login}/${byDescription}`);
+      expect(repoNames(theirs)).not.toContain(`${owner.login}/${hidden}`);
+    }
+
+    // A topic named by a word.
+    expect(repoNames(await search(q(topic), other))).toEqual([
+      `${owner.login}/${topical}`,
+    ]);
+
+    // owner: searches all of one owner's, all words having to match.
+    const owned = await search(q(`owner:${owner.login}`), other);
+    expect(owned.scope).toBe("owner");
+    expect(repoNames(owned).sort()).toEqual(
+      [byName, byDescription, topical].map((n) => `${owner.login}/${n}`).sort(),
+    );
+    expect(
+      repoNames(await search(q(`owner:${owner.login} ${key} helper`), owner)),
+    ).toEqual([`${owner.login}/${byDescription}`]);
+    expect(repoNames(await search(q(`${key} nothing-else`), owner))).toEqual(
+      [],
+    );
+  });
+
+  it("searches one repository's issues and pull requests, newest first, in pages", async () => {
+    const [owner, other] = await Promise.all([createUser(), createUser()]);
+    const name = await createRepo(owner);
+    const repo = `${owner.login}/${name}`;
+    const key = word();
+    const main = await push(owner, repo, "refs/heads/main");
+    await push(owner, repo, "refs/heads/feature", main);
+    const first = await issue(owner, repo, `Crash on ${key}`);
+    const second = await issue(owner, repo, "Unrelated", `Body says ${key}`);
+    await issue(owner, repo, "Nothing to see");
+    const opened = await call("POST", `/api/repos/${repo}/pulls`, {
+      token: owner.token,
+      body: { title: `Fix ${key}`, head: "feature", base: "main" },
+    });
+    expect(opened.status).toBe(201);
+    const pull = ((await opened.json()) as { number: number }).number;
+    await call("PATCH", `/api/repos/${repo}/issues/${first}`, {
+      token: owner.token,
+      body: { state: "closed" },
+    });
+
+    const all = await search(q(`repo:${repo} ${key}`, "&type=issues"), owner);
+    expect(all.scope).toBe("repository");
+    expect(all.next).toBeNull();
+    expect(all.items!.map((item) => [item.kind, item.number])).toEqual([
+      ["pull", pull],
+      ["issue", second],
+      ["issue", first],
+    ]);
+    expect(
+      (
+        await search(
+          q(`repo:${repo} ${key} is:issue is:open`, "&type=issues"),
+          owner,
+        )
+      ).items!.map((item) => item.number),
+    ).toEqual([second]);
+    expect(
+      (
+        await search(q(`repo:${repo} ${key} is:pr`, "&type=issues"), owner)
+      ).items!.map((item) => item.number),
+    ).toEqual([pull]);
+    expect(
+      (
+        await search(q(`repo:${repo} is:closed`, "&type=issues"), owner)
+      ).items!.map((item) => item.number),
+    ).toEqual([first]);
+
+    // Older ones, below a cursor.
+    expect(
+      (
+        await search(
+          q(`repo:${repo} ${key}`, `&type=issues&before=${second}`),
+          owner,
+        )
+      ).items!.map((item) => item.number),
+    ).toEqual([first]);
+
+    // A private repository is not found by others.
+    await search(q(`repo:${repo} ${key}`, "&type=issues"), other, 404);
+    await search(q(`repo:${repo}`, "&type=issues"), undefined, 404);
+  });
+
+  it("pages past what one scan reads", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const repo = `${owner.login}/${name}`;
+    const key = word();
+    const target = await issue(owner, repo, `Old ${key}`);
+    for (let at = 0; at < SCAN; at += 10)
+      await Promise.all(
+        Array.from({ length: 10 }, (_, i) =>
+          issue(owner, repo, `Filler ${at + i}`),
+        ),
+      );
+    const page = await search(q(`repo:${repo} ${key}`, "&type=issues"), owner);
+    expect(page.items).toEqual([]);
+    expect(page.next).not.toBeNull();
+    const older = await search(
+      q(`repo:${repo} ${key}`, `&type=issues&before=${page.next}`),
+      owner,
+    );
+    expect(older.items!.map((item) => item.number)).toEqual([target]);
+  }, 60_000);
+
+  it("searches the caller's own issues and pull requests by title", async () => {
+    const [owner, other] = await Promise.all([createUser(), createUser()]);
+    const name = await createRepo(owner);
+    const repo = `${owner.login}/${name}`;
+    const key = word();
+    const number = await issue(owner, repo, `Slow ${key} page`);
+    const found = await waitFor(async () => {
+      await runDurableObjectAlarm(
+        env.REPO_OBJECT.getByName(artifactsRepoName(owner.login, name)),
+      );
+      const response = await search(q(key, "&type=issues"), owner);
+      return response.items!.length > 0 ? response : undefined;
+    });
+    expect(found.scope).toBe("yours");
+    expect(found.items).toMatchObject([
+      { owner: owner.login, name, kind: "issue", number, state: "open" },
+    ]);
+    expect(
+      (await search(q(`${key} is:pr`, "&type=issues"), owner)).items,
+    ).toEqual([]);
+    expect((await search(q(key, "&type=issues"), other)).items).toEqual([]);
+    const signedOut = await search(q(key, "&type=issues"));
+    expect(signedOut).toMatchObject({ scope: "none", items: [] });
+  });
+
+  it("refuses bad queries", async () => {
+    for (const query of [
+      "q=x&type=code",
+      "q=repo:nope",
+      "q=repo:a/b&type=issues&before=0",
+      "q=repo:a/b&type=issues&before=x",
+      `q=${"x".repeat(257)}`,
+    ])
+      await search(query, undefined, 422);
+  });
+
+  it("shows the page and the header's search box", async () => {
+    const page = await call("GET", "/search?q=ore&type=repositories");
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    expect(html).toContain('class="site-search"');
+    expect(html).toContain("Search");
+    expect((await call("GET", "/search")).status).toBe(200);
+  });
+});

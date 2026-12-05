@@ -594,6 +594,7 @@ export const RESERVED_OWNER_NAMES: ReadonlySet<string> = new Set([
   "logout",
   "new",
   "robots.txt",
+  "search",
   "settings",
   "ui",
   "work",

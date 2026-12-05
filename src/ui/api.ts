@@ -55,6 +55,7 @@ import {
   Templates,
   Timeline,
   Explored,
+  SiteSearch,
   Reviews,
   Tokens,
   SshKeys,
@@ -1220,6 +1221,29 @@ export class ListExplore extends Query.Service<ListExplore>()(
         ore.get(
           `/explore${query({ topic, page: page?.toString() })}`,
           Explored,
+        );
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// Search across ore: repositories, or issues and pull requests.
+export class SearchSite extends Query.Service<SearchSite>()("ore/SearchSite", {
+  args: {
+    q: Schema.String,
+    type: Schema.String,
+    before: Schema.optional(Schema.Number),
+  },
+  success: SiteSearch,
+  error: ApiError,
+  staleTime: "15 seconds",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ q, type, before }) =>
+        ore.get(
+          `/search${query({ q, type, before: before?.toString() })}`,
+          SiteSearch,
         );
     }),
   ).pipe(Layer.provide(Ore.layer));

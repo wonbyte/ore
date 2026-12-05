@@ -1,0 +1,412 @@
+// GET /api/search: repositories, issues and pull requests across ore,
+// for the header's search box and the /search page.
+//
+// Query: q (words, all of which must match, and qualifiers), type
+// (repositories, the default, or issues), before (a cursor, for issues
+// within one repository).
+//
+// Qualifiers:
+//   repo:<owner>/<name>   issues: search that repository's
+//   owner:<name>          repositories: only that owner's (all of them)
+//   is:issue | is:pr      issues: one kind
+//   is:open | is:closed   issues: one state (closed takes merged too)
+//   is:merged             issues: merged pull requests
+//
+// ore keeps no full-text index, so search reads what it already keeps,
+// within bounds, and says what it covered:
+// - repositories: the caller's own, their stars, those of their issues
+//   and pull requests (Your work), recently active public ones (Explore,
+//   and the topic named by a word), or all of one owner's. A name match
+//   costs one record read; descriptions and topics are read for at most
+//   REPO_READS repositories.
+// - issues and pull requests: within one repository, the titles and text
+//   of SCAN numbers per page, newest first; across repositories, the
+//   caller's own (Your work), by title.
+// Every result is one the caller can read now.
+
+import { effectiveRole } from "../auth/principal";
+import {
+  isValidName,
+  TOPIC_PATTERN,
+  type IssueRecord,
+  type PullRequestRecord,
+  type RepoRecord,
+} from "../catalog/model";
+import { HttpError } from "../errors";
+import { roleAtLeast } from "../git/policy";
+import { json } from "../http";
+import { callerOf, type ApiContext, type ApiHandler } from "./handlers";
+
+export const MAX_QUERY = 256;
+const MAX_TERMS = 10;
+const RESULTS = 30;
+// Repository records read per search at most.
+export const REPO_READS = 120;
+// Numbers of one repository scanned per page.
+export const SCAN = 100;
+// Repositories checked for access per cross-repository issue search.
+const REPO_CHECKS = 40;
+
+export interface Query {
+  readonly terms: readonly string[];
+  readonly repo: { readonly owner: string; readonly name: string } | null;
+  readonly owner: string | null;
+  readonly kind: "issue" | "pull" | null;
+  readonly state: "open" | "closed" | "merged" | null;
+}
+
+// The words and qualifiers of a query. An unknown qualifier is a word.
+export function parseQuery(text: string): Query {
+  if (text.length > MAX_QUERY)
+    throw new HttpError(
+      "unprocessable",
+      `q must be at most ${MAX_QUERY} characters`,
+    );
+  const terms: string[] = [];
+  let repo: Query["repo"] = null;
+  let owner: string | null = null;
+  let kind: Query["kind"] = null;
+  let state: Query["state"] = null;
+  for (const word of text.toLowerCase().split(/\s+/)) {
+    if (word === "") continue;
+    const [key, value] = word.includes(":")
+      ? [word.slice(0, word.indexOf(":")), word.slice(word.indexOf(":") + 1)]
+      : ["", word];
+    if (key === "repo") {
+      const [o, n, ...rest] = value.split("/");
+      if (rest.length > 0 || !isValidName(o) || !isValidName(n))
+        throw new HttpError("unprocessable", "repo: takes owner/name");
+      repo = { owner: o, name: n };
+    } else if (key === "owner" || key === "user" || key === "org") {
+      if (!isValidName(value))
+        throw new HttpError("unprocessable", `${key}: takes an owner's name`);
+      owner = value;
+    } else if (key === "is" && (value === "issue" || value === "pr"))
+      kind = value === "pr" ? "pull" : "issue";
+    else if (
+      key === "is" &&
+      (value === "open" || value === "closed" || value === "merged")
+    ) {
+      state = value;
+      if (value === "merged") kind = "pull";
+    } else terms.push(word);
+  }
+  if (terms.length > MAX_TERMS)
+    throw new HttpError("unprocessable", `at most ${MAX_TERMS} words`);
+  return { terms, repo, owner, kind, state };
+}
+
+function matches(text: string, terms: readonly string[]): boolean {
+  const lower = text.toLowerCase();
+  return terms.every((term) => lower.includes(term));
+}
+
+function repoSummary(repo: RepoRecord) {
+  return {
+    owner: repo.owner,
+    name: repo.name,
+    description: repo.description,
+    visibility: repo.visibility,
+    topics: repo.topics ?? [],
+    lastPushAt: repo.lastPushAt,
+    fork: repo.forkedFrom !== undefined,
+    archived: repo.archived !== undefined,
+  };
+}
+
+// The caller's role on a repository, active ones only, memoised.
+function reader(context: ApiContext) {
+  const roles = new Map<string, Promise<boolean>>();
+  return (repo: RepoRecord): Promise<boolean> => {
+    const key = `${repo.generation}`;
+    let known = roles.get(key);
+    if (known === undefined) {
+      known = (async () => {
+        if (repo.state !== "active") return false;
+        const principal = await callerOf(context);
+        const role = effectiveRole(
+          principal,
+          await context.catalog.resolveRole(repo, principal?.user ?? null),
+        );
+        return roleAtLeast(role, "read");
+      })();
+      roles.set(key, known);
+    }
+    return known;
+  };
+}
+
+interface Candidate {
+  readonly owner: string;
+  readonly name: string;
+  readonly generation?: string;
+}
+
+async function searchRepos(context: ApiContext, query: Query) {
+  const principal = await callerOf(context);
+  const login = principal?.user.login ?? null;
+  const candidates: Candidate[] = [];
+  if (query.owner !== null) {
+    for (const name of await context.catalog.listRepos(query.owner))
+      candidates.push({ owner: query.owner, name });
+  } else {
+    const topic = query.terms.find((term) => TOPIC_PATTERN.test(term));
+    const [own, stars, work, recent, topical] = await Promise.all([
+      login === null ? [] : context.catalog.listRepos(login),
+      login === null ? [] : context.catalog.getUserStars(login),
+      login === null ? [] : context.catalog.getWork(login),
+      context.catalog.listExplore(null),
+      topic === undefined ? [] : context.catalog.listExplore(topic),
+    ]);
+    candidates.push(
+      ...own.map((name) => ({ owner: login as string, name })),
+      ...[...stars].reverse(),
+      ...work,
+      ...topical,
+      ...recent,
+    );
+  }
+  // One candidate per name.
+  const seen = new Set<string>();
+  const unique = candidates.filter((candidate) => {
+    const key = `${candidate.owner}/${candidate.name}`.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  // Name matches first; then others, for their description and topics.
+  const byName = unique.filter((candidate) =>
+    matches(`${candidate.owner}/${candidate.name}`, query.terms),
+  );
+  const named = new Set(byName);
+  const ordered = [
+    ...byName,
+    ...(query.terms.length === 0
+      ? []
+      : unique.filter((candidate) => !named.has(candidate))),
+  ];
+  const reading = ordered.slice(0, REPO_READS);
+  const canRead = reader(context);
+  const found: { repo: RepoRecord; byName: boolean }[] = [];
+  for (let at = 0; at < reading.length && found.length < RESULTS; at += 8) {
+    const chunk = reading.slice(at, at + 8);
+    const records = await Promise.all(
+      chunk.map((candidate) =>
+        candidate.generation === undefined
+          ? context.catalog.getRepo(candidate.owner, candidate.name)
+          : context.catalog.findRepo(
+              candidate.owner,
+              candidate.name,
+              candidate.generation,
+            ),
+      ),
+    );
+    const readable = await Promise.all(
+      records.map((repo) => (repo === null ? false : canRead(repo))),
+    );
+    for (const [i, repo] of records.entries()) {
+      if (repo === null || !readable[i]) continue;
+      const candidate = chunk[i] as Candidate;
+      // A generation that moved on is another repository now.
+      if (
+        candidate.generation !== undefined &&
+        repo.generation !== candidate.generation
+      )
+        continue;
+      const nameMatch = named.has(candidate);
+      if (
+        nameMatch ||
+        matches(
+          [
+            repo.owner,
+            repo.name,
+            repo.description,
+            ...(repo.topics ?? []),
+          ].join(" "),
+          query.terms,
+        )
+      )
+        found.push({ repo, byName: nameMatch });
+      if (found.length >= RESULTS) break;
+    }
+  }
+  found.sort((a, b) =>
+    a.byName !== b.byName
+      ? a.byName
+        ? -1
+        : 1
+      : (b.repo.lastPushAt ?? "").localeCompare(a.repo.lastPushAt ?? ""),
+  );
+  return {
+    type: "repositories",
+    repositories: found.map(({ repo }) => repoSummary(repo)),
+    // Whether every candidate was read (more may exist beyond them).
+    complete: ordered.length <= REPO_READS,
+    scope: query.owner !== null ? "owner" : login === null ? "public" : "yours",
+  };
+}
+
+interface IssueHit {
+  readonly owner: string;
+  readonly name: string;
+  readonly kind: "issue" | "pull";
+  readonly number: number;
+  readonly title: string;
+  readonly state: string;
+  readonly draft: boolean;
+  readonly author: string | null;
+  readonly at: string;
+}
+
+function wantedState(
+  query: Query,
+  state: string,
+  kind: "issue" | "pull",
+): boolean {
+  if (query.kind !== null && query.kind !== kind) return false;
+  if (query.state === null) return true;
+  if (query.state === "closed") return state === "closed" || state === "merged";
+  return state === query.state;
+}
+
+async function searchOneRepo(
+  context: ApiContext,
+  query: Query & { repo: NonNullable<Query["repo"]> },
+  before: number | null,
+) {
+  const repo = await context.catalog.getRepo(query.repo.owner, query.repo.name);
+  if (repo === null || !(await reader(context)(repo)))
+    throw new HttpError("not_found", "repository not found");
+  const issueHit = (issue: IssueRecord): boolean =>
+    issue.transferred === undefined &&
+    issue.pendingTransfer === undefined &&
+    wantedState(query, issue.state, "issue") &&
+    matches(`${issue.title}\n${issue.body}`, query.terms);
+  const pullHit = (pull: PullRequestRecord): boolean =>
+    wantedState(query, pull.state, "pull") &&
+    matches(`${pull.title}\n${pull.body}`, query.terms);
+  const [issues, pulls] = await Promise.all([
+    query.kind === "pull"
+      ? { issues: [], next: null }
+      : context.catalog.listIssues(repo, issueHit, before, RESULTS, SCAN),
+    query.kind === "issue"
+      ? { pulls: [], next: null }
+      : context.catalog.listPulls(repo, pullHit, before, RESULTS, SCAN),
+  ]);
+  // Both lists read the same numbers until one fills up: the page ends
+  // where the one that read less stopped, and what the other found below
+  // that waits for the next page.
+  const nexts = [issues.next, pulls.next].filter(
+    (next): next is number => next !== null,
+  );
+  const stoppedAt =
+    query.kind === "pull"
+      ? pulls.next
+      : query.kind === "issue"
+        ? issues.next
+        : nexts.length === 0
+          ? null
+          : Math.max(...nexts);
+  const floor = stoppedAt ?? 0;
+  const hits: IssueHit[] = [
+    ...issues.issues.map((issue) => ({
+      owner: repo.owner,
+      name: repo.name,
+      kind: "issue" as const,
+      number: issue.number,
+      title: issue.title,
+      state: issue.state,
+      draft: false,
+      author: issue.author,
+      at: issue.updatedAt,
+    })),
+    ...pulls.pulls.map((pull) => ({
+      owner: repo.owner,
+      name: repo.name,
+      kind: "pull" as const,
+      number: pull.number,
+      title: pull.title,
+      state: pull.state,
+      draft: pull.draft === true,
+      author: pull.author,
+      at: pull.updatedAt,
+    })),
+  ]
+    .filter((hit) => hit.number >= floor)
+    .sort((a, b) => b.number - a.number);
+  return {
+    type: "issues",
+    scope: "repository",
+    items: hits,
+    // The cursor for older numbers; null once the first was read.
+    next: stoppedAt,
+  };
+}
+
+async function searchYourWork(context: ApiContext, query: Query) {
+  const principal = await callerOf(context);
+  if (principal === null)
+    return { type: "issues", scope: "none", items: [], next: null };
+  const entries = (await context.catalog.getWork(principal.user.login))
+    .filter(
+      (entry) =>
+        wantedState(query, entry.state, entry.kind) &&
+        matches(entry.title, query.terms),
+    )
+    .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+  const canRead = reader(context);
+  const repos = new Map<string, Promise<RepoRecord | null>>();
+  const items: IssueHit[] = [];
+  for (const entry of entries) {
+    if (items.length >= RESULTS) break;
+    let found = repos.get(entry.generation);
+    if (found === undefined) {
+      if (repos.size >= REPO_CHECKS) continue;
+      found = context.catalog
+        .findRepo(entry.owner, entry.name, entry.generation)
+        .then(async (repo) =>
+          repo !== null &&
+          repo.generation === entry.generation &&
+          (await canRead(repo))
+            ? repo
+            : null,
+        );
+      repos.set(entry.generation, found);
+    }
+    const repo = await found;
+    if (repo === null) continue;
+    items.push({
+      owner: repo.owner,
+      name: repo.name,
+      kind: entry.kind,
+      number: entry.number,
+      title: entry.title,
+      state: entry.state,
+      draft: entry.draft === true,
+      author: null,
+      at: entry.at,
+    });
+  }
+  return { type: "issues", scope: "yours", items, next: null };
+}
+
+export const search: ApiHandler = async (context) => {
+  const params = context.url.searchParams;
+  const query = parseQuery(params.get("q") ?? "");
+  const type = params.get("type") ?? "repositories";
+  if (type !== "repositories" && type !== "issues")
+    throw new HttpError("unprocessable", "type must be repositories or issues");
+  if (type === "repositories") return json(await searchRepos(context, query));
+  const rawBefore = params.get("before");
+  if (rawBefore !== null && !/^[1-9][0-9]{0,8}$/.test(rawBefore))
+    throw new HttpError("unprocessable", "before must be a number");
+  if (query.repo !== null)
+    return json(
+      await searchOneRepo(
+        context,
+        { ...query, repo: query.repo },
+        rawBefore === null ? null : Number(rawBefore),
+      ),
+    );
+  return json(await searchYourWork(context, query));
+};

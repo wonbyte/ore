@@ -845,6 +845,45 @@ export const Work = Schema.Struct({
 });
 export type Work = typeof Work.Type;
 
+// Search across ore (src/api/sitesearch.ts): repositories, or issues
+// and pull requests.
+export const SiteSearch = Schema.Struct({
+  type: Schema.String,
+  scope: Schema.String,
+  repositories: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        owner: Schema.String,
+        name: Schema.String,
+        description: Schema.String,
+        visibility: Schema.String,
+        topics: Schema.Array(Schema.String),
+        lastPushAt: Schema.NullOr(Schema.String),
+        fork: Schema.Boolean,
+        archived: Schema.Boolean,
+      }),
+    ),
+  ),
+  complete: Schema.optional(Schema.Boolean),
+  items: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        owner: Schema.String,
+        name: Schema.String,
+        kind: Schema.String,
+        number: Schema.Number,
+        title: Schema.String,
+        state: Schema.String,
+        draft: Schema.Boolean,
+        author: Schema.NullOr(Schema.String),
+        at: Schema.String,
+      }),
+    ),
+  ),
+  next: Schema.optional(Schema.NullOr(Schema.Number)),
+});
+export type SiteSearch = typeof SiteSearch.Type;
+
 // The explore page's repositories (src/api/explore.ts).
 export const Explored = Schema.Struct({
   topic: Schema.NullOr(Schema.String),

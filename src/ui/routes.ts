@@ -101,6 +101,16 @@ export const AppRoute = Route.union({
       ),
     },
   }),
+  // Search across ore (src/api/sitesearch.ts).
+  SiteSearch: Route.make("/search", {
+    search: {
+      q: Schema.optional(Schema.String),
+      type: Schema.optional(Schema.Literals(["repositories", "issues"])),
+      before: Schema.optional(
+        Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0)),
+      ),
+    },
+  }),
   Owner: Route.make("/:owner", { params: { owner: Schema.String } }),
   Repo: Route.make("/:owner/:name", { params: repo }),
   Tree: Route.make("/:owner/:name/tree", {
