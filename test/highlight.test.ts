@@ -152,6 +152,97 @@ describe("syntax highlighting", () => {
     ]);
   });
 
+  it("reads JavaScript regex literals, not comments inside them", () => {
+    expect(
+      kinds("a.ts", 'const s = p.replace(/\\/*$/g, "");\nconst x = a / b / 2;'),
+    ).toEqual([
+      ["keyword:const", "function:replace", "string:/\\/*$/g", 'string:""'],
+      ["keyword:const", "number:2"],
+    ]);
+    expect(kinds("a.js", "return /[/*]/.test(x)")).toEqual([
+      ["keyword:return", "string:/[/*]/", "function:test"],
+    ]);
+  });
+
+  it("closes a carried string at its unescaped quote", () => {
+    expect(kinds("a.ts", "const t = `a\n\\` b` + 1;\nlet y")).toEqual([
+      ["keyword:const", "string:`a"],
+      ["string:\\` b`", "number:1"],
+      ["keyword:let"],
+    ]);
+    // Go's raw strings have no escapes.
+    expect(kinds("a.go", "s := `a\\`\nx := 1")).toEqual([
+      ["string:`a\\`"],
+      ["number:1"],
+    ]);
+  });
+
+  it("carries Rust strings over lines, and knows raw strings and macros", () => {
+    expect(
+      kinds("a.rs", 'let s = "one\ntwo";\nprintln!("{}", r#"a"b"#);'),
+    ).toEqual([
+      ["keyword:let", 'string:"one'],
+      ['string:two"'],
+      ["function:println!", 'string:"{}"', 'string:r#"a"b"#'],
+    ]);
+  });
+
+  it("opens Ruby block comments only at a line's start, and not in Elixir", () => {
+    expect(
+      kinds("a.rb", "t=begin_time\nputs t\n=begin\nnote\n=end\nx.empty?"),
+    ).toEqual([
+      [],
+      [],
+      ["comment:=begin"],
+      ["comment:note"],
+      ["comment:=end"],
+      [],
+    ]);
+    expect(kinds("a.rb", "if x.empty? then")).toEqual([
+      ["keyword:if", "keyword:then"],
+    ]);
+    expect(kinds("a.ex", "x =begin\ny")).toEqual([[], []]);
+  });
+
+  it("keeps ? and ! out of words outside Ruby and Elixir", () => {
+    expect(kinds("a.ts", "if (true!==x && a?.b) f?.(1)")).toEqual([
+      ["keyword:if", "constant:true", "number:1"],
+    ]);
+  });
+
+  it("reads an apostrophe in text as text", () => {
+    expect(kinds("a.yml", "name: Greg's tool # c\nq: 'x'")).toEqual([
+      ["comment:# c"],
+      ["string:'x'"],
+    ]);
+    expect(kinds(".gitignore", "it's/ # c")).toEqual([["comment:# c"]]);
+    expect(kinds("a.tsx", "<p>Greg's</p>")).toEqual([["type:Greg"]]);
+  });
+
+  it("highlights script and style bodies as code", () => {
+    expect(
+      kinds(
+        "a.html",
+        "<script>\nfor (let i=0;i<n;i++) {}\n</script>\n<style>a{color:red}</style>",
+      ),
+    ).toEqual([
+      ["tag:<script>"],
+      ["keyword:for", "keyword:let", "number:0"],
+      ["tag:</script>"],
+      ["tag:<style>", "tag:</style>"],
+    ]);
+  });
+
+  it("closes a Markdown fence only with its own marker", () => {
+    expect(kinds("README.md", "```\n~~~\ncode\n```\ntext")).toEqual([
+      ["string:```"],
+      ["string:~~~"],
+      ["string:code"],
+      ["string:```"],
+      [],
+    ]);
+  });
+
   it("tokenizes diff lines one by one, and leaves unknown files plain", () => {
     expect(highlightLines("a.go", ["func main() {", "}"]).map(marked)).toEqual([
       ["keyword:func", "function:main"],

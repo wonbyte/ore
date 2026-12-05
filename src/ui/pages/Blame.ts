@@ -79,7 +79,9 @@ export const BlamePage = Html.component({
           onSuccess: ({ value }) => {
             // The whole file at once, so comments and strings that span
             // lines keep their colors across ranges.
-            const tokens = highlight(path, value.lines.join("\n"));
+            // The final newline keeps one token line per line, a last blank
+            // one included.
+            const tokens = highlight(path, `${value.lines.join("\n")}\n`);
             return [
               value.complete
                 ? null
