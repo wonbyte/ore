@@ -6,6 +6,28 @@ import { step } from "../src/ui/shortcuts";
 
 // How long a prefix ("g") waits for its second key.
 const PREFIX_MS = 1500;
+// Keys pressed on their way to another key: they neither make nor cancel
+// a shortcut.
+const MODIFIERS: ReadonlySet<string> = new Set([
+  "Shift",
+  "Control",
+  "Alt",
+  "AltGraph",
+  "Meta",
+  "CapsLock",
+]);
+// Inputs whose keys are not text: a shortcut still works from them.
+const NOT_TEXT: ReadonlySet<string> = new Set([
+  "checkbox",
+  "radio",
+  "button",
+  "submit",
+  "reset",
+  "file",
+  "color",
+  "range",
+  "image",
+]);
 
 export function installShortcuts(): void {
   let pending: string | null = null;
@@ -13,13 +35,25 @@ export function installShortcuts(): void {
   addEventListener("keydown", (event) => {
     if (event.defaultPrevented || event.isComposing) return;
     if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (MODIFIERS.has(event.key)) return;
+    // The help dialog is modal: the page behind it takes no shortcut, and
+    // Escape is left to the dialog, which closes itself.
+    if (helpOpen()) {
+      pending = null;
+      return;
+    }
     if (event.key === "Escape") {
       if (escape()) event.preventDefault();
       pending = null;
       return;
     }
     if (typing(event.target)) return;
-    const next = step(pending, event.key);
+    // Caps Lock gives "G" for g; Shift is part of the key ("?").
+    const key =
+      !event.shiftKey && /^[A-Z]$/.test(event.key)
+        ? event.key.toLowerCase()
+        : event.key;
+    const next = step(pending, key);
     clearTimeout(timer);
     pending = next.pending;
     if (pending !== null) {
@@ -42,10 +76,15 @@ function typing(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   return (
     target.isContentEditable ||
-    target instanceof HTMLInputElement ||
+    (target instanceof HTMLInputElement && !NOT_TEXT.has(target.type)) ||
     target instanceof HTMLTextAreaElement ||
     target instanceof HTMLSelectElement
   );
+}
+
+function helpOpen(): boolean {
+  const dialog = document.getElementById("shortcuts");
+  return dialog instanceof HTMLDialogElement && dialog.open;
 }
 
 function run(shortcut: string): boolean {
@@ -105,7 +144,8 @@ const ROW_LINK = "a[href]:not(.label)";
 // first link, so Enter opens it.
 function move(by: number): boolean {
   const rows = [
-    ...document.querySelectorAll<HTMLElement>("main ul.list > li"),
+    // Lists of issues and repositories (ul), commits and events (ol).
+    ...document.querySelectorAll<HTMLElement>("main .list > li"),
   ].filter((row) => row.querySelector(ROW_LINK) !== null);
   if (rows.length === 0) return false;
   const current = rows.findIndex((row) => row.contains(document.activeElement));
@@ -128,10 +168,16 @@ function showHelp(): boolean {
   return true;
 }
 
-// Escape: the help dialog closes itself; an open form panel closes, its
-// summary taking the focus back.
+// Escape (the help dialog closes itself): the open form panel the focus
+// is in closes, its summary taking the focus back; with the focus in no
+// field, the open panel does. A field elsewhere keeps its Escape.
 function escape(): boolean {
-  const open = document.querySelector<HTMLDetailsElement>("details.new[open]");
+  const active = document.activeElement;
+  const open =
+    active?.closest<HTMLDetailsElement>("details.new[open]") ??
+    (typing(active)
+      ? null
+      : document.querySelector<HTMLDetailsElement>("details.new[open]"));
   if (open === null) return false;
   open.open = false;
   open.querySelector<HTMLElement>("summary")?.focus();
