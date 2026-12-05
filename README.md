@@ -771,7 +771,12 @@ runs (each with its steps and their logs as downloads), its activity
 has a page with its summary and annotations), commits and changed files
 as unified diffs; commits show author names, not email addresses; the
 list filters by author and base branch) and issues (with comments; the
-list filters by label, assignee and author), and settings. Signed in,
+list filters by label, assignee and author), and settings. Code is highlighted in the browser's
+page as it is rendered, with no script and no extra request: files and
+blame are read whole (so comments and strings that span lines keep their
+colors), diff and search lines one by one, for about twenty languages
+chosen by extension or file name (`Dockerfile`, `Makefile`, …); other
+files stay plain. Signed in,
 issues and pull requests can be edited (title and description: the
 author or a writer; a comment, on an issue or in a review thread: its
 author), the issue pages have forms to open an issue, comment, and close
@@ -1689,6 +1694,7 @@ read for the ore-ci deploy.
 | 6bc  | Pinned issues                                                                                                     | done     |
 | 6bd  | Transferring issues                                                                                               | done     |
 | 6be  | Your work: issues and pull requests across repositories                                                           | done     |
+| 6bf  | Syntax highlighting in files, diffs, blame and search                                                             | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

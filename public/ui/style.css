@@ -38,6 +38,17 @@
   --ring: 0 0 0 3px rgba(9, 105, 218, 0.3);
   --radius: 8px;
   --radius-sm: 6px;
+  /* Syntax colours (src/ui/highlight.ts). */
+  --tok-comment: #6e7781;
+  --tok-string: #0a3069;
+  --tok-number: #0550ae;
+  --tok-keyword: #cf222e;
+  --tok-constant: #0550ae;
+  --tok-type: #953800;
+  --tok-function: #8250df;
+  --tok-tag: #116329;
+  --tok-attr: #0550ae;
+  --tok-heading: #0550ae;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   font-family:
     system-ui,
@@ -83,6 +94,16 @@
     --shadow-sm: 0 0 transparent;
     --shadow: 0 0 0 1px #3d444d, 0 8px 24px rgba(1, 4, 9, 0.6);
     --ring: 0 0 0 3px rgba(68, 147, 248, 0.4);
+    --tok-comment: #8b949e;
+    --tok-string: #a5d6ff;
+    --tok-number: #79c0ff;
+    --tok-keyword: #ff7b72;
+    --tok-constant: #79c0ff;
+    --tok-type: #ffa657;
+    --tok-function: #d2a8ff;
+    --tok-tag: #7ee787;
+    --tok-attr: #79c0ff;
+    --tok-heading: #79c0ff;
   }
 }
 
@@ -2430,4 +2451,39 @@ a.counter:hover {
   .quick-links {
     margin-left: -0.875rem;
   }
+}
+
+/* ---- syntax ------------------------------------------------------------------ */
+
+.tok-comment {
+  color: var(--tok-comment);
+  font-style: italic;
+}
+.tok-string {
+  color: var(--tok-string);
+}
+.tok-number {
+  color: var(--tok-number);
+}
+.tok-keyword {
+  color: var(--tok-keyword);
+}
+.tok-constant {
+  color: var(--tok-constant);
+}
+.tok-type {
+  color: var(--tok-type);
+}
+.tok-function {
+  color: var(--tok-function);
+}
+.tok-tag {
+  color: var(--tok-tag);
+}
+.tok-attr {
+  color: var(--tok-attr);
+}
+.tok-heading {
+  color: var(--tok-heading);
+  font-weight: 600;
 }

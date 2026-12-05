@@ -31,6 +31,7 @@ import {
   repoHeader,
   writeForm,
   lockBanner,
+  diffCode,
 } from "../views";
 
 const Props = Schema.Struct({
@@ -206,7 +207,7 @@ function lineView<Msg>(
                 title: `Comment on ${place.side === "old" ? "removed " : ""}line ${place.line}`,
               })
               .children(String(place.line)),
-        h.span.class("code").children(line.text),
+        diffCode(h, file.path, line.text, line.kind),
       ),
     threads.length === 0
       ? null
@@ -350,7 +351,7 @@ export function plainDiffFile<Msg>(
         h.span
           .class("ln")
           .children(line.line === undefined ? "" : String(line.line)),
-        h.span.class("code").children(line.text),
+        diffCode(h, file.path, line.text, line.kind),
       ),
   );
 }

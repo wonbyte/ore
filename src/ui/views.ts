@@ -1,6 +1,7 @@
 // View functions the pages share: a repository's header and tabs,
 // Markdown, and how a failed or loading query reads.
 
+import { highlightLines, highlights, type Token } from "./highlight";
 import { linkMentions } from "../mentions";
 import { REACTION_EMOJI, REACTIONS } from "../reactions";
 import { Effect, Option, Schema } from "effect";
@@ -878,4 +879,38 @@ export function listToolbar<Msg>(
           ),
     h.div.class("toolbar-actions").children(...shown),
   );
+}
+
+// Highlighted code (src/ui/highlight.ts): plain text as text, the rest
+// as spans the stylesheet colours.
+export function codeTokens<Msg>(
+  h: Html.H<Msg>,
+  tokens: readonly Token[],
+): (View.Content<Msg> | string)[] {
+  return tokens.map((token) =>
+    token.kind === "plain"
+      ? token.text
+      : h.span.class(`tok-${token.kind}`).children(token.text),
+  );
+}
+
+// One line of a patch, its +/- marker kept plain and the rest
+// highlighted for the file's language.
+export function diffCode<Msg>(
+  h: Html.H<Msg>,
+  path: string,
+  text: string,
+  kind: string,
+): View.Content<Msg> {
+  if (
+    (kind !== "add" && kind !== "del" && kind !== "context") ||
+    !highlights(path)
+  )
+    return h.span.class("code").children(text);
+  return h.span
+    .class("code")
+    .children(
+      text.slice(0, 1),
+      ...codeTokens(h, highlightLines(path, [text.slice(1)])[0] ?? []),
+    );
 }

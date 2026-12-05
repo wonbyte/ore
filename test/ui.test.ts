@@ -344,7 +344,12 @@ describe("web UI", () => {
       cookie,
     );
     expect(status).toBe(200);
-    expect(html).toContain("const a = 1 &lt; 2;");
+    // Highlighted: escaped inside the tokens' spans.
+    expect(html).toContain('<span class="tok-keyword">const</span>');
+    expect(html).toContain(
+      '<span class="tok-number">1</span> &lt; <span class="tok-number">2</span>;',
+    );
+    expect(html).not.toContain("1 < 2");
     // Each line links to itself, for search results and blame to point at.
     expect(html).toContain('id="L1"');
     expect(html).toContain('href="#L1"');
@@ -356,7 +361,9 @@ describe("web UI", () => {
     const name = await createRepo(owner, undefined, { visibility: "private" });
     const small = await blob("a\nfind me\n");
     const big = await blob(`a\nb\nfind me\n${"x\n".repeat(5000)}`);
+    const code = await blob('x = "find me"  # note\n');
     const root = await tree([
+      { mode: "100644", name: "a.py", oid: code.oid },
       { mode: "100644", name: "big.txt", oid: big.oid },
       { mode: "100644", name: "small.txt", oid: small.oid },
     ]);
@@ -371,7 +378,7 @@ describe("web UI", () => {
         },
         rawBody: await pushBody(
           [{ ref: "refs/heads/main", oldOid: ZERO, newOid: head.oid }],
-          [head, root, small, big],
+          [head, root, code, small, big],
           "report-status",
         ),
       },
@@ -387,6 +394,8 @@ describe("web UI", () => {
     // The long file's page has no line anchors: its link has none either.
     expect(search).toContain(`${base}/blob?ref=${head.oid}&amp;path=big.txt"`);
     expect(search).not.toContain("path=big.txt#L");
+    // Matched lines are highlighted for their file's language.
+    expect(search).toContain('<span class="tok-string">"find me"</span>');
 
     expect(
       (await page(`${base}/blob?path=big.txt`, cookie)).html,
@@ -394,6 +403,9 @@ describe("web UI", () => {
     const blame = (await page(`${base}/blame?path=small.txt`, cookie)).html;
     expect(blame).toContain(
       `${base}/blob?ref=${head.oid}&amp;path=small.txt#L2"`,
+    );
+    expect((await page(`${base}/blame?path=a.py`, cookie)).html).toContain(
+      '<span class="tok-comment"># note</span>',
     );
   });
 
