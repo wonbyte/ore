@@ -18,7 +18,9 @@ function activity<Msg>(
 ): View.Content<Msg> {
   const busiest = Math.max(1, ...weeks.map((week) => week.commits));
   const total = weeks.reduce((sum, week) => sum + week.commits, 0);
-  const first = weeks[0];
+  // The first week whose count is known: older ones were past the read.
+  const first = weeks.find((week) => week.counted);
+  const partial = weeks[0] !== undefined && !weeks[0].counted;
   return h.div.class("insights-card").children(
     h.div
       .class("insights-card-head")
@@ -29,30 +31,30 @@ function activity<Msg>(
           .children(
             first === undefined
               ? ""
-              : `${plural(total, "commit")} since ${date(first.start)}`,
+              : `${plural(total, "commit")} since ${date(first.start)}${partial ? " (older weeks not counted)" : ""}`,
           ),
       ),
     h.ol
       .class("week-chart")
       .attr(
         "aria-label",
-        `${plural(total, "commit")} over the last ${weeks.length} weeks; busiest week ${plural(busiest === 1 && total === 0 ? 0 : busiest, "commit")}`,
+        `${plural(total, "commit")} since ${first === undefined ? "" : date(first.start)}; busiest week ${plural(total === 0 ? 0 : busiest, "commit")}`,
       )
       .children(
-        weeks.map((week) =>
-          h.li
+        weeks.map((week) => {
+          const label = week.counted
+            ? `Week of ${date(week.start)}: ${plural(week.commits, "commit")}`
+            : `Week of ${date(week.start)}: not counted`;
+          return h.li
             .key(week.start)
-            .attr("title", `Week of ${date(week.start)}: ${week.commits}`)
-            .attr(
-              "aria-label",
-              `Week of ${date(week.start)}: ${plural(week.commits, "commit")}`,
-            )
-            .class(week.commits === 0 && "empty")
+            .attr("title", label)
+            .attr("aria-label", label)
+            .class(!week.counted ? "uncounted" : week.commits === 0 && "empty")
             .attr(
               "style",
               `--bar: ${week.commits === 0 ? 0 : Math.max(4, Math.round((week.commits / busiest) * 100))}%`,
-            ),
-        ),
+            );
+        }),
       ),
   );
 }

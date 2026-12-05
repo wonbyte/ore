@@ -3088,6 +3088,15 @@ ol.week-chart li.empty {
   height: 2px;
   background: var(--line-soft);
 }
+/* Older than what was read: the count is not known, so no bar at all. */
+ol.week-chart li.uncounted {
+  height: 2px;
+  background: repeating-linear-gradient(
+    90deg,
+    var(--line-soft) 0 2px,
+    transparent 2px 4px
+  );
+}
 ol.week-chart li:hover {
   background: var(--primary-hover);
 }

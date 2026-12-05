@@ -830,7 +830,11 @@ export const Contributors = Schema.Struct({
     }),
   ),
   weeks: Schema.Array(
-    Schema.Struct({ start: Schema.String, commits: Schema.Number }),
+    Schema.Struct({
+      start: Schema.String,
+      commits: Schema.Number,
+      counted: Schema.Boolean,
+    }),
   ),
   complete: Schema.Boolean,
 });

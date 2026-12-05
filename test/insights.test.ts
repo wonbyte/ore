@@ -82,12 +82,65 @@ describe("summarize", () => {
       NOW,
     );
     expect(result.weeks).toHaveLength(ACTIVITY_WEEKS);
-    expect(result.weeks.at(-1)).toEqual({ start: "2026-11-30", commits: 1 });
-    expect(result.weeks.at(-2)).toEqual({ start: "2026-11-23", commits: 1 });
+    expect(result.weeks.at(-1)).toEqual({
+      start: "2026-11-30",
+      commits: 1,
+      counted: true,
+    });
+    expect(result.weeks.at(-2)).toEqual({
+      start: "2026-11-23",
+      commits: 1,
+      counted: true,
+    });
     expect(result.weeks[0]?.start).toBe("2025-12-08");
     expect(result.weeks.reduce((sum, w) => sum + w.commits, 0)).toBe(2);
     // Every commit still counts for its author.
     expect(result.contributors[0]?.commits).toBe(4);
+  });
+
+  it("never shows an email, and lets line order, not dates, rename", () => {
+    const now = NOW / 1000;
+    const result = summarize(
+      [
+        meta("", "secret@example.com", now - DAY),
+        // Newest along the line, though its (forged) date is far ahead.
+        meta("Real", "r@x", now - 2 * DAY),
+        meta("Forged", "r@x", now + 400 * DAY),
+      ],
+      true,
+      NOW,
+    );
+    expect(JSON.stringify(result)).not.toContain("secret");
+    expect(result.contributors.map((c) => c.name).sort()).toEqual([
+      "Real",
+      "unknown",
+    ]);
+    // The future date counts for its author but in no week.
+    expect(result.weeks.reduce((sum, w) => sum + w.commits, 0)).toBe(2);
+  });
+
+  it("does not count a date later this week, ahead of now", () => {
+    // NOW is a Wednesday; Saturday is in the same week but still ahead.
+    const saturday = Date.UTC(2026, 11, 5) / 1000;
+    const result = summarize([meta("A", "a@x", saturday)], true, NOW);
+    expect(result.weeks.at(-1)?.commits).toBe(0);
+  });
+
+  it("marks weeks older than a partial read as not counted", () => {
+    const monday = Date.UTC(2026, 10, 30) / 1000;
+    const commits = [
+      meta("A", "a@x", monday + DAY),
+      meta("A", "a@x", monday - 7 * DAY + DAY), // the week before
+    ];
+    const partial = summarize(commits, false, NOW);
+    expect(partial.weeks.at(-1)?.counted).toBe(true);
+    expect(partial.weeks.at(-2)?.counted).toBe(true);
+    expect(partial.weeks.at(-3)?.counted).toBe(false);
+    expect(partial.weeks[0]?.counted).toBe(false);
+    // A read that reached the root counts every week.
+    expect(summarize(commits, true, NOW).weeks.every((w) => w.counted)).toBe(
+      true,
+    );
   });
 
   it("lists at most MAX_CONTRIBUTORS", () => {
@@ -173,11 +226,9 @@ describe("GET /api/repos/:o/:n/contributors", () => {
     ]);
     expect(body.weeks.reduce((sum, w) => sum + w.commits, 0)).toBe(3);
 
-    // A ref that does not resolve reads as no commits.
-    expect(await (await get(owner, "?ref=nope")).json()).toMatchObject({
-      ref: "nope",
-      commits: 0,
-    });
+    // A ref that names nothing is not found, not an empty branch.
+    expect((await get(owner, "?ref=nope")).status).toBe(404);
+    expect((await get(owner, "?ref=main")).status).toBe(200);
     // A private repository is not found to others; signed out, sign in.
     expect((await get(stranger)).status).toBe(404);
     expect((await get(null)).status).toBe(401);

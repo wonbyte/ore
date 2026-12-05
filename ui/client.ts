@@ -49,8 +49,10 @@ function revealActiveTab(root: HTMLElement): void {
     const tab = document.querySelector("nav.tabs a.active");
     const row = tab?.parentElement;
     if (tab === null || tab === shown || row == null) return;
-    shown = tab;
+    // Not yet marked shown while the row fits: a narrower window later
+    // (resize, rotation) still brings it into view.
     if (row.scrollWidth <= row.clientWidth) return;
+    shown = tab;
     const at = tab.getBoundingClientRect();
     const box = row.getBoundingClientRect();
     row.scrollLeft += at.left - box.left - (box.width - at.width) / 2;
@@ -60,6 +62,10 @@ function revealActiveTab(root: HTMLElement): void {
     queued = true;
     requestAnimationFrame(reveal);
   }).observe(root, { childList: true, subtree: true });
+  addEventListener("resize", () => {
+    shown = null;
+    reveal();
+  });
   reveal();
 }
 
