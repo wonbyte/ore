@@ -117,6 +117,44 @@ function pinnedList<Msg>(
     );
 }
 
+// Where a transferred issue went (a banner) or came from (a note).
+function transferNotes<Msg>(
+  h: Html.H<Msg>,
+  issue: Issue,
+): View.Content<Msg> | null {
+  const link = (place: {
+    readonly owner: string;
+    readonly name: string;
+    readonly number: number;
+  }) =>
+    h.a
+      .attr(
+        "href",
+        AppRoute.Issue.href({
+          params: {
+            owner: place.owner,
+            name: place.name,
+            number: place.number,
+          },
+        }),
+      )
+      .children(`${place.owner}/${place.name}#${place.number}`);
+  if (issue.transferred === true)
+    return h.p
+      .class("locked-banner")
+      .attr("role", "status")
+      .children(
+        ...(issue.transferredTo === undefined
+          ? ["This issue was moved to another repository."]
+          : ["This issue was moved to ", link(issue.transferredTo), "."]),
+      );
+  if (issue.transferredFrom !== undefined)
+    return h.p
+      .class("muted")
+      .children("Transferred from ", link(issue.transferredFrom), ".");
+  return null;
+}
+
 // Whether the list page shows the pinned issues.
 function showsPinned(props: {
   readonly state: string;
@@ -607,7 +645,9 @@ export const IssuePage = Html.component({
         : undefined;
       // Only what the API would accept: a read-scoped session writes
       // nothing, and only the author or a writer closes or reopens.
-      const archived = writesLocked(h.queries.repo);
+      // An issue moved to another repository takes no writes either.
+      const archived =
+        writesLocked(h.queries.repo) || issue?.transferred === true;
       // Who may react: anyone signed in who may write anything.
       // A locked issue takes comments and reactions from writers only.
       const writer = session !== null && writes(session, role);
@@ -649,6 +689,26 @@ export const IssuePage = Html.component({
                   ),
               lockForm(h, `${base}/lock`, session.csrf, writer, issue),
               pinForm(h, `${base}/pin`, session.csrf, writer, pinnedState),
+              writer
+                ? h.details.class("triage").children(
+                    h.summary("Transfer issue"),
+                    writeForm(
+                      h,
+                      `${base}/transfer`,
+                      session.csrf,
+                      h.label
+                        .attr("for", "transfer-repo")
+                        .children(`Move to another repository of ${owner}`),
+                      h.input.attrs({
+                        id: "transfer-repo",
+                        name: "repo",
+                        required: "",
+                        placeholder: "repository name",
+                      }),
+                      h.button.attr("type", "submit").children("Transfer"),
+                    ),
+                  )
+                : null,
               !mayChange
                 ? null
                 : issueState === "open"
@@ -893,6 +953,7 @@ export const IssuePage = Html.component({
                 : h.p
                     .class("muted")
                     .children(`Assigned to ${issue.assignees.join(", ")}`),
+              transferNotes(h, issue),
               lockBanner(h, issue),
               markdown(h, issue.body, { owner, name }),
               reactionBar(h, issue.reactions, reactor, `${base}/reactions`),

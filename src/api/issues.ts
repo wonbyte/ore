@@ -17,7 +17,7 @@
 
 import { refuseIfLocked } from "./locks";
 import { mentionField, mentions, newMentions } from "../mentions";
-import type { Principal } from "../auth/principal";
+import { effectiveRole, type Principal } from "../auth/principal";
 import {
   isValidName,
   MAX_ASSIGNEES_PER_ISSUE,
@@ -30,10 +30,12 @@ import {
   MAX_LABELS_PER_ISSUE,
   MAX_LABELS_PER_REPO,
   MAX_ISSUES_PER_MILESTONE,
+  transferBlock,
   type IssueCloseReason,
   type IssueCommentRecord,
   type IssueRecord,
   type IssueState,
+  type IssueTransfer,
   type LabelRecord,
   type MilestoneRecord,
   type PullRequestRecord,
@@ -45,7 +47,13 @@ import { roleAtLeast, type Role } from "../git/policy";
 import { json, noContent, readJson } from "../http";
 import type { RequestLogger } from "../log";
 import type { Catalog } from "../catalog/catalog";
-import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
+import {
+  callerOf,
+  loadRepo,
+  param,
+  type ApiContext,
+  type ApiHandler,
+} from "./handlers";
 
 const encoder = new TextEncoder();
 const STATES: ReadonlySet<IssueState> = new Set(["open", "closed"]);
@@ -160,7 +168,9 @@ function isLogin(value: unknown): value is string {
   return typeof value === "string" && /^[a-z0-9][a-z0-9._-]{0,62}$/.test(value);
 }
 
-async function readObject(request: Request): Promise<Record<string, unknown>> {
+export async function readObject(
+  request: Request,
+): Promise<Record<string, unknown>> {
   const body = await readJson<unknown>(request);
   if (typeof body !== "object" || body === null || Array.isArray(body))
     throw new HttpError("unprocessable", "the body must be a JSON object");
@@ -183,12 +193,25 @@ function mustWrite(role: Role, action: string): void {
     throw new HttpError("forbidden", `only writers may ${action}`);
 }
 
+// The issue named by the route. A transferred copy that its original
+// has recorded is completed here if its transfer stopped before doing
+// so; one it has not stays hidden. Anything but a read of an issue moved
+// or being moved away is refused.
 async function loadIssue(
   context: ApiContext,
   repo: RepoRecord,
 ): Promise<IssueRecord> {
-  const issue = await context.catalog.getIssue(repo, numberParam(context));
+  let issue = await context.catalog.getIssue(repo, numberParam(context));
+  if (issue !== null && issue.pendingTransfer !== undefined)
+    issue = await completeTransfer(context.catalog, repo, issue);
   if (issue === null) throw new HttpError("not_found", "issue not found");
+  const blocked = transferBlock(issue);
+  if (
+    blocked !== null &&
+    context.request.method !== "GET" &&
+    context.request.method !== "HEAD"
+  )
+    throw new HttpError("conflict", blocked);
   return issue;
 }
 
@@ -220,7 +243,7 @@ function liveLabels(
 }
 
 // Assignees must be users who can read the repository.
-async function checkAssignees(
+export async function checkAssignees(
   context: ApiContext,
   repo: RepoRecord,
   logins: readonly string[],
@@ -245,14 +268,24 @@ async function checkAssignees(
 // deleted from the set is no longer shown on the issues that carried it.
 // Its milestone likewise, as its id, title, state and due date, or null.
 export function issueView(
-  issue: IssueRecord,
+  record: IssueRecord,
   labels: readonly LabelRecord[],
   milestones: readonly MilestoneRecord[],
 ) {
+  // Where a transfer went or came from is told by getIssue, to readers of
+  // the other repository only.
+  const {
+    transferred,
+    transferring: _transferring,
+    transferredFrom: _from,
+    pendingTransfer: _pending,
+    ...issue
+  } = record;
   const byId = new Map(labels.map((label) => [label.id, label]));
   const milestone = milestones.find((each) => each.id === issue.milestone);
   return {
     ...issue,
+    ...(transferred !== undefined ? { transferred: true } : {}),
     labels: issue.labels.flatMap((id) => {
       const label = byId.get(id);
       return label === undefined ? [] : [label];
@@ -304,7 +337,7 @@ async function resolveMilestone(
 // write to an issue with a milestone (an index already right is left
 // alone); a failure there leaves the issue right and only the progress
 // counts behind, which the next write to the issue repairs.
-async function syncMilestone(
+export async function syncMilestone(
   catalog: Catalog,
   logger: RequestLogger,
   repo: RepoRecord,
@@ -498,6 +531,9 @@ export const listIssues: ApiHandler = async (context) => {
   const { issues, next } = await context.catalog.listIssues(
     repo,
     (issue) => {
+      // Moved away, or a copy not yet complete.
+      if (issue.transferred !== undefined) return false;
+      if (issue.pendingTransfer !== undefined) return false;
       if (state !== "all" && issue.state !== state) return false;
       if (assignee !== null && !issue.assignees.includes(assignee))
         return false;
@@ -550,8 +586,70 @@ export const getIssue: ApiHandler = async (context) => {
     context.catalog.getLabels(repo),
     context.catalog.getMilestones(repo),
   ]);
-  return json(issueView(issue, labelSet, milestones));
+  const [to, from] = await Promise.all([
+    transferPlace(context, issue.transferred),
+    transferPlace(context, issue.transferredFrom),
+  ]);
+  return json({
+    ...issueView(issue, labelSet, milestones),
+    ...(to !== null ? { transferredTo: to } : {}),
+    ...(from !== null ? { transferredFrom: from } : {}),
+  });
 };
+
+// The other end of a transfer as `{ owner, name, number }`, under the
+// repository's name now, for a caller who can read it; null otherwise.
+async function transferPlace(
+  context: ApiContext,
+  transfer: IssueTransfer | undefined,
+): Promise<{ owner: string; name: string; number: number } | null> {
+  if (transfer === undefined) return null;
+  const other = await context.catalog.findRepo(
+    transfer.owner,
+    transfer.name,
+    transfer.generation,
+  );
+  if (other === null || other.state !== "active") return null;
+  const principal = await callerOf(context);
+  const role = effectiveRole(
+    principal,
+    await context.catalog.resolveRole(other, principal?.user ?? null),
+  );
+  if (!roleAtLeast(role, "read")) return null;
+  return { owner: other.owner, name: other.name, number: transfer.number };
+}
+
+// Completes a copy whose original records the transfer that made it (the
+// transfer stopped before completing it); null for any other pending
+// copy, which stays hidden.
+export async function completeTransfer(
+  catalog: Catalog,
+  repo: RepoRecord,
+  copy: IssueRecord,
+): Promise<IssueRecord | null> {
+  const id = copy.pendingTransfer;
+  const from = copy.transferredFrom;
+  if (id === undefined) return copy;
+  if (from === undefined) return null;
+  const source = await catalog.findRepo(from.owner, from.name, from.generation);
+  const original =
+    source === null ? null : await catalog.getIssue(source, from.number);
+  if (
+    original?.transferred?.generation !== repo.generation ||
+    original.transferred.number !== copy.number
+  )
+    return null;
+  return catalog.updateIssue(
+    repo,
+    copy.number,
+    (current) => {
+      if (current.pendingTransfer !== id) return current;
+      const { pendingTransfer: _done, ...rest } = current;
+      return rest;
+    },
+    { touch: false, transfer: id },
+  );
+}
 
 export const updateIssue: ApiHandler = async (context) => {
   const { repo, role, principal: maybe } = await loadRepo(context, "read");
@@ -1001,7 +1099,13 @@ export async function closeLinkedIssues(
   for (const number of numbers) {
     try {
       const issue = await catalog.getIssue(repo, number);
-      if (issue === null || issue.state !== "open") continue;
+      if (
+        issue === null ||
+        issue.state !== "open" ||
+        issue.pendingTransfer !== undefined ||
+        transferBlock(issue) !== null
+      )
+        continue;
       let closed = false;
       let before: IssueRecord = issue;
       const now = new Date().toISOString();

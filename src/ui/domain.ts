@@ -348,7 +348,19 @@ const ReactionsField = Schema.Record(
   Schema.Array(Schema.String),
 );
 
+// Where a transferred issue went or came from, for readers of that
+// repository.
+const IssuePlace = Schema.Struct({
+  owner: Schema.String,
+  name: Schema.String,
+  number: Schema.Number,
+});
+
 export const Issue = Schema.Struct({
+  // Moved to another repository: it takes no more writes.
+  transferred: Schema.optional(Schema.Boolean),
+  transferredTo: Schema.optional(IssuePlace),
+  transferredFrom: Schema.optional(IssuePlace),
   locked: Schema.optional(
     Schema.Struct({ at: Schema.String, by: Schema.String }),
   ),

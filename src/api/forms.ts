@@ -29,6 +29,7 @@ import * as handlers from "./handlers";
 import type { ApiContext, ApiHandler } from "./handlers";
 import * as locks from "./locks";
 import * as pins from "./pins";
+import * as transfer from "./transfer";
 import { LOCKED_REASON } from "./locks";
 import * as reactions from "./reactions";
 import * as issues from "./issues";
@@ -96,7 +97,8 @@ export type FormError =
   | "release-exists"
   | "name-taken"
   | "same-name"
-  | "too-many-pins";
+  | "too-many-pins"
+  | "transfer-refused";
 
 function errorCode(status: number): FormError | null {
   switch (status) {
@@ -316,6 +318,23 @@ export const pinIssue = formRoute({
     status === 422 && message.startsWith("at most")
       ? "too-many-pins"
       : undefined,
+});
+
+// POST /<owner>/<name>/issues/<number>/transfer: move it to another of
+// the owner's repositories (`repo`), then show it there.
+export const transferIssue = formRoute({
+  handler: transfer.transferIssue,
+  body: (form) => ({ name: (form.get("repo") ?? "").trim() }),
+  back: (params) => issuePath(params),
+  done: (_params, answer) => {
+    const { owner, name, number } = answer as {
+      owner: string;
+      name: string;
+      number: number;
+    };
+    return `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/issues/${number}`;
+  },
+  refusal: (status) => (status === 422 ? "transfer-refused" : undefined),
 });
 
 // POST /<owner>/<name>/pulls/<number>/lock: the same on a pull request.

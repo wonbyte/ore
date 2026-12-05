@@ -669,6 +669,30 @@ issue stays pinned until it is unpinned. Pull requests are never
 pinned. Pinning and unpinning are `pinned` and `unpinned` events, shown
 on the issue's timeline.
 
+### Transferring issues
+
+A collaborator with write access to two repositories of one owner moves
+an issue from one to the other (`POST …/issues/:number/transfer` with
+`{ name }`, or the issue page's "Transfer issue" form). The copy takes
+the next number there and keeps the title, text, state, reactions, lock,
+comments (with their authors and times) and timeline; labels go by name
+(those the new repository lacks are dropped), assignees who cannot read
+it are dropped, and the milestone stays behind. An issue of a private
+repository never moves to a public one. The original keeps its number:
+it leaves the issues list, its pin and its milestone, takes no more
+writes (409), and `GET` on it answers `transferred: true` and
+`transferredTo: { owner, name, number }`; the copy answers
+`transferredFrom`. Each is told only to callers who can read the other
+repository. Both repositories get a `transferred` event.
+
+The two repositories' records cannot change in one transaction, so a
+transfer first freezes the original (`transferring`; writes are refused
+until it ends), makes the copy hidden (`pendingTransfer`), copies the
+comments, records the move on the original, then shows the copy. A
+transfer that stopped after recording it is completed by the next read
+of the copy; one that stopped before leaves a hidden copy and a freeze
+that ends after ten minutes.
+
 ### Timelines
 
 `GET …/issues/:number/timeline` and `GET …/pulls/:number/timeline`
@@ -1202,6 +1226,7 @@ route means an admin-scoped token is required.
 | `PUT`/`DELETE /api/repos/:o/:n/pulls/:number/lock`                      | PAT(write)       | the same on a pull request                                                                                                                                                                                                                                                                                                  |
 | `PUT`/`DELETE /api/repos/:o/:n/issues/:number/pin`                      | PAT(write)       | writers pin an issue above the issues list (at most 3) or unpin it; `{ pinnedIssues }`                                                                                                                                                                                                                                      |
 | `GET /api/repos/:o/:n/pinned-issues`                                    | read             | `{ issues }`: the pinned issues, in the order pinned                                                                                                                                                                                                                                                                        |
+| `POST /api/repos/:o/:n/issues/:number/transfer`                         | PAT(write)       | writers of both move an issue to another repository of the same owner; `{ name }` → 201 `{ owner, name, number }`                                                                                                                                                                                                           |
 | `GET /api/repos/:o/:n/issues/:number/timeline`                          | read             | `{ events: [{ action, by, at, labels?, assignees?, milestone?, title?, pull? }] }`, oldest first                                                                                                                                                                                                                            |
 | `GET /api/repos/:o/:n/pulls/:number/timeline`                           | read             | the same for a pull request                                                                                                                                                                                                                                                                                                 |
 | `GET`/`POST /api/repos/:owner/:name/labels`                             | read / write     | list the labels; create `{ name, color, description? }`                                                                                                                                                                                                                                                                     |
@@ -1651,6 +1676,7 @@ read for the ore-ci deploy.
 | 6ba  | Issue and pull request timelines                                                                                  | done     |
 | 6bb  | Review requests                                                                                                   | done     |
 | 6bc  | Pinned issues                                                                                                     | done     |
+| 6bd  | Transferring issues                                                                                               | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

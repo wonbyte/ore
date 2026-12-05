@@ -22,6 +22,7 @@ import * as templates from "./templates";
 import * as reactions from "./reactions";
 import * as locks from "./locks";
 import * as pins from "./pins";
+import * as transfer from "./transfer";
 import * as exploreApi from "./explore";
 import * as hooks from "./hooks";
 import * as releases from "./releases";
@@ -231,6 +232,11 @@ export function buildRouter(): Router<h.ApiHandler> {
       pins.unpinIssue,
     )
     .add("GET", "/api/repos/:owner/:name/pinned-issues", pins.listPinnedIssues)
+    .add(
+      "POST",
+      "/api/repos/:owner/:name/issues/:number/transfer",
+      transfer.transferIssue,
+    )
     .add("PUT", "/api/repos/:owner/:name/issues/:number/lock", locks.lockIssue)
     .add(
       "DELETE",
@@ -422,6 +428,7 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/:owner/:name/issues/:number/reactions", forms.reactToIssue)
     .add("POST", "/:owner/:name/issues/:number/lock", forms.lockIssue)
     .add("POST", "/:owner/:name/issues/:number/pin", forms.pinIssue)
+    .add("POST", "/:owner/:name/issues/:number/transfer", forms.transferIssue)
     .add("POST", "/:owner/:name/pulls/:number/lock", forms.lockPull)
     .add("POST", "/:owner/:name/pulls/:number/reactions", forms.reactToPull)
     .add("POST", "/:owner/:name/issues/:number/state", forms.setIssueState)
