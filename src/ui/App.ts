@@ -197,7 +197,13 @@ export const App = Html.component({
                 props: {
                   // An empty field is no query.
                   q: r.search.q === "" ? undefined : r.search.q,
-                  type: r.search.type ?? "repositories",
+                  // From the header, with no type: repo: and is: ask for
+                  // issues and pull requests.
+                  type:
+                    r.search.type ??
+                    (/(^|\s)(repo|is):/i.test(r.search.q ?? "")
+                      ? "issues"
+                      : "repositories"),
                   before: r.search.before,
                 },
               }),

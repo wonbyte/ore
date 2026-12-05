@@ -101,15 +101,16 @@ async function issue(user: TestUser, repo: string, title: string, body = "") {
 
 describe("parseQuery", () => {
   it("splits words and qualifiers", () => {
-    expect(parseQuery("  Fix  is:PR is:open repo:Acme/Web owner:bob ")).toEqual(
-      {
-        terms: ["fix"],
-        repo: { owner: "acme", name: "web" },
-        owner: "bob",
-        kind: "pull",
-        state: "open",
-      },
-    );
+    expect(
+      parseQuery("  Fix  is:PR is:open repo:Acme/WebApp owner:Bob "),
+    ).toEqual({
+      terms: ["fix"],
+      // A repository's name keeps its case; the words do not.
+      repo: { owner: "Acme", name: "WebApp" },
+      owner: "bob",
+      kind: "pull",
+      state: "open",
+    });
     expect(parseQuery("is:merged")).toMatchObject({
       kind: "pull",
       state: "merged",
@@ -306,6 +307,35 @@ describe("search", () => {
     expect((await search(q(key, "&type=issues"), other)).items).toEqual([]);
     const signedOut = await search(q(key, "&type=issues"));
     expect(signedOut).toMatchObject({ scope: "none", items: [] });
+  });
+
+  it("finds a repository with capitals, and a renamed one once", async () => {
+    const owner = await createUser();
+    const key = word();
+    const name = await createRepo(owner, `Big${key}`);
+    const repo = `${owner.login}/${name}`;
+    await issue(owner, repo, `Hello ${key}`);
+    expect(
+      (await search(q(`repo:${repo} hello`, "&type=issues"), owner)).items,
+    ).toHaveLength(1);
+
+    // Starred under its old name, then renamed: listed once.
+    expect(
+      (await call("PUT", `/api/repos/${repo}/star`, { token: owner.token }))
+        .status,
+    ).toBe(204);
+    const renamed = `${key}-renamed`;
+    expect(
+      (
+        await call("POST", `/api/repos/${repo}/rename`, {
+          token: owner.token,
+          body: { name: renamed },
+        })
+      ).status,
+    ).toBe(200);
+    expect(repoNames(await search(q(key), owner))).toEqual([
+      `${owner.login}/${renamed}`,
+    ]);
   });
 
   it("refuses bad queries", async () => {

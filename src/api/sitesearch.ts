@@ -67,13 +67,15 @@ export function parseQuery(text: string): Query {
   let owner: string | null = null;
   let kind: Query["kind"] = null;
   let state: Query["state"] = null;
-  for (const word of text.toLowerCase().split(/\s+/)) {
-    if (word === "") continue;
-    const [key, value] = word.includes(":")
-      ? [word.slice(0, word.indexOf(":")), word.slice(word.indexOf(":") + 1)]
-      : ["", word];
+  for (const original of text.split(/\s+/)) {
+    if (original === "") continue;
+    const word = original.toLowerCase();
+    const colon = word.indexOf(":");
+    const [key, value] =
+      colon === -1 ? ["", word] : [word.slice(0, colon), word.slice(colon + 1)];
     if (key === "repo") {
-      const [o, n, ...rest] = value.split("/");
+      // Repository names keep their case; logins are lower case.
+      const [o, n, ...rest] = original.slice(colon + 1).split("/");
       if (rest.length > 0 || !isValidName(o) || !isValidName(n))
         throw new HttpError("unprocessable", "repo: takes owner/name");
       repo = { owner: o, name: n };
@@ -188,6 +190,9 @@ async function searchRepos(context: ApiContext, query: Query) {
   const reading = ordered.slice(0, REPO_READS);
   const canRead = reader(context);
   const found: { repo: RepoRecord; byName: boolean }[] = [];
+  // Old names (in stars and Your work) resolve to the same repository.
+  const kept = new Set<string>();
+  let read = 0;
   for (let at = 0; at < reading.length && found.length < RESULTS; at += 8) {
     const chunk = reading.slice(at, at + 8);
     const records = await Promise.all(
@@ -205,7 +210,8 @@ async function searchRepos(context: ApiContext, query: Query) {
       records.map((repo) => (repo === null ? false : canRead(repo))),
     );
     for (const [i, repo] of records.entries()) {
-      if (repo === null || !readable[i]) continue;
+      read = at + i + 1;
+      if (repo === null || !readable[i] || kept.has(repo.generation)) continue;
       const candidate = chunk[i] as Candidate;
       // A generation that moved on is another repository now.
       if (
@@ -225,8 +231,10 @@ async function searchRepos(context: ApiContext, query: Query) {
           ].join(" "),
           query.terms,
         )
-      )
+      ) {
+        kept.add(repo.generation);
         found.push({ repo, byName: nameMatch });
+      }
       if (found.length >= RESULTS) break;
     }
   }
@@ -241,7 +249,7 @@ async function searchRepos(context: ApiContext, query: Query) {
     type: "repositories",
     repositories: found.map(({ repo }) => repoSummary(repo)),
     // Whether every candidate was read (more may exist beyond them).
-    complete: ordered.length <= REPO_READS,
+    complete: read >= ordered.length,
     scope: query.owner !== null ? "owner" : login === null ? "public" : "yours",
   };
 }
@@ -320,7 +328,7 @@ async function searchOneRepo(
       author: issue.author,
       at: issue.updatedAt,
     })),
-    ...pulls.pulls.map((pull) => ({
+    ...pulls.pulls.map((pull): IssueHit => ({
       owner: repo.owner,
       name: repo.name,
       kind: "pull" as const,
@@ -334,12 +342,16 @@ async function searchOneRepo(
   ]
     .filter((hit) => hit.number >= floor)
     .sort((a, b) => b.number - a.number);
+  // Both lists may fill up: a page holds RESULTS, and the next starts
+  // below the last one shown.
+  const items = hits.slice(0, RESULTS);
+  const last = items.at(-1);
   return {
     type: "issues",
     scope: "repository",
-    items: hits,
+    items,
     // The cursor for older numbers; null once the first was read.
-    next: stoppedAt,
+    next: hits.length > RESULTS && last !== undefined ? last.number : stoppedAt,
   };
 }
 
@@ -357,11 +369,15 @@ async function searchYourWork(context: ApiContext, query: Query) {
   const canRead = reader(context);
   const repos = new Map<string, Promise<RepoRecord | null>>();
   const items: IssueHit[] = [];
+  let complete = true;
   for (const entry of entries) {
     if (items.length >= RESULTS) break;
     let found = repos.get(entry.generation);
     if (found === undefined) {
-      if (repos.size >= REPO_CHECKS) continue;
+      if (repos.size >= REPO_CHECKS) {
+        complete = false;
+        continue;
+      }
       found = context.catalog
         .findRepo(entry.owner, entry.name, entry.generation)
         .then(async (repo) =>
@@ -387,7 +403,7 @@ async function searchYourWork(context: ApiContext, query: Query) {
       at: entry.at,
     });
   }
-  return { type: "issues", scope: "yours", items, next: null };
+  return { type: "issues", scope: "yours", items, complete, next: null };
 }
 
 export const search: ApiHandler = async (context) => {
