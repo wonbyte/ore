@@ -83,6 +83,8 @@ export function repoHeader<Msg>(
         "data-search-href",
         AppRoute.Search.href({ params: { owner, name }, search: {} }),
       )
+      // The repository the command palette (ui/palette.ts) offers.
+      .attr("data-repo", `${owner}/${name}`)
       .children(
         h.h1(
           h.a
@@ -292,6 +294,8 @@ const FORM_ERRORS: Record<string, string> = {
     "That is not a public key ore accepts: paste one line of a .pub file (Ed25519, ECDSA, a security key, or RSA of 2048 bits or more), never the private key.",
   "key-taken": "That key is already in use, by you or by someone else.",
   "too-many-keys": "You have as many SSH keys as you may: delete one first.",
+  "too-many-replies":
+    "You have as many saved replies as you may, or they are too long together: delete or shorten one first.",
   "label-exists": "A label with that name already exists.",
   "no-pipeline":
     "Nothing to run there: it has no .ore/ci.json, the file is not valid, or no step runs on that ref.",
@@ -371,12 +375,12 @@ export function formError<Msg>(
 }
 
 // A form that writes: posted to `action` with the session's CSRF token.
-export function writeForm<Msg>(
+export function writeForm<Msg, R = never>(
   h: Html.H<Msg>,
   action: string,
   csrf: string,
-  ...fields: View.Content<Msg>[]
-): View.Content<Msg> {
+  ...fields: View.Content<Msg, R>[]
+): View.Content<Msg, R> {
   return h.form
     .attr("method", "post")
     .attr("action", action)

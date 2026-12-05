@@ -854,6 +854,17 @@ export interface NotificationEntry {
 // entry is about 250 bytes of JSON; past the cap, closed entries go
 // first, then the oldest.
 export const MAX_WORK_ITEMS = 200;
+
+// A saved reply: text a user keeps to put in comment boxes, theirs alone.
+// The list holds MAX_SAVED_REPLIES (src/catalog/limits.ts), in the order
+// they were saved, and must fit one value.
+export interface SavedReply {
+  readonly id: string;
+  readonly title: string;
+  readonly body: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
 export type WorkRole = "author" | "assignee" | "reviewer";
 export type WorkState = "open" | "closed" | "merged";
 
@@ -1022,6 +1033,7 @@ export const keys = {
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:${kind}:${number}:subscribers`,
   userNotifications: (login: string) => `{ore:user:${login}}:notifications`,
   userWork: (login: string) => `{ore:user:${login}}:work`,
+  userReplies: (login: string) => `{ore:user:${login}}:replies`,
   repoReleases: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:releases`,
   repoRelease: (repo: RepoRef, id: string) =>

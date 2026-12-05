@@ -45,6 +45,7 @@ import * as hooks from "./hooks";
 import * as releases from "./releases";
 import * as suggestions from "./suggestions";
 import type { RouteParams } from "./router";
+import * as replies from "./replies";
 import * as sshkeys from "./sshkeys";
 import { readForm, redirect, sameOrigin } from "./session";
 
@@ -102,6 +103,7 @@ export type FormError =
   | "name-taken"
   | "same-name"
   | "too-many-pins"
+  | "too-many-replies"
   | "transfer-refused";
 
 function errorCode(status: number): FormError | null {
@@ -1596,6 +1598,49 @@ export const deleteSshKey = formRoute({
   body: () => ({}),
   back: () => "/settings",
   done: () => "/settings?done=key-deleted",
+});
+
+// Saved replies (src/api/replies.ts), on /settings/replies.
+const REPLIES_PAGE = "/settings/replies";
+const replyRefusal = (status: number, message: string) =>
+  status === 409 && /as many saved replies|full/.test(message)
+    ? "too-many-replies"
+    : undefined;
+const replyParams = (context: ApiContext): ApiContext => ({
+  ...context,
+  params: { ...context.params, id: context.params["reply"] ?? "" },
+});
+
+// POST /settings/replies: save a reply.
+export const createReply = formRoute({
+  handler: replies.createReply,
+  body: (form) => ({
+    title: form.get("title") ?? "",
+    body: form.get("body") ?? "",
+  }),
+  back: () => REPLIES_PAGE,
+  done: () => `${REPLIES_PAGE}?done=saved`,
+  refusal: replyRefusal,
+});
+
+// POST /settings/replies/:reply: change one.
+export const updateReply = formRoute({
+  handler: (context) => replies.updateReply(replyParams(context)),
+  body: (form) => ({
+    title: form.get("title") ?? "",
+    body: form.get("body") ?? "",
+  }),
+  back: () => REPLIES_PAGE,
+  done: () => `${REPLIES_PAGE}?done=updated`,
+  refusal: replyRefusal,
+});
+
+// POST /settings/replies/:reply/delete
+export const deleteReply = formRoute({
+  handler: (context) => replies.deleteReply(replyParams(context)),
+  body: () => ({}),
+  back: () => REPLIES_PAGE,
+  done: () => `${REPLIES_PAGE}?done=deleted`,
 });
 
 // POST /settings/tokens/<id>/revoke: revoke one of your tokens.

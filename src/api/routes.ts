@@ -31,6 +31,7 @@ import * as hooks from "./hooks";
 import * as releases from "./releases";
 import * as forms from "./forms";
 import * as oauth from "./oauth";
+import * as replies from "./replies";
 import * as sshkeys from "./sshkeys";
 import * as session from "./session";
 import { Router } from "./router";
@@ -59,6 +60,10 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("GET", "/api/user/tokens", h.listTokens)
     .add("POST", "/api/user/tokens", h.createToken)
     .add("DELETE", "/api/user/tokens/:id", h.deleteToken)
+    .add("GET", "/api/user/replies", replies.listReplies)
+    .add("POST", "/api/user/replies", replies.createReply)
+    .add("PATCH", "/api/user/replies/:id", replies.updateReply)
+    .add("DELETE", "/api/user/replies/:id", replies.deleteReply)
     .add("GET", "/api/user/keys", sshkeys.listSshKeys)
     .add("POST", "/api/user/keys", sshkeys.addSshKey)
     .add("DELETE", "/api/user/keys/:id", sshkeys.deleteSshKey)
@@ -446,6 +451,9 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/settings/tokens/:token/revoke", forms.revokeToken)
     .add("POST", "/settings/keys", forms.addSshKey)
     .add("POST", "/settings/keys/:key/delete", forms.deleteSshKey)
+    .add("POST", "/settings/replies", forms.createReply)
+    .add("POST", "/settings/replies/:reply", forms.updateReply)
+    .add("POST", "/settings/replies/:reply/delete", forms.deleteReply)
     .add("POST", "/:owner/:name/issues", forms.createIssue)
     .add("POST", "/:owner/:name/issues/:number/comments", forms.addIssueComment)
     .add("POST", "/:owner/:name/issues/:number/reactions", forms.reactToIssue)

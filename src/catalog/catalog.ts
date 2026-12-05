@@ -90,6 +90,7 @@ import {
   MAX_THREAD_SUBSCRIBERS,
   MAX_WATCHERS_PER_REPO,
   type NotificationEntry,
+  type SavedReply,
   type WorkEntry,
   type NotificationKind,
   type HookDelivery,
@@ -2970,6 +2971,41 @@ export class Catalog {
       const text = JSON.stringify(next);
       if (text === JSON.stringify(before)) return next;
       await this.#db.put(key, text, writeOptions(current));
+      return next;
+    });
+  }
+
+  // ---- saved replies ---------------------------------------------------------
+
+  async getSavedReplies(login: string): Promise<SavedReply[]> {
+    return (
+      parse<SavedReply[]>(await this.#db.get(keys.userReplies(login)))?.value ??
+      []
+    );
+  }
+
+  // Changes a user's saved replies under their version. `change` sees the
+  // list on every attempt and may throw an HttpError to refuse; a list
+  // that would not fit one value is refused. Answers the list kept.
+  async updateSavedReplies(
+    login: string,
+    change: (current: readonly SavedReply[]) => SavedReply[],
+  ): Promise<SavedReply[]> {
+    return withRetry(RETRIES, async () => {
+      const key = keys.userReplies(login);
+      const current = parse<SavedReply[]>(await this.#db.get(key));
+      const before = current?.value ?? [];
+      const next = change(before);
+      const text = JSON.stringify(next);
+      if (text === JSON.stringify(before)) return next;
+      if (byteLength(text) > MAX_VALUE_BYTES)
+        throw new HttpError(
+          "conflict",
+          "saved replies are full: delete or shorten one first",
+        );
+      if (next.length === 0 && current !== null)
+        await this.#db.delete(key, { ifMatch: current.version });
+      else await this.#db.put(key, text, writeOptions(current));
       return next;
     });
   }

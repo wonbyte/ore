@@ -58,6 +58,7 @@ import {
   SiteSearch,
   Reviews,
   Tokens,
+  SavedReplies,
   SshKeys,
   Threads,
   Thread,
@@ -232,6 +233,22 @@ export class ListTokens extends Query.Service<ListTokens>()("ore/ListTokens", {
     Effect.gen(function* () {
       const ore = yield* Ore;
       return () => ore.get("/user/tokens", Tokens);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+export class ListSavedReplies extends Query.Service<ListSavedReplies>()(
+  "ore/ListSavedReplies",
+  {
+    success: SavedReplies,
+    error: ApiError,
+    staleTime: "0 millis",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return () => ore.get("/user/replies", SavedReplies);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }
