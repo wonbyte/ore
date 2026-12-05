@@ -48,6 +48,7 @@ import type { RouteParams } from "./router";
 import * as replies from "./replies";
 import * as sshkeys from "./sshkeys";
 import * as passkeys from "./passkeys";
+import * as totp from "./totp";
 import { readForm, redirect, sameOrigin } from "./session";
 
 // Room for an issue body (32 KiB) URL-encoded, with the other fields.
@@ -110,6 +111,8 @@ export type FormError =
   | "too-many-passkeys"
   | "passkey-required"
   | "no-passkey"
+  | "totp-invalid"
+  | "totp-exists"
   | "transfer-refused";
 
 function errorCode(status: number): FormError | null {
@@ -1482,19 +1485,23 @@ async function openMinted(
   }
 }
 
-function tokenPage(body: string, cookie: string): Response {
+function tokenPage(
+  body: string,
+  cookie: string,
+  title = "New token",
+): Response {
   const html = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>New token</title>
+<title>${title}</title>
 <link rel="stylesheet" href="/ui/style.css">
 </head>
 <body>
 <main><section class="narrow">
-<h1>New token</h1>
+<h1>${title}</h1>
 ${body}
 <p><a href="/settings">Back to settings</a></p>
 </section></main>
@@ -1627,6 +1634,151 @@ export const addPasskey = formRoute({
           ? "too-many-passkeys"
           : undefined,
   maxBytes: 32 * 1024,
+});
+
+// Authenticator apps and recovery codes (src/api/totp.ts). New recovery
+// codes are shown once, at RECOVERY_PATH, sealed to the session in a
+// cookie as a new token is.
+export const RECOVERY_PATH = "/settings/recovery-codes";
+const RECOVERY_COOKIE = "ore_recovery";
+
+function recoveryCookie(url: URL, value: string, maxAge: number): string {
+  const secure = url.protocol === "https:" ? "; Secure" : "";
+  return `${RECOVERY_COOKIE}=${value}; Path=${RECOVERY_PATH}; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
+}
+
+async function sealCodes(
+  pepper: string,
+  sessionId: string,
+  codes: readonly string[],
+): Promise<string> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = await crypto.subtle.encrypt(
+    {
+      name: "AES-GCM",
+      iv,
+      additionalData: encoder.encode(`recovery\n${sessionId}`),
+    },
+    await flashKey(pepper),
+    encoder.encode(JSON.stringify(codes)),
+  );
+  return `${toBase64Url(iv)}.${toBase64Url(new Uint8Array(data))}`;
+}
+
+async function openCodes(
+  pepper: string,
+  sessionId: string,
+  value: string,
+): Promise<string[] | null> {
+  const [iv, data] = value.split(".");
+  if (iv === undefined || data === undefined) return null;
+  try {
+    const plain = await crypto.subtle.decrypt(
+      {
+        name: "AES-GCM",
+        iv: fromBase64Url(iv),
+        additionalData: encoder.encode(`recovery\n${sessionId}`),
+      },
+      await flashKey(pepper),
+      fromBase64Url(data),
+    );
+    const parsed: unknown = JSON.parse(new TextDecoder().decode(plain));
+    return Array.isArray(parsed) &&
+      parsed.every((code) => typeof code === "string")
+      ? (parsed as string[])
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+// Answers a form that made recovery codes: to the page that shows them,
+// or to `done` when there were none to show.
+function showCodes(done: string) {
+  return async (answer: unknown, context: ApiContext, sessionId: string) => {
+    const codes = (answer as { recoveryCodes?: unknown } | null)?.recoveryCodes;
+    if (!Array.isArray(codes) || codes.length === 0) return redirect(done);
+    const sealed = await sealCodes(
+      context.env.PAT_PEPPER,
+      sessionId,
+      codes.map(String),
+    );
+    return redirect(
+      RECOVERY_PATH,
+      recoveryCookie(context.url, sealed, NEW_TOKEN_SECONDS),
+    );
+  };
+}
+
+// GET /settings/recovery-codes: new recovery codes, once.
+export const showRecoveryCodes: ApiHandler = async (context) => {
+  const cleared = recoveryCookie(context.url, "", 0);
+  const found = await sessionAndOwner(
+    context.request,
+    context.catalog,
+    context.env.PAT_PEPPER,
+  );
+  if (found === null) {
+    const response = redirect(`/login?next=${encodeURIComponent("/settings")}`);
+    response.headers.set("set-cookie", cleared);
+    return response;
+  }
+  const value = readCookie(context.request, RECOVERY_COOKIE);
+  const codes =
+    value === null
+      ? null
+      : await openCodes(context.env.PAT_PEPPER, found.sessionId, value);
+  if (codes === null)
+    return tokenPage(
+      `<p>These codes were already shown, and ore does not show them again. If you did not save them, make new ones in settings.</p>`,
+      cleared,
+      "Recovery codes",
+    );
+  return tokenPage(
+    `<p>Save these somewhere safe now: ore shows them only this once. Each signs you in once when your passkeys and authenticator app are out of reach.</p>
+<ul class="recovery-codes">${codes.map((code) => `<li><code>${escapeHtml(code)}</code></li>`).join("")}</ul>
+<p><textarea class="token" readonly rows="5" aria-label="All recovery codes">${escapeHtml(codes.join("\n"))}</textarea></p>
+<p class="muted">Making new codes ends these.</p>`,
+    cleared,
+    "Recovery codes",
+  );
+};
+
+// POST /settings/totp: set up an authenticator app with the code it shows.
+export const addTotp = formRoute({
+  handler: totp.addTotp,
+  body: (form) => ({
+    setup: form.get("setup") ?? "",
+    code: (form.get("code") ?? "").trim(),
+  }),
+  back: () => "/settings",
+  done: () => "/settings?done=totp-added",
+  respond: showCodes("/settings?done=totp-added"),
+  refusal: (status) =>
+    status === 422
+      ? "totp-invalid"
+      : status === 409
+        ? "totp-exists"
+        : undefined,
+});
+
+// POST /settings/totp/delete
+export const deleteTotp = formRoute({
+  handler: totp.deleteTotp,
+  body: () => ({}),
+  back: () => "/settings",
+  done: () => "/settings?done=totp-deleted",
+  refusal: (status) => (status === 409 ? "passkey-required" : undefined),
+});
+
+// POST /settings/recovery-codes: new codes, shown once.
+export const regenerateRecoveryCodes = formRoute({
+  handler: totp.regenerateRecoveryCodes,
+  body: () => ({}),
+  back: () => "/settings",
+  done: () => "/settings",
+  respond: showCodes("/settings"),
+  refusal: (status) => (status === 409 ? "no-passkey" : undefined),
 });
 
 // POST /settings/passkeys/:passkey/delete

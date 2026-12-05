@@ -1,5 +1,5 @@
-// The signed-in user's settings: their tokens, SSH keys, passkeys and
-// two-factor sign-in, and the GitHub account they may sign in with. Every change is a plain form post from this
+// The signed-in user's settings: their tokens, SSH keys, passkeys,
+// authenticator app, recovery codes and two-factor sign-in, and the GitHub account they may sign in with. Every change is a plain form post from this
 // page; a new token's secret is shown once, on the page that answers
 // its form (src/api/forms.ts), never here.
 
@@ -9,6 +9,7 @@ import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
   CurrentSession,
+  GetTwoFactor,
   LinkedGithub,
   ListPasskeys,
   ListSshKeys,
@@ -17,6 +18,7 @@ import {
 import { MAX_PASSKEY_NAME } from "../../catalog/limits";
 import { AppRoute } from "../routes";
 import { date, failed, formError, loading, writeForm } from "../views";
+import { TotpSetup } from "./TotpSetup";
 
 // The longest label the API takes (MAX_LABEL in src/api/handlers.ts), and
 // the longest lifetime (MAX_TOKEN_DAYS).
@@ -41,6 +43,9 @@ const DONE: Record<string, string> = {
   "passkey-added": "Passkey added. You can now sign in with it.",
   "passkey-deleted": "Passkey deleted.",
   "two-factor": "Two-factor sign-in changed.",
+  "totp-added":
+    "Authenticator app set up. Its codes now answer two-factor sign-in.",
+  "totp-deleted": "Authenticator app removed.",
 };
 
 function known(table: Record<string, string>, code: string | undefined) {
@@ -62,6 +67,7 @@ export const SettingsPage = Html.component({
     tokens: { query: ListTokens, args: () => ({}) },
     keys: { query: ListSshKeys, args: () => ({}) },
     passkeys: { query: ListPasskeys, args: () => ({}) },
+    twoFactor: { query: GetTwoFactor, args: () => ({}) },
     github: { query: LinkedGithub, args: () => ({}) },
   },
 })
@@ -332,15 +338,17 @@ export const SettingsPage = Html.component({
                   }),
                 ),
             ),
-        h.h3("Two-factor sign-in"),
-        AsyncResult.match(h.queries.passkeys, {
-          onInitial: () => null,
-          onFailure: () => null,
-          onSuccess: ({ value }) =>
-            h.div(
+        h.h2("Two-factor sign-in"),
+        AsyncResult.match(h.queries.twoFactor, {
+          onInitial: () => loading(h, "your two-factor sign-in"),
+          onFailure: (result) =>
+            failed(h, result, "page", AppRoute.Settings.href({ search: {} })),
+          onSuccess: ({ value }) => {
+            const factors = value.passkeys > 0 || value.totp !== null;
+            return h.div.class("two-factor").children(
               h.p(
                 value.required
-                  ? "On: signing in to the web UI with a token or GitHub also asks for a passkey."
+                  ? "On: signing in to the web UI with a token or GitHub also asks for a passkey or a code from your authenticator app."
                   : "Off: a token or GitHub account signs in to the web UI on its own.",
               ),
               h.p
@@ -350,8 +358,12 @@ export const SettingsPage = Html.component({
                 ),
               admin === null
                 ? null
-                : value.passkeys.length === 0 && !value.required
-                  ? h.p.class("muted").children("Add a passkey to turn it on.")
+                : !factors && !value.required
+                  ? h.p
+                      .class("muted")
+                      .children(
+                        "Add a passkey or an authenticator app to turn it on.",
+                      )
                   : writeForm(
                       h,
                       "/settings/two-factor",
@@ -370,7 +382,67 @@ export const SettingsPage = Html.component({
                             : "Turn on two-factor sign-in",
                         ),
                     ),
-            ),
+              h.h3("Authenticator app"),
+              value.totp !== null
+                ? h.div
+                    .class("totp-state")
+                    .children(
+                      h.p(
+                        `Set up ${date(value.totp.createdAt)}. Its six-digit codes answer two-factor sign-in.`,
+                      ),
+                      admin === null
+                        ? null
+                        : writeForm(
+                            h,
+                            "/settings/totp/delete",
+                            admin,
+                            h.button
+                              .attr("type", "submit")
+                              .children("Remove authenticator app"),
+                          ),
+                    )
+                : admin === null
+                  ? h.p
+                      .class("muted")
+                      .children(
+                        "Setting up an authenticator app needs a session started with an admin-scoped token.",
+                      )
+                  : h.div(
+                      h.p
+                        .class("muted")
+                        .children(
+                          "An app on your phone that shows a new six-digit code every 30 seconds.",
+                        ),
+                      TotpSetup(h, {
+                        key: "totp-setup",
+                        props: { csrf: admin },
+                      }),
+                    ),
+              h.h3("Recovery codes"),
+              h.p(
+                value.recoveryCodes === 0
+                  ? "None. Recovery codes sign you in once each when your passkeys and app are out of reach."
+                  : `${value.recoveryCodes} left. Each signs you in once when your passkeys and app are out of reach.`,
+              ),
+              admin === null || !factors
+                ? null
+                : writeForm(
+                    h,
+                    "/settings/recovery-codes",
+                    admin,
+                    h.button
+                      .attr("type", "submit")
+                      .children(
+                        value.recoveryCodes === 0
+                          ? "Make recovery codes"
+                          : "Make new recovery codes",
+                      ),
+                  ),
+              admin === null || !factors || value.recoveryCodes === 0
+                ? null
+                : h.p.class("muted").children("New codes end the old ones."),
+            );
+          },
         }),
         h.h2("Organizations"),
         admin === null
@@ -440,6 +512,7 @@ export const SettingsPage = Html.component({
       ListTokens.layer,
       ListSshKeys.layer,
       ListPasskeys.layer,
+      GetTwoFactor.layer,
       LinkedGithub.layer,
     ]),
   );

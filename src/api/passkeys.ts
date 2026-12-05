@@ -30,7 +30,7 @@ import {
   issueChallenge,
 } from "../auth/challenge";
 import { hashPatSecret, lineageOf } from "../auth/pat";
-import { isPasskeyLive } from "../auth/principal";
+import { isLineageLive, isPasskeyLive } from "../auth/principal";
 import {
   clearedCookie,
   createSession,
@@ -64,6 +64,7 @@ import {
   type ApiHandler,
 } from "./handlers";
 import { currentSession, readForm, safeNext, sameOrigin } from "./session";
+import { checkCode } from "./totp";
 
 // Credentials are a few hundred bytes; an RSA key's attestation more.
 const MAX_CREDENTIAL_BYTES = 16 * 1024;
@@ -190,6 +191,15 @@ function view(passkey: PasskeyRecord) {
   };
 }
 
+// Whether the user's factors can answer two-factor sign-in: a live
+// passkey or a live authenticator app (recovery codes only stand in).
+export function canAnswer(set: PasskeySet, user: UserRecord): boolean {
+  return (
+    set.passkeys.some((passkey) => isPasskeyLive(passkey, user)) ||
+    (set.totp !== undefined && isLineageLive(set.totp.lineageAt, user))
+  );
+}
+
 // Deletes the user's passkeys a revoke-all ended. Failures are left: those
 // passkeys already let no one in, and the next list tries again.
 async function pruneDeadPasskeys(
@@ -209,16 +219,27 @@ async function pruneDeadPasskeys(
       // Dead already; tried again next time.
     }
   }
-  // Two-factor with no passkey left to answer it is off: adding a
-  // passkey after a recovery does not turn it back on unasked.
+  // An app or recovery codes added before a revoke-all go too, and
+  // two-factor with nothing left to answer it is off: adding a factor
+  // after a recovery does not turn it back on unasked.
   const after = await catalog.updatePasskeys(user.login, (current) => {
-    if (
-      current.required !== true ||
-      current.passkeys.some((passkey) => isPasskeyLive(passkey, user))
-    )
-      return current;
-    const { required: _, ...rest } = current;
-    return rest;
+    const deadTotp =
+      current.totp !== undefined &&
+      !isLineageLive(current.totp.lineageAt, user);
+    const deadCodes =
+      current.recovery !== undefined &&
+      !isLineageLive(current.recovery.lineageAt, user);
+    const { totp, recovery, ...rest } = current;
+    const kept: PasskeySet = {
+      ...rest,
+      ...(totp !== undefined && !deadTotp ? { totp } : {}),
+      ...(recovery !== undefined && !deadCodes ? { recovery } : {}),
+    };
+    const off = kept.required === true && !canAnswer(kept, user);
+    if (!deadTotp && !deadCodes && !off) return current;
+    if (!off) return kept;
+    const { required: _, ...unrequired } = kept;
+    return unrequired;
   });
   return {
     ...after,
@@ -227,16 +248,13 @@ async function pruneDeadPasskeys(
 }
 
 // Whether signing in as `login` with a token or GitHub also takes a
-// passkey: two-factor is on and a live passkey can answer it.
+// second factor: two-factor is on and a live factor can answer it.
 export async function needsSecondFactor(
   catalog: Catalog,
   user: UserRecord,
 ): Promise<boolean> {
   const set = await catalog.getPasskeys(user.login);
-  return (
-    set.required === true &&
-    set.passkeys.some((passkey) => isPasskeyLive(passkey, user))
-  );
+  return set.required === true && canAnswer(set, user);
 }
 
 // A redirect that sets several cookies.
@@ -263,7 +281,7 @@ export const listPasskeys: ApiHandler = async (context) => {
   const set = await pruneDeadPasskeys(context.catalog, principal.user);
   return json({
     passkeys: set.passkeys.map(view),
-    required: set.required === true && set.passkeys.length > 0,
+    required: set.required === true && canAnswer(set, principal.user),
   });
 };
 
@@ -389,14 +407,12 @@ export const deletePasskey: ApiHandler = async (context) => {
     id,
     await credentialDigest(id),
     (current) => {
-      const left = current.passkeys.filter(
-        (passkey) => passkey.id !== id && isPasskeyLive(passkey, user),
-      );
-      if (current.required === true && left.length === 0)
-        throw new HttpError(
-          "conflict",
-          "two-factor sign-in needs a passkey: turn it off first",
-        );
+      const left: PasskeySet = {
+        ...current,
+        passkeys: current.passkeys.filter((passkey) => passkey.id !== id),
+      };
+      if (current.required === true && !canAnswer(left, user))
+        throw new HttpError("conflict", FACTOR_REQUIRED);
     },
   );
   if (removed === null) throw new HttpError("not_found", "passkey not found");
@@ -404,8 +420,12 @@ export const deletePasskey: ApiHandler = async (context) => {
   return noContent();
 };
 
+export const FACTOR_REQUIRED =
+  "two-factor sign-in needs a passkey or an authenticator app: turn it off first";
+
 // PUT /api/user/two-factor { required }: whether signing in to the web UI
-// with a token or GitHub also takes a passkey. Turning it on takes one.
+// with a token or GitHub also takes a second factor. Turning it on takes a
+// passkey or an authenticator app.
 export const setTwoFactor: ApiHandler = async (context) => {
   const principal = await requirePrincipal(context);
   requireAdminScope(principal, "change two-factor sign-in");
@@ -417,13 +437,10 @@ export const setTwoFactor: ApiHandler = async (context) => {
   if (typeof required !== "boolean")
     throw new HttpError("unprocessable", "required must be true or false");
   await context.catalog.updatePasskeys(user.login, (current) => {
-    if (
-      required &&
-      !current.passkeys.some((passkey) => isPasskeyLive(passkey, user))
-    )
+    if (required && !canAnswer(current, user))
       throw new HttpError(
         "conflict",
-        "add a passkey before turning on two-factor sign-in",
+        "add a passkey or an authenticator app before turning on two-factor sign-in",
       );
     if ((current.required === true) === required) return current;
     const { required: _, ...rest } = current;
@@ -633,15 +650,23 @@ export const verifyLogin: ApiHandler = async (context) => {
       `/login?error=expired&next=${encodeURIComponent(next)}`,
       [],
     );
-  const checked = await checkAssertion(
-    context,
-    form.get("credential"),
-    "verify",
-    session.id,
-    session.login,
-  );
-  if (checked === null)
-    return redirectWith(`${verifyPage(next)}&error=passkey`, []);
+  // A code from an authenticator app or a recovery code, else a passkey.
+  const code = form.get("code");
+  if (code !== null) {
+    const outcome = await checkCode(context, session.login, code);
+    if (outcome !== "ok")
+      return redirectWith(`${verifyPage(next)}&error=${outcome}`, []);
+  } else {
+    const checked = await checkAssertion(
+      context,
+      form.get("credential"),
+      "verify",
+      session.id,
+      session.login,
+    );
+    if (checked === null)
+      return redirectWith(`${verifyPage(next)}&error=passkey`, []);
+  }
   const origin: SessionOrigin | null =
     session.patId !== undefined
       ? { patId: session.patId }

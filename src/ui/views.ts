@@ -301,8 +301,11 @@ const FORM_ERRORS: Record<string, string> = {
   "too-many-passkeys":
     "You have as many passkeys as you may: delete one first.",
   "passkey-required":
-    "Two-factor sign-in needs a passkey: turn it off before deleting your last one.",
-  "no-passkey": "Add a passkey before turning on two-factor sign-in.",
+    "Two-factor sign-in needs a passkey or an authenticator app: turn it off before removing the last one.",
+  "no-passkey": "Add a passkey or an authenticator app first.",
+  "totp-invalid":
+    "That code did not match, or the setup expired. Scan the code again and type the newest six digits.",
+  "totp-exists": "An authenticator app is already set up: remove it first.",
   "too-many-replies":
     "You have as many saved replies as you may, or they are too long together: delete or shorten one first.",
   "label-exists": "A label with that name already exists.",

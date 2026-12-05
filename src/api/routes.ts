@@ -35,6 +35,7 @@ import * as replies from "./replies";
 import * as sshkeys from "./sshkeys";
 import * as session from "./session";
 import * as passkeys from "./passkeys";
+import * as totp from "./totp";
 import { Router } from "./router";
 
 export function buildRouter(): Router<h.ApiHandler> {
@@ -49,9 +50,11 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("POST", "/login/passkey", passkeys.passkeyLogin)
     .add("POST", "/login/verify", passkeys.verifyLogin)
     .add("GET", "/api/auth/passkey-options", passkeys.signinOptions)
+    .add("GET", "/api/auth/second-factor", totp.secondFactor)
     .add("GET", "/api/auth/providers", oauth.authProviders)
     .add("GET", "/api/session", session.sessionInfo)
     .add("GET", forms.NEW_TOKEN_PATH, forms.showNewToken)
+    .add("GET", forms.RECOVERY_PATH, forms.showRecoveryCodes)
     .add("POST", "/admin/users", h.createUser)
     .add("POST", "/admin/users/:login/tokens", h.issueUserToken)
     .add("GET", "/api/user", h.whoami)
@@ -77,6 +80,11 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("POST", "/api/user/passkeys", passkeys.addPasskey)
     .add("DELETE", "/api/user/passkeys/:id", passkeys.deletePasskey)
     .add("PUT", "/api/user/two-factor", passkeys.setTwoFactor)
+    .add("GET", "/api/user/two-factor", totp.getTwoFactor)
+    .add("GET", "/api/user/totp/setup", totp.totpSetup)
+    .add("POST", "/api/user/totp", totp.addTotp)
+    .add("DELETE", "/api/user/totp", totp.deleteTotp)
+    .add("POST", "/api/user/recovery-codes", totp.regenerateRecoveryCodes)
     .add("GET", "/api/user/github", oauth.getGithubLink)
     .add("DELETE", "/api/user/github", oauth.deleteGithubLink)
     .add("POST", "/api/orgs", h.createOrg)
@@ -463,6 +471,9 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/settings/passkeys", forms.addPasskey)
     .add("POST", "/settings/passkeys/:passkey/delete", forms.deletePasskey)
     .add("POST", "/settings/two-factor", forms.setTwoFactor)
+    .add("POST", "/settings/totp", forms.addTotp)
+    .add("POST", "/settings/totp/delete", forms.deleteTotp)
+    .add("POST", forms.RECOVERY_PATH, forms.regenerateRecoveryCodes)
     .add("POST", "/settings/replies", forms.createReply)
     .add("POST", "/settings/replies/:reply", forms.updateReply)
     .add("POST", "/settings/replies/:reply/delete", forms.deleteReply)

@@ -110,6 +110,22 @@ export const Passkeys = Schema.Struct({
   required: Schema.Boolean,
 });
 
+export const TwoFactor = Schema.Struct({
+  required: Schema.Boolean,
+  passkeys: Schema.Number,
+  totp: Schema.NullOr(Schema.Struct({ createdAt: Schema.String })),
+  recoveryCodes: Schema.Number,
+});
+export const TotpSetup = Schema.Struct({
+  secret: Schema.String,
+  uri: Schema.String,
+  setup: Schema.String,
+});
+export const SecondFactor = Schema.Struct({
+  passkey: Schema.Boolean,
+  code: Schema.Boolean,
+});
+
 export const SavedReply = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
