@@ -34,6 +34,7 @@ import * as oauth from "./oauth";
 import * as replies from "./replies";
 import * as sshkeys from "./sshkeys";
 import * as session from "./session";
+import * as passkeys from "./passkeys";
 import { Router } from "./router";
 
 export function buildRouter(): Router<h.ApiHandler> {
@@ -45,6 +46,9 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("POST", "/login/oauth/github/link", oauth.startGithubLink)
     .add("POST", "/login/oauth/github/unlink", oauth.unlinkGithubForm)
     .add("GET", "/login/oauth/callback", oauth.githubCallback)
+    .add("POST", "/login/passkey", passkeys.passkeyLogin)
+    .add("POST", "/login/verify", passkeys.verifyLogin)
+    .add("GET", "/api/auth/passkey-options", passkeys.signinOptions)
     .add("GET", "/api/auth/providers", oauth.authProviders)
     .add("GET", "/api/session", session.sessionInfo)
     .add("GET", forms.NEW_TOKEN_PATH, forms.showNewToken)
@@ -68,6 +72,11 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("POST", "/api/user/keys", sshkeys.addSshKey)
     .add("DELETE", "/api/user/keys/:id", sshkeys.deleteSshKey)
     .add("GET", "/api/ssh-gateway/whoami", sshkeys.gatewayWhoami)
+    .add("GET", "/api/user/passkeys", passkeys.listPasskeys)
+    .add("GET", "/api/user/passkeys/options", passkeys.passkeyOptions)
+    .add("POST", "/api/user/passkeys", passkeys.addPasskey)
+    .add("DELETE", "/api/user/passkeys/:id", passkeys.deletePasskey)
+    .add("PUT", "/api/user/two-factor", passkeys.setTwoFactor)
     .add("GET", "/api/user/github", oauth.getGithubLink)
     .add("DELETE", "/api/user/github", oauth.deleteGithubLink)
     .add("POST", "/api/orgs", h.createOrg)
@@ -451,6 +460,9 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/settings/tokens/:token/revoke", forms.revokeToken)
     .add("POST", "/settings/keys", forms.addSshKey)
     .add("POST", "/settings/keys/:key/delete", forms.deleteSshKey)
+    .add("POST", "/settings/passkeys", forms.addPasskey)
+    .add("POST", "/settings/passkeys/:passkey/delete", forms.deletePasskey)
+    .add("POST", "/settings/two-factor", forms.setTwoFactor)
     .add("POST", "/settings/replies", forms.createReply)
     .add("POST", "/settings/replies/:reply", forms.updateReply)
     .add("POST", "/settings/replies/:reply/delete", forms.deleteReply)

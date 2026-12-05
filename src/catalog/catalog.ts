@@ -83,6 +83,7 @@ import {
   type ForkEntry,
   MAX_FORKS_LISTED,
   type UserRecord,
+  MAX_PASSKEYS_PER_USER,
   MAX_STARS_PER_USER,
   MAX_AUTO_MERGES,
   MAX_NOTIFICATIONS,
@@ -90,6 +91,9 @@ import {
   MAX_THREAD_SUBSCRIBERS,
   MAX_WATCHERS_PER_REPO,
   type NotificationEntry,
+  type PasskeyClaim,
+  type PasskeyRecord,
+  type PasskeySet,
   type SavedReply,
   type WorkEntry,
   type NotificationKind,
@@ -382,6 +386,161 @@ export class Catalog {
       await this.#db.delete(keys.sshKey(digest), { ifMatch: current.version });
     } catch (error) {
       // Claimed again meanwhile: theirs now.
+      if (!(error instanceof StrataConflict)) throw error;
+    }
+  }
+
+  // ---- passkeys -----------------------------------------------------------
+
+  async getPasskeys(login: string): Promise<PasskeySet> {
+    return (
+      parse<PasskeySet>(await this.#db.get(keys.userPasskeys(login)))
+        ?.value ?? {
+        passkeys: [],
+      }
+    );
+  }
+
+  // The user a credential belongs to, with its record, or null. Both
+  // records must agree, as for SSH keys.
+  async passkeyOwner(
+    digest: string,
+  ): Promise<{ login: string; passkey: PasskeyRecord } | null> {
+    const claim = parse<PasskeyClaim>(await this.#db.get(keys.passkey(digest)));
+    if (claim === null) return null;
+    const passkey = (await this.getPasskeys(claim.value.login)).passkeys.find(
+      (entry) => entry.id === claim.value.id,
+    );
+    return passkey === undefined ? null : { login: claim.value.login, passkey };
+  }
+
+  // Changes a user's passkey set under its version; `change` may throw an
+  // HttpError to refuse, and answers the set to keep (the same object for
+  // no write).
+  async updatePasskeys(
+    login: string,
+    change: (current: PasskeySet) => PasskeySet,
+  ): Promise<PasskeySet> {
+    return withRetry(RETRIES, async () => {
+      const key = keys.userPasskeys(login);
+      const current = parse<PasskeySet>(await this.#db.get(key));
+      const before = current?.value ?? { passkeys: [] };
+      const next = change(before);
+      if (next === before) return before;
+      await this.#db.put(key, JSON.stringify(next), writeOptions(current));
+      return next;
+    });
+  }
+
+  // Adds a passkey to a user, claiming its credential id first, as
+  // addSshKey does: a claim left by a crash is taken over, and the claim
+  // is confirmed by a conditional rewrite once the set is written.
+  async addPasskey(
+    login: string,
+    digest: string,
+    passkey: PasskeyRecord,
+  ): Promise<"added" | "taken" | "full"> {
+    const listed = (await this.getPasskeys(login)).passkeys;
+    if (listed.some((entry) => entry.id === passkey.id)) return "taken";
+    if (listed.length >= MAX_PASSKEYS_PER_USER) return "full";
+    const claim: PasskeyClaim = { login, id: passkey.id };
+    const claimed = await withRetry(RETRIES, async () => {
+      const current = parse<PasskeyClaim>(
+        await this.#db.get(keys.passkey(digest)),
+      );
+      if (current !== null) {
+        const holder = await this.getPasskeys(current.value.login);
+        if (holder.passkeys.some((entry) => entry.id === current.value.id))
+          return false;
+      }
+      await this.#db.put(
+        keys.passkey(digest),
+        JSON.stringify(claim),
+        writeOptions(current),
+      );
+      return true;
+    });
+    if (!claimed) return "taken";
+    let outcome: "added" | "taken" | "full" = "added";
+    await this.updatePasskeys(login, (current) => {
+      if (current.passkeys.some((entry) => entry.id === passkey.id)) {
+        outcome = "taken";
+        return current;
+      }
+      if (current.passkeys.length >= MAX_PASSKEYS_PER_USER) {
+        outcome = "full";
+        return current;
+      }
+      outcome = "added";
+      return { ...current, passkeys: [...current.passkeys, passkey] };
+    });
+    if (outcome !== "added") {
+      await this.#releasePasskey(digest, claim);
+      return outcome;
+    }
+    const confirmed = await withRetry(RETRIES, async () => {
+      const after = parse<PasskeyClaim>(
+        await this.#db.get(keys.passkey(digest)),
+      );
+      if (after?.value.login !== login || after.value.id !== passkey.id)
+        return false;
+      await this.#db.put(keys.passkey(digest), JSON.stringify(claim), {
+        ifMatch: after.version,
+      });
+      return true;
+    });
+    if (!confirmed) {
+      await this.updatePasskeys(login, (current) =>
+        current.passkeys.some((entry) => entry.id === passkey.id)
+          ? {
+              ...current,
+              passkeys: current.passkeys.filter(
+                (entry) => entry.id !== passkey.id,
+              ),
+            }
+          : current,
+      );
+      return "taken";
+    }
+    return "added";
+  }
+
+  // Deletes one of a user's passkeys: the set entry goes first, so it
+  // stops signing anyone in before its claim is released. `check` sees
+  // the set and may refuse (the last passkey while one is required).
+  async deletePasskey(
+    login: string,
+    id: string,
+    digest: string,
+    check: (current: PasskeySet) => void = () => {},
+  ): Promise<PasskeyRecord | null> {
+    let removed: PasskeyRecord | null = null;
+    await this.updatePasskeys(login, (current) => {
+      removed = current.passkeys.find((entry) => entry.id === id) ?? null;
+      if (removed === null) return current;
+      check(current);
+      return {
+        ...current,
+        passkeys: current.passkeys.filter((entry) => entry.id !== id),
+      };
+    });
+    if (removed !== null) await this.#releasePasskey(digest, { login, id });
+    return removed;
+  }
+
+  async #releasePasskey(digest: string, claim: PasskeyClaim): Promise<void> {
+    const current = parse<PasskeyClaim>(
+      await this.#db.get(keys.passkey(digest)),
+    );
+    if (
+      current === null ||
+      current.value.login !== claim.login ||
+      current.value.id !== claim.id
+    )
+      return;
+    try {
+      await this.#db.delete(keys.passkey(digest), { ifMatch: current.version });
+    } catch (error) {
       if (!(error instanceof StrataConflict)) throw error;
     }
   }

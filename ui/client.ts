@@ -9,6 +9,7 @@ import { ApiFetch } from "../src/ui/api";
 import { App } from "../src/ui/App";
 import { AppRoute } from "../src/ui/routes";
 import { installPalette } from "./palette";
+import { installPasskeys } from "./passkeys";
 import { installSavedReplies } from "./replies";
 import { installShortcuts } from "./shortcuts";
 
@@ -33,6 +34,7 @@ if (root !== null && stateNode?.textContent) {
   installShortcuts();
   installSavedReplies();
   installPalette();
+  installPasskeys();
 }
 
 // The router moves between pages with history.pushState, which leaves

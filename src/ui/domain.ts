@@ -99,6 +99,17 @@ export const SshKey = Schema.Struct({
 });
 export const SshKeys = Schema.Struct({ keys: Schema.Array(SshKey) });
 
+export const Passkey = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  createdAt: Schema.String,
+  lastUsedAt: Schema.optional(Schema.String),
+});
+export const Passkeys = Schema.Struct({
+  passkeys: Schema.Array(Passkey),
+  required: Schema.Boolean,
+});
+
 export const SavedReply = Schema.Struct({
   id: Schema.String,
   title: Schema.String,

@@ -1,5 +1,5 @@
-// The signed-in user's settings: their tokens and the GitHub account
-// they may sign in with. Every change is a plain form post from this
+// The signed-in user's settings: their tokens, SSH keys, passkeys and
+// two-factor sign-in, and the GitHub account they may sign in with. Every change is a plain form post from this
 // page; a new token's secret is shown once, on the page that answers
 // its form (src/api/forms.ts), never here.
 
@@ -7,7 +7,13 @@ import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { CurrentSession, LinkedGithub, ListSshKeys, ListTokens } from "../api";
+import {
+  CurrentSession,
+  LinkedGithub,
+  ListPasskeys,
+  ListSshKeys,
+  ListTokens,
+} from "../api";
 import { AppRoute } from "../routes";
 import { date, failed, formError, loading, writeForm } from "../views";
 
@@ -31,7 +37,13 @@ const DONE: Record<string, string> = {
   revoked: "Token revoked.",
   "key-added": "SSH key added.",
   "key-deleted": "SSH key deleted.",
+  "passkey-added": "Passkey added. You can now sign in with it.",
+  "passkey-deleted": "Passkey deleted.",
+  "two-factor": "Two-factor sign-in changed.",
 };
+
+// The longest passkey name (MAX_PASSKEY_NAME in src/catalog/model.ts).
+const MAX_PASSKEY_NAME = 64;
 
 function known(table: Record<string, string>, code: string | undefined) {
   return code !== undefined && Object.hasOwn(table, code)
@@ -51,6 +63,7 @@ export const SettingsPage = Html.component({
     session: { query: CurrentSession, args: () => ({}) },
     tokens: { query: ListTokens, args: () => ({}) },
     keys: { query: ListSshKeys, args: () => ({}) },
+    passkeys: { query: ListPasskeys, args: () => ({}) },
     github: { query: LinkedGithub, args: () => ({}) },
   },
 })
@@ -240,6 +253,119 @@ export const SettingsPage = Html.component({
                   .children("Add SSH key"),
               ),
             ),
+        h.h2("Passkeys"),
+        AsyncResult.match(h.queries.passkeys, {
+          onInitial: () => loading(h, "your passkeys"),
+          onFailure: (result) =>
+            failed(h, result, "page", AppRoute.Settings.href({ search: {} })),
+          onSuccess: ({ value }) =>
+            h.div(
+              value.passkeys.length === 0
+                ? h.p
+                    .class("muted")
+                    .children(
+                      "No passkeys. A passkey signs you in with your device's lock (a fingerprint, face or PIN) instead of a token.",
+                    )
+                : h.ul
+                    .class("list", "passkeys")
+                    .children(
+                      value.passkeys.map((passkey) =>
+                        h.li
+                          .key(passkey.id)
+                          .children(
+                            h.strong(passkey.name),
+                            h.p
+                              .class("muted")
+                              .children(
+                                `added ${date(passkey.createdAt)} · ${passkey.lastUsedAt === undefined ? "never used" : `last used ${date(passkey.lastUsedAt)}`}`,
+                              ),
+                            admin === null
+                              ? null
+                              : writeForm(
+                                  h,
+                                  `/settings/passkeys/${passkey.id}/delete`,
+                                  admin,
+                                  h.button
+                                    .attr("type", "submit")
+                                    .children("Delete"),
+                                ),
+                          ),
+                      ),
+                    ),
+              h.h3("Two-factor sign-in"),
+              h.p(
+                value.required
+                  ? "On: signing in to the web UI with a token or GitHub also asks for a passkey."
+                  : "Off: a token or GitHub account signs in to the web UI on its own.",
+              ),
+              h.p
+                .class("muted")
+                .children(
+                  "Tokens used directly with the API or git are not affected.",
+                ),
+              admin === null
+                ? null
+                : value.passkeys.length === 0 && !value.required
+                  ? h.p.class("muted").children("Add a passkey to turn it on.")
+                  : writeForm(
+                      h,
+                      "/settings/two-factor",
+                      admin,
+                      h.input.attrs({
+                        type: "hidden",
+                        name: "required",
+                        value: value.required ? "off" : "on",
+                      }),
+                      h.button
+                        .class(value.required ? "danger" : "primary")
+                        .attr("type", "submit")
+                        .children(
+                          value.required
+                            ? "Turn off two-factor sign-in"
+                            : "Turn on two-factor sign-in",
+                        ),
+                    ),
+            ),
+        }),
+        admin === null
+          ? h.p
+              .class("muted")
+              .children(
+                "Adding and deleting passkeys needs a session started with an admin-scoped token.",
+              )
+          : h.details.class("new", "passkey-only").children(
+              h.summary("New passkey"),
+              h.form
+                .class("write", "passkey-form")
+                .attrs({
+                  method: "post",
+                  action: "/settings/passkeys",
+                  "data-passkey": "register",
+                })
+                .children(
+                  h.input.attrs({ type: "hidden", name: "csrf", value: admin }),
+                  h.input.attrs({
+                    type: "hidden",
+                    name: "credential",
+                    value: "",
+                  }),
+                  h.label.attr("for", "passkey-name").children("Name"),
+                  h.input.attrs({
+                    id: "passkey-name",
+                    name: "name",
+                    maxlength: String(MAX_PASSKEY_NAME),
+                    placeholder: "Laptop",
+                    autocomplete: "off",
+                  }),
+                  h.button
+                    .class("primary")
+                    .attr("type", "submit")
+                    .children("Add passkey"),
+                  h.p
+                    .class("passkey-status", "muted")
+                    .attrs({ "data-passkey-status": "", role: "status" }),
+                ),
+            ),
         h.h2("Organizations"),
         admin === null
           ? h.p
@@ -307,6 +433,7 @@ export const SettingsPage = Html.component({
       CurrentSession.layer,
       ListTokens.layer,
       ListSshKeys.layer,
+      ListPasskeys.layer,
       LinkedGithub.layer,
     ]),
   );

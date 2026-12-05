@@ -34,6 +34,7 @@ import {
   type ApiContext,
   type ApiHandler,
 } from "./handlers";
+import { needsSecondFactor, pendingCookie, verifyPage } from "./passkeys";
 import { currentSession, safeNext, sameOrigin } from "./session";
 
 const SETTINGS = "/settings";
@@ -204,14 +205,26 @@ export const githubCallback: ApiHandler = async (context) => {
   // Signing in over a live session ends that one.
   const session = await currentSession(context);
   if (session !== null) await context.catalog.deleteSession(session);
+  // With two-factor on, the session waits for a passkey first.
+  const pending = await needsSecondFactor(context.catalog, user);
   const cookie = await createSession(
     context.catalog,
     context.env.PAT_PEPPER,
     login,
     { githubId: account.id },
+    new Date(),
+    pending,
   );
-  context.logger.info("session.created", { login, via: "github" });
-  return redirect(302, flow.next, [cleared, sessionCookie(url, cookie)]);
+  context.logger.info(pending ? "session.pending" : "session.created", {
+    login,
+    via: "github",
+  });
+  return pending
+    ? redirect(302, verifyPage(flow.next), [
+        cleared,
+        pendingCookie(url, cookie),
+      ])
+    : redirect(302, flow.next, [cleared, sessionCookie(url, cookie)]);
 };
 
 // GET /api/auth/providers: which ways of signing in are on, for the

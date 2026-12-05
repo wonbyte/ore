@@ -15,7 +15,7 @@ import { BlobPage } from "./pages/Blob";
 import { HomePage } from "./pages/Home";
 import { IssuePage, IssuesPage } from "./pages/Issues";
 import { LabelsPage } from "./pages/Labels";
-import { LoginPage } from "./pages/Login";
+import { LoginPage, LoginVerifyPage } from "./pages/Login";
 import { OrgMembersPage } from "./pages/Org";
 import { OrgTeamPage } from "./pages/Team";
 import { OwnerPage } from "./pages/Owner";
@@ -124,7 +124,7 @@ export const App = Html.component({
             onFailure: () => null,
             onSuccess: ({ value }) =>
               value === null
-                ? route._tag === "Login"
+                ? route._tag === "Login" || route._tag === "LoginVerify"
                   ? null
                   : h.a
                       .attr(
@@ -178,6 +178,11 @@ export const App = Html.component({
               }),
             Login: (r) =>
               LoginPage(h, {
+                key: AppRoute.printPath(r),
+                props: { error: r.search.error, next: r.search.next },
+              }),
+            LoginVerify: (r) =>
+              LoginVerifyPage(h, {
                 key: AppRoute.printPath(r),
                 props: { error: r.search.error, next: r.search.next },
               }),

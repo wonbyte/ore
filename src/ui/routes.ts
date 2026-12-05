@@ -57,6 +57,13 @@ export const AppRoute = Route.union({
       next: Schema.optional(Schema.String),
     },
   }),
+  // The second factor of a sign-in, when two-factor is on.
+  LoginVerify: Route.make("/login/verify", {
+    search: {
+      error: Schema.optional(Schema.String),
+      next: Schema.optional(Schema.String),
+    },
+  }),
   Settings: Route.make("/settings", {
     search: {
       error: Schema.optional(Schema.String),
