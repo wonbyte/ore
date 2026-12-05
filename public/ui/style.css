@@ -1802,13 +1802,28 @@ time[title]:hover {
 .comment-box-body textarea {
   min-height: 7rem;
 }
-.comment-box-body form + form {
+.comment-box-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
   margin-top: 0.75rem;
-  padding-top: 0.75rem;
-  border-top: 1px solid var(--line-soft);
+}
+.comment-box-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+/* The closing form's buttons sit in the same row as the comment button. */
+.comment-box-actions > form {
+  display: contents;
 }
 .form-hint {
-  margin: 0.25rem 0 0.5rem;
+  margin: 0;
   color: var(--muted);
   font-size: 0.8rem;
 }
@@ -1874,7 +1889,7 @@ time[title]:hover {
   margin: 0;
 }
 .sidebar-actions button,
-.sidebar-actions details > summary {
+.sidebar details > summary {
   width: 100%;
   justify-content: flex-start;
 }
@@ -2090,12 +2105,22 @@ time[title]:hover {
 }
 .features {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
   margin: 3rem 0 0;
   padding: 0;
   list-style: none;
   text-align: left;
+}
+@media (min-width: 600px) {
+  .features {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 900px) {
+  .features {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 .feature {
   padding: 1.25rem;
@@ -2110,4 +2135,160 @@ time[title]:hover {
 .feature p {
   margin: 0;
   font-size: 0.875rem;
+}
+
+/* ---- toolbars and button rows -------------------------------------------- */
+
+/* Above a list: related links at the left, "New ..." at the right. */
+.list-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+.toolbar-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-left: -0.875rem;
+}
+.toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+main .toolbar-actions details,
+main .toolbar-actions details.new:not([open]) {
+  position: relative;
+  display: block;
+  margin: 0;
+}
+main .toolbar-actions details.new:not(.secondary) > summary {
+  background: var(--primary);
+  border-color: rgba(31, 35, 40, 0.15);
+  color: var(--primary-fg);
+}
+main .toolbar-actions details.new:not(.secondary) > summary:hover {
+  background: var(--primary-hover);
+}
+main .toolbar-actions details.new.secondary > summary {
+  background: var(--btn-bg);
+  border-color: var(--btn-line);
+  color: var(--fg);
+}
+main .toolbar-actions details.new.secondary > summary:hover {
+  background: var(--btn-hover);
+}
+/* An open form is a panel under its button, over the list. */
+main .toolbar-actions details[open] > form {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  right: 0;
+  z-index: 30;
+  width: min(36rem, calc(100vw - 2rem));
+  margin: 0;
+}
+
+/* A button joined to its count: [Star | 3]. */
+.button-group {
+  display: inline-flex;
+  align-items: stretch;
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-sm);
+}
+.button-group > button,
+.button-group > .button {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  box-shadow: none;
+}
+.button-group > .counter {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2rem;
+  padding: 0 0.625rem;
+  border: 1px solid var(--btn-line);
+  border-left: 0;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 0.8rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+a.counter:hover {
+  color: var(--accent);
+  text-decoration: none;
+}
+.button.static {
+  cursor: default;
+}
+.button.static:hover {
+  background: var(--btn-bg);
+}
+.icon-star::before,
+.icon-eye::before,
+.icon-fork::before {
+  content: "";
+  width: 1rem;
+  height: 1rem;
+  background: currentColor;
+  opacity: 0.75;
+  -webkit-mask: var(--icon) center / contain no-repeat;
+  mask: var(--icon) center / contain no-repeat;
+}
+.icon-star {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.75.75 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Z'/%3E%3C/svg%3E");
+}
+.icon-star[aria-pressed="true"]::before {
+  background: #e3b341;
+  opacity: 1;
+}
+.icon-eye {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 2c1.981 0 3.671.992 4.933 2.078 1.27 1.091 2.187 2.345 2.637 3.023a1.62 1.62 0 0 1 0 1.798c-.45.678-1.367 1.932-2.637 3.023C11.67 13.008 9.981 14 8 14c-1.981 0-3.671-.992-4.933-2.078C1.797 10.83.88 9.576.43 8.898a1.62 1.62 0 0 1 0-1.798c.45-.677 1.367-1.931 2.637-3.022C4.33 2.992 6.019 2 8 2ZM8 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z'/%3E%3C/svg%3E");
+}
+.icon-fork {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M5 5.372v.878c0 .414.336.75.75.75h4.5a.75.75 0 0 0 .75-.75v-.878a2.25 2.25 0 1 1 1.5 0v.878a2.25 2.25 0 0 1-2.25 2.25h-1.5v2.128a2.251 2.251 0 1 1-1.5 0V8.5h-1.5A2.25 2.25 0 0 1 3.5 6.25v-.878a2.25 2.25 0 1 1 1.5 0ZM5 3.25a.75.75 0 1 0-1.5 0 .75.75 0 0 0 1.5 0Zm6.75.75a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5Zm-3 8.75a.75.75 0 1 0-1.5 0 .75.75 0 0 0 1.5 0Z'/%3E%3C/svg%3E");
+}
+
+/* A row's own action (Delete, Revoke) sits at its right edge, centred. */
+@media (min-width: 600px) {
+  .list > li:has(> form.write:last-child) {
+    position: relative;
+    padding-right: 7.5rem;
+  }
+  .list > li > form.write:last-child {
+    position: absolute;
+    top: 50%;
+    right: 1rem;
+    margin: 0;
+    transform: translateY(-50%);
+  }
+}
+.list > li > form.write:last-child button:not(.primary) {
+  min-height: 1.75rem;
+  padding: 0 0.75rem;
+  font-size: 0.8rem;
+}
+.list > li > form.write:last-child button[aria-label^="Delete"],
+.list > li > form.write:last-child button[aria-label^="Revoke"] {
+  color: var(--danger);
+}
+.list > li > form.write:last-child button[aria-label^="Delete"]:hover,
+.list > li > form.write:last-child button[aria-label^="Revoke"]:hover {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, var(--btn-bg));
+}
+
+/* A form's submit row, on a line of its own under the fields. */
+.form-actions {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
 }

@@ -3373,7 +3373,7 @@ describe("web UI forms", () => {
       await call("GET", `/${repo}`, { headers: { cookie: browser.cookie } })
     ).text();
     expect(page).toContain(`action="/${repo}/unstar"`);
-    expect(page).toContain("2 stars");
+    expect(page).toContain('aria-label="2 stars"');
     expect(
       (
         await post(browser, `/${repo}/unstar`, { csrf: browser.csrf })
@@ -3384,7 +3384,7 @@ describe("web UI forms", () => {
       await call("GET", `/${repo}`, { headers: { cookie: browser.cookie } })
     ).text();
     expect(after).toContain(`action="/${repo}/star"`);
-    expect(after).toContain("1 star<");
+    expect(after).toContain('aria-label="1 star"');
     const list = await (
       await call("GET", `/${repo}/stargazers`, {
         headers: { cookie: browser.cookie },

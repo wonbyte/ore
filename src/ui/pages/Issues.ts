@@ -42,6 +42,7 @@ import {
   writes,
   interleave,
   timelineItem,
+  listToolbar,
 } from "../views";
 import { MAX_LABEL_DESCRIPTION, MAX_LABEL_NAME } from "../../catalog/limits";
 
@@ -346,7 +347,7 @@ export const IssuesPage = Html.component({
       const newLabel =
         listSession === null || !writes(listSession, listRole)
           ? null
-          : h.details.class("new").children(
+          : h.details.class("new secondary").children(
               h.summary("New label"),
               writeForm(
                 h,
@@ -382,22 +383,26 @@ export const IssuesPage = Html.component({
       return h.section(
         repoHeader(h, owner, name, "issues", h.queries.repo),
         formError(h, h.props.error),
-        newIssue,
-        newLabel,
-        h.p(
-          h.a
-            .attr(
-              "href",
-              AppRoute.Labels.href({ params: { owner, name }, search: {} }),
-            )
-            .children("Labels"),
-          " · ",
-          h.a
-            .attr(
-              "href",
-              AppRoute.Milestones.href({ params: { owner, name }, search: {} }),
-            )
-            .children("Milestones"),
+        listToolbar(
+          h,
+          [
+            {
+              href: AppRoute.Labels.href({
+                params: { owner, name },
+                search: {},
+              }),
+              text: "Labels",
+            },
+            {
+              href: AppRoute.Milestones.href({
+                params: { owner, name },
+                search: {},
+              }),
+              text: "Milestones",
+            },
+          ],
+          newLabel,
+          newIssue,
         ),
         h.nav
           .class("filters")
@@ -717,37 +722,57 @@ export const IssuePage = Html.component({
       const commentBox =
         !writable || session === null
           ? null
-          : h.div
-              .class("comment-box")
-              .children(
-                avatar(h, session.login),
-                h.div
-                  .class("comment-box-body")
-                  .children(
-                    lockedOut
-                      ? h.p
-                          .class("muted")
-                          .children(
-                            "This conversation is locked: only collaborators with write access can comment.",
-                          )
-                      : writeForm(
-                          h,
-                          `${base}/comments`,
-                          session.csrf,
-                          ...bodyField(h, "comment", "Add a comment"),
-                          h.p
-                            .class("form-hint")
-                            .children(
-                              "Markdown is supported: @mention people and link #issues.",
-                            ),
-                          h.button
-                            .class("primary")
-                            .attr("type", "submit")
-                            .children("Comment"),
+          : h.div.class("comment-box").children(
+              avatar(h, session.login),
+              h.div.class("comment-box-body").children(
+                lockedOut
+                  ? h.p
+                      .class("muted")
+                      .children(
+                        "This conversation is locked: only collaborators with write access can comment.",
+                      )
+                  : h.form
+                      .attrs({
+                        id: "new-comment",
+                        method: "post",
+                        action: `${base}/comments`,
+                        class: "write",
+                      })
+                      .children(
+                        h.input.attrs({
+                          type: "hidden",
+                          name: "csrf",
+                          value: session.csrf,
+                        }),
+                        ...bodyField(h, "comment", "Add a comment"),
+                      ),
+                // One row under the box: the hint at the left, then
+                // closing or reopening beside the comment button (it
+                // submits the form above through its form attribute;
+                // forms may not nest).
+                h.div.class("comment-box-footer").children(
+                  lockedOut
+                    ? null
+                    : h.p
+                        .class("form-hint")
+                        .children(
+                          "Markdown is supported: @mention people and link #issues.",
                         ),
+                  h.div.class("comment-box-actions").children(
                     stateForm,
+                    lockedOut
+                      ? null
+                      : h.button
+                          .class("primary")
+                          .attrs({
+                            type: "submit",
+                            form: "new-comment",
+                          })
+                          .children("Comment"),
                   ),
-              );
+                ),
+              ),
+            );
       // Writers' tools, in the sidebar.
       const actions =
         !writable || session === null || !writer
@@ -791,7 +816,7 @@ export const IssuePage = Html.component({
         session === null || issue === null || !writes(session, role)
           ? null
           : h.details.class("triage").children(
-              h.summary("Edit labels, assignees and milestone"),
+              h.summary("Edit details"),
               writeForm(
                 h,
                 `${base}/labels`,
