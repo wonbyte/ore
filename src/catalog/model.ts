@@ -339,6 +339,47 @@ export interface IssueRecord {
   readonly reactions?: Reactions;
   // Set while only writers may comment (src/api/locks.ts).
   readonly locked?: ConversationLock;
+  // Transfers (src/api/transfer.ts). On the issue moved away: where it
+  // went, and while moving, the transfer that froze it. On the copy: where
+  // it came from, and until the original records the move, the
+  // transfer's id (the copy is hidden until then).
+  readonly transferred?: IssueTransfer;
+  readonly transferring?: {
+    readonly id: string;
+    readonly at: string;
+    readonly by: string;
+  };
+  readonly transferredFrom?: IssueTransfer;
+  readonly pendingTransfer?: string;
+}
+
+export interface IssueTransfer {
+  readonly owner: string;
+  readonly name: string;
+  readonly generation: string;
+  readonly number: number;
+  readonly at: string;
+  readonly by: string;
+}
+
+// How long a transfer may hold an issue frozen; one that stopped midway
+// stops holding it after this.
+export const TRANSFER_FREEZE_MS = 10 * 60_000;
+
+// Why an issue takes no writes: it was moved, or is being moved. Null
+// when it takes them.
+export function transferBlock(
+  issue: IssueRecord,
+  now = Date.now(),
+): string | null {
+  if (issue.transferred !== undefined)
+    return "the issue was transferred to another repository";
+  if (
+    issue.transferring !== undefined &&
+    now - Date.parse(issue.transferring.at) < TRANSFER_FREEZE_MS
+  )
+    return "the issue is being transferred; try again shortly";
+  return null;
 }
 
 export interface ConversationLock {

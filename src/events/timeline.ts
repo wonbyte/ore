@@ -22,6 +22,7 @@ const ISSUE_ACTIONS: ReadonlySet<string> = new Set([
   "unlocked",
   "pinned",
   "unpinned",
+  "transferred",
 ]);
 
 const PULL_ACTIONS: ReadonlySet<string> = new Set([

@@ -26,8 +26,15 @@ async function setPin(context: ApiContext, pinned: boolean): Promise<Response> {
     throw new HttpError("forbidden", "only writers pin and unpin issues");
   const number = issueNumber(context);
   const issue = await context.catalog.getIssue(repo, number);
-  // Pull requests share numbers with issues but are never pinned.
-  if (issue === null) throw new HttpError("not_found", "issue not found");
+  // Pull requests share numbers with issues but are never pinned, nor
+  // are issues moved away or copies not yet complete.
+  if (issue === null || issue.pendingTransfer !== undefined)
+    throw new HttpError("not_found", "issue not found");
+  if (pinned && issue.transferred !== undefined)
+    throw new HttpError(
+      "unprocessable",
+      "the issue was transferred to another repository",
+    );
   let changed = false;
   const updated = await context.catalog.updateRepo(
     repo,
@@ -89,7 +96,12 @@ export const listPinnedIssues: ApiHandler = async (context) => {
   ]);
   return json({
     issues: found
-      .filter((issue): issue is IssueRecord => issue !== null)
+      .filter(
+        (issue): issue is IssueRecord =>
+          issue !== null &&
+          issue.transferred === undefined &&
+          issue.pendingTransfer === undefined,
+      )
       .map((issue) => issueView(issue, labels, milestones)),
   });
 };

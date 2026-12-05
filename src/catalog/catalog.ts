@@ -88,6 +88,7 @@ import {
   MAX_HOOK_DELIVERIES,
   type ReleaseRecord,
   type ReleaseSummary,
+  transferBlock,
 } from "./model";
 import {
   byteLength,
@@ -1698,18 +1699,24 @@ export class Catalog {
   }
 
   // Changes an issue under its version. `change` sees the current record
-  // on every retry and may throw an HttpError to refuse.
+  // on every retry and may throw an HttpError to refuse. An issue moved
+  // or being moved to another repository, or a copy not yet complete, is
+  // refused unless `transfer` names the transfer doing it.
   async updateIssue(
     repo: RepoRef,
     number: number,
     change: (current: IssueRecord) => IssueRecord,
     // Whether the change counts as activity (reactions do not).
-    { touch = true }: { readonly touch?: boolean } = {},
+    {
+      touch = true,
+      transfer,
+    }: { readonly touch?: boolean; readonly transfer?: string } = {},
   ): Promise<IssueRecord> {
     return withRetry(RETRIES, async () => {
       const key = keys.repoIssue(repo, number);
       const current = parse<IssueRecord>(await this.#db.get(key));
       if (current === null) throw new HttpError("not_found", "issue not found");
+      if (transfer === undefined) refuseTransferred(current.value);
       const changed = change(current.value);
       if (changed === current.value) return changed;
       const next: IssueRecord = {
@@ -1803,6 +1810,7 @@ export class Catalog {
       ]);
       const issue = parse<IssueRecord>(rawIssue);
       if (issue === null) throw new HttpError("not_found", "issue not found");
+      refuseTransferred(issue.value);
       check(issue.value);
       const index = parse<string[]>(rawIndex);
       const ids = index?.value ?? [];
@@ -1850,40 +1858,83 @@ export class Catalog {
     number: number,
     id: string,
     change: (current: IssueCommentRecord) => IssueCommentRecord,
-    // Refuses the issue as it is in the transaction (a lock); with it,
-    // the write also waits on the issue's version.
-    check?: (issue: IssueRecord) => void,
+    // Refuses the issue as it is in the transaction (a lock). The write
+    // always waits on the issue's version, so a comment of an issue being
+    // transferred is never changed after its transfer read it.
+    check: (issue: IssueRecord) => void = () => {},
   ): Promise<IssueCommentRecord> {
     return withRetry(RETRIES, async () => {
       const key = keys.issueComment(repo, number, id);
       const issueKey = keys.repoIssue(repo, number);
       const [raw, rawIssue] = await Promise.all([
         this.#db.get(key),
-        check === undefined ? null : this.#db.get(issueKey),
+        this.#db.get(issueKey),
       ]);
       const current = parse<IssueCommentRecord>(raw);
       if (current === null)
         throw new HttpError("not_found", "comment not found");
-      const issue = check === undefined ? null : parse<IssueRecord>(rawIssue);
-      if (check !== undefined) {
-        if (issue === null) throw new HttpError("not_found", "issue not found");
-        check(issue.value);
-      }
+      const issue = parse<IssueRecord>(rawIssue);
+      if (issue === null) throw new HttpError("not_found", "issue not found");
+      refuseTransferred(issue.value);
+      check(issue.value);
       const changed = change(current.value);
       if (changed === current.value) return changed;
       const next: IssueCommentRecord = { ...changed, id };
-      if (issue === null)
-        await this.#db.put(key, JSON.stringify(next), {
-          ifMatch: current.version,
-        });
-      else
-        await this.#db.commit(
-          [
-            { key: issueKey, version: issue.version },
-            { key, version: current.version },
-          ],
-          [{ key, value: JSON.stringify(next) }],
-        );
+      await this.#db.commit(
+        [
+          { key: issueKey, version: issue.version },
+          { key, version: current.version },
+        ],
+        [{ key, value: JSON.stringify(next) }],
+      );
+      return next;
+    });
+  }
+
+  // Writes a transferred issue's comments into its copy, which must be
+  // empty and still pending under `transfer`: the records a batch at a
+  // time, then their index and count with the copy, in one transaction.
+  async copyIssueComments(
+    repo: RepoRef,
+    number: number,
+    transfer: string,
+    comments: readonly IssueCommentRecord[],
+  ): Promise<IssueRecord> {
+    for (let at = 0; at < comments.length; at += 15) {
+      const batch = comments.slice(at, at + 15);
+      await withRetry(RETRIES, () =>
+        this.#db.commit(
+          batch.map((comment) => ({
+            key: keys.issueComment(repo, number, comment.id),
+            version: null,
+          })),
+          batch.map((comment) => ({
+            key: keys.issueComment(repo, number, comment.id),
+            value: JSON.stringify(comment),
+          })),
+        ),
+      );
+    }
+    return withRetry(RETRIES, async () => {
+      const issueKey = keys.repoIssue(repo, number);
+      const indexKey = keys.issueComments(repo, number);
+      const issue = parse<IssueRecord>(await this.#db.get(issueKey));
+      if (issue === null || issue.value.pendingTransfer !== transfer)
+        throw new HttpError("conflict", "the issue's copy changed meanwhile");
+      const next: IssueRecord = { ...issue.value, comments: comments.length };
+      await this.#db.commit(
+        [
+          { key: issueKey, version: issue.version },
+          { key: indexKey, version: null },
+        ],
+        [
+          { key: issueKey, value: JSON.stringify(next) },
+          {
+            key: indexKey,
+            value: JSON.stringify(comments.map((comment) => comment.id)),
+          },
+        ],
+      );
       return next;
     });
   }
@@ -3182,4 +3233,13 @@ function trimHistory(records: readonly PushRecord[]): PushRecord[] {
   )
     kept.pop();
   return kept;
+}
+
+// Refuses writes to an issue moved or being moved away, and to a copy
+// not yet complete (which is hidden).
+function refuseTransferred(issue: IssueRecord): void {
+  if (issue.pendingTransfer !== undefined)
+    throw new HttpError("not_found", "issue not found");
+  const blocked = transferBlock(issue);
+  if (blocked !== null) throw new HttpError("conflict", blocked);
 }
