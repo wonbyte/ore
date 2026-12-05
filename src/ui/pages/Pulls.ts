@@ -656,22 +656,35 @@ export const PullPage = Html.component({
           : sidebarSection(
               h,
               "Reviewers",
-              (pull.reviewers ?? []).length === 0
+              (pull.reviewers ?? []).length === 0 &&
+                (pull.teamReviewers ?? []).length === 0
                 ? h.p.class("muted").children("No reviews requested")
-                : h.ul
-                    .class("people")
-                    .children(
-                      (pull.reviewers ?? []).map((login) =>
-                        h.li
-                          .key(login)
-                          .children(
-                            avatar(h, login),
-                            h.a
-                              .attr("href", `/${encodeURIComponent(login)}`)
-                              .children(login),
-                          ),
+                : h.ul.class("people").children(
+                    ...(pull.reviewers ?? []).map((login) =>
+                      h.li
+                        .key(login)
+                        .children(
+                          avatar(h, login),
+                          h.a
+                            .attr("href", `/${encodeURIComponent(login)}`)
+                            .children(login),
+                        ),
+                    ),
+                    ...(pull.teamReviewers ?? []).map((slug) =>
+                      h.li.key(`team:${slug}`).children(
+                        avatar(h, slug),
+                        h.a
+                          .attr(
+                            "href",
+                            AppRoute.OrgTeam.href({
+                              params: { org: owner, team: slug },
+                              search: {},
+                            }),
+                          )
+                          .children(`${owner}/${slug}`),
                       ),
                     ),
+                  ),
               !mayChangeState || csrf === null
                 ? null
                 : h.details.class("reviewers-form").children(
@@ -683,13 +696,18 @@ export const PullPage = Html.component({
                       h.label
                         .attr("for", "reviewers")
                         .children(
-                          "Logins, separated by spaces or commas (empty to ask no one)",
+                          "Logins or teams (org/team), separated by spaces or commas (empty to ask no one)",
                         ),
                       h.input.attrs({
                         id: "reviewers",
                         name: "reviewers",
                         autocomplete: "off",
-                        value: (pull.reviewers ?? []).join(", "),
+                        value: [
+                          ...(pull.reviewers ?? []),
+                          ...(pull.teamReviewers ?? []).map(
+                            (slug) => `${owner}/${slug}`,
+                          ),
+                        ].join(", "),
                       }),
                       h.button
                         .class("primary")

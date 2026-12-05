@@ -49,11 +49,15 @@ export interface PullRequestEvent {
   readonly requestId: string;
   // For review activity: the review or thread concerned.
   readonly reviewId?: string;
-  // Logins the text this event wrote mentions (an edit: those it added).
+  // Logins and teams ("org/team") the text this event wrote mentions (an
+  // edit: those it added).
   readonly mentions?: readonly string[];
   readonly threadId?: string;
   // For "review_requested": the users newly asked to review.
   readonly reviewers?: readonly string[];
+  // For "review_requested": the repository owner's teams (slugs) newly
+  // asked to review.
+  readonly teams?: readonly string[];
   // For "edited": a renamed title.
   readonly title?: { readonly from: string; readonly to: string };
 }

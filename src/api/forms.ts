@@ -137,7 +137,10 @@ function withError(path: string, code: FormError): string {
 interface FormSpec {
   readonly handler: ApiHandler;
   // The JSON body for the API, from the form's fields.
-  readonly body: (form: URLSearchParams) => Record<string, unknown>;
+  readonly body: (
+    form: URLSearchParams,
+    params: RouteParams,
+  ) => Record<string, unknown>;
   // The page the form is on; once the form is read, from its fields too
   // (to reopen what was being written).
   readonly back: (params: RouteParams, form?: URLSearchParams) => string;
@@ -229,7 +232,7 @@ function formRoute(spec: FormSpec): ApiHandler {
       request: new Request(context.url.toString(), {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(spec.body(form)),
+        body: JSON.stringify(spec.body(form, context.params)),
       }),
     };
     // An archived repository refuses every form the same way.
@@ -1138,16 +1141,30 @@ export const setPullState = formRoute({
   done: pullPath,
 });
 
-// POST /<owner>/<name>/pulls/<number>/reviewers: the users asked to
-// review it, separated by spaces or commas (an empty field asks no one).
+// POST /<owner>/<name>/pulls/<number>/reviewers: the users and teams
+// (`org/team`) asked to review it, separated by spaces or commas (an
+// empty field asks no one). A team is named by its slug when its
+// organisation owns the repository; another's stays as written, and the
+// API refuses it.
 export const setPullReviewers = formRoute({
   handler: pulls.updatePull,
-  body: (form) => ({
-    reviewers: (form.get("reviewers") ?? "")
+  body: (form, params) => {
+    const names = (form.get("reviewers") ?? "")
       .split(/[\s,]+/)
-      .map((login) => login.replace(/^@/, ""))
-      .filter((login) => login !== ""),
-  }),
+      .map((name) => name.replace(/^@/, ""))
+      .filter((name) => name !== "");
+    const owner = `${(params["owner"] ?? "").toLowerCase()}/`;
+    return {
+      reviewers: names.filter((name) => !name.includes("/")),
+      teamReviewers: names
+        .filter((name) => name.includes("/"))
+        .map((name) =>
+          name.toLowerCase().startsWith(owner)
+            ? name.slice(owner.length)
+            : name,
+        ),
+    };
+  },
   back: pullPath,
   done: pullPath,
 });

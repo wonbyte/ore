@@ -78,6 +78,25 @@ describe("mentions", () => {
     expect(linkMentions("hi @al.", null)).toBe("hi [@al](/al).");
   });
 
+  it("finds @org/team mentions", () => {
+    expect(mentions("Ask @Acme/Core-Team, @acme/x. and @a.b/c")).toEqual([
+      "acme/core-team",
+      "acme/x",
+      "a.b/c",
+    ]);
+    // A team slug starts and ends with a letter or digit and is not run
+    // on by "_" or "-"; otherwise the organisation alone is mentioned. A
+    // login's trailing dot is still punctuation.
+    expect(mentions("@acme/-x @acme/ab_c @bob. @acme/a/b")).toEqual([
+      "acme",
+      "bob",
+      "acme/a",
+    ]);
+    expect(linkMentions("hi @acme/core!", null)).toBe(
+      "hi [@acme/core](/settings/orgs/acme/teams/core)!",
+    );
+  });
+
   it("counts only added mentions on an edit", () => {
     expect(newMentions("@a @b", "@b @c @a @d")).toEqual(["c", "d"]);
   });

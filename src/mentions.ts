@@ -1,5 +1,6 @@
 // Mentions and references in user-written Markdown: `@login` names a
-// user (who is notified), `#123` an issue or pull request of the same
+// user (who is notified), `@org/team` one of an organisation's teams
+// (whose members are), `#123` an issue or pull request of the same
 // repository. Both count only in prose: not inside code (fenced or
 // indented blocks, inline spans), links or autolinks, and never right
 // after a word character, so e-mail addresses and URL fragments are left
@@ -16,7 +17,8 @@ const BEFORE = /[\s([{*_~"'>]/;
 
 // A login's characters (NAME_PATTERN in src/catalog/model.ts); trailing
 // dots are taken as punctuation.
-const MENTION = /^@([a-z0-9][a-z0-9._-]*)/i;
+const MENTION =
+  /^@([a-z0-9][a-z0-9._-]*)(?:\/([a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?)(?![a-z0-9_-]))?/i;
 const MAX_LOGIN = 63;
 const REFERENCE = /^#([1-9][0-9]{0,8})(?![0-9a-z_])/i;
 
@@ -167,21 +169,29 @@ function scan(text: string): Found[] {
     }
     const match = MENTION.exec(rest);
     if (match === null) continue;
-    const login = (match[1] as string).replace(/\.+$/, "");
+    const start = i;
     i += match[0].length - 1;
+    const team = match[2];
+    // A login's trailing dots are punctuation; a team's organisation is
+    // followed by its "/".
+    const login =
+      team === undefined
+        ? (match[1] as string).replace(/\.+$/, "")
+        : (match[1] as string);
     if (login.length > MAX_LOGIN) continue;
+    const name = team === undefined ? login : `${login}/${team}`;
     out.push({
-      at: i - match[0].length + 1,
-      match: `@${login}`,
+      at: start,
+      match: `@${name}`,
       kind: "mention",
-      value: login.toLowerCase(),
+      value: name.toLowerCase(),
     });
   }
   return out;
 }
 
-// The logins a text mentions, lower case, first mention first, at most
-// MAX_MENTIONS.
+// The logins and teams ("org/team") a text mentions, lower case, first
+// mention first, at most MAX_MENTIONS.
 export function mentions(text: string): string[] {
   const found: string[] = [];
   for (const { kind, value } of scan(text))
@@ -213,10 +223,13 @@ export function linkMentions(
   let last = 0;
   for (const { at, match, kind, value } of scan(text)) {
     if (kind === "reference" && repo === null) continue;
+    const slash = value.indexOf("/");
     const href =
-      kind === "mention"
-        ? `/${value}`
-        : `/${repo?.owner}/${repo?.name}/number/${value}`;
+      kind !== "mention"
+        ? `/${repo?.owner}/${repo?.name}/number/${value}`
+        : slash === -1
+          ? `/${value}`
+          : `/settings/orgs/${value.slice(0, slash)}/teams/${value.slice(slash + 1)}`;
     out += `${text.slice(last, at)}[${match}](${href})`;
     last = at + match.length;
   }

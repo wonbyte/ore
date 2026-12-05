@@ -329,6 +329,9 @@ export interface PullRequestRecord {
   // Users asked to review it who have not reviewed since (at most
   // MAX_REVIEWERS); a review by one takes them off.
   readonly reviewers?: readonly string[];
+  // The repository owner's teams (slugs) asked to review (at most
+  // MAX_TEAM_REVIEWERS); a review by any member takes the team off.
+  readonly teamReviewers?: readonly string[];
   readonly createdAt: string;
   readonly updatedAt: string;
   // Set when the state is closed.
@@ -453,6 +456,7 @@ export interface MilestoneIssue {
 export const MAX_MILESTONES_PER_REPO = 100;
 export const MAX_BASE_MERGES = 20;
 export const MAX_REVIEWERS = 15;
+export const MAX_TEAM_REVIEWERS = 5;
 
 // What happened to an issue or pull request besides its comments and
 // reviews, newest last, at most MAX_TIMELINE (src/events/timeline.ts).
@@ -471,6 +475,8 @@ export interface TimelineEntry {
   readonly title?: { readonly from: string; readonly to: string };
   // Users newly asked to review.
   readonly reviewers?: readonly string[];
+  // Teams (slugs of the owner's) newly asked to review.
+  readonly teams?: readonly string[];
   // Closed by this pull request's merge.
   readonly pull?: number;
 }
