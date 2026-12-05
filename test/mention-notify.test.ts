@@ -178,6 +178,54 @@ describe("mentions", () => {
     expect((await inbox(owner)).notifications[0]!.action).toBe("commented");
   });
 
+  it("notify the members of a team of the repository's organisation", async () => {
+    const [admin, member, other] = await Promise.all([
+      createUser(),
+      createUser(),
+      createUser(),
+    ]);
+    const org = unique("org");
+    const elsewhere = unique("org");
+    await call("POST", "/api/orgs", {
+      token: admin.token,
+      body: { name: org },
+    });
+    await call("POST", "/api/orgs", {
+      token: other.token,
+      body: { name: elsewhere },
+    });
+    await call("PUT", `/api/orgs/${org}/members/${member.login}`, {
+      token: admin.token,
+      body: { role: "member" },
+    });
+    for (const [owner, token, login] of [
+      [org, admin.token, member.login],
+      [elsewhere, other.token, other.login],
+    ] as const) {
+      await call("POST", `/api/orgs/${owner}/teams`, {
+        token,
+        body: { name: "core" },
+      });
+      await call("PUT", `/api/orgs/${owner}/teams/core/members/${login}`, {
+        token,
+      });
+    }
+    // Another organisation's team is not this repository's to call on.
+    const name = await createRepo(admin, undefined, {
+      owner: org,
+      visibility: "public",
+    });
+    const opened = await call("POST", `/api/repos/${org}/${name}/issues`, {
+      token: admin.token,
+      body: { title: "Help", body: `cc @${org}/core and @${elsewhere}/core` },
+    });
+    expect(opened.status).toBe(201);
+    await deliver(org, name);
+    const box = await inboxWhen(member, (b) => b.notifications.length > 0);
+    expect(box.notifications[0]).toMatchObject({ reason: "mention" });
+    expect((await inbox(other)).notifications).toEqual([]);
+  });
+
   it("redirect #n to a private pull request for a signed-in browser", async () => {
     const owner = await createUser();
     const name = await createRepo(owner);

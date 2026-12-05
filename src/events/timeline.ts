@@ -60,6 +60,7 @@ export function timelineEntry(
     ...(issue?.milestone !== undefined ? { milestone: issue.milestone } : {}),
     ...(issue?.pull !== undefined ? { pull: issue.pull } : {}),
     ...(pull?.reviewers !== undefined ? { reviewers: pull.reviewers } : {}),
+    ...(pull?.teams !== undefined ? { teams: pull.teams } : {}),
   };
 }
 

@@ -482,7 +482,12 @@ export function describeTimeline(entry: TimelineEntry): string {
     case "review_dismissed":
       return "dismissed a review";
     case "review_requested":
-      return `asked ${(entry.reviewers ?? []).join(", ") || "someone"} to review`;
+      return `asked ${
+        [
+          ...(entry.reviewers ?? []),
+          ...(entry.teams ?? []).map((slug) => `the ${slug} team`),
+        ].join(", ") || "someone"
+      } to review`;
     case "auto_merge_enabled":
       return "turned on auto-merge";
     case "auto_merge_disabled":

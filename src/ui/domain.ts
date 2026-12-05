@@ -495,6 +495,7 @@ export const TimelineEntry = Schema.Struct({
     Schema.Struct({ from: Schema.String, to: Schema.String }),
   ),
   reviewers: Schema.optional(Schema.Array(Schema.String)),
+  teams: Schema.optional(Schema.Array(Schema.String)),
   pull: Schema.optional(Schema.Number),
 });
 export type TimelineEntry = typeof TimelineEntry.Type;
@@ -568,6 +569,8 @@ export const Pull = Schema.Struct({
   commits: Schema.optional(Schema.Number),
   // Users asked to review it who have not reviewed since.
   reviewers: Schema.optional(Schema.Array(Schema.String)),
+  // The owning organisation's teams (slugs) asked to review.
+  teamReviewers: Schema.optional(Schema.Array(Schema.String)),
   // How many commits of the base the head lacks, and where they forked.
   behindBy: Schema.optional(Schema.Number),
   mergeBase: Schema.optional(Schema.NullOr(Schema.String)),

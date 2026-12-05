@@ -11,6 +11,7 @@ import {
   call,
   createRepo,
   createUser,
+  unique,
   waitFor,
   type TestUser,
 } from "./helpers/api";
@@ -151,6 +152,120 @@ describe("review requests", () => {
       await call("GET", path, { token: owner.token })
     ).json()) as { reviewers?: string[] };
     expect(again.reviewers).toEqual([reviewer.login]);
+  });
+
+  it("ask a team, notify its members, and clear it when one reviews", async () => {
+    const [admin, first, second] = await Promise.all([
+      createUser(),
+      createUser(),
+      createUser(),
+    ]);
+    const org = unique("org");
+    await call("POST", "/api/orgs", {
+      token: admin.token,
+      body: { name: org },
+    });
+    for (const user of [first, second])
+      await call("PUT", `/api/orgs/${org}/members/${user.login}`, {
+        token: admin.token,
+        body: { role: "member" },
+      });
+    await call("POST", `/api/orgs/${org}/teams`, {
+      token: admin.token,
+      body: { name: "core" },
+    });
+    for (const user of [first, second])
+      await call("PUT", `/api/orgs/${org}/teams/core/members/${user.login}`, {
+        token: admin.token,
+      });
+    const name = await createRepo(admin, undefined, { owner: org });
+    const repo = `${org}/${name}`;
+    const api = `/api/repos/${repo}`;
+    const main = await push(admin, repo, "refs/heads/main");
+    await push(admin, repo, "refs/heads/topic", main);
+    const pull = (await (
+      await call("POST", `${api}/pulls`, {
+        token: admin.token,
+        body: { title: "P", head: "topic" },
+      })
+    ).json()) as { number: number };
+    const path = `${api}/pulls/${pull.number}`;
+    const ask = (teamReviewers: unknown) =>
+      call("PATCH", path, { token: admin.token, body: { teamReviewers } });
+    expect((await ask(["nobody"])).status).toBe(422);
+    expect((await ask("core")).status).toBe(422);
+    const asked = await ask(["Core"]);
+    expect(asked.status).toBe(200);
+    expect(await asked.json()).toMatchObject({ teamReviewers: ["core"] });
+
+    const inboxOf = (user: TestUser) =>
+      waitFor(async () => {
+        await runDurableObjectAlarm(
+          env.REPO_OBJECT.getByName(artifactsRepoName(org, name)),
+        );
+        const inbox = (await (
+          await call("GET", "/api/user/notifications", { token: user.token })
+        ).json()) as { notifications: { reason: string }[] };
+        return inbox.notifications.length > 0 ? inbox : undefined;
+      });
+    for (const user of [first, second])
+      expect((await inboxOf(user)).notifications[0]).toMatchObject({
+        reason: "review_requested",
+      });
+    const timeline = await waitFor(async () => {
+      const { events } = (await (
+        await call("GET", `${path}/timeline`, { token: admin.token })
+      ).json()) as { events: { action: string; teams?: string[] }[] };
+      return events.length > 0 ? events : undefined;
+    });
+    expect(timeline[0]).toMatchObject({
+      action: "review_requested",
+      teams: ["core"],
+    });
+
+    // A review by a member answers for the team.
+    expect(
+      (
+        await call("POST", `${path}/reviews`, {
+          token: first.token,
+          body: { verdict: "comment", body: "on it" },
+        })
+      ).status,
+    ).toBe(201);
+    expect(
+      (
+        (await (await call("GET", path, { token: admin.token })).json()) as {
+          teamReviewers?: string[];
+        }
+      ).teamReviewers,
+    ).toBeUndefined();
+
+    // The form takes org/team.
+    const signedIn = await call("POST", "/login", {
+      headers: { "content-type": FORM, origin: BASE },
+      rawBody: new URLSearchParams({ token: admin.token }).toString(),
+    });
+    const cookie = (signedIn.headers.get("set-cookie") ?? "").split(";")[0]!;
+    const { csrf } = (await (
+      await call("GET", "/api/session", { headers: { cookie } })
+    ).json()) as { csrf: string };
+    const form = await call("POST", `/${repo}/pulls/${pull.number}/reviewers`, {
+      headers: { cookie, "content-type": FORM, origin: BASE },
+      rawBody: new URLSearchParams({
+        csrf,
+        reviewers: `@${org}/core ${second.login}`,
+      }).toString(),
+    });
+    expect(form.headers.get("location")).toBe(`/${repo}/pulls/${pull.number}`);
+    expect(
+      await (await call("GET", path, { token: admin.token })).json(),
+    ).toMatchObject({ reviewers: [second.login], teamReviewers: ["core"] });
+    const page = await (
+      await call("GET", `/${repo}/pulls/${pull.number}`, {
+        headers: { cookie },
+      })
+    ).text();
+    expect(page).toContain(`href="/settings/orgs/${org}/teams/core"`);
   });
 
   it("refuse closed, locked and same-party requests", async () => {

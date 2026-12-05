@@ -622,6 +622,12 @@ the pull request from then on, and see it in
 event in the feed and on the timeline. Reviewing takes a reviewer off
 the list.
 
+On an organisation's repository, `{ teamReviewers }` asks up to 5 of its
+teams by slug (the form takes `org/team` among the logins). Their members
+who are still in the organisation and can read the repository are told
+the same way, and a review by any of them takes the team off. A locked
+conversation is asked writers by name, not teams.
+
 ### Mentions
 
 `@login` in an issue, pull request, comment, review or review thread
@@ -633,7 +639,11 @@ count only in prose (not in code blocks, indented or fenced, code spans,
 links or autolinks, and never right after a word character, code or a
 link, so e-mail addresses are left alone), at most 20 per text, and an
 edit, of a comment or review thread too, notifies only the people it adds
-(a comment's edit as `comment_edited`). Rendered Markdown links `@login` to the user's page and `#N` to
+(a comment's edit as `comment_edited`). `@org/team` names a team of the
+repository's organisation: its members still in the organisation who can
+read the repository are told (at most 100 per event); another
+organisation's team tells no one. Rendered Markdown links `@login` to the
+user's page, `@org/team` to the team's and `#N` to
 `/<owner>/<name>/number/N`, which redirects to the pull request with that
 number or else to the issue.
 
@@ -1248,7 +1258,7 @@ route means an admin-scoped token is required.
 | `GET /api/repos/:owner/:name/pulls?state=&author=&base=&before=&limit=` | read             | pull requests, newest first: `state` is `open` (default), `closed`, `merged` or `all`; `author`, `base` (a branch) and `reviewer` (asked to review) filter; `next` is the `before` cursor of the following page                                                                                                             |
 | `POST /api/repos/:owner/:name/pulls`                                    | write            | `{ title, body?, head, base?, headRepo?, draft? }` (base defaults to the default branch; `headRepo`: a fork whose branch `head` is, then write on the fork suffices); 409 if an open pull request already proposes that head into that base                                                                                 |
 | `GET /api/repos/:owner/:name/pulls/:number`                             | read             | one pull request with `baseSha`, `headSha`, `mergeBase`, `commits`, `behindBy`, `mergeable`, `reviewers`, the head's `ci` and, while open, `reviewDecision` and `blockers`                                                                                                                                                  |
-| `PATCH /api/repos/:owner/:name/pulls/:number`                           | author/write     | `{ title?, body?, base?, state?: "open" \| "closed", draft?, reviewers? }` (`draft` only while not merged; `reviewers` replaces who is asked to review)                                                                                                                                                                     |
+| `PATCH /api/repos/:owner/:name/pulls/:number`                           | author/write     | `{ title?, body?, base?, state?: "open" \| "closed", draft?, reviewers?, teamReviewers? }` (`draft` only while not merged; `reviewers` and `teamReviewers` replace who is asked to review)                                                                                                                                  |
 | `GET /api/repos/:owner/:name/pulls/:number/commits`                     | read             | the head's commits, oldest first (up to 250)                                                                                                                                                                                                                                                                                |
 | `GET /api/repos/:owner/:name/pulls/:number/files?patch=`                | read             | changed files with unified diffs (`patch=false` for the list alone) and each file's code `owners`; up to 300 files and 1 MiB of patches                                                                                                                                                                                     |
 | `PUT /api/repos/:owner/:name/pulls/:number/merge`                       | write            | `{ method?: "merge" \| "squash" \| "fast-forward", sha?, title?, message?, deleteHeadBranch? }`; 409 with `conflicts` when files clash, `blockers` when rules are unmet                                                                                                                                                     |
@@ -1730,6 +1740,7 @@ read for the ore-ci deploy.
 | 6bf  | Syntax highlighting in files, diffs, blame and search                                                             | done     |
 | 6bg  | Keyboard shortcuts                                                                                                | done     |
 | 6bh  | Teams: groups of an organisation's members, repository access for a team, `@org/team` in CODEOWNERS               | done     |
+| 6bi  | Team review requests and `@org/team` mentions                                                                     | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

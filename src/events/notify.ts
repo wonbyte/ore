@@ -55,6 +55,28 @@ const INBOX_WRITERS = 6;
 // Actions that make the actor a participant.
 const JOINS: ReadonlySet<string> = new Set(["opened", "commented", "reviewed"]);
 
+// Members notified through teams per event, at most.
+export const MAX_TEAM_RECIPIENTS = 100;
+
+// The members of an organisation's teams (by slug) still in it, at most
+// MAX_TEAM_RECIPIENTS; none for a user's repository.
+async function teamMembers(
+  catalog: Catalog,
+  org: string,
+  slugs: readonly string[],
+): Promise<string[]> {
+  if (slugs.length === 0) return [];
+  const [teams, members] = await Promise.all([
+    Promise.all([...new Set(slugs)].map((slug) => catalog.getTeam(org, slug))),
+    catalog.getMembers(org),
+  ]);
+  const found = new Set<string>();
+  for (const team of teams)
+    for (const login of team?.members ?? [])
+      if (members[login] !== undefined) found.add(login);
+  return [...found].slice(0, MAX_TEAM_RECIPIENTS);
+}
+
 export interface ThreadMessage {
   readonly event: IssueEvent | PullRequestEvent;
   readonly message: Message<unknown>;
@@ -98,12 +120,14 @@ export async function notifyThreads(
           : PULL_ACTIONS.has(event.action as PullRequestAction));
       // Whoever the text mentions hears of it, whatever the action (an
       // edit that adds a mention too); never the actor themselves.
+      const named = (Array.isArray(event.mentions) ? event.mentions : [])
+        .filter((login): login is string => typeof login === "string")
+        .slice(0, MAX_MENTIONS);
       const mentioned = new Set(
-        (Array.isArray(event.mentions) ? event.mentions : [])
-          .filter((login): login is string => typeof login === "string")
-          .filter((login) => login !== event.by)
-          .slice(0, MAX_MENTIONS),
+        named.filter((login) => login !== event.by && !login.includes("/")),
       );
+      // Teams ("org/team") are heard through their members.
+      const mentionedTeams = named.filter((name) => name.includes("/"));
       // Those newly asked to review a pull request hear of it, as the
       // mentioned do.
       const requested = new Set(
@@ -116,8 +140,20 @@ export async function notifyThreads(
               .slice(0, MAX_MENTIONS)
           : [],
       );
+      const requestedTeams =
+        event.type === "pull_request" &&
+        event.action === "review_requested" &&
+        Array.isArray(event.teams)
+          ? event.teams
+              .filter((slug): slug is string => typeof slug === "string")
+              .slice(0, MAX_MENTIONS)
+          : [];
       if (
-        (!wanted && mentioned.size === 0 && requested.size === 0) ||
+        (!wanted &&
+          mentioned.size === 0 &&
+          requested.size === 0 &&
+          mentionedTeams.length === 0 &&
+          requestedTeams.length === 0) ||
         typeof event.generation !== "string"
       )
         continue;
@@ -139,6 +175,23 @@ export async function notifyThreads(
           ? await catalog.getIssue(repo, event.number)
           : await catalog.getPull(repo, event.number);
       if (thread === null) continue;
+      // The members of the teams named, among the repository owner's
+      // teams, who are still in the organisation.
+      for (const login of await teamMembers(
+        catalog,
+        repo.owner,
+        mentionedTeams.flatMap((name) => {
+          const [org, slug] = name.split("/") as [string, string];
+          return org === repo.owner ? [slug] : [];
+        }),
+      ))
+        if (login !== event.by) mentioned.add(login);
+      for (const login of await teamMembers(
+        catalog,
+        repo.owner,
+        requestedTeams,
+      ))
+        if (login !== event.by) requested.add(login);
       if (wanted && JOINS.has(event.action))
         await catalog.addThreadSubscriber(repo, kind, event.number, event.by);
       const [watchers, subscribers] = wanted

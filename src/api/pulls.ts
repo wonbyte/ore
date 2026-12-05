@@ -24,6 +24,8 @@ import { artifactsErrorCode, httpErrorForArtifacts } from "../artifacts/errors";
 import {
   MAX_BASE_MERGES,
   MAX_REVIEWERS,
+  MAX_TEAM_REVIEWERS,
+  TEAM_SLUG,
   MAX_PULL_BODY_BYTES,
   MAX_PULL_TITLE,
   type MergeMethod,
@@ -718,7 +720,7 @@ export async function emit(
   by: string,
   about: Pick<
     PullRequestEvent,
-    "reviewId" | "threadId" | "mentions" | "title" | "reviewers"
+    "reviewId" | "threadId" | "mentions" | "title" | "reviewers" | "teams"
   > = {},
 ): Promise<void> {
   const event: PullRequestEvent = {
@@ -1020,6 +1022,37 @@ async function parseReviewers(
   return { logins, writers };
 }
 
+// `teamReviewers`: slugs of the owning organisation's teams, replacing
+// the list. Their members who can read the repository are asked.
+async function parseTeamReviewers(
+  context: ApiContext,
+  repo: RepoRecord,
+  value: unknown,
+): Promise<string[]> {
+  if (!Array.isArray(value) || !value.every((item) => typeof item === "string"))
+    throw new HttpError(
+      "unprocessable",
+      "teamReviewers must be a list of team slugs",
+    );
+  const slugs = [
+    ...new Set(value.map((slug) => slug.trim().toLowerCase())),
+  ].filter((slug) => slug !== "");
+  if (slugs.length > MAX_TEAM_REVIEWERS)
+    throw new HttpError(
+      "unprocessable",
+      `at most ${MAX_TEAM_REVIEWERS} teams may be asked`,
+    );
+  if (slugs.length === 0) return slugs;
+  const teams = await context.catalog.listTeams(repo.owner);
+  for (const slug of slugs)
+    if (!TEAM_SLUG.test(slug) || !teams.some((team) => team.slug === slug))
+      throw new HttpError(
+        "unprocessable",
+        `${slug} cannot review: no such team of ${repo.owner}`,
+      );
+  return slugs;
+}
+
 export const listPulls: ApiHandler = async (context) => {
   const { repo } = await loadRepo(context, "read");
   const search = context.url.searchParams;
@@ -1119,10 +1152,17 @@ export const updatePull: ApiHandler = async (context) => {
     body["reviewers"] === undefined
       ? undefined
       : await parseReviewers(context, repo, pull, body["reviewers"]);
+  const teamReviewers =
+    body["teamReviewers"] === undefined
+      ? undefined
+      : await parseTeamReviewers(context, repo, body["teamReviewers"]);
   const state = body["state"];
   if (state !== undefined && state !== "open" && state !== "closed")
     throw new HttpError("unprocessable", "state must be open or closed");
-  if (reviewers !== undefined && (state ?? pull.state) !== "open")
+  if (
+    (reviewers !== undefined || teamReviewers !== undefined) &&
+    (state ?? pull.state) !== "open"
+  )
     throw new HttpError(
       "unprocessable",
       "reviewers are asked only while the pull request is open",
@@ -1202,6 +1242,25 @@ export const updatePull: ApiHandler = async (context) => {
             ? rest
             : { ...rest, reviewers: reviewers.logins };
       }
+      if (teamReviewers !== undefined) {
+        if (current.state !== "open")
+          throw new HttpError(
+            "conflict",
+            "the pull request was merged or closed meanwhile",
+          );
+        // A team's members may not all write: a locked conversation asks
+        // writers by name.
+        const adds = teamReviewers.some(
+          (slug) => !(current.teamReviewers ?? []).includes(slug),
+        );
+        if (current.locked !== undefined && adds)
+          throw new HttpError(
+            "unprocessable",
+            "the conversation is locked: only collaborators with write access can be asked to review",
+          );
+        const { teamReviewers: _old, ...rest } = next;
+        next = teamReviewers.length === 0 ? rest : { ...rest, teamReviewers };
+      }
       // Worked out again on each attempt, from the record as it is.
       actions =
         title !== undefined || text !== undefined || base !== undefined
@@ -1235,9 +1294,13 @@ export const updatePull: ApiHandler = async (context) => {
   const asked = (updated.reviewers ?? []).filter(
     (login) => !(before.reviewers ?? []).includes(login),
   );
-  if (asked.length > 0)
+  const askedTeams = (updated.teamReviewers ?? []).filter(
+    (slug) => !(before.teamReviewers ?? []).includes(slug),
+  );
+  if (asked.length > 0 || askedTeams.length > 0)
     await emit(context, repo, updated, "review_requested", by, {
-      reviewers: asked,
+      ...(asked.length > 0 ? { reviewers: asked } : {}),
+      ...(askedTeams.length > 0 ? { teams: askedTeams } : {}),
     });
   for (const action of actions)
     await emit(
