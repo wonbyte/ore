@@ -84,7 +84,7 @@ function passkeyForm<Msg>(
         ? null
         : h.input.attrs({ type: "hidden", name: "next", value: next }),
       h.button
-        .class(primary ? "primary" : "passkey-button")
+        .attr("class", primary ? "primary" : undefined)
         .attr("type", "submit")
         .children(keyIcon(h), label),
       h.p
@@ -118,7 +118,7 @@ export const LoginPage = Html.component({
         onSuccess: ({ value }) =>
           value.github
             ? h.a
-                .class("button", "sign-in-option")
+                .class("button")
                 .attr(
                   "href",
                   `/login/oauth/github${
@@ -130,9 +130,7 @@ export const LoginPage = Html.component({
                 .children(githubIcon(h), "Continue with GitHub")
             : null,
       });
-      const hasGithub =
-        AsyncResult.isSuccess(h.queries.providers) &&
-        h.queries.providers.value.github;
+      const hasGithub = github !== null;
       return h.section.class("narrow", "sign-in").children(
         h.h1("Sign in"),
         error === undefined
@@ -185,9 +183,9 @@ export const LoginPage = Html.component({
         h.p
           .class("sign-in-help")
           .children(
-            "Make one with ",
+            "Make a token with ",
             h.code("POST /api/user/tokens"),
-            " or ask an administrator. This browser keeps only a session cookie.",
+            " or ask an administrator. This browser keeps only a session cookie, never the token.",
           ),
       );
     },
