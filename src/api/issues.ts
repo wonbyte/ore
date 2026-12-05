@@ -203,8 +203,12 @@ async function loadIssue(
   repo: RepoRecord,
 ): Promise<IssueRecord> {
   let issue = await context.catalog.getIssue(repo, numberParam(context));
-  if (issue !== null && issue.pendingTransfer !== undefined)
+  if (issue !== null && issue.pendingTransfer !== undefined) {
     issue = await completeTransfer(context.catalog, repo, issue);
+    // Completing sends no event: the copy joins the search index here.
+    if (issue !== null && issue.pendingTransfer === undefined)
+      reindexLater(context, repo, "issue", issue.number);
+  }
   if (issue === null) throw new HttpError("not_found", "issue not found");
   const blocked = transferBlock(issue);
   if (
