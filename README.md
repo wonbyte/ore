@@ -208,10 +208,47 @@ the rule allows it.
   does not bring them back. Revoking all of the user's tokens (an
   operator's `revokeExisting` included) also revokes every link made
   before, so an account an intruder linked does not outlive the
-  recovery; the user links again. One GitHub account links to one user. Owner names the UI
+  recovery; the user links again. One GitHub account links to one user.
+- The web UI can sign in with a passkey (WebAuthn), and two-factor
+  sign-in can ask for one after a token or GitHub sign-in: see
+  [Passkeys and two-factor sign-in](#passkeys-and-two-factor-sign-in). Owner names the UI
   uses for its own paths (`login`, `logout`, `api`, `admin`, `assets`,
   `health`, `new`, `settings`, `ui`, `favicon.ico`, `robots.txt`,
   `.well-known`) cannot be taken by new users or organisations.
+
+### Passkeys and two-factor sign-in
+
+A user signed in with an admin-scoped token adds passkeys on
+`/settings` (or with `POST /api/user/passkeys`): the browser makes a
+key pair on the device, unlocked with its fingerprint, face or PIN, and
+ore keeps the public key. "Sign in with a passkey" on the sign-in page
+then signs in with no token; a passkey is both factors at once (held,
+and unlocked by the person: user verification is required). ore checks
+the ceremonies itself (`src/auth/webauthn.ts`, no dependencies): ES256,
+EdDSA and RS256 keys, attestation `none`, the origin, the relying party
+(ore's host name), the signature and the signature counter.
+
+- A challenge is stored nowhere: it carries its expiry (5 minutes) and a
+  nonce under an HMAC with `PAT_PEPPER`, bound to what it serves: the
+  token adding a passkey, a sign-in's nonce cookie (`ore_webauthn`,
+  HttpOnly, SameSite=Strict, only for `/login`), or the pending session
+  a second factor completes. Each passkey keeps the last few challenges
+  it signed, so a captured sign-in cannot be sent again.
+- A passkey session writes (through CSRF-checked forms, as any session)
+  while the token that added the passkey lives, else reads; it is never
+  admin-scoped, so it cannot add passkeys or mint tokens. Deleting the
+  passkey ends its sessions; an operator's revoke-all ends every passkey
+  added before it, with its sessions.
+- Two-factor sign-in (on `/settings`, or `PUT /api/user/two-factor`)
+  makes a token or GitHub sign-in to the web UI wait for a passkey: the
+  browser gets a pending session (10 minutes) that lets nothing in, and
+  `/login/verify` exchanges it for a full one once a passkey of the same
+  user answers. Turning it on takes a live passkey, and the last one
+  cannot be deleted while it is on. It covers the web UI only: a token
+  used directly with the API or git is a credential on its own, as
+  before, so keep tokens as safe as ever.
+- Up to 10 passkeys per user; adding, deleting and the switch take an
+  admin-scoped token.
 
 ### Storage
 
@@ -1241,6 +1278,9 @@ route means an admin-scoped token is required.
 | `POST /:owner/:name/pulls/:number/threads/:id/resolve`                  | session + CSRF       | form `csrf`, `resolved` (`true`, `false`); 303 to the thread                                                                                                                                                                                                                                                                |
 | `POST /:owner/:name/pulls/:number/threads/:id/edit`                     | session + CSRF       | form `csrf`, `body`, `shown`: change a review thread's opening comment (its author); 303 to the thread                                                                                                                                                                                                                      |
 | `POST /:owner/:name/pulls/:number/threads/:id/comments/:id/edit`        | session + CSRF       | form `csrf`, `body`, `shown`: change a reply in a review thread (its author); 303 to the thread                                                                                                                                                                                                                             |
+| `GET /api/auth/passkey-options`                                         | none / pending       | `?purpose=signin` (sets the nonce cookie) or `verify` (needs the pending session): options for `navigator.credentials.get`                                                                                                                                                                                                  |
+| `POST /login/passkey`                                                   | none                 | form `credential`, `next`: sign in with a passkey (same-origin only); 303                                                                                                                                                                                                                                                   |
+| `POST /login/verify`                                                    | pending session      | form `credential`, `next`: the second factor of a two-factor sign-in; 303                                                                                                                                                                                                                                                   |
 | `GET /api/auth/providers`                                               | none                 | `{ github }`: whether signing in with GitHub is on                                                                                                                                                                                                                                                                          |
 | `GET /api/user/github`                                                  | PAT                  | `{ available, account: { id, login, linkedAt } \| null }`: the caller's linked GitHub account                                                                                                                                                                                                                               |
 | `DELETE /api/user/github`                                               | PAT (admin)          | unlink it; ends sessions it started                                                                                                                                                                                                                                                                                         |
@@ -1257,6 +1297,11 @@ route means an admin-scoped token is required.
 | `POST /api/user/replies`                                                | PAT(write)           | `{ title, body }`: save a reply (409 past 30, or when they would not fit one value); 201 the reply                                                                                                                                                                                                                          |
 | `PATCH /api/user/replies/:id`                                           | PAT(write)           | `{ title?, body? }`: change one; the reply                                                                                                                                                                                                                                                                                  |
 | `DELETE /api/user/replies/:id`                                          | PAT(write)           | delete one; 204                                                                                                                                                                                                                                                                                                             |
+| `GET /api/user/passkeys`                                                | PAT                  | `{ passkeys, required }`: the caller's passkeys (`id`, `name`, `createdAt`, `lastUsedAt?`) and whether two-factor is on                                                                                                                                                                                                     |
+| `GET /api/user/passkeys/options`                                        | PAT (admin)          | options for `navigator.credentials.create`, the challenge bound to the token                                                                                                                                                                                                                                                |
+| `POST /api/user/passkeys`                                               | PAT (admin)          | `{ name?, credential }`: add a passkey; 409 if it is in use or past 10; 201 the passkey                                                                                                                                                                                                                                     |
+| `DELETE /api/user/passkeys/:id`                                         | PAT (admin)          | delete one; 409 for the last while two-factor is on                                                                                                                                                                                                                                                                         |
+| `PUT /api/user/two-factor`                                              | PAT (admin)          | `{ required }`: two-factor sign-in on or off; 409 turning it on with no passkey                                                                                                                                                                                                                                             |
 | `GET /api/user/keys`                                                    | PAT                  | list the caller's SSH keys (`id`, `title`, `type`, `fingerprint`, `key`, `createdAt`)                                                                                                                                                                                                                                       |
 | `POST /api/user/keys`                                                   | PAT (admin)          | `{ key, title? }`: add a public key (one `.pub` line; the title defaults to its comment); 409 if the key is in use                                                                                                                                                                                                          |
 | `DELETE /api/user/keys/:id`                                             | PAT (admin)          | delete an SSH key                                                                                                                                                                                                                                                                                                           |
@@ -1646,59 +1691,60 @@ read for the ore-ci deploy.
 
 ## Code layout
 
-| File                                              | Purpose                                                        |
-| ------------------------------------------------- | -------------------------------------------------------------- |
-| `src/index.ts`                                    | Worker entry: git, then UI pages, then the API; queue handler  |
-| `src/ci/config.ts`                                | The `.ore/ci.json` format and its validation                   |
-| `src/ci/trigger.ts`, `client.ts`, `contract.ts`   | Starting runs, the ore-ci client and the shared contract       |
-| `src/ci/secrets.ts`, `sealed.ts`                  | Which runs get secrets; AES-GCM sealing shared with ore-ci     |
-| `src/api/ci.ts`                                   | The CI runs API                                                |
-| `ci/src/pipeline.ts`                              | ore-ci's Workflow: the steps, in order, in Sandbox containers  |
-| `ci/src/api.ts`, `records.ts`                     | ore-ci's internal routes and step records in R2                |
-| `src/git/proxy.ts`                                | The smart HTTP proxy: auth, forwarding, push inspection, probe |
-| `src/git/lfs.ts`                                  | Git LFS: batch API, transfer tokens, objects in R2             |
-| `src/git/receive.ts`                              | Push command list and status report parsing, with size caps    |
-| `src/git/policy.ts`                               | Roles and branch rules                                         |
-| `src/git/refs.ts`                                 | Ref name validation and branch patterns                        |
-| `src/pktline.ts`                                  | pkt-line encoder, streaming reader, side-band framing          |
-| `src/auth/pat.ts`                                 | Personal access tokens: mint, hash, verify                     |
-| `src/auth/credentials.ts`                         | Basic and Bearer parsing                                       |
-| `src/auth/principal.ts`                           | Who is calling, and the scope cap                              |
-| `src/ssh/gateway.ts`, `container.ts`              | SSH gateway: signed requests, connect handler, container       |
-| `ssh/*.go`, `ssh/Dockerfile`                      | ore-ssh, the gateway's SSH server, and its image               |
-| `src/auth/session.ts`, `src/api/session.ts`       | Browser sessions; signing in and out                           |
-| `src/api/forms.ts`                                | Web UI forms: CSRF-checked writes through the API's handlers   |
-| `src/auth/github.ts`, `src/api/oauth.ts`          | Signing in with a linked GitHub account (OAuth with PKCE)      |
-| `src/ui/App.ts`, `routes.ts`, `pages/*.ts`        | The web UI: root component, routes and pages (Effect UI)       |
-| `src/ui/api.ts`, `domain.ts`, `views.ts`          | The UI's API queries and their schemas; shared views           |
-| `src/ui/render.ts`                                | Server rendering of a page request                             |
-| `ui/client.ts`, `ui/vite.config.ts`               | The browser entry (hydration) and its build                    |
-| `public/ui/style.css`                             | The UI's stylesheet, served as a static asset                  |
-| `src/catalog/stratadb.ts`                         | Typed stratadb HTTP client with conditions and retries         |
-| `src/catalog/model.ts`                            | Records and key layout                                         |
-| `src/catalog/catalog.ts`                          | Every catalog read and write                                   |
-| `src/artifacts/repo-object.ts`                    | Durable Object: token cache, event outbox and feed, push lock  |
-| `src/artifacts/errors.ts`                         | Artifacts error codes to HTTP errors                           |
-| `src/api/handlers.ts`, `routes.ts`, `router.ts`   | The control plane                                              |
-| `src/api/refs.ts`                                 | The refs API (branches and tags)                               |
-| `src/api/pulls.ts`                                | Pull requests: open, compare, merge                            |
-| `src/api/reviews.ts`, `blockers.ts`, `blocker.ts` | Reviews, threads, comments; what stands between a PR and merge |
-| `src/api/checks.ts`, `suggestions.ts`             | Posted checks; applying suggestions as a commit                |
-| `src/api/issues.ts`                               | Issues, comments, labels; closing issues from a merge          |
-| `src/api/events.ts`                               | The event feed                                                 |
-| `src/api/browse.ts`                               | Directory listings and file text for browsing                  |
-| `src/git/edit.ts`                                 | Looking up and replacing files and lines in a tree             |
-| `src/git/graph.ts`, `diff.ts`, `merge.ts`         | Merge base, tree and line diffs, file-level three-way merge    |
-| `src/git/objects.ts`                              | Writing trees, commits and packfiles                           |
-| `src/git/upstream.ts`                             | Artifacts over smart HTTP: tokens, ls-refs, single-ref updates |
-| `src/events/*.ts`                                 | Push, pull request, check and issue events                     |
-| `src/events/consumer.ts`                          | The queue consumer                                             |
-| `src/http.ts`, `errors.ts`, `log.ts`              | Responses, errors, structured logs                             |
-| `test/helpers/fake-stratadb.ts`                   | In-memory stratadb for the suite                               |
-| `test/helpers/git-objects.ts`                     | Git objects and packfiles in TypeScript                        |
-| `scripts/e2e.sh`                                  | Real git client against `wrangler dev`                         |
-| `scripts/deploy.sh`, `scripts/smoke.mjs`          | Deploy with secrets; read-only smoke test                      |
-| `docs/runbook.md`                                 | Operating instructions                                         |
+| File                                                                   | Purpose                                                        |
+| ---------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `src/index.ts`                                                         | Worker entry: git, then UI pages, then the API; queue handler  |
+| `src/ci/config.ts`                                                     | The `.ore/ci.json` format and its validation                   |
+| `src/ci/trigger.ts`, `client.ts`, `contract.ts`                        | Starting runs, the ore-ci client and the shared contract       |
+| `src/ci/secrets.ts`, `sealed.ts`                                       | Which runs get secrets; AES-GCM sealing shared with ore-ci     |
+| `src/api/ci.ts`                                                        | The CI runs API                                                |
+| `ci/src/pipeline.ts`                                                   | ore-ci's Workflow: the steps, in order, in Sandbox containers  |
+| `ci/src/api.ts`, `records.ts`                                          | ore-ci's internal routes and step records in R2                |
+| `src/git/proxy.ts`                                                     | The smart HTTP proxy: auth, forwarding, push inspection, probe |
+| `src/git/lfs.ts`                                                       | Git LFS: batch API, transfer tokens, objects in R2             |
+| `src/git/receive.ts`                                                   | Push command list and status report parsing, with size caps    |
+| `src/git/policy.ts`                                                    | Roles and branch rules                                         |
+| `src/git/refs.ts`                                                      | Ref name validation and branch patterns                        |
+| `src/pktline.ts`                                                       | pkt-line encoder, streaming reader, side-band framing          |
+| `src/auth/pat.ts`                                                      | Personal access tokens: mint, hash, verify                     |
+| `src/auth/credentials.ts`                                              | Basic and Bearer parsing                                       |
+| `src/auth/principal.ts`                                                | Who is calling, and the scope cap                              |
+| `src/ssh/gateway.ts`, `container.ts`                                   | SSH gateway: signed requests, connect handler, container       |
+| `ssh/*.go`, `ssh/Dockerfile`                                           | ore-ssh, the gateway's SSH server, and its image               |
+| `src/auth/session.ts`, `src/api/session.ts`                            | Browser sessions; signing in and out                           |
+| `src/api/forms.ts`                                                     | Web UI forms: CSRF-checked writes through the API's handlers   |
+| `src/auth/webauthn.ts`, `src/auth/challenge.ts`, `src/api/passkeys.ts` | Passkeys and two-factor sign-in                                |
+| `src/auth/github.ts`, `src/api/oauth.ts`                               | Signing in with a linked GitHub account (OAuth with PKCE)      |
+| `src/ui/App.ts`, `routes.ts`, `pages/*.ts`                             | The web UI: root component, routes and pages (Effect UI)       |
+| `src/ui/api.ts`, `domain.ts`, `views.ts`                               | The UI's API queries and their schemas; shared views           |
+| `src/ui/render.ts`                                                     | Server rendering of a page request                             |
+| `ui/client.ts`, `ui/vite.config.ts`                                    | The browser entry (hydration) and its build                    |
+| `public/ui/style.css`                                                  | The UI's stylesheet, served as a static asset                  |
+| `src/catalog/stratadb.ts`                                              | Typed stratadb HTTP client with conditions and retries         |
+| `src/catalog/model.ts`                                                 | Records and key layout                                         |
+| `src/catalog/catalog.ts`                                               | Every catalog read and write                                   |
+| `src/artifacts/repo-object.ts`                                         | Durable Object: token cache, event outbox and feed, push lock  |
+| `src/artifacts/errors.ts`                                              | Artifacts error codes to HTTP errors                           |
+| `src/api/handlers.ts`, `routes.ts`, `router.ts`                        | The control plane                                              |
+| `src/api/refs.ts`                                                      | The refs API (branches and tags)                               |
+| `src/api/pulls.ts`                                                     | Pull requests: open, compare, merge                            |
+| `src/api/reviews.ts`, `blockers.ts`, `blocker.ts`                      | Reviews, threads, comments; what stands between a PR and merge |
+| `src/api/checks.ts`, `suggestions.ts`                                  | Posted checks; applying suggestions as a commit                |
+| `src/api/issues.ts`                                                    | Issues, comments, labels; closing issues from a merge          |
+| `src/api/events.ts`                                                    | The event feed                                                 |
+| `src/api/browse.ts`                                                    | Directory listings and file text for browsing                  |
+| `src/git/edit.ts`                                                      | Looking up and replacing files and lines in a tree             |
+| `src/git/graph.ts`, `diff.ts`, `merge.ts`                              | Merge base, tree and line diffs, file-level three-way merge    |
+| `src/git/objects.ts`                                                   | Writing trees, commits and packfiles                           |
+| `src/git/upstream.ts`                                                  | Artifacts over smart HTTP: tokens, ls-refs, single-ref updates |
+| `src/events/*.ts`                                                      | Push, pull request, check and issue events                     |
+| `src/events/consumer.ts`                                               | The queue consumer                                             |
+| `src/http.ts`, `errors.ts`, `log.ts`                                   | Responses, errors, structured logs                             |
+| `test/helpers/fake-stratadb.ts`                                        | In-memory stratadb for the suite                               |
+| `test/helpers/git-objects.ts`                                          | Git objects and packfiles in TypeScript                        |
+| `scripts/e2e.sh`                                                       | Real git client against `wrangler dev`                         |
+| `scripts/deploy.sh`, `scripts/smoke.mjs`                               | Deploy with secrets; read-only smoke test                      |
+| `docs/runbook.md`                                                      | Operating instructions                                         |
 
 ## Roadmap
 
@@ -1788,6 +1834,7 @@ read for the ore-ci deploy.
 | 6bi  | Team review requests and `@org/team` mentions                                                                     | done     |
 | 6bj  | Search across repositories                                                                                        | done     |
 | 6bk  | Saved replies and a command palette                                                                               | done     |
+| 6bl  | Passkeys and two-factor sign-in                                                                                   | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

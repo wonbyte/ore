@@ -2846,3 +2846,53 @@ main details.edit-reply {
   gap: 0.5rem 1.25rem;
   margin: 0 0 1.5rem;
 }
+
+/* ---- passkeys ---------------------------------------------------------------- */
+
+/* A passkey needs the script that asks the browser for one. */
+.passkey-form,
+.passkey-only {
+  display: none;
+}
+.js .passkey-form,
+.js .passkey-only {
+  display: block;
+}
+.js .no-script {
+  display: none;
+}
+section.sign-in .passkey-form {
+  margin: 0 0 0.25rem;
+}
+section.sign-in .passkey-button {
+  width: 100%;
+}
+.passkey-status:empty {
+  display: none;
+}
+.passkey-status {
+  margin: 0.5rem 0 0;
+  font-size: 0.8125rem;
+}
+/* "or use a token": a rule with words in it. */
+section.sign-in p.or {
+  display: none;
+}
+.js section.sign-in p.or {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 1.25rem 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+section.sign-in p.or::before,
+section.sign-in p.or::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--line-soft);
+}
+section.sign-in form.cancel {
+  margin-top: 1rem;
+  text-align: center;
+}

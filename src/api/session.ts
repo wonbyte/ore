@@ -18,6 +18,7 @@ import {
 import { HttpError, isHttpError } from "../errors";
 import { json } from "../http";
 import type { ApiContext, ApiHandler } from "./handlers";
+import { needsSecondFactor, pendingCookie, verifyPage } from "./passkeys";
 
 const MAX_FORM_BYTES = 4096;
 
@@ -112,14 +113,22 @@ export const login: ApiHandler = async (context) => {
   // Signing in over a live session ends that one.
   const previous = await currentSession(context);
   if (previous !== null) await context.catalog.deleteSession(previous);
+  // With two-factor on, the session waits for a passkey first.
+  const pending = await needsSecondFactor(context.catalog, principal.user);
   const value = await createSession(
     context.catalog,
     context.env.PAT_PEPPER,
     principal.user.login,
     { patId: principal.pat.id },
+    new Date(),
+    pending,
   );
-  context.logger.info("session.created", { login: principal.user.login });
-  return redirect(next, sessionCookie(context.url, value));
+  context.logger.info(pending ? "session.pending" : "session.created", {
+    login: principal.user.login,
+  });
+  return pending
+    ? redirect(verifyPage(next), pendingCookie(context.url, value))
+    : redirect(next, sessionCookie(context.url, value));
 };
 
 export const logout: ApiHandler = async (context) => {

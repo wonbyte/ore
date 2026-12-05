@@ -47,6 +47,7 @@ import * as suggestions from "./suggestions";
 import type { RouteParams } from "./router";
 import * as replies from "./replies";
 import * as sshkeys from "./sshkeys";
+import * as passkeys from "./passkeys";
 import { readForm, redirect, sameOrigin } from "./session";
 
 // Room for an issue body (32 KiB) URL-encoded, with the other fields.
@@ -104,6 +105,11 @@ export type FormError =
   | "same-name"
   | "too-many-pins"
   | "too-many-replies"
+  | "passkey-invalid"
+  | "passkey-taken"
+  | "too-many-passkeys"
+  | "passkey-required"
+  | "no-passkey"
   | "transfer-refused";
 
 function errorCode(status: number): FormError | null {
@@ -184,7 +190,9 @@ function formRoute(spec: FormSpec): ApiHandler {
     const hook = context.params["hook"];
     const release = context.params["release"];
     const team = context.params["team"];
+    const passkey = context.params["passkey"];
     if (
+      (passkey !== undefined && !passkeys.CREDENTIAL_ID.test(passkey)) ||
       (team !== undefined && !TEAM_SLUG.test(team)) ||
       RESERVED_OWNER_NAMES.has(context.params["owner"] ?? "") ||
       (org !== undefined && !/^[a-z0-9][a-z0-9._-]{0,62}$/.test(org)) ||
@@ -1598,6 +1606,49 @@ export const deleteSshKey = formRoute({
   body: () => ({}),
   back: () => "/settings",
   done: () => "/settings?done=key-deleted",
+});
+
+// Passkeys and two-factor sign-in (src/api/passkeys.ts), on /settings.
+// The page's script fills `credential` from navigator.credentials.create.
+export const addPasskey = formRoute({
+  handler: passkeys.addPasskey,
+  body: (form) => ({
+    name: form.get("name") ?? "",
+    credential: form.get("credential") ?? "",
+  }),
+  back: () => "/settings",
+  done: () => "/settings?done=passkey-added",
+  refusal: (status, message) =>
+    status === 422 && !/^name/.test(message)
+      ? "passkey-invalid"
+      : status === 409 && /already in use/.test(message)
+        ? "passkey-taken"
+        : status === 409 && /as many/.test(message)
+          ? "too-many-passkeys"
+          : undefined,
+  maxBytes: 32 * 1024,
+});
+
+// POST /settings/passkeys/:passkey/delete
+export const deletePasskey = formRoute({
+  handler: (context) =>
+    passkeys.deletePasskey({
+      ...context,
+      params: { ...context.params, id: context.params["passkey"] ?? "" },
+    }),
+  body: () => ({}),
+  back: () => "/settings",
+  done: () => "/settings?done=passkey-deleted",
+  refusal: (status) => (status === 409 ? "passkey-required" : undefined),
+});
+
+// POST /settings/two-factor: required=on turns it on, anything else off.
+export const setTwoFactor = formRoute({
+  handler: passkeys.setTwoFactor,
+  body: (form) => ({ required: form.get("required") === "on" }),
+  back: () => "/settings",
+  done: () => "/settings?done=two-factor",
+  refusal: (status) => (status === 409 ? "no-passkey" : undefined),
 });
 
 // Saved replies (src/api/replies.ts), on /settings/replies.

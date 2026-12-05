@@ -60,6 +60,7 @@ import {
   Tokens,
   SavedReplies,
   SshKeys,
+  Passkeys,
   Threads,
   Thread,
   ThreadReply,
@@ -265,6 +266,22 @@ export class ListSshKeys extends Query.Service<ListSshKeys>()(
     Effect.gen(function* () {
       const ore = yield* Ore;
       return () => ore.get("/user/keys", SshKeys);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+export class ListPasskeys extends Query.Service<ListPasskeys>()(
+  "ore/ListPasskeys",
+  {
+    success: Passkeys,
+    error: ApiError,
+    staleTime: "0 millis",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return () => ore.get("/user/passkeys", Passkeys);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

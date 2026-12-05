@@ -12,6 +12,9 @@
 //   {ore:user:<login>}:ssh-keys                   SshKeyRecord[]: the user's SSH public keys
 //   {ore:user:<login>}:work                       WorkEntry[]: issues and pull requests the user takes part in
 //   {ore:ssh-key:<sha256 hex>}                    SshKeyClaim: whose key a fingerprint is
+//   {ore:user:<login>}:passkeys                   PasskeySet: the user's passkeys, and whether sign-in requires one
+//   {ore:passkey:<sha256 hex>}                    PasskeyClaim: whose passkey a credential id is
+//   {ore:user:<login>}:replies                    SavedReply[]: the user's saved replies
 //   {ore:owner:<name>}                            OwnerRecord: reserves a name for a user or an org
 //   {ore:generation:<id>}                         home ("<owner>/<name>") of a moved repository
 //   {ore:owner:<name>}:repos                      string[] of repository names under the owner
@@ -64,6 +67,7 @@ import type { Reactions } from "../reactions";
 import type { Sealed } from "../ci/sealed";
 import type { BranchRules, Role } from "../git/policy";
 import type { PatRecord } from "../auth/pat";
+import type { StoredKey } from "../auth/webauthn";
 
 export interface UserRecord {
   readonly login: string;
@@ -534,6 +538,12 @@ export interface SessionRecord {
   readonly login: string;
   readonly patId?: string;
   readonly githubId?: string;
+  // Started with one of the user's passkeys (src/api/passkeys.ts).
+  readonly passkeyId?: string;
+  // Signed in with a token or GitHub, waiting for the passkey the user
+  // requires (two-factor): a pending session lets nothing in, and lives
+  // minutes. Once the passkey answers, a new session replaces it.
+  readonly pending?: true;
   readonly createdAt: string;
   readonly expiresAt: string;
 }
@@ -565,6 +575,43 @@ export interface SshKeyClaim {
 }
 
 export const MAX_SSH_KEYS_PER_USER = 50;
+
+// A passkey (WebAuthn credential) a user signs in with. The user's set is
+// the truth; the claim, keyed by the SHA-256 of the credential id, finds
+// the user at sign-in (a passkey names no user), and keeps one credential
+// from belonging to two users. Added from a session started with an
+// admin-scoped token (`patId`): like a linked GitHub account, a passkey
+// session writes while that token lives, else reads. A revoke-all ends
+// every passkey added before it.
+export interface PasskeyRecord {
+  // The credential id, base64url.
+  readonly id: string;
+  readonly name: string;
+  readonly key: StoredKey;
+  readonly signCount: number;
+  readonly createdAt: string;
+  readonly lastUsedAt?: string;
+  // The token that added it: a passkey session writes while it lives.
+  readonly patId: string;
+  // The last few challenges it signed, so a captured sign-in cannot be
+  // sent again while its challenge is fresh.
+  readonly used?: readonly string[];
+}
+
+// A user's passkeys, and whether signing in with a token or GitHub also
+// takes one of them (two-factor).
+export interface PasskeySet {
+  readonly passkeys: readonly PasskeyRecord[];
+  readonly required?: boolean;
+}
+
+export interface PasskeyClaim {
+  readonly login: string;
+  readonly id: string;
+}
+
+export const MAX_PASSKEYS_PER_USER = 10;
+export const MAX_PASSKEY_NAME = 64;
 export const MAX_SSH_KEY_TITLE = 100;
 
 // The GitHub account a user may sign in with (src/api/oauth.ts). The id
@@ -972,6 +1019,8 @@ export const keys = {
   github: (id: string) => `{ore:github:${id}}`,
   userSshKeys: (login: string) => `{ore:user:${login}}:ssh-keys`,
   sshKey: (digest: string) => `{ore:ssh-key:${digest}}`,
+  userPasskeys: (login: string) => `{ore:user:${login}}:passkeys`,
+  passkey: (digest: string) => `{ore:passkey:${digest}}`,
   session: (id: string) => `{ore:session:${id}}`,
   userSessions: (login: string) => `{ore:user:${login}}:sessions`,
   owner: (name: string) => `{ore:owner:${name}}`,

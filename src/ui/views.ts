@@ -295,6 +295,14 @@ const FORM_ERRORS: Record<string, string> = {
     "That is not a public key ore accepts: paste one line of a .pub file (Ed25519, ECDSA, a security key, or RSA of 2048 bits or more), never the private key.",
   "key-taken": "That key is already in use, by you or by someone else.",
   "too-many-keys": "You have as many SSH keys as you may: delete one first.",
+  "passkey-invalid":
+    "That passkey was not accepted: the request expired or the device answered something ore does not take. Try again.",
+  "passkey-taken": "That passkey is already added.",
+  "too-many-passkeys":
+    "You have as many passkeys as you may: delete one first.",
+  "passkey-required":
+    "Two-factor sign-in needs a passkey: turn it off before deleting your last one.",
+  "no-passkey": "Add a passkey before turning on two-factor sign-in.",
   "too-many-replies":
     "You have as many saved replies as you may, or they are too long together: delete or shorten one first.",
   "label-exists": "A label with that name already exists.",

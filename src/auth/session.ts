@@ -21,6 +21,8 @@ import type { SessionRecord } from "../catalog/model";
 import { hashPatSecret, mintPat, verifyPatSecret } from "./pat";
 
 export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
+// A pending session (waiting for the passkey two-factor requires).
+export const PENDING_TTL_SECONDS = 10 * 60;
 const COOKIE_PATTERN = /^([a-z0-9]{16})\.([a-z0-9]{40})$/;
 
 // "__Host-" makes the browser refuse the cookie unless it is Secure, has
@@ -45,9 +47,13 @@ export function readCookie(request: Request, name: string): string | null {
   return null;
 }
 
-export function sessionCookie(url: URL, value: string): string {
+export function sessionCookie(
+  url: URL,
+  value: string,
+  seconds = SESSION_TTL_SECONDS,
+): string {
   const secure = url.protocol === "https:" ? "; Secure" : "";
-  return `${cookieName(url)}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_TTL_SECONDS}${secure}`;
+  return `${cookieName(url)}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${seconds}${secure}`;
 }
 
 export function clearedCookie(url: URL): string {
@@ -55,9 +61,12 @@ export function clearedCookie(url: URL): string {
   return `${cookieName(url)}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`;
 }
 
-// How a session was started: with a token or a linked GitHub account.
+// How a session was started: with a token, a linked GitHub account or a
+// passkey.
 export type SessionOrigin =
-  { readonly patId: string } | { readonly githubId: string };
+  | { readonly patId: string }
+  | { readonly githubId: string }
+  | { readonly passkeyId: string };
 
 // Starts a session for `login`; returns the cookie value.
 export async function createSession(
@@ -66,18 +75,19 @@ export async function createSession(
   login: string,
   origin: SessionOrigin,
   now = new Date(),
+  pending = false,
 ): Promise<string> {
   // The token alphabet and lengths serve sessions as well.
   const { id, secret } = mintPat();
+  const seconds = pending ? PENDING_TTL_SECONDS : SESSION_TTL_SECONDS;
   const record: SessionRecord = {
     id,
     hash: await hashSessionSecret(pepper, secret),
     login,
     ...origin,
+    ...(pending ? { pending: true as const } : {}),
     createdAt: now.toISOString(),
-    expiresAt: new Date(
-      now.getTime() + SESSION_TTL_SECONDS * 1000,
-    ).toISOString(),
+    expiresAt: new Date(now.getTime() + seconds * 1000).toISOString(),
   };
   await catalog.putSession(record);
   return `${id}.${secret}`;
