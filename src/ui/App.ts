@@ -27,6 +27,7 @@ import { FileEditPage } from "./pages/FileEdit";
 import { ComparePage } from "./pages/Compare";
 import { ForkPage, ForksPage } from "./pages/Fork";
 import { MilestonesPage } from "./pages/Milestones";
+import { SavedRepliesPage } from "./pages/SavedReplies";
 import { StargazersPage, StarsPage } from "./pages/Stars";
 import { ExplorePage } from "./pages/Explore";
 import { SiteSearchPage } from "./pages/SiteSearch";
@@ -107,6 +108,17 @@ export const App = Html.component({
                   : {}),
               }),
             ),
+          // Opens the command palette (ui/palette.ts); shown once the
+          // script that runs it has loaded.
+          h.button
+            .class("quiet", "palette-button")
+            .attrs({
+              type: "button",
+              "data-open-palette": "",
+              "aria-label": "Open the command palette",
+              title: "Command palette",
+            })
+            .children(h.kbd("Ctrl K")),
           AsyncResult.match(h.queries.me, {
             onInitial: () => null,
             onFailure: () => null,
@@ -171,6 +183,11 @@ export const App = Html.component({
               }),
             Settings: (r) =>
               SettingsPage(h, {
+                key: AppRoute.printPath(r),
+                props: { error: r.search.error, done: r.search.done },
+              }),
+            SavedReplies: (r) =>
+              SavedRepliesPage(h, {
                 key: AppRoute.printPath(r),
                 props: { error: r.search.error, done: r.search.done },
               }),
@@ -508,9 +525,54 @@ export const App = Html.component({
             .children("Keyboard shortcuts ", h.kbd("?")),
         ),
         shortcutsDialog(h),
+        paletteDialog(h),
       ),
   })
   .pipe(Component.provide(CurrentUser.layer));
+
+// The command palette Ctrl+K opens (ui/palette.ts), which fills the list
+// as the field is typed in. Its form keeps Enter from submitting.
+function paletteDialog<Msg>(h: Html.H<Msg>) {
+  return h.dialog
+    .class("palette")
+    .attr("id", "palette")
+    .attr("aria-label", "Command palette")
+    .children(
+      h.form
+        .attr("method", "dialog")
+        .class("palette-form")
+        .children(
+          h.input.attrs({
+            id: "palette-input",
+            type: "text",
+            role: "combobox",
+            "aria-expanded": "true",
+            "aria-controls": "palette-list",
+            "aria-autocomplete": "list",
+            "aria-label": "Command or search",
+            placeholder: "Go to a page, run a command, or search",
+            autocomplete: "off",
+            spellcheck: "false",
+          }),
+        ),
+      h.ul
+        .class("palette-list")
+        .attr("id", "palette-list")
+        .attr("role", "listbox")
+        .attr("aria-label", "Commands"),
+      h.p
+        .class("palette-foot")
+        .children(
+          h.kbd("↑"),
+          h.kbd("↓"),
+          " to move · ",
+          h.kbd("Enter"),
+          " to go · ",
+          h.kbd("Esc"),
+          " to close",
+        ),
+    );
+}
 
 // The help dialog "?" opens (ui/shortcuts.ts): every shortcut, by group.
 // Closed until then; its form closes it without a request.

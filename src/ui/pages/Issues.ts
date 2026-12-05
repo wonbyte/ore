@@ -45,6 +45,7 @@ import {
   listToolbar,
 } from "../views";
 import { MAX_LABEL_DESCRIPTION, MAX_LABEL_NAME } from "../../catalog/limits";
+import { SavedRepliesMenu } from "./SavedRepliesMenu";
 
 // The longest title the API takes (MAX_ISSUE_TITLE in src/catalog/model.ts).
 const MAX_TITLE = 256;
@@ -771,11 +772,17 @@ export const IssuePage = Html.component({
                 h.div.class("comment-box-footer").children(
                   lockedOut
                     ? null
-                    : h.p
-                        .class("form-hint")
-                        .children(
-                          "Markdown is supported: @mention people and link #issues.",
-                        ),
+                    : h.div.class("comment-box-tools").children(
+                        SavedRepliesMenu(h, {
+                          key: "saved-replies-comment",
+                          props: { target: "comment" },
+                        }),
+                        h.p
+                          .class("form-hint")
+                          .children(
+                            "Markdown is supported: @mention people and link #issues.",
+                          ),
+                      ),
                   h.div.class("comment-box-actions").children(
                     stateForm,
                     lockedOut

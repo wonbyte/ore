@@ -831,7 +831,18 @@ or `w` for home, Explore and your work; in a repository `g` then `c`,
 `p`, `i`, `a` or `y` for its tabs and `/` to search its files; `j` and
 `k` move through a list, `c` opens the page's create form and Escape
 closes it. Each acts on the link or form the page shows, so a shortcut
-only works where its target does. Signed in,
+only works where its target does. Ctrl+K (Cmd+K on a Mac), or the
+button beside the search box, opens a command palette from anywhere, a
+text field included: typing filters the site's pages and, on a
+repository's pages, its tabs, search and create forms (letters in
+order, word starts first), adds searches across ore and, after a pause,
+the repositories `GET /api/search` finds; arrow keys move and Enter
+goes. Saved replies (`/settings/replies`, up to 30 per user, each a
+one-line title and at most 2,000 characters, all of them within one
+64 KiB value) are text a user keeps for comment boxes: the Saved
+replies menu beside an issue's comment box and a pull request's review
+box puts one where the cursor is. A read-only token lists them but
+cannot change them. Signed in,
 issues and pull requests can be edited (title and description: the
 author or a writer; a comment, on an issue or in a review thread: its
 author), the issue pages have forms to open an issue, comment, and close
@@ -1242,6 +1253,10 @@ route means an admin-scoped token is required.
 | `GET /api/user/tokens`                                                  | PAT                  | list the caller's tokens (no secrets; `current: true` on the one in use)                                                                                                                                                                                                                                                    |
 | `POST /api/user/tokens`                                                 | PAT (admin)          | `{ label?, scope, expiresInDays? }`; the token is returned once                                                                                                                                                                                                                                                             |
 | `DELETE /api/user/tokens/:id`                                           | PAT (admin)          | revoke a token                                                                                                                                                                                                                                                                                                              |
+| `GET /api/user/replies`                                                 | PAT                  | `{ replies }`: the caller's saved replies, in the order saved                                                                                                                                                                                                                                                               |
+| `POST /api/user/replies`                                                | PAT(write)           | `{ title, body }`: save a reply (409 past 30, or when they would not fit one value); 201 the reply                                                                                                                                                                                                                          |
+| `PATCH /api/user/replies/:id`                                           | PAT(write)           | `{ title?, body? }`: change one; the reply                                                                                                                                                                                                                                                                                  |
+| `DELETE /api/user/replies/:id`                                          | PAT(write)           | delete one; 204                                                                                                                                                                                                                                                                                                             |
 | `GET /api/user/keys`                                                    | PAT                  | list the caller's SSH keys (`id`, `title`, `type`, `fingerprint`, `key`, `createdAt`)                                                                                                                                                                                                                                       |
 | `POST /api/user/keys`                                                   | PAT (admin)          | `{ key, title? }`: add a public key (one `.pub` line; the title defaults to its comment); 409 if the key is in use                                                                                                                                                                                                          |
 | `DELETE /api/user/keys/:id`                                             | PAT (admin)          | delete an SSH key                                                                                                                                                                                                                                                                                                           |
@@ -1772,6 +1787,7 @@ read for the ore-ci deploy.
 | 6bh  | Teams: groups of an organisation's members, repository access for a team, `@org/team` in CODEOWNERS               | done     |
 | 6bi  | Team review requests and `@org/team` mentions                                                                     | done     |
 | 6bj  | Search across repositories                                                                                        | done     |
+| 6bk  | Saved replies and a command palette                                                                               | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

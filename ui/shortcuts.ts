@@ -105,7 +105,7 @@ function run(shortcut: string): boolean {
   return false;
 }
 
-function act(target: HTMLElement): boolean {
+export function act(target: HTMLElement): boolean {
   if (
     target instanceof HTMLInputElement ||
     target instanceof HTMLTextAreaElement
@@ -127,7 +127,7 @@ function act(target: HTMLElement): boolean {
   return true;
 }
 
-function follow(href: string): boolean {
+export function follow(href: string): boolean {
   const link = document.createElement("a");
   link.href = href;
   link.hidden = true;

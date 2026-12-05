@@ -49,6 +49,7 @@ import {
   when,
   listToolbar,
 } from "../views";
+import { SavedRepliesMenu } from "./SavedRepliesMenu";
 
 const STATES = ["open", "merged", "closed", "all"] as const;
 
@@ -623,6 +624,10 @@ export const PullPage = Html.component({
                       }),
                     ]),
                 ...bodyField(h, "review", "Review (Markdown)"),
+                SavedRepliesMenu(h, {
+                  key: "saved-replies-review",
+                  props: { target: "review" },
+                }),
                 h.button
                   .class("primary")
                   .attrs({ type: "submit", name: "verdict", value: "comment" })

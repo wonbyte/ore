@@ -10,3 +10,7 @@ export const MAX_MILESTONE_DESCRIPTION = 250;
 export const MAX_PINNED_ISSUES = 3;
 // The largest file blamed (bytes).
 export const MAX_BLAME_BYTES = 512 * 1024;
+// Saved replies: each user's canned responses for comment boxes.
+export const MAX_SAVED_REPLIES = 30;
+export const MAX_SAVED_REPLY_TITLE = 80;
+export const MAX_SAVED_REPLY_BODY = 2000;
