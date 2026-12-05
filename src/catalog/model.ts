@@ -17,9 +17,12 @@
 //   {ore:owner:<name>}:repos                      string[] of repository names under the owner
 //   {ore:org:<name>}:profile                      OrgRecord
 //   {ore:org:<name>}:members                      OrgMembers (login -> role), one record
+//   {ore:org:<name>}:teams                        OrgTeam[]: the organisation's teams
+//   {ore:org:<name>}:team:<id>                    TeamMembers: one team's members
 //   {ore:repo:<owner>/<name>}:meta                RepoRecord
 //   {ore:repo:<owner>/<name>}:<generation>:rules          BranchRules
 //   {ore:repo:<owner>/<name>}:<generation>:collaborators  Collaborators (login -> role)
+//   {ore:repo:<owner>/<name>}:<generation>:teams          RepoTeams (its owner's team ids -> role)
 //   {ore:repo:<owner>/<name>}:<generation>:pushes         PushRecord[] (newest first, bounded)
 //   {ore:repo:<owner>/<name>}:<generation>:ci-runs        CiRunRecord[] (newest first, bounded)
 //   {ore:repo:<owner>/<name>}:<generation>:ci-secrets     CiSecretIndex (name -> metadata)
@@ -164,6 +167,45 @@ export type CollaboratorRole = Exclude<Role, "none">;
 
 export interface Collaborators {
   readonly [login: string]: CollaboratorRole;
+}
+
+// A team of an organisation's members, granted roles on its repositories.
+// Grants name the team by `id`, minted at creation and never reused, so a
+// deleted team's grants die with it even if its slug is taken again.
+export interface OrgTeam {
+  readonly id: string;
+  // Lower case letters, digits and "-": `@org/slug` in CODEOWNERS.
+  readonly slug: string;
+  readonly name: string;
+  readonly description: string;
+  readonly createdAt: string;
+  readonly createdBy: string;
+  // How many members its record holds, kept with every change.
+  readonly members: number;
+}
+
+export interface TeamMembers {
+  readonly members: readonly string[];
+}
+
+// The roles a repository grants its owner's teams, by team id. `org` is
+// the owner they were granted under: a repository transferred away (and
+// back) grants nothing it granted before.
+export interface RepoTeams {
+  readonly org: string;
+  readonly grants: { readonly [teamId: string]: CollaboratorRole };
+}
+
+export const TEAM_SLUG = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
+
+// The slug of a team's name: lower case, runs of anything else as "-".
+export function teamSlug(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40)
+    .replace(/-+$/, "");
 }
 
 export interface PushRecord {
@@ -699,6 +741,12 @@ export const MAX_CI_SECRET_BYTES = 16 * 1024;
 export const MAX_REPOS_PER_OWNER = 900;
 export const MAX_ORG_MEMBERS = 750;
 export const MAX_COLLABORATORS = 750;
+export const MAX_TEAMS = 50;
+// As many as an organisation's members.
+export const MAX_TEAM_MEMBERS = 750;
+export const MAX_REPO_TEAMS = 25;
+export const MAX_TEAM_NAME = 80;
+export const MAX_TEAM_DESCRIPTION = 280;
 export const MAX_PATS_PER_USER = 100;
 export const MAX_PUSH_RECORDS = 50;
 // The push history is also trimmed by size, because ref names can be long.
@@ -923,6 +971,10 @@ export const keys = {
   repoHomeMeta: (repo: RepoRef) => `{ore:repo:${repoHome(repo)}}:meta`,
   repoRules: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:rules`,
+  orgTeams: (name: string) => `{ore:org:${name}}:teams`,
+  orgTeam: (name: string, id: string) => `{ore:org:${name}}:team:${id}`,
+  repoTeams: (repo: RepoRef) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:teams`,
   repoCollaborators: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:collaborators`,
   repoPushes: (repo: RepoRef) =>

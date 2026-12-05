@@ -1327,6 +1327,151 @@ describe("web UI forms", () => {
     ).toBe(404);
   });
 
+  it("creates teams, manages their members and grants them a repository", async () => {
+    const admin = await createUser();
+    const member = await createUser();
+    const browser = await signIn(admin);
+    const org = `t${admin.login.slice(0, 20)}`;
+    await post(browser, "/settings/orgs", { csrf: browser.csrf, name: org });
+    await post(browser, `/settings/orgs/${org}/members`, {
+      csrf: browser.csrf,
+      login: member.login,
+      role: "member",
+      add: "1",
+    });
+    await post(browser, "/new", {
+      csrf: browser.csrf,
+      owner: org,
+      name: "app",
+      visibility: "private",
+    });
+    const page = async (who: Browser, path: string) => {
+      const response = await call("GET", path, {
+        headers: { cookie: who.cookie },
+      });
+      return { status: response.status, html: await response.text() };
+    };
+    const orgPage = await page(browser, `/settings/orgs/${org}`);
+    expect(orgPage.html).toContain("No teams yet.");
+    expect(orgPage.html).toContain(`action="/settings/orgs/${org}/teams"`);
+
+    const created = await post(browser, `/settings/orgs/${org}/teams`, {
+      csrf: browser.csrf,
+      name: "Platform Core",
+      description: "Runs the platform",
+    });
+    const team = `/settings/orgs/${org}/teams/platform-core`;
+    expect(created.headers.get("location")).toBe(`${team}?done=created`);
+    expect(
+      (
+        await post(browser, `/settings/orgs/${org}/teams`, {
+          csrf: browser.csrf,
+          name: "platform core",
+        })
+      ).headers.get("location"),
+    ).toBe(`/settings/orgs/${org}?error=team-exists`);
+    const listed = await page(browser, `/settings/orgs/${org}`);
+    expect(listed.html).toContain(`href="${team}"`);
+    expect(listed.html).toContain(`@${org}/platform-core`);
+
+    const add = (login: string) =>
+      post(browser, `${team}/members`, { csrf: browser.csrf, login });
+    expect(
+      (await add(`@${member.login.toUpperCase()}`)).headers.get("location"),
+    ).toBe(`${team}?done=members`);
+    const outsider = await createUser();
+    expect((await add(outsider.login)).headers.get("location")).toBe(
+      `${team}?error=not-org-member`,
+    );
+    const shown = await page(browser, `${team}?done=created`);
+    expect(shown.html).toContain("Team created.");
+    expect(shown.html).toContain(`<strong>${member.login}</strong>`);
+    expect(shown.html).toContain(`action="${team}/delete"`);
+    // A member sees the team, without its forms.
+    const memberBrowser = await signIn(member);
+    const asMember = await page(memberBrowser, team);
+    expect(asMember.html).toContain(`<strong>${member.login}</strong>`);
+    expect(asMember.html).not.toContain('class="write"');
+    // Outsiders see nothing.
+    expect((await page(await signIn(outsider), team)).status).toBe(404);
+
+    expect(
+      (
+        await post(browser, team, {
+          csrf: browser.csrf,
+          name: "Platform",
+          description: "",
+        })
+      ).headers.get("location"),
+    ).toBe(`${team}?done=updated`);
+    expect((await page(browser, team)).html).toContain(
+      `<a href="/settings/orgs/${org}">${org}</a> · Platform`,
+    );
+
+    // The repository's settings grant the team a role.
+    const settings = `/${org}/app/settings`;
+    const before = await page(browser, settings);
+    expect(before.html).toContain(">Teams</h2>");
+    expect(before.html).toContain(
+      '<option value="platform-core">Platform</option>',
+    );
+    expect(
+      (
+        await post(browser, `/${org}/app/teams`, {
+          csrf: browser.csrf,
+          team: "platform-core",
+          role: "read",
+        })
+      ).headers.get("location"),
+    ).toBe(`${settings}?done=teams`);
+    expect(
+      await (
+        await call("GET", `/api/repos/${org}/app`, { token: member.token })
+      ).json(),
+    ).toMatchObject({ yourRole: "read" });
+    const after = await page(browser, `${settings}?done=teams`);
+    expect(after.html).toContain("Team access updated.");
+    expect(after.html).toContain(
+      `action="/${org}/app/teams/platform-core/remove"`,
+    );
+    expect(
+      (
+        await post(browser, `/${org}/app/teams/platform-core/remove`, {
+          csrf: browser.csrf,
+        })
+      ).headers.get("location"),
+    ).toBe(`${settings}?done=teams`);
+
+    expect(
+      (
+        await post(browser, `${team}/members/${member.login}/remove`, {
+          csrf: browser.csrf,
+        })
+      ).headers.get("location"),
+    ).toBe(`${team}?done=members`);
+    expect(
+      (
+        await post(browser, `${team}/delete`, { csrf: browser.csrf })
+      ).headers.get("location"),
+    ).toBe(`/settings/orgs/${org}?done=team-deleted`);
+    expect(
+      (await page(browser, `/settings/orgs/${org}?done=team-deleted`)).html,
+    ).toContain("Team deleted.");
+    // A slug no team could have is no route.
+    expect(
+      (
+        await post(browser, `/settings/orgs/${org}/teams/-x-/delete`, {
+          csrf: browser.csrf,
+        })
+      ).status,
+    ).toBe(404);
+    // A user's repository has no teams section.
+    const own = await createRepo(admin);
+    expect(
+      (await page(browser, `/${admin.login}/${own}/settings`)).html,
+    ).not.toContain(">Teams</h2>");
+  });
+
   it("dismisses a review from the pull request page", async () => {
     const { owner, writer, repo, headSha } = await pullFixture();
     const admin = await signIn(owner);

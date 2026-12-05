@@ -122,7 +122,7 @@ function requireOperator(context: ApiContext): void {
 // A :login path parameter. Logins become part of catalog keys, so one that
 // is not a valid login (for example one containing '{' or '}', which would
 // change the key's hash tag) cannot name a user and is answered 404.
-function loginParam(context: ApiContext): string {
+export function loginParam(context: ApiContext): string {
   const login = param(context, "login");
   if (!isValidLogin(login)) throw new HttpError("not_found", "user not found");
   return login;
@@ -303,7 +303,7 @@ const MAX_DESCRIPTION = 1000;
 const DAY_MS = 86_400_000;
 export const MAX_TOKEN_DAYS = 365;
 
-function optionalString(
+export function optionalString(
   value: unknown,
   name: string,
   max: number,
@@ -653,7 +653,7 @@ export const getOrg: ApiHandler = async (context) => {
   });
 };
 
-async function requireOrgAdmin(
+export async function requireOrgAdmin(
   context: ApiContext,
   org: string,
 ): Promise<Principal> {

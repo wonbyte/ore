@@ -15,6 +15,7 @@ import {
   RepoCiSecrets,
   RepoHooks,
   RepoCollaborators,
+  RepoTeams,
   RepoMirror,
 } from "../api";
 import { rulesDigest } from "../digest";
@@ -36,6 +37,7 @@ const MAX_DESCRIPTION = 1000;
 const DONE: Record<string, string> = {
   saved: "Settings saved.",
   collaborators: "Collaborators updated.",
+  teams: "Team access updated.",
   rules: "Rules saved.",
   secrets: "Secrets updated.",
   mirror: "Mirror updated.",
@@ -183,6 +185,14 @@ export const RepoSettingsPage = Html.component({
           ? { owner: props.owner, name: props.name }
           : undefined,
     },
+    teams: {
+      query: RepoTeams,
+      args: ({ props, queries }) =>
+        AsyncResult.isSuccess(queries.repo) &&
+        queries.repo.value.yourRole === "admin"
+          ? { owner: props.owner, name: props.name }
+          : undefined,
+    },
     rules: {
       query: RepoBranchRules,
       args: ({ props, queries }) =>
@@ -251,6 +261,11 @@ export const RepoSettingsPage = Html.component({
               .children(role),
           ),
         );
+      // A user's repository has no teams: the section shows only for an
+      // organisation's (or when asking failed, to say so).
+      const teamsShown =
+        AsyncResult.isFailure(h.queries.teams) ||
+        (AsyncResult.isSuccess(h.queries.teams) && h.queries.teams.value.org);
       return h.section(
         repoHeader(h, owner, name, "settings", h.queries.repo),
         formError(h, h.props.error),
@@ -392,6 +407,125 @@ export const RepoSettingsPage = Html.component({
                         .attr("type", "submit")
                         .children("Add"),
                     ),
+                    teamsShown ? h.h2("Teams") : null,
+                    !teamsShown
+                      ? null
+                      : AsyncResult.match(h.queries.teams, {
+                          onInitial: () => null,
+                          onFailure: (result) =>
+                            failed(h, result, "teams", here),
+                          onSuccess: ({ value }) => {
+                            const granted = new Set(
+                              value.teams.map((team) => team.slug),
+                            );
+                            const grantable = value.available.filter(
+                              (team) => !granted.has(team.slug),
+                            );
+                            const teamsPage = AppRoute.OrgMembers.href({
+                              params: { org: owner },
+                              search: {},
+                            });
+                            return h.div.children(
+                              value.teams.length === 0
+                                ? h.p
+                                    .class("muted")
+                                    .children(
+                                      "No team has access of its own; members of ",
+                                      owner,
+                                      " have write access. A team's role overrides that for its members.",
+                                    )
+                                : h.ul.class("list").children(
+                                    ...value.teams.map((team) =>
+                                      h.li.key(team.slug).children(
+                                        h.a
+                                          .attr(
+                                            "href",
+                                            AppRoute.OrgTeam.href({
+                                              params: {
+                                                org: owner,
+                                                team: team.slug,
+                                              },
+                                              search: {},
+                                            }),
+                                          )
+                                          .children(h.strong(team.name)),
+                                        " ",
+                                        h.span
+                                          .class("badge")
+                                          .children(
+                                            team.members === 1
+                                              ? "1 member"
+                                              : `${team.members} members`,
+                                          ),
+                                        writeForm(
+                                          h,
+                                          `${base}/teams`,
+                                          session.csrf,
+                                          h.input.attrs({
+                                            type: "hidden",
+                                            name: "team",
+                                            value: team.slug,
+                                          }),
+                                          roleSelect(
+                                            team.role,
+                                            `Role of ${team.name}`,
+                                          ),
+                                          h.button
+                                            .attr("type", "submit")
+                                            .children("Change role"),
+                                        ),
+                                        writeForm(
+                                          h,
+                                          `${base}/teams/${encodeURIComponent(team.slug)}/remove`,
+                                          session.csrf,
+                                          h.button
+                                            .attrs({
+                                              type: "submit",
+                                              "aria-label": `Remove ${team.name}'s access`,
+                                            })
+                                            .children("Remove"),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              grantable.length === 0
+                                ? h.p
+                                    .class("muted")
+                                    .children(
+                                      value.available.length === 0
+                                        ? "This organization has no teams yet: "
+                                        : "Every team has access. ",
+                                      h.a
+                                        .attr("href", `${teamsPage}#teams`)
+                                        .children("Manage its teams"),
+                                      ".",
+                                    )
+                                : writeForm(
+                                    h,
+                                    `${base}/teams`,
+                                    session.csrf,
+                                    h.label
+                                      .attr("for", "repo-team")
+                                      .children("Give a team access"),
+                                    h.select
+                                      .attrs({ id: "repo-team", name: "team" })
+                                      .children(
+                                        ...grantable.map((team) =>
+                                          h.option
+                                            .key(team.slug)
+                                            .attr("value", team.slug)
+                                            .children(team.name),
+                                        ),
+                                      ),
+                                    roleSelect("read", "Role"),
+                                    h.button
+                                      .class("primary")
+                                      .attr("type", "submit")
+                                      .children("Add"),
+                                  ),
+                            );
+                          },
+                        }),
                     h.h2("Branch and tag rules"),
                     AsyncResult.match(h.queries.rules, {
                       onInitial: () => null,
@@ -1005,6 +1139,7 @@ export const RepoSettingsPage = Html.component({
       CurrentSession.layer,
       GetRepo.layer,
       RepoCollaborators.layer,
+      RepoTeams.layer,
       RepoBranchRules.layer,
       RepoCiSecrets.layer,
       RepoHooks.layer,

@@ -177,7 +177,10 @@ describe("stratadb retries", () => {
       {
         fetch: (input, init) => {
           calls += 1;
-          if (calls > 1) return env.STRATADB.fetch(input, init);
+          // Later attempts reach stratadb without the 50 ms timeout, which
+          // a loaded test run can outlast.
+          if (calls > 1)
+            return env.STRATADB.fetch(input, { ...init, signal: null });
           // The first attempt never answers: only its timeout ends it.
           return new Promise((_, reject) => {
             init?.signal?.addEventListener("abort", () =>

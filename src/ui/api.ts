@@ -48,6 +48,9 @@ import {
   Feed,
   Tags,
   Collaborators,
+  RepoTeamAccess,
+  TeamDetail,
+  Teams,
   Labels,
   Templates,
   Timeline,
@@ -871,6 +874,22 @@ export class RepoCollaborators extends Query.Service<RepoCollaborators>()(
   ).pipe(Layer.provide(Ore.layer));
 }
 
+// The teams a repository grants access (admins only).
+export class RepoTeams extends Query.Service<RepoTeams>()("ore/RepoTeams", {
+  args: RepoArgs,
+  success: RepoTeamAccess,
+  error: ApiError,
+  staleTime: "0 millis",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name }) =>
+        ore.get(`${repoPath(owner, name)}/teams`, RepoTeamAccess);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
 // A repository's branch and tag rules.
 export class RepoBranchRules extends Query.Service<RepoBranchRules>()(
   "ore/RepoBranchRules",
@@ -1006,6 +1025,40 @@ export class ListOrgMembers extends Query.Service<ListOrgMembers>()(
     Effect.gen(function* () {
       const ore = yield* Ore;
       return ({ org }) => ore.get(`/orgs/${segment(org)}/members`, OrgMembers);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// An organisation's teams (members only).
+export class ListOrgTeams extends Query.Service<ListOrgTeams>()(
+  "ore/ListOrgTeams",
+  {
+    args: { org: Schema.String },
+    success: Teams,
+    error: ApiError,
+    staleTime: "15 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ org }) => ore.get(`/orgs/${segment(org)}/teams`, Teams);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// One team and its members (organisation members only).
+export class GetTeam extends Query.Service<GetTeam>()("ore/GetTeam", {
+  args: { org: Schema.String, team: Schema.String },
+  success: TeamDetail,
+  error: ApiError,
+  staleTime: "0 millis",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ org, team }) =>
+        ore.get(`/orgs/${segment(org)}/teams/${segment(team)}`, TeamDetail);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

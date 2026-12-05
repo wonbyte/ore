@@ -233,6 +233,32 @@ export const OrgMembers = Schema.Struct({
   ),
 });
 
+// An organisation's team (src/api/teams.ts).
+export const Team = Schema.Struct({
+  slug: Schema.String,
+  name: Schema.String,
+  description: Schema.String,
+  members: Schema.Number,
+  createdAt: Schema.String,
+  createdBy: Schema.String,
+});
+export type Team = typeof Team.Type;
+
+export const Teams = Schema.Struct({ teams: Schema.Array(Team) });
+
+export const TeamDetail = Schema.Struct({
+  ...Team.fields,
+  memberLogins: Schema.Array(Schema.String),
+  mayManage: Schema.Boolean,
+});
+
+// The teams a repository grants access, and those it could.
+export const RepoTeamAccess = Schema.Struct({
+  org: Schema.Boolean,
+  teams: Schema.Array(Schema.Struct({ ...Team.fields, role: Schema.String })),
+  available: Schema.Array(Team),
+});
+
 // Where pushes are copied, with the secret holding its token.
 export const Mirror = Schema.Struct({
   url: Schema.String,

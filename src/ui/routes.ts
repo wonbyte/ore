@@ -70,6 +70,13 @@ export const AppRoute = Route.union({
       done: Schema.optional(Schema.String),
     },
   }),
+  OrgTeam: Route.make("/settings/orgs/:org/teams/:team", {
+    params: { org: Schema.String, team: Schema.String },
+    search: {
+      error: Schema.optional(Schema.String),
+      done: Schema.optional(Schema.String),
+    },
+  }),
   // The viewer's starred repositories, newest first.
   Stars: Route.make("/settings/stars", { search: before }),
   // The viewer's notifications.

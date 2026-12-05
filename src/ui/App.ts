@@ -17,6 +17,7 @@ import { IssuePage, IssuesPage } from "./pages/Issues";
 import { LabelsPage } from "./pages/Labels";
 import { LoginPage } from "./pages/Login";
 import { OrgMembersPage } from "./pages/Org";
+import { OrgTeamPage } from "./pages/Team";
 import { OwnerPage } from "./pages/Owner";
 import { PullPage, PullsPage } from "./pages/Pulls";
 import { BranchesPage, CommitsPage } from "./pages/History";
@@ -434,6 +435,11 @@ export const App = Html.component({
               }),
             OrgMembers: (r) =>
               OrgMembersPage(h, {
+                key: AppRoute.printPath(r),
+                props: { ...r.params, ...r.search },
+              }),
+            OrgTeam: (r) =>
+              OrgTeamPage(h, {
                 key: AppRoute.printPath(r),
                 props: { ...r.params, ...r.search },
               }),

@@ -4,6 +4,7 @@
 import * as automerge from "./automerge";
 import * as ci from "./ci";
 import * as h from "./handlers";
+import * as teams from "./teams";
 import * as pulls from "./pulls";
 import * as issues from "./issues";
 import * as reviews from "./reviews";
@@ -67,6 +68,21 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("GET", "/api/orgs/:org/members", h.listMembers)
     .add("PUT", "/api/orgs/:org/members/:login", h.setMember)
     .add("DELETE", "/api/orgs/:org/members/:login", h.removeMember)
+    .add("GET", "/api/orgs/:org/teams", teams.listTeams)
+    .add("POST", "/api/orgs/:org/teams", teams.createTeam)
+    .add("GET", "/api/orgs/:org/teams/:team", teams.getTeam)
+    .add("PATCH", "/api/orgs/:org/teams/:team", teams.updateTeam)
+    .add("DELETE", "/api/orgs/:org/teams/:team", teams.deleteTeam)
+    .add(
+      "PUT",
+      "/api/orgs/:org/teams/:team/members/:login",
+      teams.addTeamMember,
+    )
+    .add(
+      "DELETE",
+      "/api/orgs/:org/teams/:team/members/:login",
+      teams.removeTeamMember,
+    )
     .add("GET", "/api/owners/:owner/repos", h.listOwnerRepos)
     .add("POST", "/api/repos", h.createRepo)
     .add("POST", "/api/repos/import", h.importRepo)
@@ -153,6 +169,9 @@ export function buildRouter(): Router<h.ApiHandler> {
       "/api/repos/:owner/:name/collaborators/:login",
       h.removeCollaborator,
     )
+    .add("GET", "/api/repos/:owner/:name/teams", teams.listRepoTeams)
+    .add("PUT", "/api/repos/:owner/:name/teams/:team", teams.setRepoTeam)
+    .add("DELETE", "/api/repos/:owner/:name/teams/:team", teams.removeRepoTeam)
     .add("GET", "/api/repos/:owner/:name/branches", refs.listBranches)
     .add("GET", "/api/repos/:owner/:name/branches/*branch", refs.getBranch)
     .add("PUT", "/api/repos/:owner/:name/branches/*branch", refs.createBranch)
@@ -486,6 +505,8 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/:owner/:name/hooks/:hook/disable", forms.disableHook)
     .add("POST", "/:owner/:name/hooks/:hook/delete", forms.deleteHook)
     .add("POST", "/:owner/:name/secrets/:secret/delete", forms.deleteSecret)
+    .add("POST", "/:owner/:name/teams", forms.setRepoTeam)
+    .add("POST", "/:owner/:name/teams/:team/remove", forms.removeRepoTeam)
     .add("POST", "/:owner/:name/mirror", forms.setMirror)
     .add("POST", "/:owner/:name/mirror/remove", forms.removeMirror)
     .add("POST", "/:owner/:name/ci", forms.startRun)
@@ -501,6 +522,15 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/:owner/:name/transfer", forms.transferRepo)
     .add("POST", "/settings/orgs", forms.createOrg)
     .add("POST", "/settings/orgs/:org/members", forms.setOrgMember)
+    .add("POST", "/settings/orgs/:org/teams", forms.createTeam)
+    .add("POST", "/settings/orgs/:org/teams/:team", forms.updateTeam)
+    .add("POST", "/settings/orgs/:org/teams/:team/delete", forms.deleteTeam)
+    .add("POST", "/settings/orgs/:org/teams/:team/members", forms.addTeamMember)
+    .add(
+      "POST",
+      "/settings/orgs/:org/teams/:team/members/:login/remove",
+      forms.removeTeamMember,
+    )
     .add(
       "POST",
       "/settings/orgs/:org/members/:login/remove",
