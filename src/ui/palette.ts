@@ -28,6 +28,8 @@ export interface PageContext {
   readonly signedIn: boolean;
   // "owner/name" on a repository's pages, else null.
   readonly repo: string | null;
+  // Whether that repository is archived (read-only: nothing to create).
+  readonly archived?: boolean;
   // The repository's tabs shown on the page, as [label, href].
   readonly tabs: readonly (readonly [string, string])[];
 }
@@ -93,7 +95,7 @@ export function pageCommands(page: PageContext): Command[] {
     group: "Repository",
     keywords: "files find",
   });
-  if (page.signedIn)
+  if (page.signedIn && page.archived !== true)
     repo.push(
       {
         title: `${page.repo} · New issue`,
@@ -112,8 +114,13 @@ export function pageCommands(page: PageContext): Command[] {
   return [...repo, ...site];
 }
 
-// What typed text adds: searches across ore, and within this repository.
-export function searchCommands(text: string, repo: string | null): Command[] {
+// What typed text adds: searches across ore, within this repository, and
+// for a signed-in viewer, among their own issues and pull requests.
+export function searchCommands(
+  text: string,
+  repo: string | null,
+  signedIn = true,
+): Command[] {
   const q = text.trim();
   if (q === "") return [];
   const found: Command[] = [];
@@ -123,18 +130,17 @@ export function searchCommands(text: string, repo: string | null): Command[] {
       href: `/search?type=issues&q=${enc(`repo:${repo} ${q}`)}`,
       group: "Search",
     });
-  found.push(
-    {
-      title: `Search repositories for “${q}”`,
-      href: `/search?type=repositories&q=${enc(q)}`,
-      group: "Search",
-    },
-    {
+  found.push({
+    title: `Search repositories for “${q}”`,
+    href: `/search?type=repositories&q=${enc(q)}`,
+    group: "Search",
+  });
+  if (signedIn)
+    found.push({
       title: `Search your issues and pull requests for “${q}”`,
       href: `/search?type=issues&q=${enc(q)}`,
       group: "Search",
-    },
-  );
+    });
   return found;
 }
 

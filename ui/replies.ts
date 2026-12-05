@@ -17,13 +17,24 @@ export function installSavedReplies(): void {
   });
 }
 
-// Replaces the selection with `text`, on a line of its own when the box
-// already holds text before it, so the browser's undo can take it back.
+// Replaces the selection with `text`, on lines of its own. Typed in as
+// text where the browser can (so its undo takes it back), else set.
 export function insert(box: HTMLTextAreaElement, text: string): void {
   const start = box.selectionStart;
+  const end = box.selectionEnd;
   const before = box.value.slice(0, start);
+  const after = box.value.slice(end);
   const lead = before === "" || before.endsWith("\n") ? "" : "\n";
+  const trail = after === "" || after.startsWith("\n") ? "" : "\n";
+  const typed = lead + text + trail;
   box.focus();
-  box.setRangeText(lead + text, start, box.selectionEnd, "end");
-  box.dispatchEvent(new Event("input", { bubbles: true }));
+  // execCommand is deprecated but still the only way into the undo
+  // history; it answers false where it does nothing.
+  const done =
+    typeof document.execCommand === "function" &&
+    document.execCommand("insertText", false, typed);
+  if (!done) {
+    box.setRangeText(typed, start, end, "end");
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  }
 }

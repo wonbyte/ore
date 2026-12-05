@@ -25,6 +25,7 @@ export const SavedRepliesMenu = Html.component({
       const replies = AsyncResult.isSuccess(h.queries.replies)
         ? h.queries.replies.value.replies
         : null;
+      const failedToLoad = AsyncResult.isFailure(h.queries.replies);
       const manage = h.a
         .class("saved-replies-manage")
         .attr("href", AppRoute.SavedReplies.href({ search: {} }))
@@ -46,7 +47,11 @@ export const SavedRepliesMenu = Html.component({
               ? h.p
                   .class("muted small")
                   .children(
-                    replies === null ? "Loading…" : "No saved replies yet.",
+                    failedToLoad
+                      ? "Your saved replies could not be loaded. Reload the page to try again."
+                      : replies === null
+                        ? "Loading…"
+                        : "No saved replies yet.",
                   )
               : h.ul.children(
                   replies.map((reply) =>

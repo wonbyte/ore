@@ -38,6 +38,17 @@ describe("command palette", () => {
       then: "c",
     });
     expect(titles(page)).toContain("Go to saved replies");
+    // An archived repository has nothing to create.
+    const archived = titles(
+      pageCommands({
+        signedIn: true,
+        repo: "acme/web",
+        archived: true,
+        tabs: [],
+      }),
+    );
+    expect(archived).toContain("acme/web · Search code");
+    expect(archived).not.toContain("acme/web · New issue");
     expect(titles(page)).not.toContain("Sign in");
   });
 
@@ -72,6 +83,10 @@ describe("command palette", () => {
     expect(titles(searchCommands("x", null))).toEqual([
       "Search repositories for “x”",
       "Search your issues and pull requests for “x”",
+    ]);
+    // A visitor has no issues of their own to search.
+    expect(titles(searchCommands("x", null, false))).toEqual([
+      "Search repositories for “x”",
     ]);
     // The searches come after the matching commands.
     const rows = rank(

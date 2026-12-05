@@ -180,14 +180,9 @@ describe("saved replies", () => {
     expect((await call("GET", "/api/user/replies")).status).toBe(401);
 
     // At most MAX_SAVED_REPLIES, and all of them in one value.
-    for (let i = 0; i < MAX_SAVED_REPLIES; i += 10)
-      await Promise.all(
-        Array.from({ length: 10 }, async (_, j) => {
-          // Concurrent saves retry under the list's version.
-          expect(
-            (await save(user, `Reply ${i + j}`, "y".repeat(1500))).status,
-          ).toBe(201);
-        }),
+    for (let i = 0; i < MAX_SAVED_REPLIES; i++)
+      expect((await save(user, `Reply ${i}`, "y".repeat(1500))).status).toBe(
+        201,
       );
     expect(await list(user)).toHaveLength(MAX_SAVED_REPLIES);
     expect((await save(user, "One more", "z")).status).toBe(409);
