@@ -170,6 +170,67 @@ describe("stratadb retries", () => {
     expect(calls).toBe(1);
   });
 
+  it("retries a stalled attempt, and waits at least the Retry-After", async () => {
+    const key = `{${unique("t")}}:a`;
+    let calls = 0;
+    const client = new StrataClient(
+      {
+        fetch: (input, init) => {
+          calls += 1;
+          if (calls > 1) return env.STRATADB.fetch(input, init);
+          // The first attempt never answers: only its timeout ends it.
+          return new Promise((_, reject) => {
+            init?.signal?.addEventListener("abort", () =>
+              reject(new DOMException("timed out", "TimeoutError")),
+            );
+          });
+        },
+      },
+      env.STRATADB_TOKEN,
+      undefined,
+      { timeoutMs: 50 },
+    );
+    await client.put(key, "v", { create: true });
+    expect(calls).toBe(2);
+
+    const times: number[] = [];
+    const paced = new StrataClient(
+      {
+        fetch: async (input, init) => {
+          times.push(Date.now());
+          return times.length === 1
+            ? busy("1")
+            : env.STRATADB.fetch(input, init);
+        },
+      },
+      env.STRATADB_TOKEN,
+    );
+    await paced.get(key);
+    expect(times[1]! - times[0]!).toBeGreaterThanOrEqual(1000);
+  });
+
+  it("fails at once on a request that cannot succeed when sent again", async () => {
+    for (const thrown of [
+      new TypeError("invalid header value"),
+      new Error("Too many subrequests."),
+    ]) {
+      let calls = 0;
+      const client = new StrataClient(
+        {
+          fetch: async () => {
+            calls += 1;
+            throw thrown;
+          },
+        },
+        "t",
+      );
+      await expect(client.get("{x}:y")).rejects.toMatchObject({
+        code: "unavailable",
+      });
+      expect(calls).toBe(1);
+    }
+  });
+
   it("never retries a reused idempotency key, and retries only a changed read set", async () => {
     const tag = unique("i");
     const key = `idem-${tag}`;
@@ -216,6 +277,15 @@ describe("stratadb retries", () => {
       .catch((caught: unknown) => caught);
     expect(odd).not.toBeInstanceOf(StrataConflict);
     expect((odd as HttpError).code).toBe("upstream_error");
+
+    // A 409 that names nothing is left to the conflict retry, as before.
+    const bare = new StrataClient(
+      { fetch: async () => new Response("conflict", { status: 409 }) },
+      "t",
+    );
+    await expect(
+      bare.commit([], [{ key: "{x}:y", value: "v" }]),
+    ).rejects.toBeInstanceOf(StrataConflict);
   });
 
   it("reports a reused key on a single write as internal", async () => {

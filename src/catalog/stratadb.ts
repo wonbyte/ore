@@ -53,11 +53,15 @@ export type CommitWrite =
   | { readonly key: string; readonly value: string }
   | { readonly key: string; readonly delete: true };
 
-// Attempts for one request on 503, 429 or a lost connection, and the
-// longest Retry-After waited for in between (stratadb asks for 1 s). A
-// longer one (an operator's read-only window) is passed to the caller.
+// Attempts for one request on 503, 429, a lost connection or a timeout
+// (the first included), and the longest Retry-After waited for in between
+// (stratadb asks for 1 s). A longer one (an operator's read-only window)
+// is passed to the caller.
 const ATTEMPTS = 4;
 const MAX_RETRY_WAIT_MS = 2_000;
+// How long one attempt may take before it counts as lost: a stalled
+// request is retried under its key like a dropped one.
+const ATTEMPT_TIMEOUT_MS = 10_000;
 
 export class StrataConflict extends Error {
   constructor(message: string) {
@@ -85,15 +89,22 @@ export class StrataClient {
   readonly #fetcher: Fetcher;
   readonly #token: string;
   readonly #base: string;
+  readonly #timeoutMs: number;
 
-  constructor(fetcher: Fetcher, token: string, base = "https://stratadb") {
+  constructor(
+    fetcher: Fetcher,
+    token: string,
+    base = "https://stratadb",
+    options: { readonly timeoutMs?: number } = {},
+  ) {
     this.#fetcher = fetcher;
     this.#token = token;
     this.#base = base.replace(/\/$/, "");
+    this.#timeoutMs = options.timeoutMs ?? ATTEMPT_TIMEOUT_MS;
   }
 
-  // Sends one request, retrying a 503, a 429 or a lost connection with
-  // exactly the same request (its idempotency key included), so a write
+  // Sends one request, retrying a 503, a 429, a lost connection or a
+  // timed-out attempt with exactly the same request (its idempotency key included), so a write
   // whose answer was lost is replayed, never applied twice or answered as
   // a conflict with itself.
   async #request(
@@ -113,6 +124,7 @@ export class StrataClient {
         response = await this.#fetcher.fetch(`${this.#base}${path}`, {
           method,
           headers,
+          signal: AbortSignal.timeout(this.#timeoutMs),
           ...(init.body !== undefined ? { body: init.body } : {}),
         });
       } catch (error) {
@@ -123,7 +135,10 @@ export class StrataClient {
           { "retry-after": "1" },
           `${error instanceof Error ? error.message : String(error)} after ${attempt} attempt(s)`,
         );
-        if (!(await pause(attempt, retryAfter))) throw failure;
+        // A request ore built wrong, or a Worker out of subrequests, fails
+        // the same way every time: no point waiting to send it again.
+        if (!transient(error) || !(await pause(attempt, retryAfter)))
+          throw failure;
         continue;
       }
       if (response.status === 503 || response.status === 429) {
@@ -275,9 +290,11 @@ export class StrataClient {
     });
     if (response.status === 409) {
       const code = await errorCode(response.clone());
-      // Only a changed read set is retried; any other 409 (a reused
-      // idempotency key above all) is reported as it is.
-      if (code === "transaction_conflict") {
+      // Only a changed read set is retried; any other named 409 (a reused
+      // idempotency key above all) is reported as it is. stratadb's commit
+      // route names every 409; one without a code is not stratadb's
+      // wording, and is left to the conflict retry as before.
+      if (code === "transaction_conflict" || code === null) {
         await response.body?.cancel();
         throw new StrataConflict("transaction conflict");
       }
@@ -290,15 +307,25 @@ export class StrataClient {
 
 // Waits before attempt `attempt + 1`, when there is one and the server
 // asked for a wait short enough to spend inside a request; false to give
-// up. The wait is jittered so clients turned away together spread out.
+// up. Retry-After is a minimum: the jitter (up to half again) only adds,
+// so clients turned away together spread out without coming back early.
 async function pause(attempt: number, retryAfter: number): Promise<boolean> {
   const wait = retryAfter * 1000;
   if (attempt >= ATTEMPTS || wait > MAX_RETRY_WAIT_MS) return false;
   if (wait > 0)
     await new Promise((resolve) =>
-      setTimeout(resolve, wait * (0.5 + Math.random() / 2)),
+      setTimeout(resolve, wait * (1 + Math.random() / 2)),
     );
   return true;
+}
+
+// Whether a thrown fetch may succeed when sent again: a dropped or
+// timed-out connection may; a malformed request (TypeError) or the
+// Worker's subrequest limit never does.
+function transient(error: unknown): boolean {
+  if (error instanceof TypeError) return false;
+  const message = error instanceof Error ? error.message : String(error);
+  return !/too many subrequests/i.test(message);
 }
 
 // Retry-After in seconds (stratadb sends delta-seconds); 1 when absent or
