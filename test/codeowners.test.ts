@@ -10,6 +10,7 @@ import {
   unapprovedFiles,
 } from "../src/git/codeowners";
 import { describeBlocker } from "../src/api/blocker";
+import { ownerHref } from "../src/ui/pages/PullChanges";
 import {
   codeOwnerGaps,
   MAX_OWNER_LOOKUPS,
@@ -140,6 +141,11 @@ describe("parseCodeOwners", () => {
     expect(unapprovedFiles(files, new Set(["alice", "dave"]), members)).toEqual(
       [],
     );
+  });
+
+  it("links each owner to its page", () => {
+    expect(ownerHref("alice")).toBe("/alice");
+    expect(ownerHref("acme/core")).toBe("/settings/orgs/acme/teams/core");
   });
 
   it("describes its blockers", () => {

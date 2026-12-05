@@ -1370,6 +1370,15 @@ describe("web UI forms", () => {
         })
       ).headers.get("location"),
     ).toBe(`/settings/orgs/${org}?error=team-exists`);
+    // A name too long is invalid, not a limit on teams.
+    expect(
+      (
+        await post(browser, `/settings/orgs/${org}/teams`, {
+          csrf: browser.csrf,
+          name: "x".repeat(81),
+        })
+      ).headers.get("location"),
+    ).toBe(`/settings/orgs/${org}?error=invalid`);
     const listed = await page(browser, `/settings/orgs/${org}`);
     expect(listed.html).toContain(`href="${team}"`);
     expect(listed.html).toContain(`@${org}/platform-core`);

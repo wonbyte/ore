@@ -457,23 +457,27 @@ export const RepoSettingsPage = Html.component({
                                               ? "1 member"
                                               : `${team.members} members`,
                                           ),
-                                        writeForm(
-                                          h,
-                                          `${base}/teams`,
-                                          session.csrf,
-                                          h.input.attrs({
-                                            type: "hidden",
-                                            name: "team",
-                                            value: team.slug,
-                                          }),
-                                          roleSelect(
-                                            team.role,
-                                            `Role of ${team.name}`,
-                                          ),
-                                          h.button
-                                            .attr("type", "submit")
-                                            .children("Change role"),
-                                        ),
+                                        value.mayGrant
+                                          ? writeForm(
+                                              h,
+                                              `${base}/teams`,
+                                              session.csrf,
+                                              h.input.attrs({
+                                                type: "hidden",
+                                                name: "team",
+                                                value: team.slug,
+                                              }),
+                                              roleSelect(
+                                                team.role,
+                                                `Role of ${team.name}`,
+                                              ),
+                                              h.button
+                                                .attr("type", "submit")
+                                                .children("Change role"),
+                                            )
+                                          : h.span
+                                              .class("badge")
+                                              .children(team.role),
                                         writeForm(
                                           h,
                                           `${base}/teams/${encodeURIComponent(team.slug)}/remove`,
@@ -488,41 +492,52 @@ export const RepoSettingsPage = Html.component({
                                       ),
                                     ),
                                   ),
-                              grantable.length === 0
+                              !value.mayGrant
                                 ? h.p
                                     .class("muted")
                                     .children(
-                                      value.available.length === 0
-                                        ? "This organization has no teams yet: "
-                                        : "Every team has access. ",
-                                      h.a
-                                        .attr("href", `${teamsPage}#teams`)
-                                        .children("Manage its teams"),
-                                      ".",
+                                      "Members of ",
+                                      owner,
+                                      " grant its teams access.",
                                     )
-                                : writeForm(
-                                    h,
-                                    `${base}/teams`,
-                                    session.csrf,
-                                    h.label
-                                      .attr("for", "repo-team")
-                                      .children("Give a team access"),
-                                    h.select
-                                      .attrs({ id: "repo-team", name: "team" })
+                                : grantable.length === 0
+                                  ? h.p
+                                      .class("muted")
                                       .children(
-                                        ...grantable.map((team) =>
-                                          h.option
-                                            .key(team.slug)
-                                            .attr("value", team.slug)
-                                            .children(team.name),
+                                        value.available.length === 0
+                                          ? "This organization has no teams yet: "
+                                          : "Every team has access. ",
+                                        h.a
+                                          .attr("href", `${teamsPage}#teams`)
+                                          .children("Manage its teams"),
+                                        ".",
+                                      )
+                                  : writeForm(
+                                      h,
+                                      `${base}/teams`,
+                                      session.csrf,
+                                      h.label
+                                        .attr("for", "repo-team")
+                                        .children("Give a team access"),
+                                      h.select
+                                        .attrs({
+                                          id: "repo-team",
+                                          name: "team",
+                                        })
+                                        .children(
+                                          ...grantable.map((team) =>
+                                            h.option
+                                              .key(team.slug)
+                                              .attr("value", team.slug)
+                                              .children(team.name),
+                                          ),
                                         ),
-                                      ),
-                                    roleSelect("read", "Role"),
-                                    h.button
-                                      .class("primary")
-                                      .attr("type", "submit")
-                                      .children("Add"),
-                                  ),
+                                      roleSelect("read", "Role"),
+                                      h.button
+                                        .class("primary")
+                                        .attr("type", "submit")
+                                        .children("Add"),
+                                    ),
                             );
                           },
                         }),

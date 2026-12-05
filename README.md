@@ -166,7 +166,10 @@ the rule allows it.
   admins create, rename and delete them and choose their members, who
   must belong to the organisation. A team grant counts only while its
   member is still in the organisation, and leaving the organisation also
-  takes them out of its teams. A team's handle (`@org/slug`, from its
+  takes them out of its teams (joining again starts in none). Granting
+  a team access to a repository takes a repository admin who is also an
+  organisation member; an outside repository admin sees only the teams
+  it grants, and can remove them. A team's handle (`@org/slug`, from its
   name when created) never changes, so CODEOWNERS files keep naming it.
 - Artifacts tokens are internal. Users never see an Artifacts remote or
   token, and the proxy mints the narrowest scope the request needs.
