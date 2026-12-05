@@ -41,6 +41,7 @@ import {
   Starred,
   Subscription,
   Notifications,
+  Work,
   Milestones,
   CommitChecks,
   Check,
@@ -1226,6 +1227,28 @@ export class ListNotifications extends Query.Service<ListNotifications>()(
     Effect.gen(function* () {
       const ore = yield* Ore;
       return () => ore.get("/user/notifications", Notifications);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// The signed-in viewer's work: issues and pull requests they opened, are
+// assigned to or are asked to review.
+export class ListWork extends Query.Service<ListWork>()("ore/ListWork", {
+  args: {
+    kind: Schema.optional(Schema.String),
+    role: Schema.optional(Schema.String),
+    state: Schema.optional(Schema.String),
+    before: Schema.optional(Schema.String),
+  },
+  success: Work,
+  error: ApiError,
+  staleTime: "0 millis",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ kind, role, state, before }) =>
+        ore.get(`/user/work${query({ kind, role, state, before })}`, Work);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

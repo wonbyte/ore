@@ -792,6 +792,28 @@ export const Notifications = Schema.Struct({
 });
 export type Notifications = typeof Notifications.Type;
 
+// The viewer's issues and pull requests across repositories
+// (src/api/work.ts), newest activity first.
+export const Work = Schema.Struct({
+  counts: Schema.Struct({ open: Schema.Number, closed: Schema.Number }),
+  items: Schema.Array(
+    Schema.Struct({
+      owner: Schema.String,
+      name: Schema.String,
+      repo: Schema.String,
+      kind: Schema.String,
+      number: Schema.Number,
+      title: Schema.String,
+      state: Schema.String,
+      draft: Schema.Boolean,
+      roles: Schema.Array(Schema.String),
+      at: Schema.String,
+    }),
+  ),
+  next: Schema.NullOr(Schema.String),
+});
+export type Work = typeof Work.Type;
+
 // The explore page's repositories (src/api/explore.ts).
 export const Explored = Schema.Struct({
   topic: Schema.NullOr(Schema.String),

@@ -804,7 +804,13 @@ from the home page. A Watch button on a repository's page (on by default
 for its creator) brings every issue and pull request in it to
 `/settings/notifications`, which also lists the threads you opened, are
 assigned to, commented on or reviewed, one entry each with its latest
-activity, and marks them read. A repository's admins get a settings page
+activity, and marks them read. `/work` (Your work, in the header) lists
+the issues and pull requests you opened, are assigned to or are asked to
+review, across every repository you can read, newest activity first,
+by role (created, assigned, review requests), kind and state; each is
+checked against its record when shown, so one you were taken off, or
+whose repository you can no longer read, drops out. A repository's
+admins get a settings page
 (`/<owner>/<name>/settings`) with forms for its description, visibility
 and default branch, its collaborators, its branch rules (listed in
 words, each added, changed or removed in fields) and tag rules (both
@@ -1163,6 +1169,7 @@ route means an admin-scoped token is required.
 | `GET /api/user/starred?before=`                                         | PAT              | the caller's starred repositories they can still read, newest first, 20 a page; `next` pages back                                                                                                                                                                                                                           |
 | `GET /api/user/notifications`                                           | PAT              | `{ unread, notifications }`: the latest activity on each issue and pull request the caller watches or takes part in, newest first (up to 50), from repositories they can read now                                                                                                                                           |
 | `PUT /api/user/notifications`                                           | PAT(write)       | `{ ids? }`: mark those threads read, or all; 204                                                                                                                                                                                                                                                                            |
+| `GET /api/user/work?kind=&role=&state=&before=`                         | PAT              | `{ counts, items, next }`: issues and pull requests the caller opened, is assigned to or is asked to review, newest activity first, 25 a page, from repositories they can read now                                                                                                                                          |
 | `GET /api/user/tokens`                                                  | PAT              | list the caller's tokens (no secrets; `current: true` on the one in use)                                                                                                                                                                                                                                                    |
 | `POST /api/user/tokens`                                                 | PAT (admin)      | `{ label?, scope, expiresInDays? }`; the token is returned once                                                                                                                                                                                                                                                             |
 | `DELETE /api/user/tokens/:id`                                           | PAT (admin)      | revoke a token                                                                                                                                                                                                                                                                                                              |
@@ -1331,6 +1338,7 @@ with their own type, and everything else (SVG included) as
 | Labels and assignees                               | 100 labels per repository, 20 per issue; 10 assignees per issue            | ore                                                                      |
 | Issues closed by one merge                         | 20                                                                         | ore                                                                      |
 | Watching and notifications                         | 250 watchers per repository; 50 threads per inbox                          | ore                                                                      |
+| Your work                                          | 200 issues and pull requests per user                                      | ore                                                                      |
 | Webhooks                                           | 10 per repository, 20 deliveries kept each, 10 s per delivery              | ore                                                                      |
 | Releases                                           | 100 per repository; 20 files each, 100 MB per file; notes 32 KiB           | ore                                                                      |
 | Git LFS object                                     | 100 MB (uploads stream through the Worker); 100 objects per batch          | Workers request body limit on ore's plan; ore                            |
@@ -1680,6 +1688,7 @@ read for the ore-ci deploy.
 | 6bb  | Review requests                                                                                                   | done     |
 | 6bc  | Pinned issues                                                                                                     | done     |
 | 6bd  | Transferring issues                                                                                               | done     |
+| 6be  | Your work: issues and pull requests across repositories                                                           | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

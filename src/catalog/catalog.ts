@@ -80,9 +80,11 @@ import {
   MAX_STARS_PER_USER,
   MAX_AUTO_MERGES,
   MAX_NOTIFICATIONS,
+  MAX_WORK_ITEMS,
   MAX_THREAD_SUBSCRIBERS,
   MAX_WATCHERS_PER_REPO,
   type NotificationEntry,
+  type WorkEntry,
   type NotificationKind,
   type HookDelivery,
   type HookRecord,
@@ -2611,6 +2613,49 @@ export class Catalog {
         next = next.slice(1);
         text = JSON.stringify(next);
       }
+      if (text === JSON.stringify(before)) return next;
+      await this.#db.put(key, text, writeOptions(current));
+      return next;
+    });
+  }
+
+  // ---- your work ---------------------------------------------------------------
+
+  async getWork(login: string): Promise<WorkEntry[]> {
+    return (
+      parse<WorkEntry[]>(await this.#db.get(keys.userWork(login)))?.value ?? []
+    );
+  }
+
+  // Changes a user's work list under its version. Past MAX_WORK_ITEMS, or
+  // over the value cap, closed and merged entries go first, then the
+  // oldest; an unchanged list writes nothing.
+  async updateWork(
+    login: string,
+    change: (current: readonly WorkEntry[]) => WorkEntry[],
+  ): Promise<WorkEntry[]> {
+    return withRetry(RETRIES, async () => {
+      const key = keys.userWork(login);
+      const current = parse<WorkEntry[]>(await this.#db.get(key));
+      const before = current?.value ?? [];
+      let next = change(before);
+      const fits = (list: readonly WorkEntry[]) =>
+        list.length <= MAX_WORK_ITEMS &&
+        byteLength(JSON.stringify(list)) <= MAX_VALUE_BYTES;
+      while (next.length > 0 && !fits(next)) {
+        // The oldest closed entry, else the oldest of all.
+        let drop = -1;
+        for (let i = 0; i < next.length; i++) {
+          const entry = next[i]!;
+          if (entry.state === "open") continue;
+          if (drop === -1 || entry.at < next[drop]!.at) drop = i;
+        }
+        if (drop === -1)
+          for (let i = 0; i < next.length; i++)
+            if (drop === -1 || next[i]!.at < next[drop]!.at) drop = i;
+        next = next.filter((_, i) => i !== drop);
+      }
+      const text = JSON.stringify(next);
       if (text === JSON.stringify(before)) return next;
       await this.#db.put(key, text, writeOptions(current));
       return next;
