@@ -590,11 +590,15 @@ export interface PasskeyRecord {
   readonly key: StoredKey;
   readonly signCount: number;
   readonly createdAt: string;
+  // The lineage of the token that added it (lineageOf): a revoke-all
+  // after that lineage began ends the passkey, even one added while the
+  // revoke ran.
+  readonly lineageAt?: string;
   readonly lastUsedAt?: string;
   // The token that added it: a passkey session writes while it lives.
   readonly patId: string;
-  // The last few challenges it signed, so a captured sign-in cannot be
-  // sent again while its challenge is fresh.
+  // The challenges it signed that are still fresh, so a captured
+  // sign-in cannot be sent again while its challenge would pass.
   readonly used?: readonly string[];
 }
 
@@ -611,7 +615,6 @@ export interface PasskeyClaim {
 }
 
 export const MAX_PASSKEYS_PER_USER = 10;
-export const MAX_PASSKEY_NAME = 64;
 export const MAX_SSH_KEY_TITLE = 100;
 
 // The GitHub account a user may sign in with (src/api/oauth.ts). The id

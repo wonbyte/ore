@@ -3,7 +3,12 @@
 // (helpers/webauthn.ts) answers each ceremony with real signatures.
 
 import { describe, expect, it } from "vitest";
-import { checkChallenge, issueChallenge } from "../src/auth/challenge";
+import {
+  challengeExpiry,
+  checkChallenge,
+  issueChallenge,
+} from "../src/auth/challenge";
+import { isPasskeyLive } from "../src/auth/principal";
 import {
   decodeCbor,
   derToRaw,
@@ -291,6 +296,53 @@ describe("passkeys", () => {
       expect((await list(token)).passkeys).toHaveLength(1);
     }
     expect((await call("GET", "/api/user/passkeys")).status).toBe(401);
+  });
+
+  it("refuses a replay after many later sign-ins", async () => {
+    const user = await createUser();
+    const authenticator = await addPasskey(user);
+    const first = await passkeySignIn(authenticator);
+    expect(first.response.status).toBe(303);
+    for (let i = 0; i < 5; i++)
+      expect((await passkeySignIn(authenticator)).response.status).toBe(303);
+    const again = await call("POST", "/login/passkey", {
+      headers: { "content-type": FORM, origin: BASE, cookie: first.nonce },
+      rawBody: new URLSearchParams({
+        credential: JSON.stringify(first.credential),
+      }).toString(),
+    });
+    expect(again.headers.get("location")).toMatch(/error=passkey/);
+  });
+
+  it("does not bring back sessions when a deleted passkey is added again", async () => {
+    const user = await createUser();
+    const authenticator = await addPasskey(user);
+    const old = sessionCookieOf((await passkeySignIn(authenticator)).response);
+    expect(await sessionScope(old)).toBe("write");
+    expect(
+      (
+        await call("DELETE", `/api/user/passkeys/${authenticator.id}`, {
+          token: user.token,
+        })
+      ).status,
+    ).toBe(204);
+    expect(await sessionScope(old)).toBe(401);
+    const again = await call("POST", "/api/user/passkeys", {
+      token: user.token,
+      body: {
+        credential: await register(
+          authenticator,
+          await options(user.token),
+          BASE,
+        ),
+      },
+    });
+    expect(again.status).toBe(201);
+    expect(await sessionScope(old)).toBe(401);
+    const fresh = sessionCookieOf(
+      (await passkeySignIn(authenticator)).response,
+    );
+    expect(await sessionScope(fresh)).toBe("write");
   });
 
   it("refuses a counter that went back", async () => {
@@ -613,6 +665,30 @@ describe("webauthn verifier", () => {
     ).rejects.toThrow(/verified/);
   });
 
+  it("ends a passkey whose adding token's lineage a revoke-all cut", () => {
+    const passkey = {
+      id: "x",
+      name: "x",
+      key: { alg: -7 as const, jwk: { kty: "EC" } },
+      signCount: 0,
+      patId: "p",
+      // Added after the cutoff, by a token whose lineage began before it.
+      createdAt: "2026-01-03T00:00:00.000Z",
+      lineageAt: "2026-01-01T00:00:00.000Z",
+    };
+    const user = {
+      login: "u",
+      tokensValidFrom: "2026-01-02T00:00:00.000Z",
+    };
+    expect(isPasskeyLive(passkey, user as never)).toBe(false);
+    expect(
+      isPasskeyLive(
+        { ...passkey, lineageAt: "2026-01-02T00:00:00.000Z" },
+        user as never,
+      ),
+    ).toBe(true);
+  });
+
   it("binds challenges to their purpose, binding and time", async () => {
     const pepper = "pepper";
     const now = Date.now();
@@ -635,5 +711,7 @@ describe("webauthn verifier", () => {
     expect(await checkChallenge(pepper, "signin", "abc", "!!", now)).toBe(
       false,
     );
+    expect(challengeExpiry(challenge)).toBe(now + 300_000);
+    expect(challengeExpiry("!!")).toBe(null);
   });
 });

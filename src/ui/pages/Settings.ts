@@ -14,6 +14,7 @@ import {
   ListSshKeys,
   ListTokens,
 } from "../api";
+import { MAX_PASSKEY_NAME } from "../../catalog/limits";
 import { AppRoute } from "../routes";
 import { date, failed, formError, loading, writeForm } from "../views";
 
@@ -41,9 +42,6 @@ const DONE: Record<string, string> = {
   "passkey-deleted": "Passkey deleted.",
   "two-factor": "Two-factor sign-in changed.",
 };
-
-// The longest passkey name (MAX_PASSKEY_NAME in src/catalog/model.ts).
-const MAX_PASSKEY_NAME = 64;
 
 function known(table: Record<string, string>, code: string | undefined) {
   return code !== undefined && Object.hasOwn(table, code)
