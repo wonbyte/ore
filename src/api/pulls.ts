@@ -383,7 +383,25 @@ async function headRepoName(
   };
 }
 
+// The pull request as shown: requested teams since deleted are left out
+// (and dropped from the record at its next reviewers change).
 async function liveView(
+  context: ApiContext,
+  repo: RepoRecord,
+  pull: PullRequestRecord,
+) {
+  const view = await liveViewOf(context, repo, pull);
+  const asked = view.teamReviewers ?? [];
+  if (asked.length === 0) return view;
+  const live = new Set(
+    (await context.catalog.listTeams(repo.owner)).map((team) => team.slug),
+  );
+  const { teamReviewers: _all, ...rest } = view;
+  const left = asked.filter((slug) => live.has(slug));
+  return left.length === 0 ? rest : { ...rest, teamReviewers: left };
+}
+
+async function liveViewOf(
   context: ApiContext,
   repo: RepoRecord,
   pull: PullRequestRecord,
@@ -1023,10 +1041,13 @@ async function parseReviewers(
 }
 
 // `teamReviewers`: slugs of the owning organisation's teams, replacing
-// the list. Their members who can read the repository are asked.
+// the list. Their members who can read the repository are asked, so a
+// team newly asked needs one such member besides the author. A team
+// already asked and since deleted is dropped, not refused.
 async function parseTeamReviewers(
   context: ApiContext,
   repo: RepoRecord,
+  pull: PullRequestRecord,
   value: unknown,
 ): Promise<string[]> {
   if (!Array.isArray(value) || !value.every((item) => typeof item === "string"))
@@ -1043,14 +1064,59 @@ async function parseTeamReviewers(
       `at most ${MAX_TEAM_REVIEWERS} teams may be asked`,
     );
   if (slugs.length === 0) return slugs;
-  const teams = await context.catalog.listTeams(repo.owner);
-  for (const slug of slugs)
-    if (!TEAM_SLUG.test(slug) || !teams.some((team) => team.slug === slug))
+  const before = new Set(pull.teamReviewers ?? []);
+  const members = await context.catalog.teamMembers(
+    repo.owner,
+    slugs.filter((slug) => TEAM_SLUG.test(slug)),
+  );
+  const kept: string[] = [];
+  const orgMembers = await context.catalog.getMembers(repo.owner);
+  for (const slug of slugs) {
+    const logins = members.get(slug);
+    if (logins === undefined) {
+      if (before.has(slug)) continue;
       throw new HttpError(
         "unprocessable",
         `${slug} cannot review: no such team of ${repo.owner}`,
       );
-  return slugs;
+    }
+    if (
+      !before.has(slug) &&
+      !(await anyReader(context, repo, pull, logins, orgMembers))
+    )
+      throw new HttpError(
+        "unprocessable",
+        `${slug} cannot review: none of its members can read this repository`,
+      );
+    kept.push(slug);
+  }
+  return kept;
+}
+
+// Whether a team member other than the author (still in the
+// organisation) can read the repository; a few looked up at a time.
+async function anyReader(
+  context: ApiContext,
+  repo: RepoRecord,
+  pull: PullRequestRecord,
+  logins: readonly string[],
+  orgMembers: Readonly<Record<string, unknown>>,
+): Promise<boolean> {
+  const candidates = logins.filter(
+    (login) => login !== pull.author && orgMembers[login] !== undefined,
+  );
+  for (let at = 0; at < candidates.length; at += 8) {
+    const roles = await Promise.all(
+      candidates.slice(at, at + 8).map(async (login) => {
+        const user = await context.catalog.getUser(login);
+        return user === null
+          ? "none"
+          : await context.catalog.resolveRole(repo, user);
+      }),
+    );
+    if (roles.some((role) => roleAtLeast(role, "read"))) return true;
+  }
+  return false;
 }
 
 export const listPulls: ApiHandler = async (context) => {
@@ -1087,13 +1153,22 @@ export const listPulls: ApiHandler = async (context) => {
     const open = await context.catalog.listOpenPulls(repo, before, limit);
     return json({ ...open, pulls: open.pulls.map(listed) });
   }
+  // A reviewer is also asked through the teams they are in, while still
+  // in the organisation.
+  const reviewerTeams =
+    reviewer === null ||
+    (await context.catalog.getMembership(repo.owner, reviewer)) === null
+      ? new Set<string>()
+      : await context.catalog.teamsOf(repo.owner, reviewer);
   const { pulls, next } = await context.catalog.listPulls(
     repo,
     (pull) =>
       (state === "all" || pull.state === state) &&
       (author === null || pull.author === author) &&
       (base === null || pull.base === base) &&
-      (reviewer === null || (pull.reviewers ?? []).includes(reviewer)),
+      (reviewer === null ||
+        (pull.reviewers ?? []).includes(reviewer) ||
+        (pull.teamReviewers ?? []).some((slug) => reviewerTeams.has(slug))),
     before,
     limit,
   );
@@ -1155,7 +1230,7 @@ export const updatePull: ApiHandler = async (context) => {
   const teamReviewers =
     body["teamReviewers"] === undefined
       ? undefined
-      : await parseTeamReviewers(context, repo, body["teamReviewers"]);
+      : await parseTeamReviewers(context, repo, pull, body["teamReviewers"]);
   const state = body["state"];
   if (state !== undefined && state !== "open" && state !== "closed")
     throw new HttpError("unprocessable", "state must be open or closed");

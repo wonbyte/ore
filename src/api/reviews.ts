@@ -434,22 +434,14 @@ export const createReview: ApiHandler = async (context) => {
     },
   );
   // A requested reviewer who reviewed is no longer waited on, nor is a
-  // requested team one of whose members (still in the organisation) did.
-  const answered = new Set<string>();
-  if ((pull.teamReviewers ?? []).length > 0) {
-    const [teams, members] = await Promise.all([
-      Promise.all(
-        (pull.teamReviewers ?? []).map((slug) =>
-          context.catalog.getTeam(repo.owner, slug),
-        ),
-      ),
-      context.catalog.getMembers(repo.owner),
-    ]);
-    if (members[by] !== undefined)
-      for (const found of teams)
-        if (found?.members.includes(by) === true) answered.add(found.team.slug);
-  }
-  if ((pull.reviewers ?? []).includes(by) || answered.size > 0)
+  // requested team they are in (while still in the organisation): the
+  // teams are matched against the record as it is when written.
+  const theirTeams =
+    (pull.teamReviewers ?? []).length > 0 &&
+    (await context.catalog.getMembership(repo.owner, by)) !== null
+      ? await context.catalog.teamsOf(repo.owner, by)
+      : new Set<string>();
+  if ((pull.reviewers ?? []).includes(by) || theirTeams.size > 0)
     try {
       await context.catalog.updatePull(
         repo,
@@ -459,7 +451,7 @@ export const createReview: ApiHandler = async (context) => {
             (login) => login !== by,
           );
           const teamsLeft = (current.teamReviewers ?? []).filter(
-            (slug) => !answered.has(slug),
+            (slug) => !theirTeams.has(slug),
           );
           if (
             left.length === (current.reviewers ?? []).length &&

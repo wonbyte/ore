@@ -869,6 +869,44 @@ export class Catalog {
     });
   }
 
+  // The members of the teams with these slugs (one read of the index),
+  // by slug; a slug that is no team is left out.
+  async teamMembers(
+    org: string,
+    slugs: readonly string[],
+  ): Promise<Map<string, readonly string[]>> {
+    const found = new Map<string, readonly string[]>();
+    if (slugs.length === 0) return found;
+    const wanted = new Set(slugs);
+    const teams = (await this.listTeams(org)).filter((team) =>
+      wanted.has(team.slug),
+    );
+    const records = await Promise.all(
+      teams.map((team) => this.#db.get(keys.orgTeam(org, team.id))),
+    );
+    teams.forEach((team, i) =>
+      found.set(
+        team.slug,
+        parse<TeamMembers>(records[i] ?? null)?.value.members ?? [],
+      ),
+    );
+    return found;
+  }
+
+  // The slugs of the organisation's teams `login` is in.
+  async teamsOf(org: string, login: string): Promise<Set<string>> {
+    const teams = await this.listTeams(org);
+    const members = await this.teamMembers(
+      org,
+      teams.map((team) => team.slug),
+    );
+    return new Set(
+      [...members].flatMap(([slug, logins]) =>
+        logins.includes(login) ? [slug] : [],
+      ),
+    );
+  }
+
   // Takes `login` out of every team of the organisation; throws if a
   // read or write fails.
   async #leaveTeams(org: string, login: string): Promise<void> {

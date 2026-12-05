@@ -42,6 +42,14 @@ async function push(
   return c.commitOid;
 }
 
+async function inbox(
+  user: TestUser,
+): Promise<{ notifications: { reason: string }[] }> {
+  return (await (
+    await call("GET", "/api/user/notifications", { token: user.token })
+  ).json()) as { notifications: { reason: string }[] };
+}
+
 describe("review requests", () => {
   it("ask, notify, list and clear reviewers", async () => {
     const [owner, reviewer, stranger] = await Promise.all([
@@ -170,14 +178,26 @@ describe("review requests", () => {
         token: admin.token,
         body: { role: "member" },
       });
-    await call("POST", `/api/orgs/${org}/teams`, {
-      token: admin.token,
-      body: { name: "core" },
-    });
-    for (const user of [first, second])
-      await call("PUT", `/api/orgs/${org}/teams/core/members/${user.login}`, {
+    for (const team of ["core", "solo", "gone"])
+      await call("POST", `/api/orgs/${org}/teams`, {
         token: admin.token,
+        body: { name: team },
       });
+    // The author is in core too, and alone in solo.
+    for (const [team, user] of [
+      ["core", first],
+      ["core", second],
+      ["core", admin],
+      ["solo", admin],
+      ["gone", second],
+    ] as const)
+      await call(
+        "PUT",
+        `/api/orgs/${org}/teams/${team}/members/${user.login}`,
+        {
+          token: admin.token,
+        },
+      );
     const name = await createRepo(admin, undefined, { owner: org });
     const repo = `${org}/${name}`;
     const api = `/api/repos/${repo}`;
@@ -194,6 +214,10 @@ describe("review requests", () => {
       call("PATCH", path, { token: admin.token, body: { teamReviewers } });
     expect((await ask(["nobody"])).status).toBe(422);
     expect((await ask("core")).status).toBe(422);
+    // A team only the author could answer for cannot be asked.
+    const solo = await ask(["solo"]);
+    expect(solo.status).toBe(422);
+    expect(await solo.text()).toContain("none of its members can read");
     const asked = await ask(["Core"]);
     expect(asked.status).toBe(200);
     expect(await asked.json()).toMatchObject({ teamReviewers: ["core"] });
@@ -212,6 +236,22 @@ describe("review requests", () => {
       expect((await inboxOf(user)).notifications[0]).toMatchObject({
         reason: "review_requested",
       });
+    // The author, though in the team, is not asked to review their own.
+    expect(
+      (await inbox(admin)).notifications.some(
+        (each) => each.reason === "review_requested",
+      ),
+    ).toBe(false);
+    // Members are asked through the team.
+    expect(
+      (
+        (await (
+          await call("GET", `${api}/pulls?reviewer=${second.login}`, {
+            token: admin.token,
+          })
+        ).json()) as { pulls: { number: number }[] }
+      ).pulls.map((each) => each.number),
+    ).toEqual([pull.number]);
     const timeline = await waitFor(async () => {
       const { events } = (await (
         await call("GET", `${path}/timeline`, { token: admin.token })
@@ -260,6 +300,28 @@ describe("review requests", () => {
     expect(
       await (await call("GET", path, { token: admin.token })).json(),
     ).toMatchObject({ reviewers: [second.login], teamReviewers: ["core"] });
+
+    // A team asked and then deleted is no longer shown, and saving the
+    // form with it still in the field drops it.
+    expect((await ask(["core", "gone"])).status).toBe(200);
+    await call("DELETE", `/api/orgs/${org}/teams/gone`, { token: admin.token });
+    expect(
+      await (await call("GET", path, { token: admin.token })).json(),
+    ).toMatchObject({ teamReviewers: ["core"] });
+    const resaved = await call(
+      "POST",
+      `/${repo}/pulls/${pull.number}/reviewers`,
+      {
+        headers: { cookie, "content-type": FORM, origin: BASE },
+        rawBody: new URLSearchParams({
+          csrf,
+          reviewers: `${org}/core, ${org}/gone`,
+        }).toString(),
+      },
+    );
+    expect(resaved.headers.get("location")).toBe(
+      `/${repo}/pulls/${pull.number}`,
+    );
     const page = await (
       await call("GET", `/${repo}/pulls/${pull.number}`, {
         headers: { cookie },
