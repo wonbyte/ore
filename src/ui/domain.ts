@@ -257,6 +257,8 @@ export const RepoTeamAccess = Schema.Struct({
   org: Schema.Boolean,
   teams: Schema.Array(Schema.Struct({ ...Team.fields, role: Schema.String })),
   available: Schema.Array(Team),
+  // Whether the viewer may grant teams (a member of the organisation).
+  mayGrant: Schema.Boolean,
 });
 
 // Where pushes are copied, with the secret holding its token.

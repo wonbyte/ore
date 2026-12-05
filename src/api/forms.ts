@@ -1795,7 +1795,11 @@ function teamPath(params: RouteParams): string {
 function teamRefusal(status: number, message: string): FormError | undefined {
   if (status === 409 && message.includes("already exists"))
     return "team-exists";
-  if (status === 422 && message.includes("at most")) return "too-many-teams";
+  if (
+    status === 422 &&
+    / (?:may have|may grant) at most \d+ (?:teams|members)$/.test(message)
+  )
+    return "too-many-teams";
   if (status === 422 && message.includes("is not a member of"))
     return "not-org-member";
   return undefined;

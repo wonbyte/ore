@@ -22,6 +22,7 @@ import {
   requirePrincipal,
   type ApiContext,
   type ApiHandler,
+  type RepoAccess,
 } from "./handlers";
 
 // The organisation, when the caller may see its teams (a member or a
@@ -172,6 +173,25 @@ export const removeTeamMember: ApiHandler = async (context) => {
 
 // ---- a repository's teams -------------------------------------------------
 
+// Whether the caller may see the organisation's teams: a member or a
+// site admin. A repository admin from outside (a collaborator) sees only
+// the teams the repository grants.
+async function seesTeams(
+  context: ApiContext,
+  access: RepoAccess,
+): Promise<boolean> {
+  return (
+    access.principal?.user.siteAdmin === true ||
+    (access.principal !== null &&
+      (await context.catalog.getMembership(
+        access.repo.owner,
+        access.principal.user.login,
+      )) !== null)
+  );
+}
+
+// Granting picks among the organisation's teams, so it takes one of its
+// members (or a site admin) as well as a repository admin.
 async function orgOwned(context: ApiContext) {
   const access = await loadRepo(context, "admin");
   const owner = await context.catalog.getOwner(access.repo.owner);
@@ -180,18 +200,24 @@ async function orgOwned(context: ApiContext) {
       "unprocessable",
       "only an organisation's repositories grant access to teams",
     );
+  if (!(await seesTeams(context, access)))
+    throw new HttpError(
+      "forbidden",
+      "only members of the organisation can grant its teams access",
+    );
   return access;
 }
 
-// The teams granted access, and (for the settings page's picker) all of
-// the organisation's teams. `org` is false for a user's repository,
-// which has no teams to grant.
+// The teams granted access, and (for the settings page's picker, to
+// those who may see them) all of the organisation's teams. `org` is
+// false for a user's repository, which has no teams to grant.
 export const listRepoTeams: ApiHandler = async (context) => {
   const access = await loadRepo(context, "admin");
-  const [owner, grants, teams] = await Promise.all([
+  const [owner, grants, teams, sees] = await Promise.all([
     context.catalog.getOwner(access.repo.owner),
     context.catalog.getRepoTeams(access.repo),
     context.catalog.listTeams(access.repo.owner),
+    seesTeams(context, access),
   ]);
   // A grant to a deleted team is not shown; it grants nothing.
   return json({
@@ -200,7 +226,8 @@ export const listRepoTeams: ApiHandler = async (context) => {
       const role = grants[team.id];
       return role === undefined ? [] : [{ ...teamView(team), role }];
     }),
-    available: teams.map(teamView),
+    available: sees ? teams.map(teamView) : [],
+    mayGrant: sees && owner?.kind === "org",
   });
 };
 

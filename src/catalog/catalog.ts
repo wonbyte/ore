@@ -6,7 +6,7 @@
 // that is harmless and that the next request repairs; each such method
 // says how.
 
-import { archivedError, HttpError } from "../errors";
+import { archivedError, HttpError, isHttpError } from "../errors";
 import { roleAtLeast, type BranchRules, type Role } from "../git/policy";
 import { isValidBranchPattern } from "../git/refs";
 import type { PatRecord } from "../auth/pat";
@@ -674,6 +674,12 @@ export class Catalog {
     login: string,
     role: OrgRole | null,
   ): Promise<void> {
+    // Someone joining starts in no team: an entry left from an earlier
+    // membership (a cleanup that failed, or a team add that raced the
+    // removal) would otherwise grant its access again. Cleared before
+    // they join, and the join fails if it cannot be.
+    if (role !== null && (await this.getMembership(org, login)) === null)
+      await this.#leaveTeams(org, login);
     await withRetry(RETRIES, async () => {
       const current = parse<OrgMembers>(
         await this.#db.get(keys.orgMembers(org)),
@@ -699,7 +705,10 @@ export class Catalog {
         writeOptions(current),
       );
     });
-    if (role === null) await this.#leaveTeams(org, login);
+    // Best effort once they are gone: what is left grants nothing while
+    // they are out, and is cleared if they join again.
+    if (role === null)
+      await this.#leaveTeams(org, login).catch(() => undefined);
   }
 
   // ---- teams -----------------------------------------------------------
@@ -708,8 +717,8 @@ export class Catalog {
   // record per team, all under the organisation's hash tag, so creating,
   // deleting and changing a team commit the index and the team together.
   // A team grant only counts while its member is still in the
-  // organisation (resolveRole), so the member record left behind by a
-  // failed cleanup grants nothing.
+  // organisation (resolveRole), and joining again starts in no team
+  // (setMembership), so a member record left behind grants nothing.
 
   async listTeams(org: string): Promise<OrgTeam[]> {
     return (
@@ -860,22 +869,8 @@ export class Catalog {
     });
   }
 
-  // The teams of an organisation a user is in, by id.
-  async teamsOf(org: string, login: string): Promise<Set<string>> {
-    const teams = await this.listTeams(org);
-    const records = await Promise.all(
-      teams.map((team) => this.#db.get(keys.orgTeam(org, team.id))),
-    );
-    const ids = new Set<string>();
-    teams.forEach((team, i) => {
-      if (parse<TeamMembers>(records[i] ?? null)?.value.members.includes(login))
-        ids.add(team.id);
-    });
-    return ids;
-  }
-
-  // Takes a departed member out of every team (best effort: a member
-  // record that keeps them grants nothing once they left).
+  // Takes `login` out of every team of the organisation; throws if a
+  // read or write fails.
   async #leaveTeams(org: string, login: string): Promise<void> {
     const teams = await this.listTeams(org);
     for (const team of teams) {
@@ -884,7 +879,10 @@ export class Catalog {
       );
       if (record?.value.members.includes(login) === true)
         await this.setTeamMember(org, team.slug, login, false).catch(
-          () => undefined,
+          (error: unknown) => {
+            // A team deleted meanwhile has no members left to clear.
+            if (!(isHttpError(error) && error.status === 404)) throw error;
+          },
         );
     }
   }
@@ -906,10 +904,16 @@ export class Catalog {
       const current = parse<RepoTeams>(
         await this.#db.get(keys.repoTeams(repo)),
       );
-      // Grants made under an earlier owner are dropped.
-      const next: Record<string, CollaboratorRole> = {
-        ...(current?.value.org === repo.owner ? current.value.grants : {}),
-      };
+      // Grants made under an earlier owner, or to teams since deleted,
+      // are dropped.
+      const live = new Set(
+        (await this.listTeams(repo.owner)).map((team) => team.id),
+      );
+      const next: Record<string, CollaboratorRole> = Object.fromEntries(
+        Object.entries(
+          current?.value.org === repo.owner ? current.value.grants : {},
+        ).filter(([id]) => live.has(id)),
+      );
       if (role === null) {
         if (!(teamId in next)) return;
         delete next[teamId];

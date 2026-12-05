@@ -1,7 +1,11 @@
 // Teams: an organisation's named groups of members, their access to the
 // organisation's repositories, and who may see and change them.
 
+import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { Catalog } from "../src/catalog/catalog";
+import { keys } from "../src/catalog/model";
+import { StrataClient } from "../src/catalog/stratadb";
 import { call, createUser, unique, type TestUser } from "./helpers/api";
 
 async function setup(): Promise<{
@@ -320,6 +324,103 @@ describe("teams", () => {
         await call("GET", `/api/repos/${org}/app/teams`, { token: admin.token })
       ).json(),
     ).toMatchObject({ teams: [] });
+  });
+
+  it("starts someone who joins again in no team", async () => {
+    const { org, admin, member } = await setup();
+    await call("POST", `/api/orgs/${org}/teams`, {
+      token: admin.token,
+      body: { name: "core" },
+    });
+    await call("PUT", `/api/repos/${org}/app/teams/core`, {
+      token: admin.token,
+      body: { role: "admin" },
+    });
+    await call("DELETE", `/api/orgs/${org}/members/${member.login}`, {
+      token: admin.token,
+    });
+    // An entry left behind while they were out (a team add that raced
+    // their removal) grants nothing, and is gone once they join again.
+    const catalog = new Catalog(
+      new StrataClient(env.STRATADB, env.STRATADB_TOKEN),
+    );
+    await catalog.setTeamMember(org, "core", member.login, true);
+    expect(await role(org, member)).toBe(null);
+    await call("PUT", `/api/orgs/${org}/members/${member.login}`, {
+      token: admin.token,
+      body: { role: "member" },
+    });
+    expect(await role(org, member)).toBe("write");
+    expect((await catalog.getTeam(org, "core"))?.members).toEqual([]);
+  });
+
+  it("drops grants to deleted teams when granting again", async () => {
+    const { org, admin } = await setup();
+    for (const name of ["old", "new"])
+      await call("POST", `/api/orgs/${org}/teams`, {
+        token: admin.token,
+        body: { name },
+      });
+    await call("PUT", `/api/repos/${org}/app/teams/old`, {
+      token: admin.token,
+      body: { role: "read" },
+    });
+    await call("DELETE", `/api/orgs/${org}/teams/old`, { token: admin.token });
+    await call("PUT", `/api/repos/${org}/app/teams/new`, {
+      token: admin.token,
+      body: { role: "write" },
+    });
+    const db = new StrataClient(env.STRATADB, env.STRATADB_TOKEN);
+    const catalog = new Catalog(db);
+    const repo = await catalog.getRepo(org, "app");
+    const stored = JSON.parse((await db.get(keys.repoTeams(repo!)))!.value) as {
+      grants: Record<string, string>;
+    };
+    expect(Object.values(stored.grants)).toEqual(["write"]);
+  });
+
+  it("shows an outside repository admin only the granted teams", async () => {
+    const { org, admin, outsider } = await setup();
+    await call("POST", `/api/orgs/${org}/teams`, {
+      token: admin.token,
+      body: { name: "core" },
+    });
+    await call("POST", `/api/orgs/${org}/teams`, {
+      token: admin.token,
+      body: { name: "secret" },
+    });
+    await call("PUT", `/api/repos/${org}/app/teams/core`, {
+      token: admin.token,
+      body: { role: "read" },
+    });
+    await call("PUT", `/api/repos/${org}/app/collaborators/${outsider.login}`, {
+      token: admin.token,
+      body: { role: "admin" },
+    });
+    const teams = `/api/repos/${org}/app/teams`;
+    expect(
+      await (await call("GET", teams, { token: outsider.token })).json(),
+    ).toMatchObject({
+      org: true,
+      teams: [{ slug: "core" }],
+      available: [],
+      mayGrant: false,
+    });
+    expect(
+      (
+        await call("PUT", `${teams}/secret`, {
+          token: outsider.token,
+          body: { role: "admin" },
+        })
+      ).status,
+    ).toBe(403);
+    // Taking access away is a repository admin's to do.
+    expect(
+      (await call("DELETE", `${teams}/core`, { token: outsider.token })).status,
+    ).toBe(204);
+    expect(
+      await (await call("GET", teams, { token: admin.token })).json(),
+    ).toMatchObject({ teams: [], available: [{}, {}], mayGrant: true });
   });
 
   it("grants teams only on an organisation's repositories", async () => {

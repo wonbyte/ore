@@ -51,6 +51,18 @@ const FilesProps = Schema.Struct({
   error: Schema.optional(Schema.String),
 });
 
+// A code owner's page: a team's ("org/team"), or a user's or an
+// organisation's.
+export function ownerHref(owner: string): string {
+  const slash = owner.indexOf("/");
+  return slash === -1
+    ? AppRoute.Owner.href({ params: { owner } })
+    : AppRoute.OrgTeam.href({
+        params: { org: owner.slice(0, slash), team: owner.slice(slash + 1) },
+        search: {},
+      });
+}
+
 const OMITTED: Record<string, string> = {
   too_large: "This diff is too large to show.",
   binary: "Binary file.",
@@ -315,7 +327,7 @@ function diffFile<Msg>(
                 "Owned by ",
                 ...file.owners.flatMap((owner, i) => [
                   i === 0 ? "" : ", ",
-                  h.a.attr("href", `/${owner}`).children(`@${owner}`),
+                  h.a.attr("href", ownerHref(owner)).children(`@${owner}`),
                 ]),
               ),
       ),
