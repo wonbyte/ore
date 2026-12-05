@@ -25,9 +25,14 @@ import type { OreEvent } from "./hooks";
 import { isIssueEvent } from "./issue";
 import { isPullRequestEvent } from "./pull";
 
-// Actions that can change who a record names, or its title or state.
+// Actions that can change who a record names, or its title or state,
+// and the activity that moves an entry up ("newest activity first").
 const ACTIONS: ReadonlySet<string> = new Set([
   "opened",
+  "commented",
+  "labeled",
+  "milestoned",
+  "review_dismissed",
   "edited",
   "closed",
   "reopened",

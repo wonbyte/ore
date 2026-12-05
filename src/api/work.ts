@@ -28,6 +28,8 @@ import { type ApiHandler, requirePrincipal } from "./handlers";
 
 const PAGE = 25;
 const CHECKS = 60;
+// Repositories settled before counting.
+const REPO_CHECKS = 40;
 const ROLES: ReadonlySet<string> = new Set(["author", "assignee", "reviewer"]);
 
 // Newest first; ties by id, so a cursor is exact.
@@ -60,29 +62,17 @@ export const listWork: ApiHandler = async (context) => {
     throw new HttpError("unprocessable", "before must be a page's next cursor");
 
   const all = await context.catalog.getWork(login);
-  // As the list holds them (checked only as entries are shown).
-  const counts = { open: 0, closed: 0 };
-  const wanted = (entry: WorkEntry) =>
-    (kind === null || entry.kind === kind) &&
-    (role === null || entry.roles.includes(role as WorkRole));
-  for (const entry of all)
-    if (wanted(entry)) counts[entry.state === "open" ? "open" : "closed"] += 1;
-  const candidates = all
-    .filter(
-      (entry) =>
-        wanted(entry) &&
-        (state === "open" ? entry.state === "open" : entry.state !== "open") &&
-        (before === null || isOlder(entry, before)),
-    )
-    .sort(newer);
 
-  // The repository by generation, once per request: its name now and
-  // whether the caller may read it.
-  const repos = new Map<string, Promise<RepoRecord | null>>();
-  const readable = (entry: WorkEntry) => {
+  // Each repository, by generation, once per request: its name now and
+  // whether the caller may read it. Gone (deleted, or its name taken by
+  // a newer repository): its entries go. Hidden (unreadable now): kept,
+  // as access may come back, but neither shown nor counted.
+  type Verdict = RepoRecord | "hidden" | "gone";
+  const repos = new Map<string, Promise<Verdict>>();
+  const verdict = (entry: WorkEntry): Promise<Verdict> => {
     let known = repos.get(entry.generation);
     if (known === undefined) {
-      known = (async () => {
+      known = (async (): Promise<Verdict> => {
         const repo = await context.catalog.findRepo(
           entry.owner,
           entry.name,
@@ -91,31 +81,74 @@ export const listWork: ApiHandler = async (context) => {
         if (
           repo === null ||
           repo.generation !== entry.generation ||
-          repo.state !== "active"
+          repo.state === "deleting"
         )
-          return null;
+          return "gone";
+        if (repo.state !== "active") return "hidden";
         const role = await context.catalog.resolveRole(repo, principal.user);
         return roleAtLeast(effectiveRole(principal, role), "read")
           ? repo
-          : null;
+          : "hidden";
       })();
       repos.set(entry.generation, known);
     }
     return known;
   };
+  // The repositories behind the newest entries are settled up front, so
+  // the counts leave out what the caller cannot see; past REPO_CHECKS
+  // repositories the rest count as the list holds them.
+  const generations: WorkEntry[] = [];
+  const seen = new Set<string>();
+  for (const entry of [...all].sort(newer))
+    if (!seen.has(entry.generation) && generations.length < REPO_CHECKS) {
+      seen.add(entry.generation);
+      generations.push(entry);
+    }
+  const settled = new Map<string, Verdict>();
+  await Promise.all(
+    generations.map(async (entry) =>
+      settled.set(entry.generation, await verdict(entry)),
+    ),
+  );
+  const removed = new Set<string>();
+  for (const entry of all)
+    if (settled.get(entry.generation) === "gone") removed.add(entry.id);
+  const visible = (entry: WorkEntry) => {
+    const known = settled.get(entry.generation);
+    return known === undefined || typeof known === "object";
+  };
+
+  const counts = { open: 0, closed: 0 };
+  const wanted = (entry: WorkEntry) =>
+    (kind === null || entry.kind === kind) &&
+    (role === null || entry.roles.includes(role as WorkRole));
+  for (const entry of all)
+    if (wanted(entry) && visible(entry))
+      counts[entry.state === "open" ? "open" : "closed"] += 1;
+  const candidates = all
+    .filter(
+      (entry) =>
+        wanted(entry) &&
+        visible(entry) &&
+        (state === "open" ? entry.state === "open" : entry.state !== "open") &&
+        (before === null || isOlder(entry, before)),
+    )
+    .sort(newer);
 
   const shown: WorkEntry[] = [];
   const corrections: WorkEntry[] = [];
-  const removed = new Set<string>();
   let checked = 0;
   let last: WorkEntry | null = null;
   for (const entry of candidates) {
     if (shown.length === PAGE || checked === CHECKS) break;
     checked += 1;
     last = entry;
-    const repo = await readable(entry);
-    // Unreadable now: hidden, and kept, as access may come back.
-    if (repo === null) continue;
+    const repo = await verdict(entry);
+    if (repo === "gone") {
+      removed.add(entry.id);
+      continue;
+    }
+    if (repo === "hidden") continue;
     const record =
       entry.kind === "issue"
         ? await context.catalog.getIssue(repo, entry.number)
