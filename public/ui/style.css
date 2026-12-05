@@ -2898,8 +2898,21 @@ section.sign-in form.cancel {
 
 /* ---- authenticator app and recovery codes ------------------------------------- */
 
+section.sign-in .code-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+section.sign-in .code-form label {
+  font-weight: 600;
+}
+section.sign-in .code-form input,
 section.sign-in .code-form button {
   width: 100%;
+}
+section.sign-in .code-form input {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
 }
 .totp-steps {
   margin: 0.75rem 0;
@@ -2944,7 +2957,7 @@ svg.qr .qr-dark {
   background: var(--panel);
   font-size: 0.875rem;
   letter-spacing: 0.04em;
-  word-break: break-all;
+  overflow-wrap: anywhere;
   user-select: all;
 }
 #totp-code {
@@ -2962,6 +2975,8 @@ ul.recovery-codes {
   border-radius: 8px;
   background: var(--panel);
   list-style: none;
+  /* One click takes every code, for pasting into a password manager. */
+  user-select: all;
 }
 ul.recovery-codes code {
   font-size: 0.9375rem;
