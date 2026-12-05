@@ -37,6 +37,7 @@ import {
   CommitDetail,
   Comparison,
   Stargazers,
+  Contributors,
   Forks,
   Starred,
   Subscription,
@@ -1253,6 +1254,29 @@ export class GetStargazers extends Query.Service<GetStargazers>()(
         ore.get(
           `${repoPath(owner, name)}/stargazers${query({ before: before?.toString() })}`,
           Stargazers,
+        );
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// Who wrote a branch's commits. Cached for a minute: it changes only
+// with a push, and reading it walks up to a thousand commits.
+export class GetContributors extends Query.Service<GetContributors>()(
+  "ore/GetContributors",
+  {
+    args: { ...RepoArgs, ref: Schema.optional(Schema.String) },
+    success: Contributors,
+    error: ApiError,
+    staleTime: "1 minute",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, ref }) =>
+        ore.get(
+          `${repoPath(owner, name)}/contributors${query({ ref })}`,
+          Contributors,
         );
     }),
   ).pipe(Layer.provide(Ore.layer));

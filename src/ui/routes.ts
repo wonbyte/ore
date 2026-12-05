@@ -187,6 +187,10 @@ export const AppRoute = Route.union({
     params: repo,
     search: before,
   }),
+  Insights: Route.make("/:owner/:name/insights", {
+    params: repo,
+    search: { ref: Schema.optional(Schema.String) },
+  }),
   Forks: Route.make("/:owner/:name/forks", {
     params: repo,
     search: before,

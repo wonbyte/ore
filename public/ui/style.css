@@ -3037,3 +3037,124 @@ ul.recovery-codes code {
   background: rgba(212, 167, 44, 0.3);
   color: var(--fg);
 }
+
+/* ---- insights ------------------------------------------------------------------ */
+
+.insights-summary {
+  margin: 0 0 1rem;
+  color: var(--muted);
+}
+.insights-card {
+  margin: 0 0 1.25rem;
+  padding: 1rem 1.25rem 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+.insights-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  margin-bottom: 1rem;
+}
+.insights-card-head h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.insights-card-head .muted {
+  font-size: 0.8125rem;
+}
+/* One box per week, each as tall as its share of the busiest week. */
+ol.week-chart {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 7rem;
+  margin: 0;
+  padding: 0 0 0.25rem;
+  list-style: none;
+  border-bottom: 1px solid var(--line-soft);
+}
+ol.week-chart li {
+  flex: 1 1 0;
+  min-width: 0;
+  height: var(--bar);
+  border-radius: 2px 2px 0 0;
+  background: var(--primary);
+}
+ol.week-chart li.empty {
+  height: 2px;
+  background: var(--line-soft);
+}
+ol.week-chart li:hover {
+  background: var(--primary-hover);
+}
+ol.contributor-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+ol.contributor-list li {
+  display: grid;
+  grid-template-columns: 1.5rem 1.5rem minmax(0, 1fr) minmax(4rem, 10rem) 6.5rem;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.625rem 0;
+  border-top: 1px solid var(--line-soft);
+}
+ol.contributor-list li:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.contributor-rank {
+  color: var(--subtle);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.contributor-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.contributor-main strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.contributor-main .muted {
+  font-size: 0.75rem;
+}
+.contributor-share {
+  height: 0.5rem;
+  border-radius: 999px;
+  background: var(--line-soft);
+  overflow: hidden;
+}
+.contributor-share span {
+  display: block;
+  width: var(--bar);
+  height: 100%;
+  border-radius: 999px;
+  background: var(--primary);
+}
+.contributor-commits {
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  ol.week-chart {
+    gap: 1px;
+  }
+  ol.contributor-list li {
+    grid-template-columns: 1.5rem minmax(0, 1fr) auto;
+  }
+  .contributor-rank,
+  .contributor-share {
+    display: none;
+  }
+}

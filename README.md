@@ -796,6 +796,16 @@ events in the feed now carry those `labels`, `assignees`, `milestone`
 and `title` fields too. The issue page shows the entries among the
 comments, and the pull request page lists them under History.
 
+### Insights
+
+`/<owner>/<name>/insights` (the Insights tab) shows a branch's commits by
+week over the last 52 weeks and who wrote them, most commits first. It
+reads the branch's first-parent line, as `git log --first-parent` lists
+it, at most 1,000 commits in one storage call: past that the page says it
+counted only the newest ones. Authors are told apart by email address
+(ignoring case), or by name when a commit has none, and show under the name
+on their newest commit; email addresses are not part of the answer.
+
 ### Blame
 
 `GET /api/repos/:owner/:name/blame?ref=&path=` says which commit last
@@ -1394,6 +1404,7 @@ route means an admin-scoped token is required.
 | `POST /api/repos/:owner/:name/forks`                                    | read, PAT(admin)     | fork it: `{ owner?, name?, description?, visibility?, defaultBranchOnly? }`; 202 while the copy runs                                                                                                                                                                                                                        |
 | `PUT`/`DELETE /api/repos/:owner/:name/star`                             | read, PAT(write)     | star or unstar it for the caller (unstar also after losing access); 204                                                                                                                                                                                                                                                     |
 | `GET /api/repos/:owner/:name/stargazers?before=`                        | read                 | `{ count, starred, stargazers, next }`: logins newest first, 100 a page, and whether the caller starred it                                                                                                                                                                                                                  |
+| `GET /api/repos/:owner/:name/contributors?ref=`                         | read                 | `{ ref, commits, contributorCount, contributors, weeks, complete }`: authors of the branch's newest 1,000 first-parent commits (100 listed) and 52 weeks of commit counts                                                                                                                                                   |
 | `GET /api/repos/:owner/:name/forks?before=`                             | read                 | `{ forks, next }`: its forks the caller can read, newest first, 30 list entries a page, as named now (pruning may shift a page)                                                                                                                                                                                             |
 | `GET /api/repos/:owner/:name/subscription`                              | read                 | `{ watching, watchers }`                                                                                                                                                                                                                                                                                                    |
 | `PUT`/`DELETE /api/repos/:owner/:name/subscription`                     | read, PAT(write)     | watch it or stop for the caller (stop also after losing access, or before an import finishes; at most 250 watchers); 204                                                                                                                                                                                                    |
@@ -1903,6 +1914,7 @@ read for the ore-ci deploy.
 | 6bl  | Passkeys and two-factor sign-in                                                                                   | done     |
 | 6bm  | Authenticator app codes and recovery codes                                                                        | done     |
 | 6bn  | Full-text search index of issues and pull requests                                                                | done     |
+| 6bo  | Repository insights: contributors and commits by week                                                             | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

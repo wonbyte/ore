@@ -816,6 +816,26 @@ export const Stargazers = Schema.Struct({
 });
 export type Stargazers = typeof Stargazers.Type;
 
+// Who wrote a branch's commits, and its commits by week (src/api/insights.ts).
+export const Contributors = Schema.Struct({
+  ref: Schema.String,
+  commits: Schema.Number,
+  contributorCount: Schema.Number,
+  contributors: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      commits: Schema.Number,
+      firstAt: Schema.String,
+      lastAt: Schema.String,
+    }),
+  ),
+  weeks: Schema.Array(
+    Schema.Struct({ start: Schema.String, commits: Schema.Number }),
+  ),
+  complete: Schema.Boolean,
+});
+export type Contributors = typeof Contributors.Type;
+
 // A page of a repository's forks the viewer can read, newest first.
 export const Forks = Schema.Struct({
   forks: Schema.Array(
