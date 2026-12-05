@@ -290,39 +290,6 @@ export const SettingsPage = Html.component({
                           ),
                       ),
                     ),
-              h.h3("Two-factor sign-in"),
-              h.p(
-                value.required
-                  ? "On: signing in to the web UI with a token or GitHub also asks for a passkey."
-                  : "Off: a token or GitHub account signs in to the web UI on its own.",
-              ),
-              h.p
-                .class("muted")
-                .children(
-                  "Tokens used directly with the API or git are not affected.",
-                ),
-              admin === null
-                ? null
-                : value.passkeys.length === 0 && !value.required
-                  ? h.p.class("muted").children("Add a passkey to turn it on.")
-                  : writeForm(
-                      h,
-                      "/settings/two-factor",
-                      admin,
-                      h.input.attrs({
-                        type: "hidden",
-                        name: "required",
-                        value: value.required ? "off" : "on",
-                      }),
-                      h.button
-                        .class(value.required ? "danger" : "primary")
-                        .attr("type", "submit")
-                        .children(
-                          value.required
-                            ? "Turn off two-factor sign-in"
-                            : "Turn on two-factor sign-in",
-                        ),
-                    ),
             ),
         }),
         admin === null
@@ -359,11 +326,52 @@ export const SettingsPage = Html.component({
                     .class("primary")
                     .attr("type", "submit")
                     .children("Add passkey"),
-                  h.p
-                    .class("passkey-status", "muted")
-                    .attrs({ "data-passkey-status": "", role: "status" }),
+                  h.p.class("passkey-status", "muted").attrs({
+                    "data-passkey-status": "",
+                    "aria-live": "polite",
+                  }),
                 ),
             ),
+        h.h3("Two-factor sign-in"),
+        AsyncResult.match(h.queries.passkeys, {
+          onInitial: () => null,
+          onFailure: () => null,
+          onSuccess: ({ value }) =>
+            h.div(
+              h.p(
+                value.required
+                  ? "On: signing in to the web UI with a token or GitHub also asks for a passkey."
+                  : "Off: a token or GitHub account signs in to the web UI on its own.",
+              ),
+              h.p
+                .class("muted")
+                .children(
+                  "Tokens used directly with the API or git are not affected.",
+                ),
+              admin === null
+                ? null
+                : value.passkeys.length === 0 && !value.required
+                  ? h.p.class("muted").children("Add a passkey to turn it on.")
+                  : writeForm(
+                      h,
+                      "/settings/two-factor",
+                      admin,
+                      h.input.attrs({
+                        type: "hidden",
+                        name: "required",
+                        value: value.required ? "off" : "on",
+                      }),
+                      h.button
+                        .attr("class", value.required ? undefined : "primary")
+                        .attr("type", "submit")
+                        .children(
+                          value.required
+                            ? "Turn off two-factor sign-in"
+                            : "Turn on two-factor sign-in",
+                        ),
+                    ),
+            ),
+        }),
         h.h2("Organizations"),
         admin === null
           ? h.p

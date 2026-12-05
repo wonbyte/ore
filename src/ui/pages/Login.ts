@@ -52,7 +52,7 @@ function passkeyForm<Msg>(
         .children(label),
       h.p
         .class("passkey-status", "muted")
-        .attrs({ "data-passkey-status": "", role: "status" }),
+        .attrs({ "data-passkey-status": "", "aria-live": "polite" }),
     );
 }
 
