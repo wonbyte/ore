@@ -8,7 +8,8 @@ import { Html } from "effect/ui/html";
 import { GetRepo, SearchCode } from "../api";
 import { AppRoute } from "../routes";
 import { MAX_NUMBERED_LINES } from "./Blob";
-import { failed, loading, repoHeader } from "../views";
+import { highlightLines } from "../highlight";
+import { codeTokens, failed, loading, repoHeader } from "../views";
 
 export const SearchPage = Html.component({
   name: "SearchPage",
@@ -204,7 +205,16 @@ export const SearchPage = Html.component({
                                         }`,
                                       )
                                       .children(String(line.line)),
-                                    h.span.class("code").children(line.text),
+                                    h.span
+                                      .class("code")
+                                      .children(
+                                        ...codeTokens(
+                                          h,
+                                          highlightLines(result.path, [
+                                            line.text,
+                                          ])[0] ?? [],
+                                        ),
+                                      ),
                                   ),
                               ),
                             ),

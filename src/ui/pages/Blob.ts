@@ -8,7 +8,9 @@ import { CurrentSession, GetBlob, GetRepo } from "../api";
 import { MAX_BLAME_BYTES } from "../../catalog/limits";
 import { AppRoute } from "../routes";
 import { REGULAR_FILE, uneditable } from "./FileEdit";
+import { highlight } from "../highlight";
 import {
+  codeTokens,
   failed,
   formError,
   loading,
@@ -23,12 +25,12 @@ export const MAX_NUMBERED_LINES = 5000;
 
 // A text file's lines, each with a link to itself (#L<n>), which the
 // page highlights and scrolls to, as search results and blame link.
-function numbered<Msg>(h: Html.H<Msg>, text: string) {
-  const lines = (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n");
+function numbered<Msg>(h: Html.H<Msg>, path: string, text: string) {
+  const lines = highlight(path, text);
   if (text === "" || lines.length > MAX_NUMBERED_LINES)
     return h.pre.class("text").children(h.code(text));
   return h.div.class("diff", "file").children(
-    lines.map((line, index) =>
+    lines.map((tokens, index) =>
       h.div
         .key(String(index))
         .class("line")
@@ -38,7 +40,7 @@ function numbered<Msg>(h: Html.H<Msg>, text: string) {
             .class("ln")
             .attr("href", `#L${index + 1}`)
             .children(String(index + 1)),
-          h.span.class("code").children(line),
+          h.span.class("code").children(...codeTokens(h, tokens)),
         ),
     ),
   );
@@ -178,7 +180,7 @@ export const BlobPage = Html.component({
                         .children(
                           `This file is too large to show (${blob.size ?? 0} bytes).`,
                         )
-                    : numbered(h, blob.text),
+                    : numbered(h, path, blob.text),
         }),
         // Writers delete a regular file from a branch, as one commit.
         writer &&
