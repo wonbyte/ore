@@ -409,6 +409,21 @@ describe("authenticator apps", () => {
     expect((await status(user.token)).recoveryCodes).toBe(10);
   });
 
+  it("does not count text that cannot be a code", async () => {
+    const user = await createUser();
+    const { secret } = await addApp(user);
+    await turnOn(user);
+    const pending = await pendingSignIn(user);
+    for (let i = 0; i < MAX_CODE_FAILURES + 2; i++)
+      for (const junk of ["", "   ", "12", "not a code!"])
+        expect((await verify(pending, junk)).headers.get("location")).toMatch(
+          /error=code$/,
+        );
+    expect(
+      (await verify(pending, await codeFor(secret, 1))).headers.get("location"),
+    ).toBe("/x");
+  });
+
   it("keeps the last factor while two-factor is on, and ends at a revoke-all", async () => {
     const user = await createUser();
     const { recoveryCodes } = await addApp(user);
@@ -455,6 +470,14 @@ describe("authenticator apps", () => {
       totp: null,
       recoveryCodes: 0,
     });
+    // An app set up straight after, with nothing pruned first, does not
+    // turn two-factor back on.
+    const after = await addApp(fresh);
+    expect(after.recoveryCodes).toHaveLength(10);
+    expect((await status(fresh.token)).required).toBe(false);
+    expect(
+      (await call("DELETE", "/api/user/totp", { token: fresh.token })).status,
+    ).toBe(204);
     const signedIn = await call("POST", "/login", {
       headers: { "content-type": FORM, origin: BASE },
       rawBody: new URLSearchParams({

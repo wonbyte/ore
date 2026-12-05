@@ -262,9 +262,12 @@ answers two-factor sign-in, with six-digit codes (TOTP, RFC 6238):
 - A code is accepted within one step (30 seconds) either side, and
   each only once: a code that set up the app or signed in never passes
   again.
-- Setting up the first factor gives 10 recovery codes (`abcde-23456`),
-  shown once and kept only as HMACs; each signs in once in place of a
-  passkey or code. New codes end the old.
+- Setting up an authenticator app gives 10 recovery codes
+  (`abcde-23456`) when none are live; anyone with a passkey or app makes
+  them from `/settings` ("Make recovery codes") or
+  `POST /api/user/recovery-codes`. They are shown once and kept only as
+  HMACs; each signs in once in place of a passkey or code. New codes end
+  the old.
 - Ten wrong codes in 15 minutes pause code sign-ins for the rest of that
   time; a passkey still works.
 - The app and the codes end with the token lineage that set them up, as

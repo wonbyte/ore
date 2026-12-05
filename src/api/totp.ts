@@ -199,8 +199,13 @@ export const addTotp: ApiHandler = async (context) => {
         "an authenticator app is already set up: remove it first",
       );
     gave = liveRecovery(current, user) === 0;
+    // Two-factor left on by a revoke-all, with nothing alive to answer
+    // it, stays off: adding a factor does not turn it back on unasked.
+    const { required, ...rest } = current;
+    const keep = required === true && canAnswer(current, user);
     return {
-      ...current,
+      ...rest,
+      ...(keep ? { required: true } : {}),
       totp: {
         sealed: stored,
         createdAt: new Date().toISOString(),
@@ -297,17 +302,29 @@ export async function checkCode(
   if (failures !== null && failures.count >= MAX_CODE_FAILURES) return "paused";
 
   const totp = liveTotp(set, user);
-  let step: number | null = null;
-  if (totp !== null && /^[0-9\s]{6,8}$/.test(typed)) {
-    const secret = await open(
-      context.env.CI_SECRETS_KEY,
-      "catalog",
-      totp.sealed,
-      secretContext(login),
-    );
-    step = await matchTotp(secret, typed, totp.lastStep, now);
-  }
+  const looksTotp = /^[0-9\s]{6,8}$/.test(typed);
   const recovery = normalizeRecoveryCode(typed);
+  // Text that cannot be either kind of code is no guess: refused
+  // without counting, so stray posts do not pause the real user.
+  if (!looksTotp && recovery === null) return "code";
+  let step: number | null = null;
+  if (totp !== null && looksTotp) {
+    let secret: string | null = null;
+    try {
+      secret = await open(
+        context.env.CI_SECRETS_KEY,
+        "catalog",
+        totp.sealed,
+        secretContext(login),
+      );
+    } catch {
+      // A secret that no longer opens (a changed key) matches nothing;
+      // recovery codes and passkeys still work.
+      context.logger.warn("totp.unreadable", { login });
+    }
+    if (secret !== null)
+      step = await matchTotp(secret, typed, totp.lastStep, now);
+  }
   const hash =
     step === null && recovery !== null && liveRecovery(set, user) > 0
       ? await recoveryHash(context.env.PAT_PEPPER, login, recovery)
