@@ -195,7 +195,7 @@ export const PullsPage = Html.component({
         branches.branches.length < 2
           ? null
           : h.details.class("new").children(
-              h.summary("New pull request"),
+              h.summary.attr("data-hotkey", "c").children("New pull request"),
               writeForm(
                 h,
                 `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/pulls`,

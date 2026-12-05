@@ -68,66 +68,85 @@ export function repoHeader<Msg>(
     repo !== null && AsyncResult.isSuccess(repo)
       ? repo.value.archived
       : undefined;
-  const tab = (id: Tab, label: string, href: string) =>
+  const tab = (id: Tab, label: string, href: string, hotkey?: string) =>
     h.a
       .attr("href", href)
       .class("tab", active === id && "active")
       .attr("aria-current", active === id ? "page" : "false")
+      .attr("data-hotkey", hotkey)
       .children(label);
-  return h.header.class("repo-header").children(
-    h.h1(
-      h.a
-        .attr("href", AppRoute.Owner.href({ params: { owner } }))
-        .children(owner),
-      " / ",
-      h.a
-        .attr("href", AppRoute.Repo.href({ params: { owner, name } }))
-        .children(h.strong(name)),
-    ),
-    h.nav
-      .class("tabs")
-      .attr("aria-label", "Repository")
+  return (
+    h.header
+      .class("repo-header")
+      // Where "/" goes (src/ui/shortcuts.ts) on a page with no search field.
+      .attr(
+        "data-search-href",
+        AppRoute.Search.href({ params: { owner, name }, search: {} }),
+      )
       .children(
-        tab("code", "Code", AppRoute.Repo.href({ params: { owner, name } })),
-        tab(
-          "pulls",
-          "Pull requests",
-          AppRoute.Pulls.href({ params: { owner, name }, search: {} }),
+        h.h1(
+          h.a
+            .attr("href", AppRoute.Owner.href({ params: { owner } }))
+            .children(owner),
+          " / ",
+          h.a
+            .attr("href", AppRoute.Repo.href({ params: { owner, name } }))
+            .children(h.strong(name)),
         ),
-        tab(
-          "issues",
-          "Issues",
-          AppRoute.Issues.href({ params: { owner, name }, search: {} }),
-        ),
-        tab(
-          "ci",
-          "CI",
-          AppRoute.CiRuns.href({ params: { owner, name }, search: {} }),
-        ),
-        tab(
-          "activity",
-          "Activity",
-          AppRoute.Activity.href({ params: { owner, name }, search: {} }),
-        ),
-        admin
-          ? tab(
-              "settings",
-              "Settings",
-              AppRoute.RepoSettings.href({
-                params: { owner, name },
-                search: {},
-              }),
-            )
-          : null,
-      ),
-    archived === undefined
-      ? null
-      : h.p
-          .class("archived-banner")
-          .attr("role", "note")
+        h.nav
+          .class("tabs")
+          .attr("aria-label", "Repository")
           .children(
-            `This repository was archived by ${archived.by} on ${archived.at.slice(0, 10)}. It is read-only.`,
+            tab(
+              "code",
+              "Code",
+              AppRoute.Repo.href({ params: { owner, name } }),
+              "g c",
+            ),
+            tab(
+              "pulls",
+              "Pull requests",
+              AppRoute.Pulls.href({ params: { owner, name }, search: {} }),
+              "g p",
+            ),
+            tab(
+              "issues",
+              "Issues",
+              AppRoute.Issues.href({ params: { owner, name }, search: {} }),
+              "g i",
+            ),
+            tab(
+              "ci",
+              "CI",
+              AppRoute.CiRuns.href({ params: { owner, name }, search: {} }),
+              "g a",
+            ),
+            tab(
+              "activity",
+              "Activity",
+              AppRoute.Activity.href({ params: { owner, name }, search: {} }),
+              "g y",
+            ),
+            admin
+              ? tab(
+                  "settings",
+                  "Settings",
+                  AppRoute.RepoSettings.href({
+                    params: { owner, name },
+                    search: {},
+                  }),
+                )
+              : null,
           ),
+        archived === undefined
+          ? null
+          : h.p
+              .class("archived-banner")
+              .attr("role", "note")
+              .children(
+                `This repository was archived by ${archived.by} on ${archived.at.slice(0, 10)}. It is read-only.`,
+              ),
+      )
   );
 }
 

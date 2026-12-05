@@ -19,8 +19,13 @@ export const OwnerPage = Html.component({
   message: Schema.Never,
   queries: {
     repos: { query: OwnerRepos, args: ({ props }) => ({ owner: props.owner }) },
-    // A 404 here only means the owner is a user.
-    org: { query: GetOrg, args: ({ props }) => ({ org: props.owner }) },
+    // A 404 here only means the owner is a user. The front page shows
+    // the signed-in user's own repositories, and never asks.
+    org: {
+      query: GetOrg,
+      args: ({ props }) =>
+        props.embedded === true ? undefined : { org: props.owner },
+    },
   },
 })
   .make({

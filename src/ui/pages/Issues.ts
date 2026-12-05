@@ -318,7 +318,7 @@ export const IssuesPage = Html.component({
           writesLocked(h.queries.repo)
             ? null
             : h.details.class("new").children(
-                h.summary("New issue"),
+                h.summary.attr("data-hotkey", "c").children("New issue"),
                 writeForm(
                   h,
                   `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/issues`,
