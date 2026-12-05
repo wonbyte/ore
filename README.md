@@ -626,7 +626,11 @@ On an organisation's repository, `{ teamReviewers }` asks up to 5 of its
 teams by slug (the form takes `org/team` among the logins). Their members
 who are still in the organisation and can read the repository are told
 the same way, and a review by any of them takes the team off. A locked
-conversation is asked writers by name, not teams.
+conversation is asked writers by name, not teams. A team needs a
+member besides the author who can read the repository, the author is
+never asked through one, and `?reviewer=<login>` includes the pull
+requests asking a team they are in; Your work lists only those asked by
+name. A team deleted after being asked is no longer shown.
 
 ### Mentions
 

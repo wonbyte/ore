@@ -58,23 +58,39 @@ const JOINS: ReadonlySet<string> = new Set(["opened", "commented", "reviewed"]);
 // Members notified through teams per event, at most.
 export const MAX_TEAM_RECIPIENTS = 100;
 
-// The members of an organisation's teams (by slug) still in it, at most
-// MAX_TEAM_RECIPIENTS; none for a user's repository.
-async function teamMembers(
+// Members of an organisation's teams (by slug) to tell: still in it,
+// not `skip` (the actor, the author and an agent author's owner), and
+// readers of the repository; at most MAX_TEAM_RECIPIENTS, the cap applied
+// to those who qualify. None for a user's repository.
+async function teamRecipients(
   catalog: Catalog,
   org: string,
   slugs: readonly string[],
+  skip: ReadonlySet<string>,
+  reader: Reader,
 ): Promise<string[]> {
   if (slugs.length === 0) return [];
   const [teams, members] = await Promise.all([
-    Promise.all([...new Set(slugs)].map((slug) => catalog.getTeam(org, slug))),
+    catalog.teamMembers(org, slugs),
     catalog.getMembers(org),
   ]);
-  const found = new Set<string>();
-  for (const team of teams)
-    for (const login of team?.members ?? [])
-      if (members[login] !== undefined) found.add(login);
-  return [...found].slice(0, MAX_TEAM_RECIPIENTS);
+  const candidates = [
+    ...new Set([...teams.values()].flatMap((logins) => [...logins])),
+  ].filter((login) => members[login] !== undefined && !skip.has(login));
+  const found: string[] = [];
+  // A few at a time, stopping once the cap is reached.
+  for (
+    let at = 0;
+    at < candidates.length && found.length < MAX_TEAM_RECIPIENTS;
+    at += 8
+  ) {
+    const batch = candidates.slice(at, at + 8);
+    const checked = await Promise.all(batch.map(reader));
+    for (const [i, login] of batch.entries())
+      if (checked[i] === true && found.length < MAX_TEAM_RECIPIENTS)
+        found.push(login);
+  }
+  return found;
 }
 
 export interface ThreadMessage {
@@ -175,23 +191,43 @@ export async function notifyThreads(
           ? await catalog.getIssue(repo, event.number)
           : await catalog.getPull(repo, event.number);
       if (thread === null) continue;
+      let reader = access.get(repoKey);
+      if (reader === undefined) {
+        reader = readerOf(catalog, repo);
+        access.set(repoKey, reader);
+      }
       // The members of the teams named, among the repository owner's
-      // teams, who are still in the organisation.
-      for (const login of await teamMembers(
-        catalog,
-        repo.owner,
-        mentionedTeams.flatMap((name) => {
-          const [org, slug] = name.split("/") as [string, string];
-          return org === repo.owner ? [slug] : [];
-        }),
-      ))
-        if (login !== event.by) mentioned.add(login);
-      for (const login of await teamMembers(
-        catalog,
-        repo.owner,
-        requestedTeams,
-      ))
-        if (login !== event.by) requested.add(login);
+      // teams: never the actor, nor the author (or an agent author's
+      // owner), who cannot review their own work.
+      if (mentionedTeams.length > 0 || requestedTeams.length > 0) {
+        const author = await catalog.getUser(thread.author);
+        const skip = new Set([
+          event.by,
+          thread.author,
+          ...(author?.kind === "agent" && author.owner !== undefined
+            ? [author.owner]
+            : []),
+        ]);
+        for (const login of await teamRecipients(
+          catalog,
+          repo.owner,
+          mentionedTeams.flatMap((name) => {
+            const [org, slug] = name.split("/") as [string, string];
+            return org === repo.owner ? [slug] : [];
+          }),
+          skip,
+          reader,
+        ))
+          mentioned.add(login);
+        for (const login of await teamRecipients(
+          catalog,
+          repo.owner,
+          requestedTeams,
+          skip,
+          reader,
+        ))
+          requested.add(login);
+      }
       if (wanted && JOINS.has(event.action))
         await catalog.addThreadSubscriber(repo, kind, event.number, event.by);
       const [watchers, subscribers] = wanted
@@ -232,11 +268,6 @@ export async function notifyThreads(
         : new Set([...mentionedUsers, ...requestedUsers]);
       // An empty actor is ore itself (a push merged it), never a person.
       if (event.by !== "") everyone.delete(event.by);
-      let reader = access.get(repoKey);
-      if (reader === undefined) {
-        reader = readerOf(catalog, repo);
-        access.set(repoKey, reader);
-      }
       const recipients = [...everyone];
       const checked = await Promise.all(recipients.map(reader));
       const allowed = recipients.filter((_, index) => checked[index]);
