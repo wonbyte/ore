@@ -382,16 +382,40 @@ function reactionBody(form: URLSearchParams) {
 }
 
 // POST /<owner>/<name>/issues/<number>/state: close or reopen it.
+// The comment box's close and reopen buttons submit its text here too
+// (`body`): posted as a comment first, so closing beside it never drops
+// what was typed. A close button sends only its `reason`.
 export const setIssueState = formRoute({
-  handler: issues.updateIssue,
+  handler: async (context) => {
+    const { body, ...change } = (await context.request.json()) as {
+      body?: string;
+    } & Record<string, unknown>;
+    const json = (value: unknown) =>
+      new Request(context.url.toString(), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(value),
+      });
+    if (body !== undefined && body.trim() !== "") {
+      const posted = await issues.addComment({
+        ...context,
+        request: json({ body }),
+      });
+      if (!posted.ok) return posted;
+      await posted.body?.cancel();
+    }
+    return issues.updateIssue({ ...context, request: json(change) });
+  },
   body: (form) => {
-    const state = form.get("state");
     const reason = form.get("reason");
+    const state =
+      form.get("state") ?? (reason !== null && reason !== "" ? "closed" : null);
     return {
       state,
       ...(state === "closed" && reason !== null && reason !== ""
         ? { reason }
         : {}),
+      ...(form.has("body") ? { body: field(form, "body") } : {}),
     };
   },
   back: (params) => issuePath(params),

@@ -760,14 +760,16 @@ export function ago(iso: string, now = Date.now()): string {
   const then = Date.parse(iso);
   if (Number.isNaN(then)) return iso;
   const seconds = Math.round((now - then) / 1000);
-  // A clock behind the server's still reads a moment ago, not a date.
+  // Any time ahead of this clock (one behind the server's) reads as a
+  // moment ago, not a date.
   if (seconds < 60) return "just now";
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${plural(minutes, "minute")} ago`;
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return `${plural(hours, "hour")} ago`;
-  const days = Math.floor(hours / 24);
-  if (days === 1) return "yesterday";
+  // Calendar days (UTC), so two days back never reads "yesterday".
+  const days = Math.floor(now / 86_400_000) - Math.floor(then / 86_400_000);
+  if (days <= 1) return "yesterday";
   if (days < 30) return `${days} days ago`;
   return `on ${date(iso)}`;
 }
@@ -860,18 +862,20 @@ export function listToolbar<Msg>(
   );
   if (links.length === 0 && shown.length === 0) return null;
   return h.div.class("list-toolbar").children(
-    h.nav
-      .class("toolbar-links")
-      .attr("aria-label", "Related")
-      .children(
-        links.map((link) =>
-          h.a
-            .key(link.href)
-            .class("button quiet")
-            .attr("href", link.href)
-            .children(link.text),
-        ),
-      ),
+    links.length === 0
+      ? null
+      : h.nav
+          .class("toolbar-links")
+          .attr("aria-label", "Related")
+          .children(
+            links.map((link) =>
+              h.a
+                .key(link.href)
+                .class("button quiet")
+                .attr("href", link.href)
+                .children(link.text),
+            ),
+          ),
     h.div.class("toolbar-actions").children(...shown),
   );
 }

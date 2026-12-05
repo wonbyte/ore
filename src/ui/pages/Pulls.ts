@@ -869,7 +869,7 @@ export const PullPage = Html.component({
             h.header
               .class("item-header")
               .children(
-                h.h1(
+                h.h2(
                   pull.title,
                   " ",
                   h.span.class("item-number").children(`#${pull.number}`),

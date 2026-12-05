@@ -266,6 +266,8 @@ describe("relative times", () => {
     expect(ago("2026-12-05T11:59:00Z", now)).toBe("1 minute ago");
     expect(ago("2026-12-05T09:00:00Z", now)).toBe("3 hours ago");
     expect(ago("2026-12-04T11:00:00Z", now)).toBe("yesterday");
+    // 47 hours back is two calendar days back.
+    expect(ago("2026-12-03T13:00:00Z", now)).toBe("2 days ago");
     expect(ago("2026-11-30T12:00:00Z", now)).toBe("5 days ago");
     expect(ago("2026-01-02T12:00:00Z", now)).toBe("on Jan 2, 2026");
     expect(plural(1, "commit")).toBe("1 commit");

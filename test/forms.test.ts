@@ -187,6 +187,44 @@ describe("web UI forms", () => {
     expect(html).toContain(`value="${browser.csrf}"`);
     expect(html).toContain("A comment");
     expect(html).toContain("Close as completed");
+    // The close buttons submit the comment box to the state route.
+    expect(html).toContain(`formaction="/${repo}/issues/1/state"`);
+    expect(html).toContain('form="new-comment"');
+
+    // Closing beside a typed comment posts it first; an empty box adds
+    // nothing.
+    const before = (
+      (await (
+        await call("GET", `/api/repos/${repo}/issues/1/comments`, {
+          token: owner.token,
+        })
+      ).json()) as { comments: unknown[] }
+    ).comments.length;
+    const both = await post(browser, `/${repo}/issues/1/state`, {
+      csrf: browser.csrf,
+      body: "Fixed in main",
+      reason: "completed",
+    });
+    expect(both.headers.get("location")).toBe(`/${repo}/issues/1`);
+    expect(
+      await (
+        await call("GET", `/api/repos/${repo}/issues/1`, { token: owner.token })
+      ).json(),
+    ).toMatchObject({ state: "closed", closeReason: "completed" });
+    await post(browser, `/${repo}/issues/1/state`, {
+      csrf: browser.csrf,
+      body: "  ",
+      state: "open",
+    });
+    const comments = (
+      (await (
+        await call("GET", `/api/repos/${repo}/issues/1/comments`, {
+          token: owner.token,
+        })
+      ).json()) as { comments: { body: string }[] }
+    ).comments;
+    expect(comments.length).toBe(before + 1);
+    expect(comments.at(-1)?.body).toBe("Fixed in main");
   });
 
   it("refuses a form without the session's token, or from elsewhere", async () => {

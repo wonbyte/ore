@@ -176,12 +176,11 @@ function stars<Msg>(
       : null;
   return h.div.class("stars").children(
     signedIn === null
-      ? h.div
-          .class("button-group")
-          .children(
-            h.span.class("button static icon-star").children("Stars"),
-            counted,
-          )
+      ? // Signed out: no button to press, the count links its list.
+        h.a
+          .class("button quiet icon-star")
+          .attr("href", AppRoute.Stargazers.href({ params: { owner, name } }))
+          .children(label)
       : writeForm(
           h,
           `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/${starred ? "unstar" : "star"}`,
@@ -233,11 +232,13 @@ function watch<Msg>(
           .children(watching ? "Unwatch" : "Watch"),
         h.span
           .class("counter")
-          .attrs({
-            title: watchers === 1 ? "1 watcher" : `${watchers} watchers`,
-            "aria-label": watchers === 1 ? "1 watcher" : `${watchers} watchers`,
-          })
-          .children(String(watchers)),
+          .attr("title", watchers === 1 ? "1 watcher" : `${watchers} watchers`)
+          .children(
+            h.span.attr("aria-hidden", "true").children(String(watchers)),
+            h.span
+              .class("visually-hidden")
+              .children(watchers === 1 ? "1 watcher" : `${watchers} watchers`),
+          ),
       ),
     ),
   );
@@ -374,34 +375,30 @@ export const TreePage = Html.component({
                     h.queries.session,
                     h.queries.subscription,
                   ),
-                  h.div.class("button-group").children(
-                    (value.state ?? "active") === "active" &&
-                      AsyncResult.isSuccess(h.queries.session) &&
-                      h.queries.session.value !== null
-                      ? h.a
-                          .class("button icon-fork")
-                          .attr(
-                            "href",
-                            AppRoute.RepoFork.href({
-                              params: { owner, name },
-                              search: {},
-                            }),
-                          )
-                          .children("Fork")
-                      : h.span
-                          .class("button static icon-fork")
-                          .children("Fork"),
-                    h.a
-                      .class("counter")
-                      .attr(
-                        "href",
-                        AppRoute.Forks.href({
-                          params: { owner, name },
-                          search: {},
-                        }),
-                      )
-                      .children("Forks"),
-                  ),
+                  (value.state ?? "active") === "active" &&
+                    AsyncResult.isSuccess(h.queries.session) &&
+                    h.queries.session.value !== null
+                    ? h.a
+                        .class("button icon-fork")
+                        .attr(
+                          "href",
+                          AppRoute.RepoFork.href({
+                            params: { owner, name },
+                            search: {},
+                          }),
+                        )
+                        .children("Fork")
+                    : null,
+                  h.a
+                    .class("button quiet")
+                    .attr(
+                      "href",
+                      AppRoute.Forks.href({
+                        params: { owner, name },
+                        search: {},
+                      }),
+                    )
+                    .children("Forks"),
                 ),
                 h.div.class("repo-tools").children(
                   h.a

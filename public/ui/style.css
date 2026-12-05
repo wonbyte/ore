@@ -1619,7 +1619,7 @@ progress {
   padding-bottom: 1rem;
   border-bottom: 1px solid var(--line);
 }
-.item-header h1 {
+.item-header h2 {
   margin: 0 0 0.5rem;
   font-size: clamp(1.4rem, 2.6vw, 2rem);
   font-weight: 500;
@@ -2224,12 +2224,6 @@ a.counter:hover {
   color: var(--accent);
   text-decoration: none;
 }
-.button.static {
-  cursor: default;
-}
-.button.static:hover {
-  background: var(--btn-bg);
-}
 .icon-star::before,
 .icon-eye::before,
 .icon-fork::before {
@@ -2291,4 +2285,14 @@ a.counter:hover {
   flex-wrap: wrap;
   gap: 0.5rem;
   margin-top: 0.25rem;
+}
+
+/* Read aloud, not shown. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
