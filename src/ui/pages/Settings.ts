@@ -342,7 +342,12 @@ export const SettingsPage = Html.component({
         AsyncResult.match(h.queries.twoFactor, {
           onInitial: () => loading(h, "your two-factor sign-in"),
           onFailure: (result) =>
-            failed(h, result, "page", AppRoute.Settings.href({ search: {} })),
+            failed(
+              h,
+              result,
+              "two-factor sign-in",
+              AppRoute.Settings.href({ search: {} }),
+            ),
           onSuccess: ({ value }) => {
             const factors = value.passkeys > 0 || value.totp !== null;
             return h.div.class("two-factor").children(

@@ -301,11 +301,12 @@ export class GetTwoFactor extends Query.Service<GetTwoFactor>()(
   ).pipe(Layer.provide(Ore.layer));
 }
 
-// A new authenticator-app secret: kept as long as the page, so the code
-// scanned and the setup posted stay the same secret.
+// A new authenticator-app secret, kept a while so the code scanned and the
+// setup posted stay the same secret, but well inside the server's
+// 10-minute setup lifetime (SETUP_TTL_MS in src/api/totp.ts).
 export class GetTotpSetup extends Query.Service<GetTotpSetup>()(
   "ore/GetTotpSetup",
-  { success: TotpSetup, error: ApiError, staleTime: "10 minutes" },
+  { success: TotpSetup, error: ApiError, staleTime: "5 minutes" },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
