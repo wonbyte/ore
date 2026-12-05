@@ -686,38 +686,56 @@ export const IssuePage = Html.component({
         session.scope !== "read" &&
         issueState !== null &&
         !archived;
-      // Closing and reopening: the author or a writer.
-      const stateForm =
+      // Closing and reopening: the author or a writer. Beside the comment
+      // box the buttons submit its form to the state route, so what was
+      // typed is posted first; with no box (locked out) they have a form
+      // of their own.
+      const stateButtons =
         !writable || !mayChange || session === null
           ? null
-          : issueState === "open"
-            ? writeForm(
-                h,
-                `${base}/state`,
-                session.csrf,
-                h.input.attrs({
-                  type: "hidden",
-                  name: "state",
-                  value: "closed",
-                }),
-                h.button
-                  .attrs({ type: "submit", name: "reason", value: "completed" })
-                  .children("Close as completed"),
-                h.button
-                  .attrs({
-                    type: "submit",
-                    name: "reason",
-                    value: "not_planned",
-                  })
-                  .children("Close as not planned"),
-              )
-            : writeForm(
-                h,
-                `${base}/state`,
-                session.csrf,
-                h.input.attrs({ type: "hidden", name: "state", value: "open" }),
-                h.button.attr("type", "submit").children("Reopen issue"),
-              );
+          : (() => {
+              const via = lockedOut
+                ? {}
+                : { form: "new-comment", formaction: `${base}/state` };
+              return issueState === "open"
+                ? [
+                    h.button
+                      .key("completed")
+                      .attrs({
+                        type: "submit",
+                        name: "reason",
+                        value: "completed",
+                        ...via,
+                      })
+                      .children("Close as completed"),
+                    h.button
+                      .key("not_planned")
+                      .attrs({
+                        type: "submit",
+                        name: "reason",
+                        value: "not_planned",
+                        ...via,
+                      })
+                      .children("Close as not planned"),
+                  ]
+                : [
+                    h.button
+                      .key("reopen")
+                      .attrs({
+                        type: "submit",
+                        name: "state",
+                        value: "open",
+                        ...via,
+                      })
+                      .children("Reopen issue"),
+                  ];
+            })();
+      const stateForm =
+        stateButtons === null || session === null
+          ? null
+          : lockedOut
+            ? writeForm(h, `${base}/state`, session.csrf, ...stateButtons)
+            : stateButtons;
       // The box at the end of the conversation.
       const commentBox =
         !writable || session === null
@@ -1026,7 +1044,7 @@ export const IssuePage = Html.component({
             ),
           onSuccess: ({ value: issue }) =>
             h.header.class("item-header").children(
-              h.h1(
+              h.h2(
                 issue.title,
                 " ",
                 h.span.class("item-number").children(`#${issue.number}`),

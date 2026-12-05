@@ -102,7 +102,9 @@ export const OwnerPage = Html.component({
                         h.p
                           .class("muted")
                           .children(
-                            "Repositories this viewer may see show up here.",
+                            h.props.embedded === true
+                              ? "Create your first repository above."
+                              : "Nothing to show here yet.",
                           ),
                       )
                   : h.ul.class("list repo-list").children(
