@@ -85,6 +85,7 @@ export const SearchPage = Html.component({
               h.label.attr("for", "search-q").children("Text"),
               h.input.attrs({
                 id: "search-q",
+                "data-hotkey": "/",
                 name: "q",
                 value: q ?? "",
                 required: "",

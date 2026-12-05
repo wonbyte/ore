@@ -337,6 +337,35 @@ describe("web UI", () => {
     );
   });
 
+  it("marks the targets of keyboard shortcuts", async () => {
+    const { owner, name, cookie } = await fixture();
+    const base = `/${owner.login}/${name}`;
+    const { html } = await page(`${base}/issues`, cookie);
+    for (const [hotkey, href] of [
+      ["g h", "/"],
+      ["g e", "/explore"],
+      ["g w", "/work"],
+      ["g c", base],
+      ["g p", `${base}/pulls`],
+      ["g i", `${base}/issues`],
+      ["g a", `${base}/ci`],
+      ["g y", `${base}/activity`],
+    ])
+      expect(html).toMatch(
+        new RegExp(`href="${href}"[^>]*data-hotkey="${hotkey}"`),
+      );
+    expect(html).toContain(`data-search-href="${base}/search"`);
+    expect(html).toContain('<summary data-hotkey="c">New issue</summary>');
+    // The settings tab has no shortcut, and no empty attribute either.
+    expect(html).not.toContain('data-hotkey="undefined"');
+    // The help dialog lists them, closed until "?".
+    expect(html).toContain('<dialog class="shortcuts" id="shortcuts"');
+    expect(html).toContain("<kbd>g</kbd> then <kbd>i</kbd>");
+    expect((await page(`${base}/search`, cookie)).html).toMatch(
+      /id="search-q"[^>]*data-hotkey="\/"/,
+    );
+  });
+
   it("renders a file's text escaped", async () => {
     const { owner, name, cookie } = await fixture();
     const { status, html } = await page(

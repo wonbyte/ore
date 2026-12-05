@@ -776,7 +776,12 @@ page as it is rendered, with no script and no extra request: files and
 blame are read whole (so comments and strings that span lines keep their
 colors), diff and search lines one by one, for about twenty languages
 chosen by extension or file name (`Dockerfile`, `Makefile`, …); other
-files stay plain. Signed in,
+files stay plain. Keyboard shortcuts (`?` lists them): `g` then `h`, `e`
+or `w` for home, Explore and your work; in a repository `g` then `c`,
+`p`, `i`, `a` or `y` for its tabs and `/` to search its files; `j` and
+`k` move through a list, `c` opens the page's create form and Escape
+closes it. Each acts on the link or form the page shows, so a shortcut
+only works where its target does. Signed in,
 issues and pull requests can be edited (title and description: the
 author or a writer; a comment, on an issue or in a review thread: its
 author), the issue pages have forms to open an issue, comment, and close
@@ -1695,6 +1700,7 @@ read for the ore-ci deploy.
 | 6bd  | Transferring issues                                                                                               | done     |
 | 6be  | Your work: issues and pull requests across repositories                                                           | done     |
 | 6bf  | Syntax highlighting in files, diffs, blame and search                                                             | done     |
+| 6bg  | Keyboard shortcuts                                                                                                | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

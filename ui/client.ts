@@ -8,6 +8,7 @@ import { BrowserRouter, HtmlHydrate } from "effect/ui/html";
 import { ApiFetch } from "../src/ui/api";
 import { App } from "../src/ui/App";
 import { AppRoute } from "../src/ui/routes";
+import { installShortcuts } from "./shortcuts";
 
 const root = document.getElementById("app");
 const stateNode = document.getElementById("state");
@@ -27,6 +28,7 @@ if (root !== null && stateNode?.textContent) {
   );
   Layer.launch(Main).pipe(Effect.runFork);
   markSelectedLine(root);
+  installShortcuts();
 }
 
 // The router moves between pages with history.pushState, which leaves

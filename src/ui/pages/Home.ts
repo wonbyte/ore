@@ -115,7 +115,7 @@ export const HomePage = Html.component({
                 )
             : h.div(
                 h.details.class("new").children(
-                  h.summary("New repository"),
+                  h.summary.attr("data-hotkey", "c").children("New repository"),
                   writeForm(
                     h,
                     "/new",

@@ -260,7 +260,15 @@ hr {
   height: 2.5rem;
   font-size: 1.1rem;
 }
+/* The page fills the window, so the footer sits at its foot. */
+.app {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
 main {
+  flex: 1;
+  width: 100%;
   max-width: 72rem;
   margin: 0 auto;
   padding: 1.5rem 1.5rem 4rem;
@@ -773,6 +781,11 @@ p[role="status"].muted::before {
 }
 .list > li > a:not(.label):hover {
   color: var(--accent);
+}
+/* The row j and k moved to (ui/shortcuts.ts). */
+.list > li:focus-within {
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 .list p,
 .comments p {
@@ -2486,4 +2499,100 @@ a.counter:hover {
 .tok-heading {
   color: var(--tok-heading);
   font-weight: 600;
+}
+
+/* Keyboard shortcuts: keys, the footer's hint and the help dialog. */
+kbd {
+  display: inline-block;
+  min-width: 1.4em;
+  padding: 0.05rem 0.35rem;
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--fg);
+  font:
+    600 0.75rem/1.4 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  text-align: center;
+}
+.site-footer {
+  width: 100%;
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 0 1.5rem 2rem;
+  display: flex;
+  justify-content: flex-end;
+}
+/* Only with the script that handles the keys. */
+.kbd-hint {
+  display: none;
+}
+.js .kbd-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.js .kbd-hint:hover {
+  color: var(--fg);
+}
+dialog.shortcuts {
+  width: min(52rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 4rem);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) + 4px);
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: var(--shadow);
+}
+dialog.shortcuts::backdrop {
+  background: rgba(15, 18, 22, 0.45);
+}
+.shortcuts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.75rem 1rem 0.75rem 1.25rem;
+  border-bottom: 1px solid var(--line-soft);
+}
+.shortcuts-head h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+.shortcuts-head form {
+  margin: 0;
+}
+.shortcuts-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 1.25rem 2rem;
+  padding: 1rem 1.25rem 1.25rem;
+}
+.shortcuts-groups h3 {
+  margin: 0 0 0.5rem;
+  font-size: 0.75rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.shortcuts-groups dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.5rem 0.75rem;
+  align-items: center;
+  margin: 0;
+}
+.shortcuts-groups dt {
+  white-space: nowrap;
+  color: var(--subtle);
+  font-size: 0.75rem;
+}
+.shortcuts-groups dd {
+  margin: 0;
+  font-size: 0.875rem;
 }

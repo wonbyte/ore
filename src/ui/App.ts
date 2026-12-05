@@ -7,6 +7,7 @@ import { AsyncResult } from "effect/reactivity";
 import { Component, Head, Router, UiSchema } from "effect/ui";
 import { Html, HtmlHead } from "effect/ui/html";
 import { CurrentUser } from "./api";
+import { SHORTCUTS } from "./shortcuts";
 import { ActivityPage } from "./pages/Activity";
 import { BlamePage } from "./pages/Blame";
 import { SearchPage } from "./pages/Search";
@@ -67,6 +68,7 @@ export const App = Html.component({
           h.a
             .class("brand")
             .attr("href", AppRoute.Home.href())
+            .attr("data-hotkey", "g h")
             .children(h.span.class("logo").attr("aria-hidden", "true"), "ore"),
           h.nav
             .class("top-links")
@@ -75,11 +77,13 @@ export const App = Html.component({
               h.a
                 .class("explore-link")
                 .attr("href", AppRoute.Explore.href({ search: {} }))
+                .attr("data-hotkey", "g e")
                 .children("Explore"),
               AsyncResult.isSuccess(h.queries.me) && h.queries.me.value !== null
                 ? h.a
                     .class("explore-link")
                     .attr("href", AppRoute.Work.href({ search: {} }))
+                    .attr("data-hotkey", "g w")
                     .children("Your work")
                 : null,
             ),
@@ -454,6 +458,66 @@ export const App = Html.component({
               ),
           }),
         ),
+        h.footer.class("site-footer").children(
+          // Shown once the script runs, which is what handles the keys.
+          h.button
+            .class("quiet", "kbd-hint")
+            .attr("type", "button")
+            .attr("data-show-shortcuts", "")
+            .children("Keyboard shortcuts ", h.kbd("?")),
+        ),
+        shortcutsDialog(h),
       ),
   })
   .pipe(Component.provide(CurrentUser.layer));
+
+// The help dialog "?" opens (ui/shortcuts.ts): every shortcut, by group.
+// Closed until then; its form closes it without a request.
+function shortcutsDialog<Msg>(h: Html.H<Msg>) {
+  return h.dialog
+    .class("shortcuts")
+    .attr("id", "shortcuts")
+    .attr("aria-labelledby", "shortcuts-title")
+    .children(
+      h.div
+        .class("shortcuts-head")
+        .children(
+          h.h2.attr("id", "shortcuts-title").children("Keyboard shortcuts"),
+          h.form
+            .attr("method", "dialog")
+            .children(
+              h.button
+                .class("quiet")
+                .attr("type", "submit")
+                .attr("aria-label", "Close")
+                .children("Close"),
+            ),
+        ),
+      h.div
+        .class("shortcuts-groups")
+        .children(
+          SHORTCUTS.map((group) =>
+            h.section
+              .key(group.title)
+              .children(
+                h.h3(group.title),
+                h.dl(
+                  group.items.flatMap((item) => [
+                    h.dt
+                      .key(item.keys)
+                      .children(
+                        item.keys
+                          .split(" ")
+                          .flatMap((key, i) => [
+                            ...(i === 0 ? [] : [" then "]),
+                            h.kbd(key === "Escape" ? "Esc" : key),
+                          ]),
+                      ),
+                    h.dd.key(`${item.keys}:label`).children(item.label),
+                  ]),
+                ),
+              ),
+          ),
+        ),
+    );
+}

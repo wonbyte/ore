@@ -1,0 +1,139 @@
+// Keyboard shortcuts in the browser (the table and key sequences are in
+// src/ui/shortcuts.ts). Keys typed into a field are the field's, except
+// Escape; a modifier (Ctrl, Alt, Meta) leaves the key to the browser.
+
+import { step } from "../src/ui/shortcuts";
+
+// How long a prefix ("g") waits for its second key.
+const PREFIX_MS = 1500;
+
+export function installShortcuts(): void {
+  let pending: string | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  addEventListener("keydown", (event) => {
+    if (event.defaultPrevented || event.isComposing) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === "Escape") {
+      if (escape()) event.preventDefault();
+      pending = null;
+      return;
+    }
+    if (typing(event.target)) return;
+    const next = step(pending, event.key);
+    clearTimeout(timer);
+    pending = next.pending;
+    if (pending !== null) {
+      timer = setTimeout(() => (pending = null), PREFIX_MS);
+      event.preventDefault();
+      return;
+    }
+    if (next.shortcut !== null && run(next.shortcut)) event.preventDefault();
+  });
+  // The footer's button, and the hint it carries, need this script.
+  document.documentElement.classList.add("js");
+  addEventListener("click", (event) => {
+    const target = event.target;
+    if (target instanceof Element && target.closest("[data-show-shortcuts]"))
+      showHelp();
+  });
+}
+
+function typing(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return (
+    target.isContentEditable ||
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement
+  );
+}
+
+function run(shortcut: string): boolean {
+  if (shortcut === "?") return showHelp();
+  if (shortcut === "j") return move(1);
+  if (shortcut === "k") return move(-1);
+  const target = document.querySelector<HTMLElement>(
+    `[data-hotkey="${CSS.escape(shortcut)}"]`,
+  );
+  if (target !== null) return act(target);
+  // "/" outside the search page goes to it.
+  if (shortcut === "/") {
+    const href = document
+      .querySelector("[data-search-href]")
+      ?.getAttribute("data-search-href");
+    if (href) return follow(href);
+  }
+  return false;
+}
+
+function act(target: HTMLElement): boolean {
+  if (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement
+  ) {
+    target.focus();
+    target.select();
+    return true;
+  }
+  if (target.tagName === "SUMMARY") {
+    const details = target.parentElement;
+    if (details instanceof HTMLDetailsElement && !details.open) target.click();
+    details
+      ?.querySelector<HTMLElement>("input:not([type=hidden]), textarea, select")
+      ?.focus();
+    return true;
+  }
+  // A link: clicked, so the router follows it in the page.
+  target.click();
+  return true;
+}
+
+function follow(href: string): boolean {
+  const link = document.createElement("a");
+  link.href = href;
+  link.hidden = true;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  return true;
+}
+
+// A row's title link: its first link after any label badges.
+const ROW_LINK = "a[href]:not(.label)";
+
+// j and k: focus the next or previous row of the page's list, at its
+// first link, so Enter opens it.
+function move(by: number): boolean {
+  const rows = [
+    ...document.querySelectorAll<HTMLElement>("main ul.list > li"),
+  ].filter((row) => row.querySelector(ROW_LINK) !== null);
+  if (rows.length === 0) return false;
+  const current = rows.findIndex((row) => row.contains(document.activeElement));
+  const index =
+    current === -1
+      ? by > 0
+        ? 0
+        : rows.length - 1
+      : Math.min(rows.length - 1, Math.max(0, current + by));
+  const row = rows[index]!;
+  row.querySelector<HTMLElement>(ROW_LINK)?.focus();
+  row.scrollIntoView({ block: "nearest" });
+  return true;
+}
+
+function showHelp(): boolean {
+  const dialog = document.getElementById("shortcuts");
+  if (!(dialog instanceof HTMLDialogElement)) return false;
+  if (!dialog.open) dialog.showModal();
+  return true;
+}
+
+// Escape: the help dialog closes itself; an open form panel closes, its
+// summary taking the focus back.
+function escape(): boolean {
+  const open = document.querySelector<HTMLDetailsElement>("details.new[open]");
+  if (open === null) return false;
+  open.open = false;
+  open.querySelector<HTMLElement>("summary")?.focus();
+  return true;
+}
