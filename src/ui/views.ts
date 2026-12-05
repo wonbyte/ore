@@ -85,6 +85,7 @@ export function repoHeader<Msg>(
       )
       // The repository the command palette (ui/palette.ts) offers.
       .attr("data-repo", `${owner}/${name}`)
+      .attr("data-archived", archived === undefined ? undefined : "")
       .children(
         h.h1(
           h.a
