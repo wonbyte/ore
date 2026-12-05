@@ -28,6 +28,42 @@ const ERRORS: Record<string, string> = {
   expired: "That sign-in took too long. Sign in again.",
 };
 
+// The icons on the sign-in buttons: drawn in the text colour, hidden from
+// screen readers (the button's words say the same).
+function keyIcon<Msg>(h: Html.H<Msg>) {
+  return h.svg
+    .class("icon")
+    .attrs({
+      viewBox: "0 0 24 24",
+      "aria-hidden": "true",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": "2",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+    })
+    .children(
+      h.path.attr("d", "M12 15a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM10.8 12.2 19 4"),
+      h.path.attr("d", "M16 7l2.5 2.5M18.5 4.5 21 7"),
+    );
+}
+
+function githubIcon<Msg>(h: Html.H<Msg>) {
+  return h.svg
+    .class("icon")
+    .attrs({
+      viewBox: "0 0 16 16",
+      "aria-hidden": "true",
+      fill: "currentColor",
+    })
+    .children(
+      h.path.attr(
+        "d",
+        "M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z",
+      ),
+    );
+}
+
 // A form the script completes with a passkey: it asks the browser for
 // one (with options from /api/auth/passkey-options?purpose=<purpose>),
 // puts the answer in `credential`, and posts.
@@ -50,7 +86,7 @@ function passkeyForm<Msg>(
       h.button
         .class(primary ? "primary" : "passkey-button")
         .attr("type", "submit")
-        .children(label),
+        .children(keyIcon(h), label),
       h.p
         .class("passkey-status", "muted")
         .attrs({ "data-passkey-status": "", "aria-live": "polite" }),
@@ -81,37 +117,47 @@ export const LoginPage = Html.component({
         onFailure: () => null,
         onSuccess: ({ value }) =>
           value.github
-            ? h.p.children(
-                h.a
-                  .class("button")
-                  .attr(
-                    "href",
-                    `/login/oauth/github${
-                      h.props.next === undefined
-                        ? ""
-                        : `?next=${encodeURIComponent(h.props.next)}`
-                    }`,
-                  )
-                  .children("Sign in with GitHub"),
-              )
+            ? h.a
+                .class("button", "sign-in-option")
+                .attr(
+                  "href",
+                  `/login/oauth/github${
+                    h.props.next === undefined
+                      ? ""
+                      : `?next=${encodeURIComponent(h.props.next)}`
+                  }`,
+                )
+                .children(githubIcon(h), "Continue with GitHub")
             : null,
       });
+      const hasGithub =
+        AsyncResult.isSuccess(h.queries.providers) &&
+        h.queries.providers.value.github;
       return h.section.class("narrow", "sign-in").children(
         h.h1("Sign in"),
         error === undefined
           ? null
           : h.p.attr("role", "alert").class("error").children(error),
-        github,
-        passkeyForm(
-          h,
-          "signin",
-          "/login/passkey",
-          h.props.next,
-          "Sign in with a passkey",
-          false,
-        ),
-        h.p.class("or", "passkey-only").children(h.span("or use a token")),
+        // Every other way in: one stack of equal buttons.
+        h.div
+          .class("sign-in-options")
+          .children(
+            passkeyForm(
+              h,
+              "signin",
+              "/login/passkey",
+              h.props.next,
+              "Continue with a passkey",
+              false,
+            ),
+            github,
+          ),
+        // Without the script only GitHub is above: no rule when nothing is.
+        h.p
+          .class(...(hasGithub ? ["or"] : ["or", "passkey-only"]))
+          .children(h.span("or use a token")),
         h.form
+          .class("stack-form")
           .attr("method", "post")
           .attr("action", "/login")
           .children(
@@ -137,9 +183,11 @@ export const LoginPage = Html.component({
               .children("Sign in"),
           ),
         h.p
-          .class("muted")
+          .class("sign-in-help")
           .children(
-            "Use a token from POST /api/user/tokens, or ask an administrator for one. The browser keeps a session cookie, never the token.",
+            "Make one with ",
+            h.code("POST /api/user/tokens"),
+            " or ask an administrator. This browser keeps only a session cookie.",
           ),
       );
     },
@@ -179,12 +227,12 @@ export const LoginVerifyPage = Html.component({
         : { passkey: true, code: true };
       const passkey = factors.passkey || !factors.code;
       const codeForm = h.form
-        .class("code-form")
+        .class("stack-form", "code-form")
         .attrs({ method: "post", action: "/login/verify" })
         .children(
           h.label
             .attr("for", "verify-code")
-            .children("Code from your authenticator app, or a recovery code"),
+            .children("Authenticator or recovery code"),
           h.input.attrs({
             id: "verify-code",
             name: "code",
@@ -242,7 +290,7 @@ export const LoginVerifyPage = Html.component({
                 )
             : null,
           passkey && factors.code
-            ? h.p.class("or").children(h.span("or use a code"))
+            ? h.p.class("or", "passkey-only").children(h.span("or use a code"))
             : null,
           factors.code ? codeForm : null,
           h.form

@@ -291,8 +291,59 @@ section.sign-in h1 {
   font-size: 1.5rem;
   text-align: center;
 }
-section.sign-in button.primary {
+/* Every button on the card: full width, one height, icon and words
+   centred together. */
+section.sign-in button,
+section.sign-in a.button {
   width: 100%;
+  min-height: 2.5rem;
+}
+section.sign-in form.cancel button {
+  width: auto;
+  min-height: 2rem;
+}
+section.sign-in svg.icon {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+}
+.sign-in-options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+}
+.sign-in-options > form {
+  margin: 0;
+}
+/* A labelled field over its button, evenly spaced. */
+section.sign-in .stack-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+}
+section.sign-in .stack-form label {
+  margin: 0;
+  font-weight: 600;
+}
+section.sign-in .stack-form input {
+  width: 100%;
+  min-height: 2.5rem;
+}
+section.sign-in .stack-form button {
+  margin-top: 0.25rem;
+}
+.sign-in-help {
+  margin: 1.25rem 0 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  text-align: center;
+  text-wrap: balance;
+}
+.sign-in-help code {
+  font-size: 0.75rem;
+  white-space: nowrap;
 }
 /* A settings page: each section under a ruled heading. */
 .settings-sections > h2 {
@@ -2860,12 +2911,6 @@ html:not(.js) main p.passkey-only {
 .js .no-script {
   display: none;
 }
-section.sign-in .passkey-form {
-  margin: 0 0 0.25rem;
-}
-section.sign-in .passkey-button {
-  width: 100%;
-}
 .passkey-status:empty {
   display: none;
 }
@@ -2875,9 +2920,6 @@ section.sign-in .passkey-button {
 }
 /* "or use a token": a rule with words in it. */
 section.sign-in p.or {
-  display: none;
-}
-.js section.sign-in p.or {
   display: flex;
   align-items: center;
   gap: 0.75rem;
@@ -2898,18 +2940,6 @@ section.sign-in form.cancel {
 
 /* ---- authenticator app and recovery codes ------------------------------------- */
 
-section.sign-in .code-form {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-section.sign-in .code-form label {
-  font-weight: 600;
-}
-section.sign-in .code-form input,
-section.sign-in .code-form button {
-  width: 100%;
-}
 section.sign-in .code-form input {
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.08em;
