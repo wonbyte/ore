@@ -10,6 +10,7 @@
 //   {ore:pat:<id>}                                PatRecord (looked up straight from a token)
 //   {ore:github:<id>}                             login of the user a GitHub account id is linked to
 //   {ore:user:<login>}:ssh-keys                   SshKeyRecord[]: the user's SSH public keys
+//   {ore:user:<login>}:work                       WorkEntry[]: issues and pull requests the user takes part in
 //   {ore:ssh-key:<sha256 hex>}                    SshKeyClaim: whose key a fingerprint is
 //   {ore:owner:<name>}                            OwnerRecord: reserves a name for a user or an org
 //   {ore:generation:<id>}                         home ("<owner>/<name>") of a moved repository
@@ -547,6 +548,7 @@ export const RESERVED_OWNER_NAMES: ReadonlySet<string> = new Set([
   "robots.txt",
   "settings",
   "ui",
+  "work",
 ]);
 
 // One entry of a user's session index: enough to prune without reading
@@ -789,6 +791,34 @@ export interface NotificationEntry {
   readonly unread: boolean;
 }
 
+// "Your work": the issues and pull requests a user opened, is assigned to
+// or is asked to review, across repositories. Written from the event
+// queue (src/events/work.ts) with the record's state as it was read then,
+// and checked again against the record when shown (src/api/work.ts), so
+// a role taken away or a repository no longer readable drops out. An
+// entry is about 250 bytes of JSON; past the cap, closed entries go
+// first, then the oldest.
+export const MAX_WORK_ITEMS = 200;
+export type WorkRole = "author" | "assignee" | "reviewer";
+export type WorkState = "open" | "closed" | "merged";
+
+export interface WorkEntry {
+  // `<generation>/<kind>/<number>`: one entry per thread, whatever the
+  // repository is called now.
+  readonly id: string;
+  readonly owner: string;
+  readonly name: string;
+  readonly generation: string;
+  readonly kind: NotificationKind;
+  readonly number: number;
+  readonly title: string;
+  readonly state: WorkState;
+  readonly draft?: true;
+  readonly roles: readonly WorkRole[];
+  // The latest activity seen on it.
+  readonly at: string;
+}
+
 // Outgoing webhooks: a repository's admins name URLs that hear of its
 // events. A hook's secret, if any, is sealed like a CI secret.
 export const MAX_HOOKS_PER_REPO = 10;
@@ -932,6 +962,7 @@ export const keys = {
   threadSubscribers: (repo: RepoRef, kind: string, number: number) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:${kind}:${number}:subscribers`,
   userNotifications: (login: string) => `{ore:user:${login}}:notifications`,
+  userWork: (login: string) => `{ore:user:${login}}:work`,
   repoReleases: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:releases`,
   repoRelease: (repo: RepoRef, id: string) =>

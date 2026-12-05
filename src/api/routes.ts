@@ -18,6 +18,7 @@ import * as milestones from "./milestones";
 import * as forks from "./forks";
 import * as stars from "./stars";
 import * as notifications from "./notifications";
+import * as work from "./work";
 import * as templates from "./templates";
 import * as reactions from "./reactions";
 import * as locks from "./locks";
@@ -49,6 +50,7 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("GET", "/api/user", h.whoami)
     .add("GET", "/api/user/starred", stars.listStarred)
     .add("GET", "/api/user/notifications", notifications.listNotifications)
+    .add("GET", "/api/user/work", work.listWork)
     .add("GET", "/api/explore", exploreApi.explore)
     .add("PUT", "/api/user/notifications", notifications.markNotificationsRead)
     .add("GET", "/api/user/tokens", h.listTokens)

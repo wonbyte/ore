@@ -221,6 +221,10 @@ export const HomePage = Html.component({
                     .children(
                       h.a
                         .class("button quiet")
+                        .attr("href", AppRoute.Work.href({ search: {} }))
+                        .children("Your work"),
+                      h.a
+                        .class("button quiet")
                         .attr("href", AppRoute.Notifications.href({}))
                         .children("Notifications"),
                       h.a

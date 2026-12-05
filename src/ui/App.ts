@@ -28,6 +28,7 @@ import { MilestonesPage } from "./pages/Milestones";
 import { StargazersPage, StarsPage } from "./pages/Stars";
 import { ExplorePage } from "./pages/Explore";
 import { NotificationsPage } from "./pages/Notifications";
+import { WorkPage } from "./pages/Work";
 import { NewReleasePage, ReleasePage, ReleasesPage } from "./pages/Releases";
 import { CiRunPage, CiRunsPage } from "./pages/Ci";
 import { EditPage } from "./pages/Edit";
@@ -67,10 +68,21 @@ export const App = Html.component({
             .class("brand")
             .attr("href", AppRoute.Home.href())
             .children(h.span.class("logo").attr("aria-hidden", "true"), "ore"),
-          h.a
-            .class("explore-link")
-            .attr("href", AppRoute.Explore.href({ search: {} }))
-            .children("Explore"),
+          h.nav
+            .class("top-links")
+            .attr("aria-label", "Site")
+            .children(
+              h.a
+                .class("explore-link")
+                .attr("href", AppRoute.Explore.href({ search: {} }))
+                .children("Explore"),
+              AsyncResult.isSuccess(h.queries.me) && h.queries.me.value !== null
+                ? h.a
+                    .class("explore-link")
+                    .attr("href", AppRoute.Work.href({ search: {} }))
+                    .children("Your work")
+                : null,
+            ),
           AsyncResult.match(h.queries.me, {
             onInitial: () => null,
             onFailure: () => null,
@@ -140,6 +152,16 @@ export const App = Html.component({
               }),
             Notifications: (r) =>
               NotificationsPage(h, { key: AppRoute.print(r), props: {} }),
+            Work: (r) =>
+              WorkPage(h, {
+                key: AppRoute.print(r),
+                props: {
+                  kind: r.search.kind,
+                  role: r.search.role,
+                  state: r.search.state,
+                  before: r.search.before,
+                },
+              }),
             Explore: (r) =>
               ExplorePage(h, {
                 key: AppRoute.print(r),

@@ -74,6 +74,17 @@ export const AppRoute = Route.union({
   Stars: Route.make("/settings/stars", { search: before }),
   // The viewer's notifications.
   Notifications: Route.make("/settings/notifications"),
+  // The viewer's issues and pull requests across repositories.
+  Work: Route.make("/work", {
+    search: {
+      kind: Schema.optional(Schema.Literals(["issue", "pull"])),
+      role: Schema.optional(
+        Schema.Literals(["author", "assignee", "reviewer"]),
+      ),
+      state: Schema.optional(Schema.Literals(["open", "closed"])),
+      before: Schema.optional(Schema.String),
+    },
+  }),
   // Public repositories: recently active, or under a topic.
   Explore: Route.make("/explore", {
     search: {
