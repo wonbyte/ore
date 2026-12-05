@@ -306,10 +306,13 @@ export const RepoSettingsPage = Html.component({
                         value: repo.defaultBranch,
                         required: "",
                       }),
+                      h.label
+                        .attr("for", "repo-visibility")
+                        .children("Visibility"),
                       h.select
                         .attrs({
+                          id: "repo-visibility",
                           name: "visibility",
-                          "aria-label": "Visibility",
                         })
                         .children(
                           ...(["private", "public"] as const).map((v) =>
@@ -324,10 +327,14 @@ export const RepoSettingsPage = Html.component({
                               .children(v),
                           ),
                         ),
-                      h.button
-                        .class("primary")
-                        .attr("type", "submit")
-                        .children("Save"),
+                      h.div
+                        .class("form-actions")
+                        .children(
+                          h.button
+                            .class("primary")
+                            .attr("type", "submit")
+                            .children("Save changes"),
+                        ),
                     ),
                     h.h2("Collaborators"),
                     AsyncResult.match(h.queries.collaborators, {

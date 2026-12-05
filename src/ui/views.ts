@@ -846,3 +846,32 @@ export function sidebarSection<Msg>(
       ...content.filter((part): part is View.Content<Msg> => part !== null),
     );
 }
+
+// The row above a list: links to its neighbours at the left, the forms
+// that add to it at the right (the primary one last). Each form opens as
+// a panel under its button; with nothing to show the row is left out.
+export function listToolbar<Msg>(
+  h: Html.H<Msg>,
+  links: readonly { readonly href: string; readonly text: string }[],
+  ...actions: (View.Content<Msg> | null)[]
+): View.Content<Msg> | null {
+  const shown = actions.filter(
+    (action): action is View.Content<Msg> => action !== null,
+  );
+  if (links.length === 0 && shown.length === 0) return null;
+  return h.div.class("list-toolbar").children(
+    h.nav
+      .class("toolbar-links")
+      .attr("aria-label", "Related")
+      .children(
+        links.map((link) =>
+          h.a
+            .key(link.href)
+            .class("button quiet")
+            .attr("href", link.href)
+            .children(link.text),
+        ),
+      ),
+    h.div.class("toolbar-actions").children(...shown),
+  );
+}

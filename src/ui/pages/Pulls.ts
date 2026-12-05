@@ -47,6 +47,7 @@ import {
   plural,
   sidebarSection,
   when,
+  listToolbar,
 } from "../views";
 
 const STATES = ["open", "merged", "closed", "all"] as const;
@@ -230,7 +231,7 @@ export const PullsPage = Html.component({
       return h.section(
         repoHeader(h, owner, name, "pulls", h.queries.repo),
         formError(h, h.props.error),
-        newPull,
+        listToolbar(h, [], newPull),
         h.nav
           .class("filters")
           .attr("aria-label", "State")

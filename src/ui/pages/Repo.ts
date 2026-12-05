@@ -159,9 +159,15 @@ function stars<Msg>(
 ) {
   if (!AsyncResult.isSuccess(gazers)) return null;
   const { count, starred } = gazers.value;
+  const label = count === 1 ? "1 star" : `${count} stars`;
   const counted = h.a
-    .attr("href", AppRoute.Stargazers.href({ params: { owner, name } }))
-    .children(count === 1 ? "1 star" : `${count} stars`);
+    .class("counter")
+    .attrs({
+      href: AppRoute.Stargazers.href({ params: { owner, name } }),
+      title: label,
+      "aria-label": label,
+    })
+    .children(String(count));
   const signedIn =
     AsyncResult.isSuccess(session) &&
     session.value !== null &&
@@ -170,16 +176,24 @@ function stars<Msg>(
       : null;
   return h.div.class("stars").children(
     signedIn === null
-      ? h.p.class("muted").children(counted)
+      ? h.div
+          .class("button-group")
+          .children(
+            h.span.class("button static icon-star").children("Stars"),
+            counted,
+          )
       : writeForm(
           h,
           `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/${starred ? "unstar" : "star"}`,
           signedIn.csrf,
-          h.button
-            .attr("type", "submit")
-            .attr("aria-pressed", starred ? "true" : "false")
-            .children(starred ? "Unstar" : "Star"),
-          counted,
+          h.div.class("button-group").children(
+            h.button
+              .class("icon-star")
+              .attr("type", "submit")
+              .attr("aria-pressed", starred ? "true" : "false")
+              .children(starred ? "Starred" : "Star"),
+            counted,
+          ),
         ),
   );
 }
@@ -211,13 +225,20 @@ function watch<Msg>(
       h,
       `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/${watching ? "unwatch" : "watch"}`,
       session.value.csrf,
-      h.button
-        .attr("type", "submit")
-        .attr("aria-pressed", watching ? "true" : "false")
-        .children(watching ? "Unwatch" : "Watch"),
-      h.span
-        .class("muted")
-        .children(watchers === 1 ? "1 watcher" : `${watchers} watchers`),
+      h.div.class("button-group").children(
+        h.button
+          .class("icon-eye")
+          .attr("type", "submit")
+          .attr("aria-pressed", watching ? "true" : "false")
+          .children(watching ? "Unwatch" : "Watch"),
+        h.span
+          .class("counter")
+          .attrs({
+            title: watchers === 1 ? "1 watcher" : `${watchers} watchers`,
+            "aria-label": watchers === 1 ? "1 watcher" : `${watchers} watchers`,
+          })
+          .children(String(watchers)),
+      ),
     ),
   );
 }
@@ -353,30 +374,34 @@ export const TreePage = Html.component({
                     h.queries.session,
                     h.queries.subscription,
                   ),
-                  (value.state ?? "active") === "active" &&
-                    AsyncResult.isSuccess(h.queries.session) &&
-                    h.queries.session.value !== null
-                    ? h.a
-                        .class("button")
-                        .attr(
-                          "href",
-                          AppRoute.RepoFork.href({
-                            params: { owner, name },
-                            search: {},
-                          }),
-                        )
-                        .children("Fork")
-                    : null,
-                  h.a
-                    .class("button", "quiet")
-                    .attr(
-                      "href",
-                      AppRoute.Forks.href({
-                        params: { owner, name },
-                        search: {},
-                      }),
-                    )
-                    .children("Forks"),
+                  h.div.class("button-group").children(
+                    (value.state ?? "active") === "active" &&
+                      AsyncResult.isSuccess(h.queries.session) &&
+                      h.queries.session.value !== null
+                      ? h.a
+                          .class("button icon-fork")
+                          .attr(
+                            "href",
+                            AppRoute.RepoFork.href({
+                              params: { owner, name },
+                              search: {},
+                            }),
+                          )
+                          .children("Fork")
+                      : h.span
+                          .class("button static icon-fork")
+                          .children("Fork"),
+                    h.a
+                      .class("counter")
+                      .attr(
+                        "href",
+                        AppRoute.Forks.href({
+                          params: { owner, name },
+                          search: {},
+                        }),
+                      )
+                      .children("Forks"),
+                  ),
                 ),
                 h.div.class("repo-tools").children(
                   h.a
