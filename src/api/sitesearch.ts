@@ -40,7 +40,8 @@ import {
 import { HttpError } from "../errors";
 import { roleAtLeast } from "../git/policy";
 import { json } from "../http";
-import { deleteDocs, searchDocs } from "../search/fts";
+import { deleteDocs, indexable, searchDocs } from "../search/fts";
+import { log } from "../log";
 import { callerOf, type ApiContext, type ApiHandler } from "./handlers";
 
 export const MAX_QUERY = 256;
@@ -414,8 +415,32 @@ async function searchIndex(
     generation = repo.generation;
     repos.set(repo.generation, Promise.resolve(repo));
   }
+  // An owner's repositories, looked up first so their hits are the only
+  // rows read (a renamed repository's documents keep its old name until
+  // their next event).
+  let generations: string[] | undefined;
+  let complete = true;
+  if (query.owner !== null && generation === undefined) {
+    const names = await context.catalog.listRepos(query.owner);
+    if (names.length > REPO_READS) complete = false;
+    generations = [];
+    const reading = names.slice(0, REPO_READS);
+    for (let at = 0; at < reading.length; at += 8) {
+      const records = await Promise.all(
+        reading
+          .slice(at, at + 8)
+          .map((name) => context.catalog.getRepo(query.owner as string, name)),
+      );
+      for (const repo of records)
+        if (repo !== null && (await canRead(repo))) {
+          generations.push(repo.generation);
+          repos.set(repo.generation, Promise.resolve(repo));
+        }
+    }
+  }
   const filter = {
     ...(generation === undefined ? {} : { generation }),
+    ...(generations === undefined ? {} : { generations }),
     ...(query.kind === null ? {} : { kind: query.kind }),
     ...(query.state === null ? {} : { state: query.state }),
   };
@@ -429,6 +454,7 @@ async function searchIndex(
       // Past the repositories one page checks: the next page starts here.
       if (found === null) {
         next = at;
+        complete = false;
         break scan;
       }
       const repo = await found;
@@ -455,11 +481,17 @@ async function searchIndex(
     if (rows.length < INDEX_BATCH) break;
     if (at - offset >= INDEX_ROWS) next = at;
   }
+  // "More results" only when there is another row to show.
+  if (
+    next !== null &&
+    (await searchDocs(db, query.terms, filter, next, 1)).length === 0
+  )
+    next = null;
   return {
     type: "issues",
     scope: query.repo !== null ? "repository-index" : "index",
     items,
-    complete: true,
+    complete,
     next: next !== null && next <= MAX_OFFSET ? next : null,
   };
 }
@@ -526,7 +558,13 @@ export const search: ApiHandler = async (context) => {
   if (rawBefore !== null && !/^[1-9][0-9]{0,8}$/.test(rawBefore))
     throw new HttpError("unprocessable", "before must be a number");
   const db = context.env.SEARCH;
-  if (db !== undefined && query.terms.length > 0) {
+  // Words the index can match: "->" alone is searched by the scan.
+  if (db !== undefined && query.terms.some(indexable)) {
+    if (rawBefore !== null)
+      throw new HttpError(
+        "unprocessable",
+        "a search with words pages with offset, not before",
+      );
     const rawOffset = params.get("offset") ?? "0";
     if (
       !/^(0|[1-9][0-9]{0,4})$/.test(rawOffset) ||
@@ -536,7 +574,15 @@ export const search: ApiHandler = async (context) => {
         "unprocessable",
         `offset must be a number up to ${MAX_OFFSET}`,
       );
-    return json(await searchIndex(context, db, query, Number(rawOffset)));
+    try {
+      return json(await searchIndex(context, db, query, Number(rawOffset)));
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      // The index is out of reach: the bounded scan answers instead.
+      log("error", "search.index_unavailable", {
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
   if (query.repo !== null)
     return json(

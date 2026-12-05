@@ -2,9 +2,23 @@
 // record's document as it changes, and GET /api/search reads them, best
 // match first, showing only what the caller may read.
 
-import { env } from "cloudflare:test";
+import {
+  createExecutionContext,
+  env,
+  waitOnExecutionContext,
+} from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { matchQuery, putDoc, searchDocs } from "../src/search/fts";
+import { search as searchHandler } from "../src/api/sitesearch";
+import { Catalog } from "../src/catalog/catalog";
+import { StrataClient } from "../src/catalog/stratadb";
+import { requestLogger } from "../src/log";
+import {
+  indexable,
+  matchQuery,
+  putDoc,
+  searchDocs,
+  type SearchDoc,
+} from "../src/search/fts";
 import {
   call,
   createRepo,
@@ -60,11 +74,54 @@ async function issue(user: TestUser, repo: string, body: object) {
   return ((await response.json()) as { number: number }).number;
 }
 
+const catalog = new Catalog(new StrataClient(env.STRATADB, env.STRATADB_TOKEN));
+
+// Calls the search handler directly with another SEARCH binding: none, or
+// one that fails.
+async function searchWith(
+  binding: D1Database | undefined,
+  query: string,
+  token: string,
+) {
+  const url = new URL(`http://ore.test/api/search?type=issues&${query}`);
+  const ctx = createExecutionContext();
+  const response = await searchHandler({
+    request: new Request(url, {
+      headers: { authorization: `Bearer ${token}` },
+    }),
+    env: { ...env, SEARCH: binding } as Env,
+    ctx,
+    catalog,
+    logger: requestLogger("test"),
+    params: {},
+    url,
+  });
+  await waitOnExecutionContext(ctx);
+  expect(response.status).toBe(200);
+  return (await response.json()) as {
+    scope: string;
+    items: Hit[];
+    next: number | null;
+  };
+}
+
+const broken = {
+  prepare: () => {
+    throw new Error("D1 is down");
+  },
+  batch: () => Promise.reject(new Error("D1 is down")),
+} as unknown as D1Database;
+
 describe("full-text index", () => {
   it("quotes words as prefixes", () => {
     expect(matchQuery(["merge", 'say "hi"'])).toBe('"merge"* "say ""hi"""*');
     expect(matchQuery(["", "  "])).toBeNull();
     expect(matchQuery(["a\u0002b"])).toBe('"a b"*');
+    // Punctuation alone matches nothing in the index: left out.
+    expect(matchQuery(["->", "fix"])).toBe('"fix"*');
+    expect(matchQuery(["&&"])).toBeNull();
+    expect(indexable("->")).toBe(false);
+    expect(indexable("é")).toBe(true);
   });
 
   it("indexes titles, bodies and comments, and follows edits", async () => {
@@ -183,6 +240,7 @@ describe("full-text index", () => {
     const { generation } = (await searchDocs(db, [word], {}, 0, 1))[0]!;
     for (let n = 1; n <= 35; n++)
       await putDoc(db, {
+        readAt: Date.now(),
         generation,
         owner: owner.login,
         name: repo,
@@ -231,5 +289,131 @@ describe("full-text index", () => {
     expect(done.status).toBe(200);
     expect(await done.json()).toEqual({ indexed: 1, next: null });
     expect((await search(word, user.token)).items[0]!.number).toBe(number);
+  });
+  it("keeps the newer of two racing writes", async () => {
+    const db = env.SEARCH!;
+    const word = unique("tapir");
+    const base: SearchDoc = {
+      readAt: 2_000,
+      generation: unique("g"),
+      owner: "o",
+      name: "n",
+      kind: "issue",
+      number: 1,
+      title: "t",
+      body: `newer ${word}`,
+      state: "open",
+      draft: false,
+      author: "o",
+      at: "2026-01-01T00:00:00.000Z",
+    };
+    await putDoc(db, base);
+    // Read earlier, written later: left out.
+    await putDoc(db, { ...base, readAt: 1_000, body: `older ${word}x` });
+    const rows = await searchDocs(
+      db,
+      [word],
+      { generation: base.generation },
+      0,
+      5,
+    );
+    expect(rows.map((row) => row.snippet.join(""))).toEqual([`newer ${word}`]);
+    expect(await searchDocs(db, [`${word}x`], {}, 0, 5)).toEqual([]);
+    await putDoc(db, { ...base, readAt: 3_000, body: `newest ${word}` });
+    expect(
+      (await searchDocs(db, [word], { generation: base.generation }, 0, 5)).map(
+        (row) => row.snippet.join(""),
+      ),
+    ).toEqual([`newest ${word}`]);
+  });
+
+  it("falls back to the scan without the index, or when it fails", async () => {
+    const user = await createUser();
+    const repo = await createRepo(user);
+    const word = unique("dugong");
+    const number = await issue(user, repo, { title: `Slow ${word}`, body: "" });
+    await found(word, user.token, 1);
+    for (const binding of [undefined, broken]) {
+      const scanned = await searchWith(
+        binding,
+        `q=${encodeURIComponent(`repo:${user.login}/${repo} ${word}`)}`,
+        user.token,
+      );
+      expect(scanned.scope).toBe("repository");
+      expect(scanned.items.map((hit) => hit.number)).toEqual([number]);
+      // Older ones by cursor, as before the index (with an index bound,
+      // even a failing one, a search with words takes offset instead).
+      if (binding === undefined) {
+        const older = await searchWith(
+          binding,
+          `q=${encodeURIComponent(`repo:${user.login}/${repo} ${word}`)}&before=${number}`,
+          user.token,
+        );
+        expect(older.items).toEqual([]);
+      }
+      const yours = await searchWith(
+        binding,
+        `q=${encodeURIComponent(word)}`,
+        user.token,
+      );
+      expect(yours.scope).toBe("yours");
+      expect(yours.items.map((hit) => hit.number)).toEqual([number]);
+    }
+    // Punctuation alone is searched by the scan too.
+    const arrows = await issue(user, repo, { title: "a -> b", body: "" });
+    const punct = await search(`repo:${user.login}/${repo} ->`, user.token);
+    expect(punct.scope).toBe("repository");
+    expect(punct.items.map((hit) => hit.number)).toEqual([arrows]);
+    // With words, the index pages by offset only.
+    expect(
+      (
+        await call("GET", `/api/search?type=issues&q=${word}&before=5`, {
+          token: user.token,
+        })
+      ).status,
+    ).toBe(422);
+  });
+
+  it("narrows to an owner's repositories in the index", async () => {
+    const [alice, bob] = await Promise.all([createUser(), createUser()]);
+    const [mine, theirs] = await Promise.all([
+      createRepo(alice, undefined, { visibility: "public" }),
+      createRepo(bob, undefined, { visibility: "public" }),
+    ]);
+    const word = unique("ibex");
+    await issue(alice, mine, { title: word, body: "" });
+    await issue(bob, theirs, { title: word, body: "" });
+    await found(word, alice.token, 2);
+    const narrowed = await search(`${word} owner:${bob.login}`, alice.token);
+    expect(narrowed.items.map((hit) => hit.owner)).toEqual([bob.login]);
+    expect(narrowed.next).toBeNull();
+  });
+
+  it("offers more results only when there are more", async () => {
+    const db = env.SEARCH!;
+    const owner = await createUser();
+    const repo = await createRepo(owner);
+    const word = unique("serow");
+    await issue(owner, repo, { title: "first", body: word });
+    await found(word, owner.token, 1);
+    const { generation } = (await searchDocs(db, [word], {}, 0, 1))[0]!;
+    for (let n = 2; n <= 30; n++)
+      await putDoc(db, {
+        readAt: Date.now(),
+        generation,
+        owner: owner.login,
+        name: repo,
+        kind: "issue",
+        number: n,
+        title: `issue ${n}`,
+        body: word,
+        state: "open",
+        draft: false,
+        author: owner.login,
+        at: "2026-01-01T00:00:00.000Z",
+      });
+    const page = await search(word, owner.token);
+    expect(page.items).toHaveLength(30);
+    expect(page.next).toBeNull();
   });
 });

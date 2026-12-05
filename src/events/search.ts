@@ -62,6 +62,8 @@ export async function reindexRecord(
   kind: DocKind,
   number: number,
 ): Promise<void> {
+  // Before the read: a write that read earlier never replaces this one.
+  const readAt = Date.now();
   const record: IssueRecord | PullRequestRecord | null =
     kind === "issue"
       ? await catalog.getIssue(repo, number)
@@ -77,6 +79,7 @@ export async function reindexRecord(
   }
   const pull = kind === "pull" ? (record as PullRequestRecord) : null;
   await putDoc(db, {
+    readAt,
     generation: repo.generation,
     owner: repo.owner,
     name: repo.name,

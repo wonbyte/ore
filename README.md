@@ -841,21 +841,29 @@ and `is:merged` their kind and state. A query is at most 256 characters
 and 10 words.
 
 Issues and pull requests are searched in a full-text index when the
-`SEARCH` binding (D1) is set and the query has words:
+`SEARCH` binding (D1) is set and the query has words with letters or
+digits (punctuation alone, such as `->`, is left to the scan):
 
 - One document per record: its title, body and, for issues, its first
-  100 comments (64 KiB of text at most), in SQLite FTS5
+  100 comments (65,536 characters at most), in SQLite FTS5
   (`src/search/fts.ts`). The schema is made on first use.
 - The queue's settled step writes a record's document after each of its
   events (`src/events/search.ts`); a comment edit, which sends no event,
-  reindexes in the request. A transferred issue is found as its copy.
+  reindexes in the request, and so does completing a transfer that
+  stopped part-way. A transferred issue is found as its copy. Each write
+  carries when its record was read, and a write from an earlier read
+  never replaces a later one.
 - Each word matches as a prefix, all must match, and a title match
   weighs five times one in the text; each hit shows its passage with the
   words marked. Every hit is checked against what the caller may read
   now (40 repositories a page), so a private repository's issues show
   only to its readers; a deleted repository's documents are removed when
   a search meets them.
-- `offset` pages on (the `next` a page answers), up to 10,000.
+- `owner:` narrows to that owner's repositories (the first 120).
+- `offset` pages on (the `next` a page answers), up to 10,000; `before`
+  is refused with words, since it is the scan's cursor. `next` is null
+  when no more rows match.
+- If the index fails, the search is answered by the scan below.
 - Records written before the index existed are added by the operator:
   `POST /admin/search/reindex { owner, name, before? }` indexes 50
   numbers per call, newest first; call again with `before` set to the

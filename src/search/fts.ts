@@ -12,6 +12,9 @@
 export type DocKind = "issue" | "pull";
 
 export interface SearchDoc {
+  // When the record was read (ms): a write from an older read never
+  // replaces a newer one, so two writers racing leave the newer text.
+  readonly readAt: number;
   readonly generation: string;
   readonly owner: string;
   readonly name: string;
@@ -42,12 +45,15 @@ export interface SearchRow {
 
 export interface SearchFilter {
   readonly generation?: string;
+  // Any of these generations (an owner's repositories).
+  readonly generations?: readonly string[];
   readonly kind?: DocKind;
   readonly state?: "open" | "closed" | "merged";
 }
 
-// Indexed text per document at most; past it the rest is not searchable.
-export const MAX_DOC_TEXT = 64 * 1024;
+// Indexed characters (UTF-16 code units) per document at most; past it
+// the rest is not searchable.
+export const MAX_DOC_TEXT = 65_536;
 
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS docs (
@@ -62,7 +68,9 @@ const SCHEMA = [
     state TEXT NOT NULL,
     draft INTEGER NOT NULL,
     author TEXT NOT NULL,
-    at TEXT NOT NULL
+    at TEXT NOT NULL,
+    read_at INTEGER NOT NULL,
+    version TEXT NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS docs_generation ON docs (generation)`,
   `CREATE VIRTUAL TABLE IF NOT EXISTS docs_fts USING fts5(
@@ -97,41 +105,69 @@ export function docId(generation: string, kind: DocKind, number: number) {
 // Text as indexed: no snippet marks or other control characters, at most
 // MAX_DOC_TEXT characters.
 function clean(text: string, max = MAX_DOC_TEXT): string {
-  return text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, " ").slice(0, max);
+  let out = text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, " ");
+  if (out.length > max) {
+    // Not between the halves of a surrogate pair.
+    const last = out.charCodeAt(max - 1);
+    out = out.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
+  }
+  return out;
 }
 
-// Writes a document, replacing the one with its id.
+// Whether a word has anything the tokenizer indexes (letters or digits):
+// "->" or "&&" alone match nothing in the index.
+export function indexable(term: string): boolean {
+  return /[\p{L}\p{N}]/u.test(term);
+}
+
+// Writes a document, replacing the one with its id unless that one was
+// read later. One batch, so one transaction: the row and its text change
+// together, and only for the write whose version the row then holds.
 export async function putDoc(db: D1Database, doc: SearchDoc): Promise<void> {
   await ensureSchema(db);
   const id = docId(doc.generation, doc.kind, doc.number);
-  const row = await db
-    .prepare(
-      `INSERT INTO docs (id, generation, owner, name, kind, number, title, state, draft, author, at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-       ON CONFLICT (id) DO UPDATE SET owner = ?3, name = ?4, title = ?7,
-         state = ?8, draft = ?9, author = ?10, at = ?11
-       RETURNING rowid`,
-    )
-    .bind(
-      id,
-      doc.generation,
-      doc.owner,
-      doc.name,
-      doc.kind,
-      doc.number,
-      clean(doc.title, 1024),
-      doc.state,
-      doc.draft ? 1 : 0,
-      doc.author,
-      doc.at,
-    )
-    .first<{ rowid: number }>();
-  if (row === null) throw new Error("search: no rowid for the document");
+  const version = crypto.randomUUID();
+  const title = clean(doc.title, 1024);
   await db.batch([
-    db.prepare(`DELETE FROM docs_fts WHERE rowid = ?1`).bind(row.rowid),
     db
-      .prepare(`INSERT INTO docs_fts (rowid, title, body) VALUES (?1, ?2, ?3)`)
-      .bind(row.rowid, clean(doc.title, 1024), clean(doc.body)),
+      .prepare(
+        `INSERT INTO docs (id, generation, owner, name, kind, number, title,
+           state, draft, author, at, read_at, version)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+         ON CONFLICT (id) DO UPDATE SET owner = excluded.owner,
+           name = excluded.name, title = excluded.title,
+           state = excluded.state, draft = excluded.draft,
+           author = excluded.author, at = excluded.at,
+           read_at = excluded.read_at, version = excluded.version
+         WHERE excluded.read_at >= docs.read_at`,
+      )
+      .bind(
+        id,
+        doc.generation,
+        doc.owner,
+        doc.name,
+        doc.kind,
+        doc.number,
+        title,
+        doc.state,
+        doc.draft ? 1 : 0,
+        doc.author,
+        doc.at,
+        doc.readAt,
+        version,
+      ),
+    db
+      .prepare(
+        `DELETE FROM docs_fts WHERE rowid =
+           (SELECT rowid FROM docs WHERE id = ?1 AND version = ?2)`,
+      )
+      .bind(id, version),
+    db
+      .prepare(
+        `INSERT INTO docs_fts (rowid, title, body)
+         SELECT rowid, ?3, ?4 FROM docs WHERE id = ?1 AND version = ?2`,
+      )
+      .bind(id, version, title, clean(doc.body)),
   ]);
 }
 
@@ -163,7 +199,7 @@ export async function deleteDocs(
 export function matchQuery(terms: readonly string[]): string | null {
   const words = terms
     .map((term) => clean(term, 100).replace(/"/g, '""').trim())
-    .filter((term) => term !== "");
+    .filter((term) => term !== "" && indexable(term));
   return words.length === 0 ? null : words.map((w) => `"${w}"*`).join(" ");
 }
 
@@ -201,6 +237,14 @@ export async function searchDocs(
   if (filter.generation !== undefined) {
     args.push(filter.generation);
     where.push(`d.generation = ?${args.length}`);
+  }
+  if (filter.generations !== undefined) {
+    if (filter.generations.length === 0) return [];
+    const marks = filter.generations.map((generation) => {
+      args.push(generation);
+      return `?${args.length}`;
+    });
+    where.push(`d.generation IN (${marks.join(", ")})`);
   }
   if (filter.kind !== undefined) {
     args.push(filter.kind);
