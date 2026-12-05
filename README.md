@@ -240,15 +240,36 @@ EdDSA and RS256 keys, attestation `none`, the origin, the relying party
   passkey ends its sessions; an operator's revoke-all ends every passkey
   added before it, with its sessions.
 - Two-factor sign-in (on `/settings`, or `PUT /api/user/two-factor`)
-  makes a token or GitHub sign-in to the web UI wait for a passkey: the
-  browser gets a pending session (10 minutes) that lets nothing in, and
-  `/login/verify` exchanges it for a full one once a passkey of the same
-  user answers. Turning it on takes a live passkey, and the last one
-  cannot be deleted while it is on. It covers the web UI only: a token
+  makes a token or GitHub sign-in to the web UI wait for a second
+  factor: the browser gets a pending session (10 minutes) that lets
+  nothing in, and `/login/verify` exchanges it for a full one once a
+  passkey, an authenticator code or a recovery code of the same user
+  answers. Turning it on takes a live passkey or authenticator app, and
+  the last one cannot be removed while it is on. It covers the web UI only: a token
   used directly with the API or git is a credential on its own, as
   before, so keep tokens as safe as ever.
 - Up to 10 passkeys per user; adding, deleting and the switch take an
   admin-scoped token.
+
+An authenticator app (1Password, Google Authenticator and the like) also
+answers two-factor sign-in, with six-digit codes (TOTP, RFC 6238):
+
+- `/settings` shows a new secret as a QR code drawn by the server
+  (`src/ui/qr.ts`, no script needed) and as text. Setting up is
+  stateless: `GET /api/user/totp/setup` seals the secret to the token
+  for 10 minutes, and `POST /api/user/totp` stores it, sealed under
+  `CI_SECRETS_KEY`, only once a code from the app matches.
+- A code is accepted within one step (30 seconds) either side, and
+  each only once: a code that set up the app or signed in never passes
+  again.
+- Setting up the first factor gives 10 recovery codes (`abcde-23456`),
+  shown once and kept only as HMACs; each signs in once in place of a
+  passkey or code. New codes end the old.
+- Ten wrong codes in 15 minutes pause code sign-ins for the rest of that
+  time; a passkey still works.
+- The app and the codes end with the token lineage that set them up, as
+  passkeys do, and the last factor cannot be removed while two-factor is
+  on. Recovery codes alone do not count as a factor.
 
 ### Storage
 
@@ -1280,7 +1301,8 @@ route means an admin-scoped token is required.
 | `POST /:owner/:name/pulls/:number/threads/:id/comments/:id/edit`        | session + CSRF       | form `csrf`, `body`, `shown`: change a reply in a review thread (its author); 303 to the thread                                                                                                                                                                                                                             |
 | `GET /api/auth/passkey-options`                                         | none / pending       | `?purpose=signin` (sets the nonce cookie) or `verify` (needs the pending session): options for `navigator.credentials.get`                                                                                                                                                                                                  |
 | `POST /login/passkey`                                                   | none                 | form `credential`, `next`: sign in with a passkey (same-origin only); 303                                                                                                                                                                                                                                                   |
-| `POST /login/verify`                                                    | pending session      | form `credential`, `next`: the second factor of a two-factor sign-in; 303                                                                                                                                                                                                                                                   |
+| `POST /login/verify`                                                    | pending session      | form `credential` (a passkey) or `code` (an authenticator code or recovery code), `next`: the second factor of a two-factor sign-in; 303                                                                                                                                                                                    |
+| `GET /api/auth/second-factor`                                           | pending session      | `{ passkey, code }`: which second factors the pending sign-in can answer with                                                                                                                                                                                                                                               |
 | `GET /api/auth/providers`                                               | none                 | `{ github }`: whether signing in with GitHub is on                                                                                                                                                                                                                                                                          |
 | `GET /api/user/github`                                                  | PAT                  | `{ available, account: { id, login, linkedAt } \| null }`: the caller's linked GitHub account                                                                                                                                                                                                                               |
 | `DELETE /api/user/github`                                               | PAT (admin)          | unlink it; ends sessions it started                                                                                                                                                                                                                                                                                         |
@@ -1301,7 +1323,12 @@ route means an admin-scoped token is required.
 | `GET /api/user/passkeys/options`                                        | PAT (admin)          | options for `navigator.credentials.create`, the challenge bound to the token                                                                                                                                                                                                                                                |
 | `POST /api/user/passkeys`                                               | PAT (admin)          | `{ name?, credential }`: add a passkey; 409 if it is in use or past 10; 201 the passkey                                                                                                                                                                                                                                     |
 | `DELETE /api/user/passkeys/:id`                                         | PAT (admin)          | delete one; 409 for the last while two-factor is on                                                                                                                                                                                                                                                                         |
-| `PUT /api/user/two-factor`                                              | PAT (admin)          | `{ required }`: two-factor sign-in on or off; 409 turning it on with no passkey                                                                                                                                                                                                                                             |
+| `PUT /api/user/two-factor`                                              | PAT (admin)          | `{ required }`: two-factor sign-in on or off; 409 turning it on with no passkey or authenticator app                                                                                                                                                                                                                        |
+| `GET /api/user/two-factor`                                              | PAT                  | `{ required, passkeys, totp, recoveryCodes }`: the caller's second factors (`totp` is `{ createdAt }` or null; counts for the rest)                                                                                                                                                                                         |
+| `GET /api/user/totp/setup`                                              | PAT (admin)          | `{ secret, uri, setup }`: a new authenticator secret, its `otpauth://` URI, and `setup` (sealed to the token, 10 minutes); 409 if an app is set up                                                                                                                                                                          |
+| `POST /api/user/totp`                                                   | PAT (admin)          | `{ setup, code }`: store the app once its code matches; 422 if not; 201 `{ recoveryCodes }` (null when live codes exist)                                                                                                                                                                                                    |
+| `DELETE /api/user/totp`                                                 | PAT (admin)          | remove the app; 409 if two-factor would have nothing left; 404 if none                                                                                                                                                                                                                                                      |
+| `POST /api/user/recovery-codes`                                         | PAT (admin)          | `{ recoveryCodes }`: 10 new codes, ending the old; 409 with no passkey or app                                                                                                                                                                                                                                               |
 | `GET /api/user/keys`                                                    | PAT                  | list the caller's SSH keys (`id`, `title`, `type`, `fingerprint`, `key`, `createdAt`)                                                                                                                                                                                                                                       |
 | `POST /api/user/keys`                                                   | PAT (admin)          | `{ key, title? }`: add a public key (one `.pub` line; the title defaults to its comment); 409 if the key is in use                                                                                                                                                                                                          |
 | `DELETE /api/user/keys/:id`                                             | PAT (admin)          | delete an SSH key                                                                                                                                                                                                                                                                                                           |
@@ -1714,6 +1741,7 @@ read for the ore-ci deploy.
 | `src/auth/session.ts`, `src/api/session.ts`                            | Browser sessions; signing in and out                           |
 | `src/api/forms.ts`                                                     | Web UI forms: CSRF-checked writes through the API's handlers   |
 | `src/auth/webauthn.ts`, `src/auth/challenge.ts`, `src/api/passkeys.ts` | Passkeys and two-factor sign-in                                |
+| `src/auth/totp.ts`, `src/api/totp.ts`, `src/ui/qr.ts`                  | Authenticator apps, recovery codes and the QR code             |
 | `src/auth/github.ts`, `src/api/oauth.ts`                               | Signing in with a linked GitHub account (OAuth with PKCE)      |
 | `src/ui/App.ts`, `routes.ts`, `pages/*.ts`                             | The web UI: root component, routes and pages (Effect UI)       |
 | `src/ui/api.ts`, `domain.ts`, `views.ts`                               | The UI's API queries and their schemas; shared views           |
@@ -1835,6 +1863,7 @@ read for the ore-ci deploy.
 | 6bj  | Search across repositories                                                                                        | done     |
 | 6bk  | Saved replies and a command palette                                                                               | done     |
 | 6bl  | Passkeys and two-factor sign-in                                                                                   | done     |
+| 6bm  | Authenticator app codes and recovery codes                                                                        | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

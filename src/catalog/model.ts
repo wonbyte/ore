@@ -602,11 +602,33 @@ export interface PasskeyRecord {
   readonly used?: readonly string[];
 }
 
-// A user's passkeys, and whether signing in with a token or GitHub also
-// takes one of them (two-factor).
+// An authenticator app's secret (TOTP, src/auth/totp.ts), sealed under
+// CI_SECRETS_KEY ("catalog", bound to the user), and the last time step a
+// code was accepted for, so no code signs in twice.
+export interface TotpRecord {
+  readonly sealed: Sealed;
+  readonly createdAt: string;
+  readonly lineageAt: string;
+  readonly lastStep?: number;
+}
+
+// Single-use recovery codes, for when no other factor is at hand: HMACs
+// under PAT_PEPPER, each removed once used.
+export interface RecoveryCodes {
+  readonly hashes: readonly string[];
+  readonly createdAt: string;
+  readonly lineageAt: string;
+}
+
+// A user's second factors: passkeys, an authenticator app, recovery codes;
+// whether signing in with a token or GitHub also takes one of them
+// (two-factor); and recent wrong codes, which pause code sign-ins.
 export interface PasskeySet {
   readonly passkeys: readonly PasskeyRecord[];
   readonly required?: boolean;
+  readonly totp?: TotpRecord;
+  readonly recovery?: RecoveryCodes;
+  readonly failures?: { readonly count: number; readonly since: string };
 }
 
 export interface PasskeyClaim {

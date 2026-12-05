@@ -61,6 +61,9 @@ import {
   SavedReplies,
   SshKeys,
   Passkeys,
+  TwoFactor,
+  TotpSetup,
+  SecondFactor,
   Threads,
   Thread,
   ThreadReply,
@@ -282,6 +285,44 @@ export class ListPasskeys extends Query.Service<ListPasskeys>()(
     Effect.gen(function* () {
       const ore = yield* Ore;
       return () => ore.get("/user/passkeys", Passkeys);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+export class GetTwoFactor extends Query.Service<GetTwoFactor>()(
+  "ore/GetTwoFactor",
+  { success: TwoFactor, error: ApiError, staleTime: "0 millis" },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return () => ore.get("/user/two-factor", TwoFactor);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A new authenticator-app secret: kept as long as the page, so the code
+// scanned and the setup posted stay the same secret.
+export class GetTotpSetup extends Query.Service<GetTotpSetup>()(
+  "ore/GetTotpSetup",
+  { success: TotpSetup, error: ApiError, staleTime: "10 minutes" },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return () => ore.get("/user/totp/setup", TotpSetup);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+export class GetSecondFactor extends Query.Service<GetSecondFactor>()(
+  "ore/GetSecondFactor",
+  { success: SecondFactor, error: ApiError, staleTime: "0 millis" },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return () => ore.get("/auth/second-factor", SecondFactor);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

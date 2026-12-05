@@ -56,6 +56,7 @@ export function isPagePath(method: string, pathname: string): boolean {
     pathname.startsWith("/login/oauth/") ||
     // A new token's one showing (src/api/forms.ts), outside the app.
     pathname === "/settings/new-token" ||
+    pathname === "/settings/recovery-codes" ||
     // Asked for by browsers and crawlers on their own; they are not
     // owners' pages.
     pathname === "/favicon.ico" ||

@@ -49,7 +49,12 @@ async function dispatch(
   services: Services,
 ): Promise<{ route: string; response: Response }> {
   let match = router.match(request.method, url.pathname);
-  if (match === null && request.method === "POST") {
+  // A form post's path may also be a page the API router serves by GET
+  // (as /settings/recovery-codes is), so a method mismatch tries it too.
+  if (
+    (match === null || match === "method_mismatch") &&
+    request.method === "POST"
+  ) {
     const form = formRouter.match(request.method, url.pathname);
     if (form !== null && form !== "method_mismatch") match = form;
   }

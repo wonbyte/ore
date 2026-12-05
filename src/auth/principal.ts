@@ -159,6 +159,15 @@ export function isPasskeyLive(
   );
 }
 
+// Whether a second factor added under a token of this lineage still
+// counts: a revoke-all ends every factor added before it.
+export function isLineageLive(lineageAt: string, user: UserRecord): boolean {
+  return (
+    user.tokensValidFrom === undefined ||
+    Date.parse(lineageAt) >= Date.parse(user.tokensValidFrom)
+  );
+}
+
 // Whether a linked GitHub account may still sign in: revoking all of the
 // user's tokens also revokes every link made before, so an account an
 // intruder linked does not outlive the recovery.

@@ -3,14 +3,15 @@
 // so both work before (and without) the script; a passkey needs it
 // (ui/passkeys.ts fills the form's credential, then posts it).
 //
-// LoginVerifyPage asks for the passkey that two-factor sign-in wants
-// after a token or GitHub sign-in.
+// LoginVerifyPage asks for the second factor that two-factor sign-in
+// wants after a token or GitHub sign-in: a passkey, a code from an
+// authenticator app, or a recovery code.
 
 import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { SignInProviders } from "../api";
+import { GetSecondFactor, SignInProviders } from "../api";
 
 // Only a known code shows, in ore's words: a link cannot put text of its
 // choosing on the sign-in page.
@@ -147,6 +148,9 @@ export const LoginPage = Html.component({
 
 const VERIFY_ERRORS: Record<string, string> = {
   passkey: "That passkey was not accepted. Try again.",
+  code: "That code was not accepted. Check it and try again.",
+  paused:
+    "Too many wrong codes. Wait 15 minutes, or use a passkey if you have one.",
 };
 
 export const LoginVerifyPage = Html.component({
@@ -157,45 +161,100 @@ export const LoginVerifyPage = Html.component({
   }),
   model: Schema.Null,
   message: Schema.Never,
-}).make({
-  init: () => null,
-  update: () => null,
-  head: () => [Head.title("Confirm sign-in")],
-  view: (h) => {
-    const error =
-      h.props.error !== undefined && Object.hasOwn(VERIFY_ERRORS, h.props.error)
-        ? VERIFY_ERRORS[h.props.error]
-        : undefined;
-    return h.section
-      .class("narrow", "sign-in")
-      .children(
-        h.h1("Confirm it is you"),
-        error === undefined
-          ? null
-          : h.p.attr("role", "alert").class("error").children(error),
-        h.p.children(
-          "Two-factor sign-in is on for this account: finish signing in with one of your passkeys.",
-        ),
-        passkeyForm(
-          h,
-          "verify",
-          "/login/verify",
-          h.props.next,
-          "Use a passkey",
-          true,
-        ),
-        h.p
-          .class("error", "no-script")
-          .children("A passkey needs JavaScript: turn it on and reload."),
-        h.form
-          .class("cancel")
-          .attrs({ method: "post", action: "/logout" })
-          .children(
-            h.button
-              .class("quiet")
-              .attr("type", "submit")
-              .children("Cancel and sign out"),
+  queries: { factors: { query: GetSecondFactor, args: () => ({}) } },
+})
+  .make({
+    init: () => null,
+    update: () => null,
+    head: () => [Head.title("Confirm sign-in")],
+    view: (h) => {
+      const error =
+        h.props.error !== undefined &&
+        Object.hasOwn(VERIFY_ERRORS, h.props.error)
+          ? VERIFY_ERRORS[h.props.error]
+          : undefined;
+      // Both ways show until the answer says which this account has.
+      const factors = AsyncResult.isSuccess(h.queries.factors)
+        ? h.queries.factors.value
+        : { passkey: true, code: true };
+      const passkey = factors.passkey || !factors.code;
+      const codeForm = h.form
+        .class("code-form")
+        .attrs({ method: "post", action: "/login/verify" })
+        .children(
+          h.label
+            .attr("for", "verify-code")
+            .children("Code from your authenticator app, or a recovery code"),
+          h.input.attrs({
+            id: "verify-code",
+            name: "code",
+            required: "",
+            autocomplete: "one-time-code",
+            autocapitalize: "off",
+            spellcheck: "false",
+            maxlength: "16",
+            placeholder: "123456",
+            autofocus: passkey ? undefined : "",
+          }),
+          h.props.next === undefined
+            ? null
+            : h.input.attrs({
+                type: "hidden",
+                name: "next",
+                value: h.props.next,
+              }),
+          h.button
+            .attr("class", passkey ? undefined : "primary")
+            .attr("type", "submit")
+            .children("Verify code"),
+        );
+      return h.section
+        .class("narrow", "sign-in")
+        .children(
+          h.h1("Confirm it is you"),
+          error === undefined
+            ? null
+            : h.p.attr("role", "alert").class("error").children(error),
+          h.p.children(
+            passkey && factors.code
+              ? "Two-factor sign-in is on for this account: finish with a passkey or a code."
+              : passkey
+                ? "Two-factor sign-in is on for this account: finish signing in with one of your passkeys."
+                : "Two-factor sign-in is on for this account: finish with a code from your authenticator app.",
           ),
-      );
-  },
-});
+          passkey
+            ? passkeyForm(
+                h,
+                "verify",
+                "/login/verify",
+                h.props.next,
+                "Use a passkey",
+                true,
+              )
+            : null,
+          passkey
+            ? h.p
+                .class("error", "no-script")
+                .children(
+                  factors.code
+                    ? "A passkey needs JavaScript: turn it on and reload, or use a code."
+                    : "A passkey needs JavaScript: turn it on and reload.",
+                )
+            : null,
+          passkey && factors.code
+            ? h.p.class("or").children(h.span("or use a code"))
+            : null,
+          factors.code ? codeForm : null,
+          h.form
+            .class("cancel")
+            .attrs({ method: "post", action: "/logout" })
+            .children(
+              h.button
+                .class("quiet")
+                .attr("type", "submit")
+                .children("Cancel and sign out"),
+            ),
+        );
+    },
+  })
+  .pipe(Component.provide(GetSecondFactor.layer));
