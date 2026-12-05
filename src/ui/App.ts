@@ -227,6 +227,7 @@ export const App = Html.component({
                       ? "issues"
                       : "repositories"),
                   before: r.search.before,
+                  offset: r.search.offset,
                 },
               }),
             Stars: (r) =>

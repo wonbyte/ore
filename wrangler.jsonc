@@ -26,6 +26,15 @@
   // Git LFS objects, keyed by repository generation and oid (src/git/lfs.ts).
   // Locally (dev and tests) the bucket is simulated on this machine.
   "r2_buckets": [{ "binding": "LFS", "bucket_name": "ore-lfs-dev" }],
+  // The full-text index of issues and pull requests (src/search/fts.ts).
+  // Local only in development; the schema is made on first use.
+  "d1_databases": [
+    {
+      "binding": "SEARCH",
+      "database_name": "ore-search-dev",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+    },
+  ],
   // stratadb is the catalog: users, tokens, repositories, permissions.
   // A service binding reaches it Worker-to-Worker, never over the public
   // Internet. Locally, run both Workers in one dev session:
@@ -103,6 +112,13 @@
       "workers_dev": false,
       "artifacts": [{ "binding": "ARTIFACTS", "namespace": "ore" }],
       "r2_buckets": [{ "binding": "LFS", "bucket_name": "ore-lfs-production" }],
+      "d1_databases": [
+        {
+          "binding": "SEARCH",
+          "database_name": "ore-search-production",
+          "database_id": "a425ac9b-9e3c-4fb2-82a0-db6f1c588a92",
+        },
+      ],
       "services": [
         { "binding": "STRATADB", "service": "stratadb-production" },
         { "binding": "CI", "service": "ore-ci-production" },

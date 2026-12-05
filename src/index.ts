@@ -15,6 +15,7 @@ import { consumePushEvents } from "./events/consumer";
 import { deliverEvents } from "./events/hooks";
 import { recordTimelines } from "./events/timeline";
 import { recordWork } from "./events/work";
+import { recordSearch } from "./events/search";
 import { HttpError } from "./errors";
 import { startRunsForPushes } from "./ci/trigger";
 import { handleLfs, matchLfsRoute } from "./git/lfs";
@@ -159,6 +160,7 @@ export default {
       async (events) => {
         await recordTimelines(catalog, events);
         await recordWork(catalog, events);
+        await recordSearch(env.SEARCH, catalog, events);
         await deliverEvents(env, catalog, events);
         await autoMergeAfterEvents(env, catalog, logger, ctx, events);
       },

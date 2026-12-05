@@ -220,14 +220,22 @@ describe("search", () => {
       body: { state: "closed" },
     });
 
-    const all = await search(q(`repo:${repo} ${key}`, "&type=issues"), owner);
-    expect(all.scope).toBe("repository");
+    // Words go to the full-text index once the queue has written it.
+    const all = await waitFor(async () => {
+      const found = await search(
+        q(`repo:${repo} ${key}`, "&type=issues"),
+        owner,
+      );
+      return found.items!.length === 3 &&
+        found.items!.some((item) => item.state === "closed")
+        ? found
+        : undefined;
+    });
+    expect(all.scope).toBe("repository-index");
     expect(all.next).toBeNull();
-    expect(all.items!.map((item) => [item.kind, item.number])).toEqual([
-      ["pull", pull],
-      ["issue", second],
-      ["issue", first],
-    ]);
+    expect(
+      all.items!.map((item) => `${item.kind} ${item.number}`).sort(),
+    ).toEqual([`pull ${pull}`, `issue ${second}`, `issue ${first}`].sort());
     expect(
       (
         await search(
@@ -241,6 +249,16 @@ describe("search", () => {
         await search(q(`repo:${repo} ${key} is:pr`, "&type=issues"), owner)
       ).items!.map((item) => item.number),
     ).toEqual([pull]);
+    // Qualifiers alone list the repository's, newest first.
+    const listed = await search(q(`repo:${repo}`, "&type=issues"), owner);
+    expect(listed.scope).toBe("repository");
+    expect(listed.next).toBeNull();
+    expect(listed.items!.map((item) => [item.kind, item.number])).toEqual([
+      ["pull", pull],
+      ["issue", second + 1],
+      ["issue", second],
+      ["issue", first],
+    ]);
     expect(
       (
         await search(q(`repo:${repo} is:closed`, "&type=issues"), owner)
@@ -251,7 +269,7 @@ describe("search", () => {
     expect(
       (
         await search(
-          q(`repo:${repo} ${key}`, `&type=issues&before=${second}`),
+          q(`repo:${repo} is:issue`, `&type=issues&before=${second}`),
           owner,
         )
       ).items!.map((item) => item.number),
@@ -266,25 +284,31 @@ describe("search", () => {
     const owner = await createUser();
     const name = await createRepo(owner);
     const repo = `${owner.login}/${name}`;
-    const key = word();
-    const target = await issue(owner, repo, `Old ${key}`);
+    const target = await issue(owner, repo, "Old one");
+    await call("PATCH", `/api/repos/${repo}/issues/${target}`, {
+      token: owner.token,
+      body: { state: "closed" },
+    });
     for (let at = 0; at < SCAN; at += 10)
       await Promise.all(
         Array.from({ length: 10 }, (_, i) =>
           issue(owner, repo, `Filler ${at + i}`),
         ),
       );
-    const page = await search(q(`repo:${repo} ${key}`, "&type=issues"), owner);
+    const page = await search(
+      q(`repo:${repo} is:closed`, "&type=issues"),
+      owner,
+    );
     expect(page.items).toEqual([]);
     expect(page.next).not.toBeNull();
     const older = await search(
-      q(`repo:${repo} ${key}`, `&type=issues&before=${page.next}`),
+      q(`repo:${repo} is:closed`, `&type=issues&before=${page.next}`),
       owner,
     );
     expect(older.items!.map((item) => item.number)).toEqual([target]);
   }, 60_000);
 
-  it("searches the caller's own issues and pull requests by title", async () => {
+  it("searches across repositories, and lists the caller's own without words", async () => {
     const [owner, other] = await Promise.all([createUser(), createUser()]);
     const name = await createRepo(owner);
     const repo = `${owner.login}/${name}`;
@@ -297,7 +321,7 @@ describe("search", () => {
       const response = await search(q(key, "&type=issues"), owner);
       return response.items!.length > 0 ? response : undefined;
     });
-    expect(found.scope).toBe("yours");
+    expect(found.scope).toBe("index");
     expect(found.items).toMatchObject([
       { owner: owner.login, name, kind: "issue", number, state: "open" },
     ]);
@@ -305,7 +329,12 @@ describe("search", () => {
       (await search(q(`${key} is:pr`, "&type=issues"), owner)).items,
     ).toEqual([]);
     expect((await search(q(key, "&type=issues"), other)).items).toEqual([]);
-    const signedOut = await search(q(key, "&type=issues"));
+    expect((await search(q(key, "&type=issues"))).items).toEqual([]);
+    // Without words: the caller's Your work list.
+    const yours = await search(q("is:issue", "&type=issues"), owner);
+    expect(yours.scope).toBe("yours");
+    expect(yours.items!.map((item) => item.number)).toContain(number);
+    const signedOut = await search(q("is:issue", "&type=issues"));
     expect(signedOut).toMatchObject({ scope: "none", items: [] });
   });
 
@@ -315,9 +344,12 @@ describe("search", () => {
     const name = await createRepo(owner, `Big${key}`);
     const repo = `${owner.login}/${name}`;
     await issue(owner, repo, `Hello ${key}`);
-    expect(
-      (await search(q(`repo:${repo} hello`, "&type=issues"), owner)).items,
-    ).toHaveLength(1);
+    await waitFor(async () =>
+      (await search(q(`repo:${repo} hello`, "&type=issues"), owner)).items!
+        .length === 1
+        ? true
+        : undefined,
+    );
 
     // Starred under its old name, then renamed: listed once.
     expect(

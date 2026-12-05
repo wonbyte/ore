@@ -47,6 +47,7 @@ import { roleAtLeast, type Role } from "../git/policy";
 import { json, noContent, readJson } from "../http";
 import type { RequestLogger } from "../log";
 import type { Catalog } from "../catalog/catalog";
+import { reindexLater } from "../events/search";
 import {
   callerOf,
   loadRepo,
@@ -956,6 +957,9 @@ export const updateComment: ApiHandler = async (context) => {
     },
     (current) => refuseIfLocked(current, writer),
   );
+  // An edit sends no event unless it mentions someone new, so the search
+  // index takes the new text here.
+  reindexLater(context, repo, "issue", issue.number);
   // An edit tells only the people it newly mentions.
   const added = newMentions(before, updated.body);
   if (added.length > 0)
