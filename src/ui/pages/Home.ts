@@ -189,13 +189,13 @@ export const HomePage = Html.component({
                   .children(
                     feature(
                       h,
-                      "Git over HTTPS and SSH",
+                      "Git over HTTPS",
                       "Push, fetch and clone with the tools you already use.",
                     ),
                     feature(
                       h,
                       "Reviews that read well",
-                      "Line comments, suggestions, required approvals and merge queues.",
+                      "Line comments, suggestions, required approvals and auto-merge.",
                     ),
                     feature(
                       h,
@@ -242,7 +242,7 @@ export const HomePage = Html.component({
                   : h.div.class("dashboard-new").children(newRepo),
                 OwnerPage(h, {
                   key: value.user.login,
-                  props: { owner: value.user.login },
+                  props: { owner: value.user.login, embedded: true },
                 }),
               ),
       });

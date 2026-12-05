@@ -760,7 +760,7 @@ export function ago(iso: string, now = Date.now()): string {
   const then = Date.parse(iso);
   if (Number.isNaN(then)) return iso;
   const seconds = Math.round((now - then) / 1000);
-  if (seconds < -60) return `on ${date(iso)}`;
+  // A clock behind the server's still reads a moment ago, not a date.
   if (seconds < 60) return "just now";
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${plural(minutes, "minute")} ago`;
