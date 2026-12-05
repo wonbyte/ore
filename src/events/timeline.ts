@@ -5,7 +5,7 @@
 // to a failure is only logged.
 
 import type { Catalog } from "../catalog/catalog";
-import type { TimelineEntry } from "../catalog/model";
+import type { RepoRef, TimelineEntry } from "../catalog/model";
 import { log } from "../log";
 import type { OreEvent } from "./hooks";
 import { isIssueEvent, type IssueEvent } from "./issue";
@@ -63,6 +63,38 @@ export function timelineEntry(
   };
 }
 
+// Entries of what happened before an issue was transferred, recorded
+// only after its copy took the timeline, go to the copy too (those it
+// already has are skipped).
+async function forwardToCopy(
+  catalog: Catalog,
+  repo: RepoRef,
+  number: number,
+  entries: readonly TimelineEntry[],
+): Promise<void> {
+  const issue = await catalog.getIssue(repo, number);
+  const moved = issue?.transferred;
+  if (moved === undefined) return;
+  const early = entries.filter((entry) => entry.at < moved.at);
+  if (early.length === 0) return;
+  const target = await catalog.findRepo(
+    moved.owner,
+    moved.name,
+    moved.generation,
+  );
+  if (target === null || target.generation !== moved.generation) return;
+  const known = new Set(
+    (await catalog.getTimeline(target, "issue", moved.number)).map((entry) =>
+      JSON.stringify([entry.action, entry.by, entry.at]),
+    ),
+  );
+  const missing = early.filter(
+    (entry) => !known.has(JSON.stringify([entry.action, entry.by, entry.at])),
+  );
+  if (missing.length > 0)
+    await catalog.appendTimeline(target, "issue", moved.number, missing);
+}
+
 export async function recordTimelines(
   catalog: Catalog,
   events: readonly OreEvent[],
@@ -103,6 +135,8 @@ export async function recordTimelines(
         event.number,
         entries,
       );
+      if (event.type === "issue")
+        await forwardToCopy(catalog, repo, event.number, entries);
     } catch (error) {
       log("error", "timeline.write_failed", {
         owner: event.owner,

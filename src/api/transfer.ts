@@ -28,7 +28,10 @@ import { HttpError } from "../errors";
 import { roleAtLeast } from "../git/policy";
 import { json } from "../http";
 import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
-import { emitIssue, readObject, syncMilestone } from "./issues";
+import { emitIssue, readObject } from "./issues";
+
+// The most comments an issue may have to be transferred.
+export const MAX_TRANSFER_COMMENTS = 250;
 
 function issueNumber(context: ApiContext): number {
   const raw = param(context, "number");
@@ -78,6 +81,13 @@ export const transferIssue: ApiHandler = async (context) => {
     throw new HttpError("not_found", "issue not found");
   const blocked = transferBlock(issue);
   if (blocked !== null) throw new HttpError("conflict", blocked);
+  // Each comment is a read and a share of a write: a request has only so
+  // many calls to spend.
+  if (issue.comments > MAX_TRANSFER_COMMENTS)
+    throw new HttpError(
+      "unprocessable",
+      `an issue with more than ${MAX_TRANSFER_COMMENTS} comments cannot be transferred`,
+    );
 
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
@@ -164,31 +174,28 @@ export const transferIssue: ApiHandler = async (context) => {
       id,
       comments,
     );
-    // 3. The original records where it went.
-    moved = await context.catalog.updateIssue(
-      source,
-      number,
-      (current) => {
-        if (current.transferring?.id !== id)
-          throw new HttpError(
-            "conflict",
-            "the transfer took too long and was given up; try again",
-          );
-        const { transferring: _done, milestone: _left, ...rest } = current;
-        return {
-          ...rest,
-          transferred: {
-            owner: target.owner,
-            name: target.name,
-            generation: target.generation,
-            number: created.number,
-            at: now,
-            by,
-          },
-        };
-      },
-      { touch: false, transfer: id },
-    );
+    // 3. The original records where it went, leaving its milestone and
+    // pin in the same transaction.
+    const place = {
+      owner: target.owner,
+      name: target.name,
+      generation: target.generation,
+      number: created.number,
+      at: now,
+      by,
+    };
+    try {
+      moved = await context.catalog.recordTransfer(source, number, id, place);
+    } catch (error) {
+      // An answer lost after the write committed: the move stands.
+      const after = await context.catalog.getIssue(source, number);
+      if (
+        after?.transferred?.generation !== target.generation ||
+        after.transferred.number !== created.number
+      )
+        throw error;
+      moved = after;
+    }
   } catch (error) {
     // The original takes writes again; a copy made stays hidden.
     await context.catalog
@@ -233,20 +240,20 @@ export const transferIssue: ApiHandler = async (context) => {
       message: error instanceof Error ? error.message : String(error),
     });
   }
-  await afterTransfer(context, source, target, frozen, moved, copy, by);
+  await afterTransfer(context, source, target, moved, copy, by);
   return json(
     { owner: target.owner, name: target.name, number: copy.number },
     201,
   );
 };
 
-// What follows a transfer, each best effort: the milestone and pin the
-// original leaves, the timeline the copy takes, and both events.
+// What follows a transfer, each best effort: the copy takes the
+// original's timeline and the subscribers who can read it, and both
+// repositories tell of the move (the copy's only once it is shown).
 async function afterTransfer(
   context: ApiContext,
   source: RepoRecord,
   target: RepoRecord,
-  before: IssueRecord,
   moved: IssueRecord,
   copy: IssueRecord,
   by: string,
@@ -258,26 +265,8 @@ async function afterTransfer(
       number: moved.number,
       message: error instanceof Error ? error.message : String(error),
     });
-  await syncMilestone(context.catalog, context.logger, source, before, moved);
-  if ((source.pinnedIssues ?? []).includes(moved.number))
-    await context.catalog
-      .updateRepo(
-        source,
-        (current) => {
-          const list = current.pinnedIssues ?? [];
-          if (
-            current.generation !== source.generation ||
-            !list.includes(moved.number)
-          )
-            return current;
-          const rest = list.filter((each) => each !== moved.number);
-          if (rest.length > 0) return { ...current, pinnedIssues: rest };
-          const { pinnedIssues: _gone, ...without } = current;
-          return without;
-        },
-        { touch: false },
-      )
-      .catch(failed("unpin"));
+  // Entries the queue records after this are forwarded to the copy too
+  // (src/events/timeline.ts).
   await context.catalog
     .getTimeline(source, "issue", moved.number)
     .then((entries) =>
@@ -286,6 +275,29 @@ async function afterTransfer(
         : context.catalog.appendTimeline(target, "issue", copy.number, entries),
     )
     .catch(failed("timeline"));
+  await context.catalog
+    .getThreadSubscribers(source, "issue", moved.number)
+    .then(async (logins) => {
+      const readers = (
+        await Promise.all(
+          logins.map(async (login) => {
+            const user = await context.catalog.getUser(login);
+            const role =
+              user === null
+                ? "none"
+                : await context.catalog.resolveRole(target, user);
+            return roleAtLeast(role, "read") ? [login] : [];
+          }),
+        )
+      ).flat();
+      await context.catalog.addThreadSubscribers(
+        target,
+        "issue",
+        copy.number,
+        readers,
+      );
+    })
+    .catch(failed("subscribers"));
   await emitIssue(
     context.env,
     context.logger,
@@ -294,5 +306,13 @@ async function afterTransfer(
     "transferred",
     by,
   );
-  await emitIssue(context.env, context.logger, target, copy, "transferred", by);
+  if (copy.pendingTransfer === undefined)
+    await emitIssue(
+      context.env,
+      context.logger,
+      target,
+      copy,
+      "transferred",
+      by,
+    );
 }
