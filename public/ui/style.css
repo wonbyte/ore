@@ -297,6 +297,14 @@ section.sign-in button,
 section.sign-in a.button {
   width: 100%;
   min-height: 2.5rem;
+  /* A narrow phone wraps the words rather than spill past the card. */
+  white-space: normal;
+  text-align: center;
+}
+@media (max-width: 400px) {
+  section.sign-in {
+    padding: 1.5rem 1.25rem;
+  }
 }
 section.sign-in form.cancel button {
   width: auto;
