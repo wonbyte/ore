@@ -2421,8 +2421,8 @@ a.counter:hover {
   }
 }
 @media (max-width: 480px) {
-  /* The home page's shortcuts carry these on a phone. */
-  .top .top-links a {
+  /* Your work is on the home page's shortcuts; Explore stays. */
+  .top .top-links a + a {
     display: none;
   }
 }

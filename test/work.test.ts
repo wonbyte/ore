@@ -119,11 +119,31 @@ describe("your work", () => {
       token: owner.token,
       body: { assignees: [writer.login] },
     });
-    await listWhen(writer, owner.login, name, (list) => list.length === 1);
+    const writerList = await listWhen(
+      writer,
+      owner.login,
+      name,
+      (list) => list.length === 1,
+    );
     expect(
       (await work(writer, "?role=assignee")).items.map((item) => item.roles),
     ).toEqual([["assignee"]]);
     expect((await work(writer, "?role=author")).items).toEqual([]);
+
+    // A comment is activity: the entry moves to its time.
+    const first = (
+      await listWhen(
+        owner,
+        owner.login,
+        name,
+        (list) => list[0]!.at >= (writerList[0]?.at ?? ""),
+      )
+    )[0]!.at;
+    await call("POST", `${api}/issues/${opened.number}/comments`, {
+      token: writer.token,
+      body: { body: "On it" },
+    });
+    await listWhen(owner, owner.login, name, (list) => list[0]!.at > first);
 
     // Unassigned: the stale entry is dropped when read, and from the list.
     await call("PATCH", `${api}/issues/${opened.number}`, {
@@ -220,8 +240,18 @@ describe("your work", () => {
     await call("DELETE", `${api}/collaborators/${writer.login}`, {
       token: owner.token,
     });
-    expect((await work(writer)).items).toEqual([]);
+    const hidden = await work(writer);
+    expect(hidden.items).toEqual([]);
+    // Not counted either.
+    expect(hidden.counts).toEqual({ open: 0, closed: 0 });
     expect(await catalog.getWork(writer.login)).toHaveLength(3);
+
+    // Deleted: its entries go from the list.
+    expect((await call("DELETE", api, { token: owner.token })).status).toBe(
+      204,
+    );
+    expect((await work(writer)).items).toEqual([]);
+    expect(await catalog.getWork(writer.login)).toEqual([]);
 
     // Bad queries are refused; signed out is 401.
     for (const query of ["?kind=x", "?role=x", "?state=x", "?before=x"])

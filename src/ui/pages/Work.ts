@@ -154,17 +154,21 @@ export const WorkPage = Html.component({
                       .children(
                         h.p.children(
                           h.strong(
-                            before !== undefined
-                              ? "No more here."
-                              : state === "open"
-                                ? "Nothing open needs you."
-                                : "Nothing closed yet.",
+                            value.next !== null
+                              ? "Nothing to show on this page."
+                              : before !== undefined
+                                ? "No more here."
+                                : state === "open"
+                                  ? "Nothing open needs you."
+                                  : "Nothing closed yet.",
                           ),
                         ),
                         h.p
                           .class("muted")
                           .children(
-                            "Issues and pull requests show up here when you open one, are assigned or are asked for a review.",
+                            value.next !== null
+                              ? "Older ones follow: see Older below."
+                              : "Issues and pull requests show up here when you open one, are assigned or are asked for a review.",
                           ),
                       )
                   : h.ul.class("list work-list").children(
