@@ -1308,6 +1308,7 @@ export class SearchSite extends Query.Service<SearchSite>()("ore/SearchSite", {
     q: Schema.String,
     type: Schema.String,
     before: Schema.optional(Schema.Number),
+    offset: Schema.optional(Schema.Number),
   },
   success: SiteSearch,
   error: ApiError,
@@ -1316,9 +1317,9 @@ export class SearchSite extends Query.Service<SearchSite>()("ore/SearchSite", {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const ore = yield* Ore;
-      return ({ q, type, before }) =>
+      return ({ q, type, before, offset }) =>
         ore.get(
-          `/search${query({ q, type, before: before?.toString() })}`,
+          `/search${query({ q, type, before: before?.toString(), offset: offset?.toString() })}`,
           SiteSearch,
         );
     }),

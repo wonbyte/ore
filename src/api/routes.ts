@@ -36,6 +36,7 @@ import * as sshkeys from "./sshkeys";
 import * as session from "./session";
 import * as passkeys from "./passkeys";
 import * as totp from "./totp";
+import * as searchindex from "./searchindex";
 import { Router } from "./router";
 
 export function buildRouter(): Router<h.ApiHandler> {
@@ -57,6 +58,7 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("GET", forms.RECOVERY_PATH, forms.showRecoveryCodes)
     .add("POST", "/admin/users", h.createUser)
     .add("POST", "/admin/users/:login/tokens", h.issueUserToken)
+    .add("POST", "/admin/search/reindex", searchindex.reindexRepo)
     .add("GET", "/api/user", h.whoami)
     .add("GET", "/api/user/starred", stars.listStarred)
     .add("GET", "/api/user/notifications", notifications.listNotifications)

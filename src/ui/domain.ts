@@ -915,6 +915,9 @@ export const SiteSearch = Schema.Struct({
         draft: Schema.Boolean,
         author: Schema.NullOr(Schema.String),
         at: Schema.String,
+        // Indexed results: the matched passage, plain and matched text
+        // alternating.
+        snippet: Schema.optional(Schema.Array(Schema.String)),
       }),
     ),
   ),

@@ -123,6 +123,10 @@ export const AppRoute = Route.union({
       before: Schema.optional(
         Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0)),
       ),
+      // Where a page of indexed results starts.
+      offset: Schema.optional(
+        Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0)),
+      ),
     },
   }),
   Owner: Route.make("/:owner", { params: { owner: Schema.String } }),

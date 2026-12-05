@@ -838,8 +838,32 @@ All the words of `q` must match, ignoring case; qualifiers narrow it:
 repositories, `repo:<owner>/<name>` one repository's issues and pull
 requests, and `is:issue`, `is:pr`, `is:open`, `is:closed` (merged too)
 and `is:merged` their kind and state. A query is at most 256 characters
-and 10 words. ore keeps no full-text index, so a search reads what it
-already keeps, within bounds, and the page says what it covered:
+and 10 words.
+
+Issues and pull requests are searched in a full-text index when the
+`SEARCH` binding (D1) is set and the query has words:
+
+- One document per record: its title, body and, for issues, its first
+  100 comments (64 KiB of text at most), in SQLite FTS5
+  (`src/search/fts.ts`). The schema is made on first use.
+- The queue's settled step writes a record's document after each of its
+  events (`src/events/search.ts`); a comment edit, which sends no event,
+  reindexes in the request. A transferred issue is found as its copy.
+- Each word matches as a prefix, all must match, and a title match
+  weighs five times one in the text; each hit shows its passage with the
+  words marked. Every hit is checked against what the caller may read
+  now (40 repositories a page), so a private repository's issues show
+  only to its readers; a deleted repository's documents are removed when
+  a search meets them.
+- `offset` pages on (the `next` a page answers), up to 10,000.
+- Records written before the index existed are added by the operator:
+  `POST /admin/search/reindex { owner, name, before? }` indexes 50
+  numbers per call, newest first; call again with `before` set to the
+  answer's `next` until it is null.
+
+Without the index or words (only qualifiers), and for repositories, a
+search reads what ore already keeps, within bounds, and the page says
+what it covered:
 
 - Repositories match by name, description or topic, name matches first,
   among the caller's own, their stars, the repositories of their
@@ -1219,6 +1243,7 @@ route means an admin-scoped token is required.
 | `GET /health`                                                           | none                 | liveness                                                                                                                                                                                                                                                                                                                    |
 | `POST /admin/users`                                                     | ADMIN                | create a user: `{ login, name?, email?, siteAdmin?, kind?: "human" \| "agent", owner? }` (an agent needs a human `owner`); returns the user's first token                                                                                                                                                                   |
 | `POST /admin/users/:login/tokens`                                       | ADMIN                | issue a new token for an existing user: `{ label?, scope?, expiresInDays?, revokeExisting? }`; admin scope and no expiry by default                                                                                                                                                                                         |
+| `POST /admin/search/reindex`                                            | ADMIN                | `{ owner, name, before? }`: index 50 numbers of a repository's issues and pull requests; `{ indexed, next }`; 409 without the index                                                                                                                                                                                         |
 | `POST /login`                                                           | none                 | form `token`, `next`: start a browser session (same-origin only); 303 to `next`                                                                                                                                                                                                                                             |
 | `POST /<owner>/<name>.git/info/lfs/objects/batch`                       | token (as git)       | Git LFS batch API; actions carry 30-minute transfer tokens                                                                                                                                                                                                                                                                  |
 | `POST /logout`                                                          | session              | end the browser session; 303 to `/`                                                                                                                                                                                                                                                                                         |
@@ -1314,6 +1339,7 @@ route means an admin-scoped token is required.
 | `GET /api/user/notifications`                                           | PAT                  | `{ unread, notifications }`: the latest activity on each issue and pull request the caller watches or takes part in, newest first (up to 50), from repositories they can read now                                                                                                                                           |
 | `PUT /api/user/notifications`                                           | PAT(write)           | `{ ids? }`: mark those threads read, or all; 204                                                                                                                                                                                                                                                                            |
 | `GET /api/search?q=&type=&before=`                                      | none (PAT widens it) | `{ type, scope, repositories, complete }` for `type=repositories` (the default), or `{ type, scope, items, next }` for `type=issues`: see Search across ore; at most 30 results, all readable by the caller                                                                                                                 |
+| `GET /api/search?type=issues&q=&offset=`                                | none (PAT widens it) | with the index: `scope` `index` or `repository-index`, items best match first with `snippet` (plain and matched text alternating), `next` the next offset                                                                                                                                                                   |
 | `GET /api/user/work?kind=&role=&state=&before=`                         | PAT                  | `{ counts, items, next }`: issues and pull requests the caller opened, is assigned to or is asked to review, newest activity first, 25 a page, from repositories they can read now                                                                                                                                          |
 | `GET /api/user/tokens`                                                  | PAT                  | list the caller's tokens (no secrets; `current: true` on the one in use)                                                                                                                                                                                                                                                    |
 | `POST /api/user/tokens`                                                 | PAT (admin)          | `{ label?, scope, expiresInDays? }`; the token is returned once                                                                                                                                                                                                                                                             |
@@ -1745,6 +1771,7 @@ read for the ore-ci deploy.
 | `src/api/forms.ts`                                                     | Web UI forms: CSRF-checked writes through the API's handlers   |
 | `src/auth/webauthn.ts`, `src/auth/challenge.ts`, `src/api/passkeys.ts` | Passkeys and two-factor sign-in                                |
 | `src/auth/totp.ts`, `src/api/totp.ts`, `src/ui/qr.ts`                  | Authenticator apps, recovery codes and the QR code             |
+| `src/search/fts.ts`, `src/events/search.ts`, `src/api/searchindex.ts`  | The full-text index of issues and pull requests                |
 | `src/auth/github.ts`, `src/api/oauth.ts`                               | Signing in with a linked GitHub account (OAuth with PKCE)      |
 | `src/ui/App.ts`, `routes.ts`, `pages/*.ts`                             | The web UI: root component, routes and pages (Effect UI)       |
 | `src/ui/api.ts`, `domain.ts`, `views.ts`                               | The UI's API queries and their schemas; shared views           |
@@ -1867,6 +1894,7 @@ read for the ore-ci deploy.
 | 6bk  | Saved replies and a command palette                                                                               | done     |
 | 6bl  | Passkeys and two-factor sign-in                                                                                   | done     |
 | 6bm  | Authenticator app codes and recovery codes                                                                        | done     |
+| 6bn  | Full-text search index of issues and pull requests                                                                | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

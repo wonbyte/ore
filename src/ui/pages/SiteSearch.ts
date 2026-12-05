@@ -33,11 +33,28 @@ function coverage(type: SearchType, scope: string): string {
       : scope === "yours"
         ? "Your repositories, your stars, the repositories of your issues and pull requests, and recently active public ones."
         : "Recently active public repositories. Sign in to search your own too.";
-  return scope === "repository"
-    ? "Titles and text in this repository, newest first."
-    : scope === "yours"
-      ? "Titles of the issues and pull requests you opened, are assigned to or are asked to review. Add repo:owner/name to search one repository's."
-      : "Add repo:owner/name to search a repository's issues and pull requests, or sign in to search your own.";
+  return scope === "index"
+    ? "Titles, text and issue comments across ore, best match first."
+    : scope === "repository-index"
+      ? "Titles, text and issue comments in this repository, best match first."
+      : scope === "repository"
+        ? "Titles and text in this repository, newest first."
+        : scope === "yours"
+          ? "Titles of the issues and pull requests you opened, are assigned to or are asked to review. Add repo:owner/name to search one repository's."
+          : "Add repo:owner/name to search a repository's issues and pull requests, or sign in to search your own.";
+}
+
+// A hit's matched passage, its matches marked.
+function snippet<Msg>(h: Html.H<Msg>, parts: readonly string[] | undefined) {
+  if (parts === undefined || parts.every((part) => part.trim() === ""))
+    return null;
+  return h.p
+    .class("search-snippet")
+    .children(
+      parts.map((part, i) =>
+        i % 2 === 1 ? h.mark.key(String(i)).children(part) : part,
+      ),
+    );
 }
 
 export const SiteSearchPage = Html.component({
@@ -46,6 +63,7 @@ export const SiteSearchPage = Html.component({
     q: Schema.optional(Schema.String),
     type: Schema.Literals(["repositories", "issues"]),
     before: Schema.optional(Schema.Number),
+    offset: Schema.optional(Schema.Number),
   }),
   model: Schema.Null,
   message: Schema.Never,
@@ -56,7 +74,12 @@ export const SiteSearchPage = Html.component({
       args: ({ props }) =>
         props.q === undefined
           ? undefined
-          : { q: props.q, type: props.type, before: props.before },
+          : {
+              q: props.q,
+              type: props.type,
+              before: props.before,
+              offset: props.offset,
+            },
       dropPrevious: true,
     },
   },
@@ -68,13 +91,18 @@ export const SiteSearchPage = Html.component({
       Head.title(props.q === undefined ? "Search" : `${props.q} · Search`),
     ],
     view: (h) => {
-      const { q, type, before } = h.props;
-      const href = (change: { type?: SearchType; before?: number }) =>
+      const { q, type, before, offset } = h.props;
+      const href = (change: {
+        type?: SearchType;
+        before?: number;
+        offset?: number;
+      }) =>
         AppRoute.SiteSearch.href({
           search: {
             q,
             type: change.type ?? type,
             before: change.before,
+            offset: change.offset,
           },
         });
       return h.section(
@@ -119,7 +147,7 @@ export const SiteSearchPage = Html.component({
               .class("muted")
               .children(
                 type === "issues"
-                  ? "Search issues and pull requests by words in their titles. is:issue, is:pr, is:open, is:closed and is:merged narrow it; repo:owner/name searches one repository's titles and text."
+                  ? "Search issues and pull requests by words in their titles and text. is:issue, is:pr, is:open, is:closed and is:merged narrow it; repo:owner/name searches one repository."
                   : "Search repositories by name, description or topic. owner:name searches one owner's.",
               )
           : AsyncResult.match(h.queries.results, {
@@ -128,6 +156,8 @@ export const SiteSearchPage = Html.component({
               onSuccess: ({ value }) => {
                 const repos = value.repositories ?? [];
                 const items = value.items ?? [];
+                const indexed =
+                  value.scope === "index" || value.scope === "repository-index";
                 const count =
                   value.type === "repositories" ? repos.length : items.length;
                 return [
@@ -148,7 +178,9 @@ export const SiteSearchPage = Html.component({
                             .class("muted")
                             .children(
                               value.next !== null && value.next !== undefined
-                                ? "Older ones may: see Older below."
+                                ? indexed
+                                  ? "Others may, among repositories this page did not check: see More results below."
+                                  : "Older ones may: see Older below."
                                 : "Try other words, or fewer of them.",
                             ),
                         )
@@ -235,21 +267,37 @@ export const SiteSearchPage = Html.component({
                                   " · updated ",
                                   when(h, item.at),
                                 ),
+                                snippet(h, item.snippet),
                               );
                           }),
                         ),
-                  h.p
-                    .class("pager")
-                    .children(
-                      before !== undefined
-                        ? h.a.attr("href", href({})).children("Newest")
-                        : null,
-                      value.next === null || value.next === undefined
-                        ? null
-                        : h.a
-                            .attr("href", href({ before: value.next }))
-                            .children("Older"),
-                    ),
+                  indexed
+                    ? h.p
+                        .class("pager")
+                        .children(
+                          offset !== undefined
+                            ? h.a
+                                .attr("href", href({}))
+                                .children("Best matches")
+                            : null,
+                          value.next === null || value.next === undefined
+                            ? null
+                            : h.a
+                                .attr("href", href({ offset: value.next }))
+                                .children("More results"),
+                        )
+                    : h.p
+                        .class("pager")
+                        .children(
+                          before !== undefined
+                            ? h.a.attr("href", href({})).children("Newest")
+                            : null,
+                          value.next === null || value.next === undefined
+                            ? null
+                            : h.a
+                                .attr("href", href({ before: value.next }))
+                                .children("Older"),
+                        ),
                 ];
               },
             }),

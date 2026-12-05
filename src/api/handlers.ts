@@ -113,7 +113,7 @@ export function requireAdminScope(principal: Principal, action: string): void {
     );
 }
 
-function requireOperator(context: ApiContext): void {
+export function requireOperator(context: ApiContext): void {
   if (!isAdminRequest(context.request, context.env.ADMIN_TOKEN)) {
     throw new HttpError("unauthorized", "operator token required");
   }

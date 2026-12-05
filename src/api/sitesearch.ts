@@ -12,8 +12,13 @@
 //   is:open | is:closed   issues: one state (closed takes merged too)
 //   is:merged             issues: merged pull requests
 //
-// ore keeps no full-text index, so search reads what it already keeps,
-// within bounds, and says what it covered:
+// Issues and pull requests are searched in the full-text index
+// (src/search/fts.ts) when the SEARCH binding is there and the query has
+// words: titles, bodies and issue comments across every repository,
+// best match first, each hit checked against what the caller may read
+// now (REPO_CHECKS repositories per page; `offset` pages on). Without
+// the index or words, and for repositories, search reads what ore
+// already keeps, within bounds, and says what it covered:
 // - repositories: the caller's own, their stars, those of their issues
 //   and pull requests (Your work), recently active public ones (Explore,
 //   and the topic named by a word), or all of one owner's. A name match
@@ -35,6 +40,7 @@ import {
 import { HttpError } from "../errors";
 import { roleAtLeast } from "../git/policy";
 import { json } from "../http";
+import { deleteDocs, searchDocs } from "../search/fts";
 import { callerOf, type ApiContext, type ApiHandler } from "./handlers";
 
 export const MAX_QUERY = 256;
@@ -355,6 +361,109 @@ async function searchOneRepo(
   };
 }
 
+// Rows read from the index per page at most, and per read.
+export const INDEX_ROWS = 300;
+const INDEX_BATCH = 60;
+export const MAX_OFFSET = 10_000;
+
+interface IndexHit extends IssueHit {
+  readonly snippet: string[];
+}
+
+async function searchIndex(
+  context: ApiContext,
+  db: D1Database,
+  query: Query,
+  offset: number,
+) {
+  const canRead = reader(context);
+  // One lookup per repository: the record now, if the caller may read it.
+  const repos = new Map<string, Promise<RepoRecord | null>>();
+  const resolve = (row: {
+    generation: string;
+    owner: string;
+    name: string;
+  }): Promise<RepoRecord | null> | null => {
+    let found = repos.get(row.generation);
+    if (found === undefined) {
+      if (repos.size >= REPO_CHECKS) return null;
+      found = context.catalog
+        .findRepo(row.owner, row.name, row.generation)
+        .then(async (repo) => {
+          if (repo === null || repo.generation !== row.generation) {
+            // Gone: its documents go too.
+            context.ctx.waitUntil(
+              deleteDocs(db, row.generation).catch(() => {}),
+            );
+            return null;
+          }
+          return (await canRead(repo)) ? repo : null;
+        });
+      repos.set(row.generation, found);
+    }
+    return found;
+  };
+  let generation: string | undefined;
+  if (query.repo !== null) {
+    const repo = await context.catalog.getRepo(
+      query.repo.owner,
+      query.repo.name,
+    );
+    if (repo === null || !(await canRead(repo)))
+      throw new HttpError("not_found", "repository not found");
+    generation = repo.generation;
+    repos.set(repo.generation, Promise.resolve(repo));
+  }
+  const filter = {
+    ...(generation === undefined ? {} : { generation }),
+    ...(query.kind === null ? {} : { kind: query.kind }),
+    ...(query.state === null ? {} : { state: query.state }),
+  };
+  const items: IndexHit[] = [];
+  let at = offset;
+  let next: number | null = null;
+  scan: while (at - offset < INDEX_ROWS) {
+    const rows = await searchDocs(db, query.terms, filter, at, INDEX_BATCH);
+    for (const row of rows) {
+      const found = resolve(row);
+      // Past the repositories one page checks: the next page starts here.
+      if (found === null) {
+        next = at;
+        break scan;
+      }
+      const repo = await found;
+      at++;
+      if (repo === null) continue;
+      if (query.owner !== null && repo.owner !== query.owner) continue;
+      items.push({
+        owner: repo.owner,
+        name: repo.name,
+        kind: row.kind,
+        number: row.number,
+        title: row.title,
+        state: row.state,
+        draft: row.draft,
+        author: row.author,
+        at: row.at,
+        snippet: row.snippet,
+      });
+      if (items.length >= RESULTS) {
+        next = at;
+        break scan;
+      }
+    }
+    if (rows.length < INDEX_BATCH) break;
+    if (at - offset >= INDEX_ROWS) next = at;
+  }
+  return {
+    type: "issues",
+    scope: query.repo !== null ? "repository-index" : "index",
+    items,
+    complete: true,
+    next: next !== null && next <= MAX_OFFSET ? next : null,
+  };
+}
+
 async function searchYourWork(context: ApiContext, query: Query) {
   const principal = await callerOf(context);
   if (principal === null)
@@ -416,6 +525,19 @@ export const search: ApiHandler = async (context) => {
   const rawBefore = params.get("before");
   if (rawBefore !== null && !/^[1-9][0-9]{0,8}$/.test(rawBefore))
     throw new HttpError("unprocessable", "before must be a number");
+  const db = context.env.SEARCH;
+  if (db !== undefined && query.terms.length > 0) {
+    const rawOffset = params.get("offset") ?? "0";
+    if (
+      !/^(0|[1-9][0-9]{0,4})$/.test(rawOffset) ||
+      Number(rawOffset) > MAX_OFFSET
+    )
+      throw new HttpError(
+        "unprocessable",
+        `offset must be a number up to ${MAX_OFFSET}`,
+      );
+    return json(await searchIndex(context, db, query, Number(rawOffset)));
+  }
   if (query.repo !== null)
     return json(
       await searchOneRepo(
