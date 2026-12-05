@@ -1736,9 +1736,8 @@ export const showRecoveryCodes: ApiHandler = async (context) => {
     );
   return tokenPage(
     `<p>Save these somewhere safe now: ore shows them only this once. Each signs you in once when your passkeys and authenticator app are out of reach.</p>
-<ul class="recovery-codes">${codes.map((code) => `<li><code>${escapeHtml(code)}</code></li>`).join("")}</ul>
-<p><textarea class="token" readonly rows="5" aria-label="All recovery codes">${escapeHtml(codes.join("\n"))}</textarea></p>
-<p class="muted">Making new codes ends these.</p>`,
+<ul class="recovery-codes" aria-label="Recovery codes">${codes.map((code) => `<li><code>${escapeHtml(code)}</code></li>`).join("")}</ul>
+<p class="muted">Click the codes to select them all. Making new codes ends these.</p>`,
     cleared,
     "Recovery codes",
   );
