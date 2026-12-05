@@ -31,10 +31,36 @@ if (root !== null && stateNode?.textContent) {
   );
   Layer.launch(Main).pipe(Effect.runFork);
   markSelectedLine(root);
+  revealActiveTab(root);
   installShortcuts();
   installSavedReplies();
   installPalette();
   installPasskeys();
+}
+
+// On a narrow screen a row of tabs scrolls sideways, and the page's own
+// tab (Insights, Settings) can start out of sight: it is scrolled to the
+// middle of the row once each time a different tab becomes the active one.
+function revealActiveTab(root: HTMLElement): void {
+  let shown: Element | null = null;
+  let queued = false;
+  const reveal = () => {
+    queued = false;
+    const tab = document.querySelector("nav.tabs a.active");
+    const row = tab?.parentElement;
+    if (tab === null || tab === shown || row == null) return;
+    shown = tab;
+    if (row.scrollWidth <= row.clientWidth) return;
+    const at = tab.getBoundingClientRect();
+    const box = row.getBoundingClientRect();
+    row.scrollLeft += at.left - box.left - (box.width - at.width) / 2;
+  };
+  new MutationObserver(() => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(reveal);
+  }).observe(root, { childList: true, subtree: true });
+  reveal();
 }
 
 // The router moves between pages with history.pushState, which leaves

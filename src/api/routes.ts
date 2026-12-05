@@ -19,6 +19,7 @@ import * as contents from "./contents";
 import * as milestones from "./milestones";
 import * as forks from "./forks";
 import * as stars from "./stars";
+import * as insights from "./insights";
 import * as notifications from "./notifications";
 import * as work from "./work";
 import * as templates from "./templates";
@@ -124,6 +125,11 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("PUT", "/api/repos/:owner/:name/star", stars.starRepo)
     .add("DELETE", "/api/repos/:owner/:name/star", stars.unstarRepo)
     .add("GET", "/api/repos/:owner/:name/stargazers", stars.listStargazers)
+    .add(
+      "GET",
+      "/api/repos/:owner/:name/contributors",
+      insights.getContributors,
+    )
     .add("GET", "/api/repos/:owner/:name/releases", releases.listReleases)
     .add("POST", "/api/repos/:owner/:name/releases", releases.createRelease)
     .add(

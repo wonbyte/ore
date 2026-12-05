@@ -28,6 +28,7 @@ import { ComparePage } from "./pages/Compare";
 import { ForkPage, ForksPage } from "./pages/Fork";
 import { MilestonesPage } from "./pages/Milestones";
 import { SavedRepliesPage } from "./pages/SavedReplies";
+import { InsightsPage } from "./pages/Insights";
 import { StargazersPage, StarsPage } from "./pages/Stars";
 import { ExplorePage } from "./pages/Explore";
 import { SiteSearchPage } from "./pages/SiteSearch";
@@ -430,6 +431,11 @@ export const App = Html.component({
               StargazersPage(h, {
                 key: AppRoute.print(r),
                 props: { ...r.params, before: r.search.before },
+              }),
+            Insights: (r) =>
+              InsightsPage(h, {
+                key: AppRoute.print(r),
+                props: { ...r.params, ref: r.search.ref || undefined },
               }),
             Forks: (r) =>
               ForksPage(h, {
