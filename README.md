@@ -788,7 +788,9 @@ already keeps, within bounds, and the page says what it covered:
 - Issues and pull requests within one repository match by title and
   text, 100 numbers per page, newest first, with `next` the cursor for
   older ones. Without `repo:`, a search covers the caller's Your work
-  list, by title.
+  list, by title, in at most 40 repositories (`complete` is false when
+  there were more). From the header, a query with `repo:` or `is:`
+  searches these.
 
 Every result is one the caller can read now, at most 30 a page.
 
