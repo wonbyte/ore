@@ -495,7 +495,7 @@ export function timelineItem<Msg>(
                 )
                 .children(`#${entry.pull}`),
             ],
-        h.span.class("muted").children(` · ${date(entry.at)}`),
+        h.span.class("muted").children(" · ", when(h, entry.at)),
       ),
     );
 }
@@ -729,6 +729,120 @@ export function draftCheckbox<Msg>(h: Html.H<Msg>): View.Content<Msg> {
     );
 }
 
+const MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+// A day as people read it ("Dec 5, 2026"), in UTC like the API's times.
 export function date(iso: string): string {
-  return iso.slice(0, 10);
+  const day = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  if (day === null) return iso;
+  const month = MONTHS[Number(day[2]) - 1];
+  return month === undefined
+    ? iso.slice(0, 10)
+    : `${month} ${Number(day[3])}, ${day[1]}`;
+}
+
+// How long ago, for what happened lately ("5 minutes ago", "yesterday");
+// the day itself past a month, or for a time in the future.
+export function ago(iso: string, now = Date.now()): string {
+  const then = Date.parse(iso);
+  if (Number.isNaN(then)) return iso;
+  const seconds = Math.round((now - then) / 1000);
+  if (seconds < -60) return `on ${date(iso)}`;
+  if (seconds < 60) return "just now";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${plural(minutes, "minute")} ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${plural(hours, "hour")} ago`;
+  const days = Math.floor(hours / 24);
+  if (days === 1) return "yesterday";
+  if (days < 30) return `${days} days ago`;
+  return `on ${date(iso)}`;
+}
+
+// A time element saying how long ago, with the moment on hover.
+export function when<Msg>(h: Html.H<Msg>, iso: string): View.Content<Msg> {
+  return h.time
+    .attr("datetime", iso)
+    .attr("title", `${date(iso)} ${iso.slice(11, 16)} UTC`)
+    .children(ago(iso));
+}
+
+// "1 comment", "2 comments".
+export function plural(count: number, word: string, many = `${word}s`) {
+  return `${count} ${count === 1 ? word : many}`;
+}
+
+// A person's mark: the first letter of their login on a coloured disc
+// whose hue comes from the login, so people tell each other apart.
+export function avatar<Msg>(
+  h: Html.H<Msg>,
+  login: string,
+  size: "small" | "large" | "huge" = "small",
+): View.Content<Msg> {
+  let hash = 0;
+  for (const char of login) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return h.span
+    .class(size === "small" ? "avatar" : `avatar ${size}`)
+    .attr("aria-hidden", "true")
+    .attr("style", `--hue: ${hash % 360}`)
+    .children((login.slice(0, 1) || "?").toUpperCase());
+}
+
+// One text in a conversation: who wrote it and when above, the text
+// below. `tools` sit at the right of the header (an Edit link).
+export function commentCard<Msg>(
+  h: Html.H<Msg>,
+  card: {
+    readonly author: string;
+    readonly at: string;
+    readonly verb?: string;
+    readonly tools?: readonly View.Content<Msg>[];
+    readonly badge?: View.Content<Msg> | null;
+  },
+  ...body: (View.Content<Msg> | null)[]
+): View.Content<Msg> {
+  return h.div.class("comment-card").children(
+    h.div.class("comment-head").children(
+      avatar(h, card.author),
+      h.a
+        .class("comment-author")
+        .attr("href", `/${encodeURIComponent(card.author)}`)
+        .children(card.author),
+      h.span
+        .class("muted")
+        .children(`${card.verb ?? "commented"} `, when(h, card.at)),
+      card.badge ?? null,
+      (card.tools ?? []).length === 0
+        ? null
+        : h.span.class("comment-tools").children(...(card.tools ?? [])),
+    ),
+    h.div.class("comment-body").children(...body),
+  );
+}
+
+// A titled part of a page's sidebar.
+export function sidebarSection<Msg>(
+  h: Html.H<Msg>,
+  title: string,
+  ...content: (View.Content<Msg> | null)[]
+): View.Content<Msg> {
+  return h.section
+    .class("sidebar-section")
+    .children(
+      h.h3(title),
+      ...content.filter((part): part is View.Content<Msg> => part !== null),
+    );
 }

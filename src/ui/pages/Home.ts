@@ -74,6 +74,14 @@ function importRepo<Msg>(h: Html.H<Msg>, csrf: string, login: string) {
   );
 }
 
+// One thing ore does, on the front page for visitors.
+function feature<Msg>(h: Html.H<Msg>, title: string, text: string) {
+  return h.li
+    .key(title)
+    .class("feature")
+    .children(h.h3(title), h.p.class("muted").children(text));
+}
+
 export const HomePage = Html.component({
   name: "HomePage",
   props: Schema.Struct({
@@ -159,31 +167,79 @@ export const HomePage = Html.component({
           failed(h, result, "account", AppRoute.Home.href()),
         onSuccess: ({ value }) =>
           value === null
-            ? h.section(
-                h.h1("ore"),
-                h.p("A git host that runs on Cloudflare."),
-                h.p(
+            ? h.section.class("hero").children(
+                h.h1.class("hero-title").children("Your code, at the edge."),
+                h.p
+                  .class("hero-lead")
+                  .children(
+                    "ore is a git host that runs entirely on Cloudflare: repositories, pull requests, issues, reviews and CI, close to everyone who works on them.",
+                  ),
+                h.p.class("hero-actions").children(
                   h.a
+                    .class("button primary")
                     .attr("href", AppRoute.Login.href({ search: {} }))
                     .children("Sign in"),
-                  " with a personal access token to see your repositories.",
+                  h.a
+                    .class("button")
+                    .attr("href", AppRoute.Explore.href({ search: {} }))
+                    .children("Explore repositories"),
                 ),
+                h.ul
+                  .class("features")
+                  .children(
+                    feature(
+                      h,
+                      "Git over HTTPS and SSH",
+                      "Push, fetch and clone with the tools you already use.",
+                    ),
+                    feature(
+                      h,
+                      "Reviews that read well",
+                      "Line comments, suggestions, required approvals and merge queues.",
+                    ),
+                    feature(
+                      h,
+                      "Issues and milestones",
+                      "Labels, assignees, pinned and transferred issues, all linked.",
+                    ),
+                    feature(
+                      h,
+                      "Built-in CI",
+                      "Checks run on every push and gate merges through branch protection.",
+                    ),
+                  ),
               )
             : h.div(
-                formError(h, h.props.error),
-                h.p.children(
-                  h.a
-                    .attr("href", AppRoute.Stars.href({ search: {} }))
-                    .children("Your stars"),
-                  " · ",
-                  h.a
-                    .attr("href", AppRoute.Notifications.href({}))
-                    .children("Notifications"),
+                h.header.class("dashboard-head").children(
+                  h.div(
+                    h.h1.children(`Welcome back, ${value.user.login}`),
+                    h.p.class("muted").children("Pick up where you left off."),
+                  ),
+                  h.nav
+                    .class("quick-links")
+                    .attr("aria-label", "Shortcuts")
+                    .children(
+                      h.a
+                        .class("button quiet")
+                        .attr("href", AppRoute.Notifications.href({}))
+                        .children("Notifications"),
+                      h.a
+                        .class("button quiet")
+                        .attr("href", AppRoute.Stars.href({ search: {} }))
+                        .children("Your stars"),
+                      h.a
+                        .class("button quiet")
+                        .attr("href", AppRoute.Explore.href({ search: {} }))
+                        .children("Explore"),
+                    ),
                 ),
+                formError(h, h.props.error),
                 h.props.done === "repo-deleted"
                   ? h.p.attr("role", "status").children("Repository deleted.")
                   : null,
-                newRepo,
+                newRepo === null
+                  ? null
+                  : h.div.class("dashboard-new").children(newRepo),
                 OwnerPage(h, {
                   key: value.user.login,
                   props: { owner: value.user.login },

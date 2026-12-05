@@ -6,7 +6,7 @@ import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { GetOrg, OwnerRepos } from "../api";
 import { AppRoute } from "../routes";
-import { failed, loading } from "../views";
+import { avatar, failed, loading, topicChips } from "../views";
 
 export const OwnerPage = Html.component({
   name: "OwnerPage",
@@ -23,77 +23,114 @@ export const OwnerPage = Html.component({
     init: () => null,
     update: () => null,
     head: ({ props }) => [Head.title(props.owner)],
-    view: (h) =>
-      h.section(
-        h.h1(
-          h.props.owner,
-          AsyncResult.isSuccess(h.queries.org)
-            ? [" ", h.span.class("badge").children("organization")]
+    view: (h) => {
+      const org = AsyncResult.isSuccess(h.queries.org)
+        ? h.queries.org.value
+        : null;
+      const repos = AsyncResult.isSuccess(h.queries.repos)
+        ? h.queries.repos.value.repos
+        : null;
+      return h.div.class("profile").children(
+        h.aside.class("profile-card").children(
+          avatar(h, h.props.owner, "huge"),
+          h.h1.class("profile-name").children(h.props.owner),
+          h.p.class("muted").children(org === null ? "User" : "Organization"),
+          repos === null
+            ? null
+            : h.p
+                .class("profile-stat")
+                .children(
+                  h.strong(String(repos.length)),
+                  repos.length === 1 ? " repository" : " repositories",
+                ),
+          org !== null && org.yourRole !== null
+            ? h.p(
+                h.a
+                  .class("button")
+                  .attr(
+                    "href",
+                    AppRoute.OrgMembers.href({
+                      params: { org: h.props.owner },
+                      search: {},
+                    }),
+                  )
+                  .children("Members"),
+                h.span
+                  .class("muted small")
+                  .children(
+                    ` You are ${org.yourRole === "admin" ? "an admin" : "a member"}.`,
+                  ),
+              )
             : null,
         ),
-        AsyncResult.isSuccess(h.queries.org) &&
-          h.queries.org.value.yourRole !== null
-          ? h.p(
-              h.a
-                .attr(
-                  "href",
-                  AppRoute.OrgMembers.href({
-                    params: { org: h.props.owner },
-                    search: {},
-                  }),
-                )
-                .children("Members"),
-              h.span
-                .class("muted")
-                .children(
-                  ` · you are ${h.queries.org.value.yourRole === "admin" ? "an admin" : "a member"}`,
-                ),
-            )
-          : null,
-        AsyncResult.match(h.queries.repos, {
-          onInitial: () => loading(h, "repositories"),
-          onFailure: (result) =>
-            failed(
-              h,
-              result,
-              "owner",
-              AppRoute.Owner.href({ params: { owner: h.props.owner } }),
-            ),
-          onSuccess: ({ value }) =>
-            value.repos.length === 0
-              ? h.p.class("muted").children("No repositories yet.")
-              : h.ul.class("list").children(
-                  value.repos.map((repo) =>
-                    h.li.key(repo.name).children(
-                      h.a
-                        .attr(
-                          "href",
-                          AppRoute.Repo.href({
-                            params: { owner: repo.owner, name: repo.name },
-                          }),
-                        )
-                        .children(h.strong(repo.name)),
-                      " ",
-                      h.span.class("badge").children(repo.visibility),
-                      (repo.state ?? "active") === "active"
-                        ? null
-                        : [
-                            " ",
-                            h.span
-                              .class("badge")
-                              .children(
-                                repo.state === "importing"
-                                  ? "importing"
-                                  : "import failed",
-                              ),
-                          ],
-                      repo.description === ""
-                        ? null
-                        : h.p.class("muted").children(repo.description),
+        h.section.class("profile-repos").children(
+          h.h2("Repositories"),
+          AsyncResult.match(h.queries.repos, {
+            onInitial: () => loading(h, "repositories"),
+            onFailure: (result) =>
+              failed(
+                h,
+                result,
+                "owner",
+                AppRoute.Owner.href({ params: { owner: h.props.owner } }),
+              ),
+            onSuccess: ({ value }) =>
+              value.repos.length === 0
+                ? h.div
+                    .class("blankslate")
+                    .children(
+                      h.p.children(h.strong("No repositories yet.")),
+                      h.p
+                        .class("muted")
+                        .children(
+                          "Repositories this viewer may see show up here.",
+                        ),
+                    )
+                : h.ul.class("list repo-list").children(
+                    value.repos.map((repo) =>
+                      h.li.key(repo.name).children(
+                        h.div.class("repo-row-head").children(
+                          h.a
+                            .class("repo-name")
+                            .attr(
+                              "href",
+                              AppRoute.Repo.href({
+                                params: {
+                                  owner: repo.owner,
+                                  name: repo.name,
+                                },
+                              }),
+                            )
+                            .children(repo.name),
+                          h.span.class("badge").children(repo.visibility),
+                          repo.archived === undefined
+                            ? null
+                            : h.span.class("badge warn").children("archived"),
+                          (repo.state ?? "active") === "active"
+                            ? null
+                            : h.span
+                                .class("badge")
+                                .children(
+                                  repo.state === "importing"
+                                    ? "importing"
+                                    : "import failed",
+                                ),
+                        ),
+                        repo.forkedFrom === undefined
+                          ? null
+                          : h.p
+                              .class("muted small")
+                              .children(`Forked from ${repo.forkedFrom}`),
+                        repo.description === ""
+                          ? null
+                          : h.p.class("muted").children(repo.description),
+                        topicChips(h, repo.topics ?? []),
+                      ),
                     ),
                   ),
-                ),
-        }),
-      ),
+          }),
+        ),
+      );
+    },
   })
   .pipe(Component.provide([OwnerRepos.layer, GetOrg.layer]));

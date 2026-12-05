@@ -42,6 +42,11 @@ import {
   lockBanner,
   lockForm,
   timelineItem,
+  avatar,
+  commentCard,
+  plural,
+  sidebarSection,
+  when,
 } from "../views";
 
 const STATES = ["open", "merged", "closed", "all"] as const;
@@ -647,13 +652,25 @@ export const PullPage = Html.component({
       const reviewersView =
         pull === null || pull.state !== "open"
           ? null
-          : h.div.class("reviewers").children(
-              h.p.children(
-                h.strong("Reviewers: "),
-                (pull.reviewers ?? []).length === 0
-                  ? h.span.class("muted").children("none requested")
-                  : (pull.reviewers ?? []).join(", "),
-              ),
+          : sidebarSection(
+              h,
+              "Reviewers",
+              (pull.reviewers ?? []).length === 0
+                ? h.p.class("muted").children("No reviews requested")
+                : h.ul
+                    .class("people")
+                    .children(
+                      (pull.reviewers ?? []).map((login) =>
+                        h.li
+                          .key(login)
+                          .children(
+                            avatar(h, login),
+                            h.a
+                              .attr("href", `/${encodeURIComponent(login)}`)
+                              .children(login),
+                          ),
+                      ),
+                    ),
               !mayChangeState || csrf === null
                 ? null
                 : h.details.class("reviewers-form").children(
@@ -702,7 +719,7 @@ export const PullPage = Html.component({
               h.p
                 .class("muted")
                 .children(
-                  `${pull.base} has ${pull.behindBy} commit(s) ${pull.head} lacks.`,
+                  `${pull.base} has ${plural(pull.behindBy ?? 0, "commit")} ${pull.head} lacks.`,
                 ),
               h.input.attrs({
                 type: "hidden",
@@ -834,6 +851,12 @@ export const PullPage = Html.component({
                 ),
             );
 
+      // Changes to the pull request itself, in the sidebar.
+      const sideActions = [
+        draftForm,
+        stateForm,
+        csrf === null ? null : lockForm(h, `${base}/lock`, csrf, writer, pull),
+      ].filter((each) => each !== null);
       return h.section(
         repoHeader(h, owner, name, "pulls", h.queries.repo),
         pullTabs(h, owner, name, number, "conversation"),
@@ -842,259 +865,299 @@ export const PullPage = Html.component({
           onInitial: () => loading(h, "pull request"),
           onFailure: (result) => failed(h, result, "pull request", here),
           onSuccess: ({ value: pull }) =>
-            h.article(
-              h.h2(
-                pull.title,
-                " ",
-                h.span.class("muted").children(`#${pull.number}`),
-              ),
-              h.p(
-                stateBadge(h, pull.state),
-                draftBadge(h, pull),
-                ` ${pull.author} wants to merge `,
-                pull.commits === undefined ? "" : `${pull.commits} commit(s) `,
-                "from ",
-                h.code(
-                  pull.headRepo === undefined
-                    ? pull.head
-                    : `${pull.headRepo}:${pull.head}`,
+            h.header
+              .class("item-header")
+              .children(
+                h.h1(
+                  pull.title,
+                  " ",
+                  h.span.class("item-number").children(`#${pull.number}`),
                 ),
-                " into ",
-                h.code(pull.base),
-                ` · opened ${date(pull.createdAt)}`,
-              ),
-              lockBanner(h, pull),
-              markdown(h, pull.body, { owner, name }),
-              reactionBar(h, pull.reactions, reactor, `${base}/reactions`),
-              mayChangeState && !lockedOut
-                ? h.p(
-                    h.a
-                      .attr(
-                        "href",
-                        AppRoute.PullEdit.href({
-                          params: { owner, name, number },
-                          search: {},
-                        }),
-                      )
-                      .children("Edit"),
-                  )
-                : null,
-              reviewersView,
-              pull.state !== "open"
-                ? null
-                : h.aside
-                    .class("merge-box")
-                    .children(
-                      h.h3("Merge"),
-                      pull.reviewDecision === undefined
-                        ? null
-                        : h.p(
-                            `Review: ${pull.reviewDecision.replace("_", " ")}`,
-                          ),
-                      (pull.blockers ?? []).length === 0
-                        ? h.p.class("ok").children("Nothing blocks this merge.")
-                        : h.ul.children(
-                            (pull.blockers ?? []).map((blocker, i) =>
-                              h.li
-                                .key(String(i))
-                                .children(describeBlocker(blocker as Blocker)),
-                            ),
-                          ),
-                      updateForm,
-                      autoMergeView,
-                      mergeForm,
+                h.p
+                  .class("item-meta")
+                  .children(
+                    stateBadge(h, pull.state),
+                    draftBadge(h, pull),
+                    " ",
+                    h.strong(pull.author),
+                    " wants to merge ",
+                    pull.commits === undefined
+                      ? ""
+                      : `${plural(pull.commits, "commit")} `,
+                    "from ",
+                    h.code(
+                      pull.headRepo === undefined
+                        ? pull.head
+                        : `${pull.headRepo}:${pull.head}`,
                     ),
-              typeof pull.headSha === "string"
-                ? checkList(
-                    h,
-                    owner,
-                    name,
-                    pull.headSha,
-                    pull.checks ?? [],
-                    pull.state === "open"
-                      ? (pull.requirements?.checks ?? [])
-                      : [],
-                    pull.ci?.id ?? null,
-                  )
-                : null,
-            ),
+                    " into ",
+                    h.code(pull.base),
+                    " · opened ",
+                    when(h, pull.createdAt),
+                  ),
+              ),
         }),
-        AsyncResult.match(h.queries.reviews, {
-          onInitial: () => null,
-          onFailure: (result) => failed(h, result, "reviews", here),
-          onSuccess: ({ value }) => {
-            // Only each author's latest approval or request for changes
-            // counts (src/api/blockers.ts): the one worth dismissing.
-            const counting = new Map<string, string>();
-            for (const review of value.reviews)
-              if (review.verdict !== "comment")
-                counting.set(review.author, review.id);
-            const latest = new Set(counting.values());
-            return value.reviews.length === 0
+        h.div.class("conversation").children(
+          h.div.class("conversation-main").children(
+            pull === null
               ? null
               : [
-                  h.h3("Reviews"),
-                  h.ol.class("comments").children(
-                    value.reviews.map((review) =>
-                      h.li
-                        .key(review.id)
-                        .attr("id", `review-${review.id}`)
-                        .children(
-                          h.p
-                            .class("muted")
-                            .children(
-                              `${review.author} ${VERDICTS[review.verdict] ?? review.verdict} · ${date(review.at)}`,
-                              review.dismissal === undefined ? "" : " · ",
-                              review.dismissal === undefined
-                                ? null
-                                : h.span
-                                    .class("badge state-closed")
-                                    .children("dismissed"),
-                            ),
-                          markdown(h, review.body, { owner, name }),
-                          review.dismissal === undefined
-                            ? null
-                            : h.p
-                                .class("muted")
-                                .children(
-                                  `Dismissed by ${review.dismissal.by} on ${date(review.dismissal.at)}: ${review.dismissal.reason}`,
-                                ),
-                          // Admins dismiss an approval or a request for
-                          // changes that should no longer count.
-                          csrf === null ||
-                            role !== "admin" ||
-                            review.dismissal !== undefined ||
-                            review.verdict === "comment" ||
-                            !latest.has(review.id) ||
-                            pull?.state !== "open"
-                            ? null
-                            : h.details.children(
-                                h.summary("Dismiss"),
-                                writeForm(
-                                  h,
-                                  `${base}/reviews/${review.id}/dismiss`,
-                                  csrf,
-                                  h.label
-                                    .attr("for", `dismiss-${review.id}`)
-                                    .children("Reason (up to 1 KiB)"),
-                                  h.input.attrs({
-                                    id: `dismiss-${review.id}`,
-                                    name: "reason",
-                                    required: "",
-                                    maxlength: "1024",
+                  lockBanner(h, pull),
+                  commentCard(
+                    h,
+                    {
+                      author: pull.author,
+                      at: pull.createdAt,
+                      verb: "opened",
+                      badge: h.span.class("role-badge").children("Author"),
+                      tools:
+                        mayChangeState && !lockedOut
+                          ? [
+                              h.a
+                                .attr(
+                                  "href",
+                                  AppRoute.PullEdit.href({
+                                    params: { owner, name, number },
+                                    search: {},
                                   }),
-                                  h.button
-                                    .attr("type", "submit")
-                                    .children("Dismiss review"),
+                                )
+                                .children("Edit"),
+                            ]
+                          : [],
+                    },
+                    pull.body.trim() === ""
+                      ? h.p.class("muted").children("No description provided.")
+                      : markdown(h, pull.body, { owner, name }),
+                    reactionBar(
+                      h,
+                      pull.reactions,
+                      reactor,
+                      `${base}/reactions`,
+                    ),
+                  ),
+                  pull.state !== "open"
+                    ? null
+                    : h.aside
+                        .class("merge-box")
+                        .children(
+                          h.h3("Merge"),
+                          pull.reviewDecision === undefined
+                            ? null
+                            : h.p(
+                                `Review: ${pull.reviewDecision.replace("_", " ")}`,
+                              ),
+                          (pull.blockers ?? []).length === 0
+                            ? h.p
+                                .class("ok")
+                                .children("Nothing blocks this merge.")
+                            : h.ul.children(
+                                (pull.blockers ?? []).map((blocker, i) =>
+                                  h.li
+                                    .key(String(i))
+                                    .children(
+                                      describeBlocker(blocker as Blocker),
+                                    ),
                                 ),
                               ),
+                          updateForm,
+                          autoMergeView,
+                          mergeForm,
                         ),
-                    ),
-                  ),
-                ];
-          },
-        }),
-        AsyncResult.match(h.queries.threads, {
-          onInitial: () => null,
-          onFailure: (result) => failed(h, result, "threads", here),
-          onSuccess: ({ value }) =>
-            value.threads.length === 0
-              ? null
-              : [
-                  h.h3.attr("id", "threads").children("Threads"),
-                  // Writers commit suggestions to the head branch while
-                  // the pull request is open, as the API allows.
-                  // Not on a fork's branch, which ore does not write.
-                  csrf !== null &&
-                  writer &&
-                  pull?.state === "open" &&
-                  pull.headRepo === undefined &&
-                  typeof pull.headSha === "string" &&
-                  value.threads.some(applicable)
-                    ? h.form
-                        .attrs({
-                          id: APPLY_FORM,
-                          method: "post",
-                          action: `${base}/suggestions`,
-                        })
-                        .class("write")
-                        .children(
-                          h.input.attrs({
-                            type: "hidden",
-                            name: "csrf",
-                            value: csrf,
-                          }),
-                          h.p
-                            .class("muted")
-                            .children(
-                              "Check the suggestions below to commit them to the head branch as one commit; their threads are resolved.",
-                            ),
-                          h.label
-                            .attr("for", "apply-message")
-                            .children("Commit message (optional)"),
-                          h.input.attrs({
-                            id: "apply-message",
-                            name: "message",
-                            autocomplete: "off",
-                          }),
-                          h.button
-                            .class("primary")
-                            .attr("type", "submit")
-                            .children("Apply checked suggestions"),
-                        )
+                  typeof pull.headSha === "string"
+                    ? checkList(
+                        h,
+                        owner,
+                        name,
+                        pull.headSha,
+                        pull.checks ?? [],
+                        pull.state === "open"
+                          ? (pull.requirements?.checks ?? [])
+                          : [],
+                        pull.ci?.id ?? null,
+                      )
                     : null,
-                  h.ol
-                    .class("comments threads")
-                    .children(
-                      value.threads.map((thread) =>
-                        threadView(
-                          h,
-                          { owner, name },
-                          base,
-                          commentCsrf,
-                          writer ||
-                            isAuthor ||
-                            (session !== null &&
-                              thread.author === session.login),
-                          thread,
-                          csrf !== null &&
-                            writer &&
-                            pull?.state === "open" &&
-                            pull.headRepo === undefined &&
-                            typeof pull.headSha === "string"
-                            ? pull.headSha
-                            : null,
-                          commentCsrf !== null && session !== null
-                            ? session.login
-                            : null,
+                ],
+            AsyncResult.match(h.queries.reviews, {
+              onInitial: () => null,
+              onFailure: (result) => failed(h, result, "reviews", here),
+              onSuccess: ({ value }) => {
+                // Only each author's latest approval or request for changes
+                // counts (src/api/blockers.ts): the one worth dismissing.
+                const counting = new Map<string, string>();
+                for (const review of value.reviews)
+                  if (review.verdict !== "comment")
+                    counting.set(review.author, review.id);
+                const latest = new Set(counting.values());
+                return value.reviews.length === 0
+                  ? null
+                  : [
+                      h.h3("Reviews"),
+                      h.ol.class("comments").children(
+                        value.reviews.map((review) =>
+                          h.li
+                            .key(review.id)
+                            .attr("id", `review-${review.id}`)
+                            .children(
+                              h.p
+                                .class("muted")
+                                .children(
+                                  `${review.author} ${VERDICTS[review.verdict] ?? review.verdict} · ${date(review.at)}`,
+                                  review.dismissal === undefined ? "" : " · ",
+                                  review.dismissal === undefined
+                                    ? null
+                                    : h.span
+                                        .class("badge state-closed")
+                                        .children("dismissed"),
+                                ),
+                              markdown(h, review.body, { owner, name }),
+                              review.dismissal === undefined
+                                ? null
+                                : h.p
+                                    .class("muted")
+                                    .children(
+                                      `Dismissed by ${review.dismissal.by} on ${date(review.dismissal.at)}: ${review.dismissal.reason}`,
+                                    ),
+                              // Admins dismiss an approval or a request for
+                              // changes that should no longer count.
+                              csrf === null ||
+                                role !== "admin" ||
+                                review.dismissal !== undefined ||
+                                review.verdict === "comment" ||
+                                !latest.has(review.id) ||
+                                pull?.state !== "open"
+                                ? null
+                                : h.details.children(
+                                    h.summary("Dismiss"),
+                                    writeForm(
+                                      h,
+                                      `${base}/reviews/${review.id}/dismiss`,
+                                      csrf,
+                                      h.label
+                                        .attr("for", `dismiss-${review.id}`)
+                                        .children("Reason (up to 1 KiB)"),
+                                      h.input.attrs({
+                                        id: `dismiss-${review.id}`,
+                                        name: "reason",
+                                        required: "",
+                                        maxlength: "1024",
+                                      }),
+                                      h.button
+                                        .attr("type", "submit")
+                                        .children("Dismiss review"),
+                                    ),
+                                  ),
+                            ),
                         ),
                       ),
+                    ];
+              },
+            }),
+            AsyncResult.match(h.queries.threads, {
+              onInitial: () => null,
+              onFailure: (result) => failed(h, result, "threads", here),
+              onSuccess: ({ value }) =>
+                value.threads.length === 0
+                  ? null
+                  : [
+                      h.h3.attr("id", "threads").children("Threads"),
+                      // Writers commit suggestions to the head branch while
+                      // the pull request is open, as the API allows.
+                      // Not on a fork's branch, which ore does not write.
+                      csrf !== null &&
+                      writer &&
+                      pull?.state === "open" &&
+                      pull.headRepo === undefined &&
+                      typeof pull.headSha === "string" &&
+                      value.threads.some(applicable)
+                        ? h.form
+                            .attrs({
+                              id: APPLY_FORM,
+                              method: "post",
+                              action: `${base}/suggestions`,
+                            })
+                            .class("write")
+                            .children(
+                              h.input.attrs({
+                                type: "hidden",
+                                name: "csrf",
+                                value: csrf,
+                              }),
+                              h.p
+                                .class("muted")
+                                .children(
+                                  "Check the suggestions below to commit them to the head branch as one commit; their threads are resolved.",
+                                ),
+                              h.label
+                                .attr("for", "apply-message")
+                                .children("Commit message (optional)"),
+                              h.input.attrs({
+                                id: "apply-message",
+                                name: "message",
+                                autocomplete: "off",
+                              }),
+                              h.button
+                                .class("primary")
+                                .attr("type", "submit")
+                                .children("Apply checked suggestions"),
+                            )
+                        : null,
+                      h.ol
+                        .class("comments threads")
+                        .children(
+                          value.threads.map((thread) =>
+                            threadView(
+                              h,
+                              { owner, name },
+                              base,
+                              commentCsrf,
+                              writer ||
+                                isAuthor ||
+                                (session !== null &&
+                                  thread.author === session.login),
+                              thread,
+                              csrf !== null &&
+                                writer &&
+                                pull?.state === "open" &&
+                                pull.headRepo === undefined &&
+                                typeof pull.headSha === "string"
+                                ? pull.headSha
+                                : null,
+                              commentCsrf !== null && session !== null
+                                ? session.login
+                                : null,
+                            ),
+                          ),
+                        ),
+                    ],
+            }),
+            AsyncResult.isSuccess(h.queries.timeline) &&
+              h.queries.timeline.value.events.length > 0
+              ? [
+                  h.h3.attr("id", "history").children("History"),
+                  h.ol
+                    .class("comments timeline")
+                    .children(
+                      h.queries.timeline.value.events.map((entry, i) =>
+                        timelineItem(h, entry, { owner, name }, `event-${i}`),
+                      ),
                     ),
-                ],
-        }),
-        AsyncResult.isSuccess(h.queries.timeline) &&
-          h.queries.timeline.value.events.length > 0
-          ? [
-              h.h3.attr("id", "history").children("History"),
-              h.ol
-                .class("comments timeline")
-                .children(
-                  h.queries.timeline.value.events.map((entry, i) =>
-                    timelineItem(h, entry, { owner, name }, `event-${i}`),
-                  ),
-                ),
-            ]
-          : null,
-        h.div
-          .class("pull-actions")
-          .children(
+                ]
+              : null,
             reviewForm,
-            draftForm,
-            stateForm,
-            csrf === null
-              ? null
-              : lockForm(h, `${base}/lock`, csrf, writer, pull),
           ),
+          h.aside
+            .class("sidebar")
+            .children(
+              reviewersView,
+              sideActions.length === 0
+                ? null
+                : sidebarSection(
+                    h,
+                    "Actions",
+                    h.div.class("sidebar-actions").children(...sideActions),
+                  ),
+            ),
+        ),
       );
     },
   })

@@ -1187,7 +1187,7 @@ describe("web UI forms", () => {
     // The owner page says it is an organization and links its members.
     const owner = await page(browser, `/${org}`);
     expect(owner.status).toBe(200);
-    expect(owner.html).toContain(">organization</span>");
+    expect(owner.html).toContain(">Organization</p>");
     expect(owner.html).toContain(`href="/settings/orgs/${org}"`);
     // A user's own page is still a page, not a 404.
     expect((await page(browser, `/${admin.login}`)).status).toBe(200);
@@ -3581,7 +3581,7 @@ describe("web UI forms", () => {
         headers: { cookie: browser.cookie },
       })
     ).text();
-    expect(issuePage).toContain("Milestone: ");
+    expect(issuePage).toContain("<h3>Milestone</h3>");
     expect(issuePage).toContain("(closed)");
     expect(issuePage).toContain('name="shownMilestone" value="v1.0"');
     expect(
