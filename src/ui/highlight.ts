@@ -47,6 +47,20 @@ interface CodeSpec {
   readonly dollarVars?: boolean;
   // Lisp-like and CSS: `-` may appear inside a word.
   readonly dashWords?: boolean;
+  // Multi-line quotes with no escapes inside (Go's backticks).
+  readonly rawQuotes?: readonly string[];
+  // Block comments that open and close only at a line's start (Ruby's
+  // =begin and =end).
+  readonly blockAtStart?: boolean;
+  // Ruby and Elixir: a name may end in ? or ! (empty?, save!).
+  readonly bangWords?: boolean;
+  // Rust: name! before ( [ { is a macro call; r"..." and r#"..."# are raw.
+  readonly rust?: boolean;
+  // JavaScript: / where an operand is expected starts a regex literal.
+  readonly regex?: boolean;
+  // YAML, TOML: a quote opens a string only where a value starts (after
+  // ": ", "- ", "=", "[", "{" or ","), so "Greg's tool" stays text.
+  readonly valueQuotes?: boolean;
 }
 
 interface MarkupSpec {
@@ -81,6 +95,7 @@ const JS: CodeSpec = {
   types: words(`
     any boolean never number object string symbol unknown bigint
     Array Promise Map Set Record Partial Readonly Error Date RegExp`),
+  regex: true,
 };
 
 const PYTHON: CodeSpec = {
@@ -103,6 +118,7 @@ const GO: CodeSpec = {
   block: [["/*", "*/"]],
   quotes: ['"', "'"],
   multiline: ["`"],
+  rawQuotes: ["`"],
   keywords: words(`
     break case chan const continue default defer else fallthrough for func go
     goto if import interface map package range return select struct switch
@@ -117,8 +133,8 @@ const RUST: CodeSpec = {
   kind: "code",
   line: ["//"],
   block: [["/*", "*/"]],
-  quotes: ['"'],
-  multiline: [],
+  quotes: [],
+  multiline: ['"'],
   keywords: words(`
     as async await break const continue crate dyn else enum extern fn for if
     impl in let loop match mod move mut pub ref return self Self static struct
@@ -128,6 +144,7 @@ const RUST: CodeSpec = {
     bool char f32 f64 i8 i16 i32 i64 i128 isize str u8 u16 u32 u64 u128 usize
     String Vec Option Result Box`),
   charQuote: true,
+  rust: true,
 };
 
 const C_FAMILY: CodeSpec = {
@@ -135,7 +152,8 @@ const C_FAMILY: CodeSpec = {
   line: ["//"],
   block: [["/*", "*/"]],
   quotes: ['"', "'"],
-  multiline: [],
+  // Kotlin, Swift, C#, Scala and Java text blocks.
+  multiline: ['"""'],
   keywords: words(`
     abstract auto break case catch class const constexpr continue default
     delete do else enum explicit export extends extern final finally for
@@ -155,6 +173,8 @@ const RUBY: CodeSpec = {
   kind: "code",
   line: ["#"],
   block: [["=begin", "=end"]],
+  blockAtStart: true,
+  bangWords: true,
   quotes: ["'", '"'],
   multiline: [],
   keywords: words(`
@@ -239,6 +259,19 @@ const YAML: CodeSpec = {
   constants: words("true false null yes no on off ~"),
   types: words(""),
   dashWords: true,
+  valueQuotes: true,
+};
+
+// Ignore files and CODEOWNERS: comments, nothing quoted.
+const IGNORE: CodeSpec = {
+  kind: "code",
+  line: ["#"],
+  block: [],
+  quotes: [],
+  multiline: [],
+  keywords: words(""),
+  constants: words(""),
+  types: words(""),
 };
 
 const LUA: CodeSpec = {
@@ -269,6 +302,8 @@ const HASKELL: CodeSpec = {
 
 const ELIXIR: CodeSpec = {
   ...RUBY,
+  block: [],
+  blockAtStart: false,
   keywords: words(`
     after alias and case catch cond def defmodule defp defstruct do else end
     fn for if import in not or quote raise receive require rescue try unless
@@ -358,11 +393,13 @@ const BY_NAME: Record<string, Spec> = {
   ".bashrc": SHELL,
   ".zshrc": SHELL,
   ".profile": SHELL,
-  ".gitignore": SHELL,
-  ".gitattributes": SHELL,
+  ".gitignore": IGNORE,
+  ".gitattributes": IGNORE,
+  ".dockerignore": IGNORE,
+  ".prettierignore": IGNORE,
   ".editorconfig": YAML,
   ".npmrc": YAML,
-  codeowners: SHELL,
+  codeowners: IGNORE,
 };
 
 // The language for a path, or null for plain text.
@@ -385,11 +422,23 @@ export function highlights(path: string): boolean {
 type Carry =
   | { readonly mode: "none" }
   | { readonly mode: "block"; readonly close: string }
-  | { readonly mode: "string"; readonly close: string }
+  | {
+      readonly mode: "string";
+      readonly close: string;
+      // No escapes inside (raw strings).
+      readonly raw: boolean;
+    }
   | { readonly mode: "markup-comment" }
-  // Inside a tag whose attributes run onto the next line.
-  | { readonly mode: "tag" }
-  | { readonly mode: "fence" };
+  // Inside a tag whose attributes run onto the next line; `raw` names a
+  // script or style tag, whose body is code once the tag closes.
+  | { readonly mode: "tag"; readonly raw: RawTag | null }
+  // Inside a script or style element: its code, with what it carries.
+  | { readonly mode: "raw"; readonly raw: RawTag; readonly inner: Carry }
+  // Inside a fenced Markdown block opened by `marker` (``` or ~~~, or
+  // longer).
+  | { readonly mode: "fence"; readonly marker: string };
+
+type RawTag = "script" | "style";
 
 const NONE: Carry = { mode: "none" };
 
@@ -446,7 +495,7 @@ function push(tokens: Token[], text: string, kind: TokenKind): void {
 }
 
 const WORD_START = /[A-Za-z_$@#]/;
-const WORD = /[A-Za-z0-9_$?!]/;
+const WORD = /[A-Za-z0-9_$]/;
 const NUMBER =
   /^(0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*(\.\d[\d_]*)?([eE][+-]?\d+)?)[a-zA-Z]*/;
 
@@ -459,7 +508,14 @@ function codeLine(
   let i = 0;
   // Finish what the previous line left open.
   if (carry.mode === "block" || carry.mode === "string") {
-    const end = line.indexOf(carry.close);
+    const end =
+      carry.mode === "string" && !carry.raw
+        ? closing(line, 0, carry.close)
+        : spec.blockAtStart === true && carry.mode === "block"
+          ? line.startsWith(carry.close)
+            ? 0
+            : -1
+          : line.indexOf(carry.close);
     const kind = carry.mode === "block" ? "comment" : "string";
     if (end === -1) {
       push(tokens, line, kind);
@@ -473,9 +529,16 @@ function codeLine(
     // Line comments.
     const lineComment = spec.line.find((open) => rest.startsWith(open));
     // A block opener that also starts a line comment (Lua's --[[) wins.
-    const block = spec.block.find(([open]) => rest.startsWith(open));
+    const block =
+      spec.blockAtStart === true && i > 0
+        ? undefined
+        : spec.block.find(([open]) => rest.startsWith(open));
     if (block !== undefined) {
-      const end = line.indexOf(block[1], i + block[0].length);
+      // Ruby's =end is on a line of its own, never the opener's.
+      const end =
+        spec.blockAtStart === true
+          ? -1
+          : line.indexOf(block[1], i + block[0].length);
       if (end === -1) {
         push(tokens, rest, "comment");
         return [tokens, { mode: "block", close: block[1] }];
@@ -488,13 +551,40 @@ function codeLine(
       push(tokens, rest, "comment");
       return [tokens, NONE];
     }
+    if (spec.regex === true && line[i] === "/" && operandExpected(line, i)) {
+      const end = regexEnd(line, i);
+      if (end !== -1) {
+        push(tokens, line.slice(i, end), "string");
+        i = end;
+        continue;
+      }
+    }
+    // Rust raw strings: r"..." and r#"..."#, no escapes.
+    const raw =
+      spec.rust === true && !WORD.test(line[i - 1] ?? " ")
+        ? /^b?r(#*)"/.exec(rest)
+        : null;
+    if (raw !== null) {
+      const close = `"${raw[1]}`;
+      const end = line.indexOf(close, i + raw[0].length);
+      if (end === -1) {
+        push(tokens, rest, "string");
+        return [tokens, { mode: "string", close, raw: true }];
+      }
+      push(tokens, line.slice(i, end + close.length), "string");
+      i = end + close.length;
+      continue;
+    }
     // Strings that may run over lines.
     const long = spec.multiline.find((quote) => rest.startsWith(quote));
     if (long !== undefined) {
-      const end = closing(line, i + long.length, long);
+      const rawQuote = spec.rawQuotes?.includes(long) === true;
+      const end = rawQuote
+        ? line.indexOf(long, i + long.length)
+        : closing(line, i + long.length, long);
       if (end === -1) {
         push(tokens, rest, "string");
-        return [tokens, { mode: "string", close: long }];
+        return [tokens, { mode: "string", close: long, raw: rawQuote }];
       }
       push(tokens, line.slice(i, end + long.length), "string");
       i = end + long.length;
@@ -518,6 +608,16 @@ function codeLine(
         continue;
       }
       const end = closing(line, i + 1, char);
+      // An apostrophe with no closing quote on its line is text ("it's"
+      // in JSX or a config value), and so is a quote in mid-value.
+      if (
+        (end === -1 && char === "'") ||
+        (spec.valueQuotes === true && !valueStarts(line, i))
+      ) {
+        push(tokens, char, "plain");
+        i += 1;
+        continue;
+      }
       const stop = end === -1 ? line.length : end + 1;
       push(tokens, line.slice(i, stop), "string");
       i = stop;
@@ -551,6 +651,22 @@ function codeLine(
             WORD.test(line[end + 1] ?? "")))
       )
         end += 1;
+      if (
+        spec.bangWords === true &&
+        /[?!]/.test(line[end] ?? "") &&
+        line[end + 1] !== "="
+      )
+        end += 1;
+      // A Rust macro call: name!( name![ name!{.
+      if (
+        spec.rust === true &&
+        line[end] === "!" &&
+        /[(\[{]/.test(line[end + 1] ?? "")
+      ) {
+        push(tokens, line.slice(i, end + 1), "function");
+        i = end + 1;
+        continue;
+      }
       const word = line.slice(i, end);
       push(tokens, word, wordKind(spec, word, line, end));
       i = end;
@@ -560,6 +676,44 @@ function codeLine(
     i += 1;
   }
   return [tokens, NONE];
+}
+
+// Whether a / at `at` starts a regex literal: an operand is expected
+// there (at the line's start, after an operator or opening bracket, or
+// after a keyword such as return), not a division.
+const BEFORE_REGEX =
+  /(^|[(,=:[!&|?{};+\-*%<>~^]|\b(return|typeof|case|in|of|delete|void|throw|new|yield|await|else|do))$/;
+function operandExpected(line: string, at: number): boolean {
+  return BEFORE_REGEX.test(line.slice(0, at).trimEnd());
+}
+
+// The index just past a regex literal starting at `at` (its flags
+// included), or -1 when none closes on the line.
+function regexEnd(line: string, at: number): number {
+  let inClass = false;
+  for (let i = at + 1; i < line.length; i++) {
+    const char = line[i];
+    if (char === "\\") {
+      i += 1;
+      continue;
+    }
+    if (char === "[") inClass = true;
+    else if (char === "]") inClass = false;
+    else if (char === "/" && !inClass) {
+      let end = i + 1;
+      while (end < line.length && /[a-z]/.test(line[end]!)) end += 1;
+      return end;
+    }
+  }
+  return -1;
+}
+
+// YAML and TOML: a quote at `at` opens a string where a value starts.
+function valueStarts(line: string, at: number): boolean {
+  return (
+    /(^|[:=[{,-])\s*$/.test(line.slice(0, at)) &&
+    !/\S-$/.test(line.slice(0, at).trimEnd())
+  );
 }
 
 // A shell `#` starts a comment only at a word's start ("a#b" is a word).
@@ -594,12 +748,15 @@ function wordKind(
   // Called: a name right before "(".
   if (line[end] === "(" && /^[A-Za-z_]/.test(word)) return "function";
   // Capitalised names read as types (classes, structs, components).
-  if (/^[A-Z][a-z0-9]/.test(word) && spec !== SQL) return "type";
+  // Not in query or config text, where they are only words.
+  if (/^[A-Z][a-z0-9]/.test(word) && spec !== SQL && spec !== YAML)
+    return "type";
   return "plain";
 }
 
 // HTML, XML, SVG and component files: comments, tags, attributes and
-// their values. Text between tags is plain.
+// their values. Text between tags is plain; the body of a script or style
+// element is JavaScript or CSS, up to its closing tag.
 function markupLine(line: string, carry: Carry): [Token[], Carry] {
   const tokens: Token[] = [];
   let i = 0;
@@ -613,7 +770,27 @@ function markupLine(line: string, carry: Carry): [Token[], Carry] {
     push(tokens, line.slice(0, i), "comment");
   }
   let inTag = carry.mode === "tag";
+  // The script or style tag being read, if any.
+  let raw: RawTag | null = carry.mode === "tag" ? carry.raw : null;
+  let body: { readonly raw: RawTag; inner: Carry } | null =
+    carry.mode === "raw" ? { raw: carry.raw, inner: carry.inner } : null;
   while (i < line.length) {
+    if (body !== null) {
+      // Code up to the closing tag, which ends it whatever it carries.
+      const close = line.toLowerCase().indexOf(`</${body.raw}`, i);
+      const code = line.slice(i, close === -1 ? line.length : close);
+      const [inner, next] = codeLine(
+        body.raw === "script" ? JS : CSS,
+        code,
+        body.inner,
+      );
+      for (const token of inner) push(tokens, token.text, token.kind);
+      if (close === -1)
+        return [tokens, { mode: "raw", raw: body.raw, inner: next }];
+      i = close;
+      body = null;
+      continue;
+    }
     const rest = line.slice(i);
     if (!inTag && rest.startsWith("<!--")) {
       const end = line.indexOf("-->", i + 4);
@@ -626,11 +803,16 @@ function markupLine(line: string, carry: Carry): [Token[], Carry] {
       continue;
     }
     if (!inTag) {
-      const open = /^<\/?[A-Za-z!?][\w:.-]*/.exec(rest);
+      const open = /^<(\/?)([A-Za-z!?][\w:.-]*)/.exec(rest);
       if (open !== null) {
         push(tokens, open[0], "tag");
         i += open[0].length;
         inTag = true;
+        const name = open[2]!.toLowerCase();
+        raw =
+          open[1] === "" && (name === "script" || name === "style")
+            ? name
+            : null;
         continue;
       }
       push(tokens, line[i]!, "plain");
@@ -643,6 +825,8 @@ function markupLine(line: string, carry: Carry): [Token[], Carry] {
       push(tokens, close[0], "tag");
       i += close[0].length;
       inTag = false;
+      if (raw !== null && close[0] === ">") body = { raw, inner: NONE };
+      raw = null;
       continue;
     }
     const quote = line[i]!;
@@ -662,20 +846,32 @@ function markupLine(line: string, carry: Carry): [Token[], Carry] {
     push(tokens, quote, "plain");
     i += 1;
   }
-  return [tokens, inTag ? { mode: "tag" } : NONE];
+  if (body !== null)
+    return [tokens, { mode: "raw", raw: body.raw, inner: body.inner }];
+  return [tokens, inTag ? { mode: "tag", raw } : NONE];
 }
 
 // Markdown: headings, fenced code, inline code, and emphasis markers.
 function markdownLine(line: string, carry: Carry): [Token[], Carry] {
   const tokens: Token[] = [];
-  const fence = /^\s{0,3}(```|~~~)/.test(line);
   if (carry.mode === "fence") {
+    // Closed only by the same marker, at least as long, alone on its
+    // line (indented too, as in a list item).
+    const close = /^\s*(`{3,}|~{3,})\s*$/.exec(line);
     push(tokens, line, "string");
-    return [tokens, fence ? NONE : carry];
+    return [
+      tokens,
+      close !== null &&
+      close[1]![0] === carry.marker[0] &&
+      close[1]!.length >= carry.marker.length
+        ? NONE
+        : carry,
+    ];
   }
-  if (fence) {
+  const fence = /^\s*(`{3,}|~{3,})/.exec(line);
+  if (fence !== null) {
     push(tokens, line, "string");
-    return [tokens, { mode: "fence" }];
+    return [tokens, { mode: "fence", marker: fence[1]! }];
   }
   if (/^\s{0,3}#{1,6}(\s|$)/.test(line)) {
     push(tokens, line, "heading");

@@ -26,11 +26,14 @@ export const MAX_NUMBERED_LINES = 5000;
 // A text file's lines, each with a link to itself (#L<n>), which the
 // page highlights and scrolls to, as search results and blame link.
 function numbered<Msg>(h: Html.H<Msg>, path: string, text: string) {
-  const lines = highlight(path, text);
-  if (text === "" || lines.length > MAX_NUMBERED_LINES)
+  // Counted before tokenizing: a long file is shown plain, untokenized.
+  let count = text.endsWith("\n") ? 0 : 1;
+  for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1))
+    count += 1;
+  if (text === "" || count > MAX_NUMBERED_LINES)
     return h.pre.class("text").children(h.code(text));
   return h.div.class("diff", "file").children(
-    lines.map((tokens, index) =>
+    highlight(path, text).map((tokens, index) =>
       h.div
         .key(String(index))
         .class("line")
