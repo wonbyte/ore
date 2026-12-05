@@ -10,7 +10,7 @@
 import { autoMergeAfterEvents, sweepAutoMerges } from "./api/automerge";
 import { buildFormRouter, buildRouter } from "./api/routes";
 import { Catalog } from "./catalog/catalog";
-import { StrataClient } from "./catalog/stratadb";
+import { StrataClient, type StrataCaller } from "./catalog/stratadb";
 import { consumePushEvents } from "./events/consumer";
 import { deliverEvents } from "./events/hooks";
 import { recordTimelines } from "./events/timeline";
@@ -30,8 +30,10 @@ export { SshGateway } from "./ssh/container";
 const router = buildRouter();
 const formRouter = buildFormRouter();
 
-function catalogFor(env: Env): Catalog {
-  return new Catalog(new StrataClient(env.STRATADB, env.STRATADB_TOKEN));
+function catalogFor(env: Env, caller: StrataCaller): Catalog {
+  return new Catalog(
+    new StrataClient(env.STRATADB, env.STRATADB_TOKEN, undefined, { caller }),
+  );
 }
 
 interface Services {
@@ -97,7 +99,7 @@ export default {
     const logger = requestLogger(requestId);
     const started = Date.now();
     const url = new URL(request.url);
-    const catalog = catalogFor(env);
+    const catalog = catalogFor(env, "web");
     let response: Response;
     let route = "none";
     try {
@@ -148,7 +150,7 @@ export default {
   },
 
   async queue(batch, env, ctx): Promise<void> {
-    const catalog = catalogFor(env);
+    const catalog = catalogFor(env, "queue");
     const logger = requestLogger(crypto.randomUUID());
     await consumePushEvents(
       batch,
@@ -165,7 +167,7 @@ export default {
 
   // Every minute (wrangler.jsonc): pull requests waiting to auto-merge.
   async scheduled(_controller, env, ctx): Promise<void> {
-    const catalog = catalogFor(env);
+    const catalog = catalogFor(env, "cron");
     const logger = requestLogger(crypto.randomUUID());
     await sweepAutoMerges(env, catalog, logger, ctx);
   },

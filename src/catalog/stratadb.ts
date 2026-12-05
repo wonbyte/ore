@@ -33,6 +33,12 @@
 // stratadb Worker, in tests an in-process fake. The host of the URL is
 // meaningless over a service binding and is fixed to "stratadb".
 //
+// Each request names the kind of work it serves in x-stratadb-caller
+// ("web", "queue", "cron"). stratadb records it with its request metrics,
+// so background work (the once-a-minute auto-merge sweep runs on cold
+// isolates wherever Cloudflare places it, and is slower) can be told apart
+// from what users wait for.
+//
 // Upstream messages are never put in a client-facing error; they travel in
 // HttpError.detail, which only the log sees.
 
@@ -70,6 +76,9 @@ export class StrataConflict extends Error {
   }
 }
 
+// What a request to stratadb is for; see the module comment.
+export type StrataCaller = "web" | "queue" | "cron";
+
 export const MAX_KEY_BYTES = 512;
 export const MAX_VALUE_BYTES = 65_536;
 export const MAX_TXN_READS = 64;
@@ -90,17 +99,22 @@ export class StrataClient {
   readonly #token: string;
   readonly #base: string;
   readonly #timeoutMs: number;
+  readonly #caller: StrataCaller | undefined;
 
   constructor(
     fetcher: Fetcher,
     token: string,
     base = "https://stratadb",
-    options: { readonly timeoutMs?: number } = {},
+    options: {
+      readonly timeoutMs?: number;
+      readonly caller?: StrataCaller;
+    } = {},
   ) {
     this.#fetcher = fetcher;
     this.#token = token;
     this.#base = base.replace(/\/$/, "");
     this.#timeoutMs = options.timeoutMs ?? ATTEMPT_TIMEOUT_MS;
+    this.#caller = options.caller;
   }
 
   // Sends one request, retrying a 503, a 429, a lost connection or a
@@ -114,6 +128,9 @@ export class StrataClient {
   ): Promise<Response> {
     const headers: Record<string, string> = {
       authorization: `Bearer ${this.#token}`,
+      ...(this.#caller === undefined
+        ? {}
+        : { "x-stratadb-caller": this.#caller }),
       ...init.headers,
     };
     for (let attempt = 1; ; attempt++) {

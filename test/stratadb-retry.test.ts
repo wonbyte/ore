@@ -312,3 +312,22 @@ describe("stratadb retries", () => {
     expect(error.code).toBe("internal");
   });
 });
+
+describe("caller tag", () => {
+  it("names the kind of work in x-stratadb-caller when given one", async () => {
+    const seen: (string | null)[] = [];
+    const recording: Fetcher = {
+      async fetch(input, init) {
+        const request = new Request(input, init);
+        seen.push(request.headers.get("x-stratadb-caller"));
+        return env.STRATADB.fetch(request);
+      },
+    };
+    const key = `{${unique("c")}}:a`;
+    await new StrataClient(recording, env.STRATADB_TOKEN, undefined, {
+      caller: "cron",
+    }).get(key);
+    await new StrataClient(recording, env.STRATADB_TOKEN).get(key);
+    expect(seen).toEqual(["cron", null]);
+  });
+});
