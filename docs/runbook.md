@@ -69,6 +69,16 @@ answer 503 with `Retry-After`; only `/health` keeps working. Nothing in
 Artifacts is affected. Pushes already accepted keep their events in the
 outbox until the consumer can write. Restore stratadb first.
 
+**stratadb busy (503 or 429).** The catalog client retries the same
+request with the same idempotency key up to four times, waiting the
+`Retry-After` stratadb sends (1 s) when it is at most 2 s; a write whose
+answer was lost is replayed, never applied twice or reported as a
+conflict with itself. A longer `Retry-After` (a read-only window) is
+passed straight to the client. A 409 from a commit is retried only when
+stratadb names it `transaction_conflict`; `idempotency_conflict` (a key
+sent again with another body) is logged as an internal error, since it
+is a bug in ore and no retry fixes it.
+
 **Artifacts down.** API routes that only touch the catalog keep working;
 git routes and content routes answer 502 or 503. No ore state needs repair
 afterwards.

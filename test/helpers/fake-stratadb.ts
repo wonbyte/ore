@@ -8,6 +8,10 @@
 //                           on mismatch; If-None-Match: * -> 412 if present;
 //                           a value over 65,536 bytes -> 413
 //   DELETE /kv/<key>        204 (also when missing); If-Match -> 412
+//   Writes and commits replay their stored outcome for a repeated
+//   Idempotency-Key and the same request (200 + Idempotent-Replayed: true
+//   for a put), and answer 409 idempotency_conflict for another request;
+//   only applied writes are stored (a refused condition is checked again)
 //   POST   /transactions/commit  { reads, writes } -> 200 { snapshot };
 //                           Idempotency-Key required (400); a read version
 //                           must be a number or null (400); at most 64
@@ -92,6 +96,35 @@ export class FakeStrataDb {
     return match === null ? "invalid" : Number(match[1]);
   }
 
+  // A stored outcome for the request's Idempotency-Key: the replay, a
+  // conflict for another request under the same key, or null to apply it.
+  #replayed(
+    request: Request,
+    fingerprint: string,
+  ): { readonly version: number | null } | Response | null {
+    const idempotencyKey = request.headers.get("idempotency-key");
+    if (idempotencyKey === null) return null;
+    const stored = this.#idempotency.get(idempotencyKey);
+    if (stored === undefined) return null;
+    if (stored.fingerprint !== fingerprint)
+      return error(
+        409,
+        "idempotency_conflict",
+        "key reused for another request",
+      );
+    return { version: stored.version };
+  }
+
+  #remember(request: Request, fingerprint: string, version: number): void {
+    const idempotencyKey = request.headers.get("idempotency-key");
+    if (idempotencyKey !== null)
+      this.#idempotency.set(idempotencyKey, {
+        status: 200,
+        version,
+        fingerprint,
+      });
+  }
+
   async #put(key: string, request: Request): Promise<Response> {
     const value = await request.text();
     if (bytes(value) > MAX_VALUE_BYTES)
@@ -99,6 +132,23 @@ export class FakeStrataDb {
     const ifMatch = this.#ifMatch(request);
     if (ifMatch === "invalid")
       return error(400, "invalid_request", "If-Match must be a version");
+    const fingerprint = JSON.stringify([
+      "put",
+      key,
+      value,
+      ifMatch,
+      request.headers.get("if-none-match"),
+    ]);
+    const replay = this.#replayed(request, fingerprint);
+    if (replay instanceof Response) return replay;
+    if (replay !== null)
+      return new Response(null, {
+        status: 200,
+        headers: {
+          etag: `"${replay.version}"`,
+          "idempotent-replayed": "true",
+        },
+      });
     const existing = this.#store.get(key);
     if (ifMatch !== null && existing?.version !== ifMatch)
       return error(412, "precondition_failed", "version mismatch");
@@ -106,6 +156,7 @@ export class FakeStrataDb {
       return error(412, "precondition_failed", "key exists");
     const version = ++this.#clock;
     this.#store.set(key, { value, version });
+    this.#remember(request, fingerprint, version);
     return new Response(null, {
       status: existing === undefined ? 201 : 200,
       headers: { etag: `"${version}"` },
@@ -116,10 +167,15 @@ export class FakeStrataDb {
     const ifMatch = this.#ifMatch(request);
     if (ifMatch === "invalid")
       return error(400, "invalid_request", "If-Match must be a version");
+    const fingerprint = JSON.stringify(["delete", key, ifMatch]);
+    const replay = this.#replayed(request, fingerprint);
+    if (replay instanceof Response) return replay;
+    if (replay !== null) return new Response(null, { status: 204 });
     const existing = this.#store.get(key);
     if (ifMatch !== null && existing?.version !== ifMatch)
       return error(412, "precondition_failed", "version mismatch");
     this.#store.delete(key);
+    this.#remember(request, fingerprint, ++this.#clock);
     return new Response(null, { status: 204 });
   }
 
