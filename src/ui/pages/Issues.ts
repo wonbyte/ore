@@ -21,7 +21,6 @@ import {
 import type { Comment, Issue } from "../domain";
 import { AppRoute } from "../routes";
 import {
-  date,
   failed,
   formError,
   loading,
@@ -34,6 +33,11 @@ import {
   reactionBar,
   stateBadge,
   descriptionField,
+  avatar,
+  commentCard,
+  plural,
+  sidebarSection,
+  when,
   writeForm,
   writes,
   interleave,
@@ -110,7 +114,9 @@ function pinnedList<Msg>(
               .children(issue.title),
             h.p
               .class("muted")
-              .children(`#${issue.number} · ${issue.comments} comment(s)`),
+              .children(
+                `#${issue.number} · ${plural(issue.comments, "comment")}`,
+              ),
           ),
         ),
       ),
@@ -516,7 +522,9 @@ export const IssuesPage = Html.component({
                         }),
                       ),
                       h.p.class("muted").children(
-                        `#${issue.number} · opened ${date(issue.createdAt)} by `,
+                        `#${issue.number} opened `,
+                        when(h, issue.createdAt),
+                        " by ",
                         h.a
                           .attr("href", listHref({ author: issue.author }))
                           .children(issue.author),
@@ -534,7 +542,7 @@ export const IssuesPage = Html.component({
                                 .children(issue.milestone.title),
                             ]),
                         issue.comments > 0
-                          ? ` · ${issue.comments} comment(s)`
+                          ? ` · ${plural(issue.comments, "comment")}`
                           : "",
                       ),
                     ),
@@ -668,85 +676,107 @@ export const IssuePage = Html.component({
       const pinnedState = AsyncResult.isSuccess(h.queries.repo)
         ? (h.queries.repo.value.pinnedIssues ?? []).includes(number)
         : null;
-      const forms =
-        session === null ||
-        session.scope === "read" ||
-        issueState === null ||
-        archived
+      const writable =
+        session !== null &&
+        session.scope !== "read" &&
+        issueState !== null &&
+        !archived;
+      // Closing and reopening: the author or a writer.
+      const stateForm =
+        !writable || !mayChange || session === null
           ? null
-          : h.div.class("issue-forms").children(
-              lockedOut
-                ? null
-                : writeForm(
-                    h,
-                    `${base}/comments`,
-                    session.csrf,
-                    ...bodyField(h, "comment", "Comment (Markdown)"),
-                    h.button
-                      .class("primary")
-                      .attr("type", "submit")
-                      .children("Comment"),
+          : issueState === "open"
+            ? writeForm(
+                h,
+                `${base}/state`,
+                session.csrf,
+                h.input.attrs({
+                  type: "hidden",
+                  name: "state",
+                  value: "closed",
+                }),
+                h.button
+                  .attrs({ type: "submit", name: "reason", value: "completed" })
+                  .children("Close as completed"),
+                h.button
+                  .attrs({
+                    type: "submit",
+                    name: "reason",
+                    value: "not_planned",
+                  })
+                  .children("Close as not planned"),
+              )
+            : writeForm(
+                h,
+                `${base}/state`,
+                session.csrf,
+                h.input.attrs({ type: "hidden", name: "state", value: "open" }),
+                h.button.attr("type", "submit").children("Reopen issue"),
+              );
+      // The box at the end of the conversation.
+      const commentBox =
+        !writable || session === null
+          ? null
+          : h.div
+              .class("comment-box")
+              .children(
+                avatar(h, session.login),
+                h.div
+                  .class("comment-box-body")
+                  .children(
+                    lockedOut
+                      ? h.p
+                          .class("muted")
+                          .children(
+                            "This conversation is locked: only collaborators with write access can comment.",
+                          )
+                      : writeForm(
+                          h,
+                          `${base}/comments`,
+                          session.csrf,
+                          ...bodyField(h, "comment", "Add a comment"),
+                          h.p
+                            .class("form-hint")
+                            .children(
+                              "Markdown is supported: @mention people and link #issues.",
+                            ),
+                          h.button
+                            .class("primary")
+                            .attr("type", "submit")
+                            .children("Comment"),
+                        ),
+                    stateForm,
                   ),
-              lockForm(h, `${base}/lock`, session.csrf, writer, issue),
-              pinForm(h, `${base}/pin`, session.csrf, writer, pinnedState),
-              writer
-                ? h.details.class("triage").children(
-                    h.summary("Transfer issue"),
-                    writeForm(
-                      h,
-                      `${base}/transfer`,
-                      session.csrf,
-                      h.label
-                        .attr("for", "transfer-repo")
-                        .children(`Move to another repository of ${owner}`),
-                      h.input.attrs({
-                        id: "transfer-repo",
-                        name: "repo",
-                        required: "",
-                        placeholder: "repository name",
-                      }),
-                      h.button.attr("type", "submit").children("Transfer"),
-                    ),
-                  )
-                : null,
-              !mayChange
-                ? null
-                : issueState === "open"
-                  ? writeForm(
-                      h,
-                      `${base}/state`,
-                      session.csrf,
-                      h.input.attrs({
-                        type: "hidden",
-                        name: "state",
-                        value: "closed",
-                      }),
-                      h.button
-                        .attrs({
-                          type: "submit",
-                          name: "reason",
-                          value: "completed",
-                        })
-                        .children("Close as completed"),
-                      h.button
-                        .attrs({
-                          type: "submit",
-                          name: "reason",
-                          value: "not_planned",
-                        })
-                        .children("Close as not planned"),
-                    )
-                  : writeForm(
-                      h,
-                      `${base}/state`,
-                      session.csrf,
-                      h.input.attrs({
-                        type: "hidden",
-                        name: "state",
-                        value: "open",
-                      }),
-                      h.button.attr("type", "submit").children("Reopen"),
-                    ),
+              );
+      // Writers' tools, in the sidebar.
+      const actions =
+        !writable || session === null || !writer
+          ? null
+          : sidebarSection(
+              h,
+              "Actions",
+              h.div.class("sidebar-actions").children(
+                pinForm(h, `${base}/pin`, session.csrf, writer, pinnedState),
+                lockForm(h, `${base}/lock`, session.csrf, writer, issue),
+                h.details.class("triage").children(
+                  h.summary("Transfer issue"),
+                  writeForm(
+                    h,
+                    `${base}/transfer`,
+                    session.csrf,
+                    h.label
+                      .attr("for", "transfer-repo")
+                      .children(`Move to another repository of ${owner}`),
+                    h.input.attrs({
+                      id: "transfer-repo",
+                      name: "repo",
+                      required: "",
+                      placeholder: "repository name",
+                    }),
+                    h.button.attr("type", "submit").children("Transfer"),
+                  ),
+                ),
+              ),
             );
       const repoLabels = AsyncResult.isSuccess(h.queries.labels)
         ? h.queries.labels.value.labels
@@ -761,7 +791,7 @@ export const IssuePage = Html.component({
         session === null || issue === null || !writes(session, role)
           ? null
           : h.details.class("triage").children(
-              h.summary("Labels, assignees and milestone"),
+              h.summary("Edit labels, assignees and milestone"),
               writeForm(
                 h,
                 `${base}/labels`,
@@ -855,41 +885,106 @@ export const IssuePage = Html.component({
           .key(comment.id)
           .attr("id", `comment-${comment.id}`)
           .children(
-            h.p.class("muted").children(
-              `${comment.author} · ${date(comment.createdAt)}`,
-              session !== null &&
-                session.scope !== "read" &&
-                !archived &&
-                !lockedOut &&
-                comment.author === session.login
-                ? [
-                    " · ",
-                    h.a
-                      .attr(
-                        "href",
-                        AppRoute.IssueCommentEdit.href({
-                          params: {
-                            owner,
-                            name,
-                            number,
-                            comment: comment.id,
-                          },
-                          search: {},
-                        }),
-                      )
-                      .children("Edit"),
-                  ]
-                : null,
-            ),
-            markdown(h, comment.body, { owner, name }),
-            reactionBar(
+            commentCard(
               h,
-              comment.reactions,
-              reactor,
-              `${base}/reactions`,
-              comment.id,
+              {
+                author: comment.author,
+                at: comment.createdAt,
+                badge:
+                  issue !== null && comment.author === issue.author
+                    ? h.span.class("role-badge").children("Author")
+                    : null,
+                tools:
+                  session !== null &&
+                  session.scope !== "read" &&
+                  !archived &&
+                  !lockedOut &&
+                  comment.author === session.login
+                    ? [
+                        h.a
+                          .attr(
+                            "href",
+                            AppRoute.IssueCommentEdit.href({
+                              params: {
+                                owner,
+                                name,
+                                number,
+                                comment: comment.id,
+                              },
+                              search: {},
+                            }),
+                          )
+                          .children("Edit"),
+                      ]
+                    : [],
+              },
+              markdown(h, comment.body, { owner, name }),
+              reactionBar(
+                h,
+                comment.reactions,
+                reactor,
+                `${base}/reactions`,
+                comment.id,
+              ),
             ),
           );
+      // What the sidebar says of the labels, assignees and milestone.
+      const details =
+        issue === null
+          ? null
+          : [
+              sidebarSection(
+                h,
+                "Labels",
+                issue.labels.length === 0
+                  ? h.p.class("muted").children("None yet")
+                  : h.div.class("label-list").children(...labels(h, issue)),
+              ),
+              sidebarSection(
+                h,
+                "Assignees",
+                issue.assignees.length === 0
+                  ? h.p.class("muted").children("No one assigned")
+                  : h.ul
+                      .class("people")
+                      .children(
+                        issue.assignees.map((login) =>
+                          h.li
+                            .key(login)
+                            .children(
+                              avatar(h, login),
+                              h.a
+                                .attr("href", `/${encodeURIComponent(login)}`)
+                                .children(login),
+                            ),
+                        ),
+                      ),
+              ),
+              sidebarSection(
+                h,
+                "Milestone",
+                issue.milestone == null
+                  ? h.p.class("muted").children("No milestone")
+                  : h.p(
+                      h.a
+                        .attr(
+                          "href",
+                          AppRoute.Issues.href({
+                            params: { owner, name },
+                            search: {
+                              state: "all",
+                              milestone: issue.milestone.title,
+                            },
+                          }),
+                        )
+                        .children(issue.milestone.title),
+                      issue.milestone.state === "closed" ? " (closed)" : "",
+                    ),
+              ),
+              triage === null
+                ? null
+                : h.div.class("sidebar-section").children(triage),
+            ];
       return h.section(
         repoHeader(h, owner, name, "issues", h.queries.repo),
         formError(h, h.props.error),
@@ -905,16 +1000,20 @@ export const IssuePage = Html.component({
               }),
             ),
           onSuccess: ({ value: issue }) =>
-            h.article(
-              h.h2(
+            h.header.class("item-header").children(
+              h.h1(
                 issue.title,
                 " ",
-                h.span.class("muted").children(`#${issue.number}`),
+                h.span.class("item-number").children(`#${issue.number}`),
               ),
-              h.p(
+              h.p.class("item-meta").children(
                 stateBadge(h, issue.state),
-                ` opened ${date(issue.createdAt)} by ${issue.author}`,
-                issue.closedByPull === undefined ? "" : ` · closed by `,
+                " ",
+                h.strong(issue.author),
+                " opened this issue ",
+                when(h, issue.createdAt),
+                ` · ${plural(issue.comments, "comment")}`,
+                issue.closedByPull === undefined ? "" : " · closed by ",
                 issue.closedByPull === undefined
                   ? null
                   : h.a
@@ -929,90 +1028,92 @@ export const IssuePage = Html.component({
                   ? ""
                   : ` (${issue.closeReason.replace("_", " ")})`,
               ),
-              issue.labels.length === 0 ? null : h.p(...labels(h, issue)),
-              issue.milestone == null
-                ? null
-                : h.p.class("muted").children(
-                    "Milestone: ",
-                    h.a
-                      .attr(
-                        "href",
-                        AppRoute.Issues.href({
-                          params: { owner, name },
-                          search: {
-                            state: "all",
-                            milestone: issue.milestone.title,
-                          },
-                        }),
-                      )
-                      .children(issue.milestone.title),
-                    issue.milestone.state === "closed" ? " (closed)" : "",
-                  ),
-              issue.assignees.length === 0
-                ? null
-                : h.p
-                    .class("muted")
-                    .children(`Assigned to ${issue.assignees.join(", ")}`),
-              transferNotes(h, issue),
-              lockBanner(h, issue),
-              markdown(h, issue.body, { owner, name }),
-              reactionBar(h, issue.reactions, reactor, `${base}/reactions`),
-              mayChange &&
-                !lockedOut &&
-                session !== null &&
-                session.scope !== "read"
-                ? h.p(
-                    h.a
-                      .attr(
-                        "href",
-                        AppRoute.IssueEdit.href({
-                          params: { owner, name, number },
-                          search: {},
-                        }),
-                      )
-                      .children("Edit"),
-                  )
-                : null,
             ),
         }),
-        AsyncResult.match(h.queries.comments, {
-          onInitial: () => null,
-          onFailure: (result) =>
-            failed(
-              h,
-              result,
-              "comments",
-              AppRoute.Issue.href({
-                params: { owner, name, number: h.props.number },
-              }),
-            ),
-          onSuccess: ({ value }) => [
-            h.ol
-              .class("comments")
-              .children(
-                interleave(
-                  value.comments,
-                  AsyncResult.isSuccess(h.queries.timeline)
-                    ? h.queries.timeline.value.events
-                    : [],
-                  value.next !== null,
-                ).map((item) =>
-                  item.kind === "event"
-                    ? timelineItem(h, item.entry, { owner, name }, item.key)
-                    : commentItem(item.comment),
-                ),
-              ),
-            value.next === null
+        h.div.class("conversation").children(
+          h.div.class("conversation-main").children(
+            issue === null
               ? null
-              : h.p
-                  .class("muted")
-                  .children(
-                    `Only the first ${value.comments.length} comments are shown.`,
+              : [
+                  transferNotes(h, issue),
+                  lockBanner(h, issue),
+                  commentCard(
+                    h,
+                    {
+                      author: issue.author,
+                      at: issue.createdAt,
+                      verb: "opened",
+                      badge: h.span.class("role-badge").children("Author"),
+                      tools:
+                        mayChange &&
+                        !lockedOut &&
+                        session !== null &&
+                        session.scope !== "read"
+                          ? [
+                              h.a
+                                .attr(
+                                  "href",
+                                  AppRoute.IssueEdit.href({
+                                    params: { owner, name, number },
+                                    search: {},
+                                  }),
+                                )
+                                .children("Edit"),
+                            ]
+                          : [],
+                    },
+                    issue.body.trim() === ""
+                      ? h.p.class("muted").children("No description provided.")
+                      : markdown(h, issue.body, { owner, name }),
+                    reactionBar(
+                      h,
+                      issue.reactions,
+                      reactor,
+                      `${base}/reactions`,
+                    ),
                   ),
-          ],
-        }),
-        forms,
-        triage,
+                ],
+            AsyncResult.match(h.queries.comments, {
+              onInitial: () => null,
+              onFailure: (result) =>
+                failed(
+                  h,
+                  result,
+                  "comments",
+                  AppRoute.Issue.href({
+                    params: { owner, name, number: h.props.number },
+                  }),
+                ),
+              onSuccess: ({ value }) => [
+                h.ol
+                  .class("conversation-items")
+                  .children(
+                    interleave(
+                      value.comments,
+                      AsyncResult.isSuccess(h.queries.timeline)
+                        ? h.queries.timeline.value.events
+                        : [],
+                      value.next !== null,
+                    ).map((item) =>
+                      item.kind === "event"
+                        ? timelineItem(h, item.entry, { owner, name }, item.key)
+                        : commentItem(item.comment),
+                    ),
+                  ),
+                value.next === null
+                  ? null
+                  : h.p
+                      .class("muted")
+                      .children(
+                        `Only the first ${value.comments.length} comments are shown.`,
+                      ),
+              ],
+            }),
+
+            commentBox,
+          ),
+          h.aside.class("sidebar").children(details, actions),
+        ),
       );
     },
   })
