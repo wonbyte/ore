@@ -802,9 +802,13 @@ comments, and the pull request page lists them under History.
 week over the last 52 weeks and who wrote them, most commits first. It
 reads the branch's first-parent line, as `git log --first-parent` lists
 it, at most 1,000 commits in one storage call: past that the page says it
-counted only the newest ones. Authors are told apart by email address
-(ignoring case), or by name when a commit has none, and show under the name
-on their newest commit; email addresses are not part of the answer.
+counted only the newest ones, and weeks older than the oldest commit read
+are marked as not counted rather than shown empty. Authors are told apart
+by email address (ignoring case), or by name when a commit has none, and
+show under the name on their newest commit along the line (an author with
+no name shows as "unknown"); email addresses are never part of the
+answer. Commit dates are the commits' own: a date ahead of now counts in
+no week. A `ref` that names no branch, tag or commit is a 404.
 
 ### Blame
 
