@@ -14,3 +14,5 @@ export const MAX_BLAME_BYTES = 512 * 1024;
 export const MAX_SAVED_REPLIES = 30;
 export const MAX_SAVED_REPLY_TITLE = 80;
 export const MAX_SAVED_REPLY_BODY = 2000;
+// The longest name a passkey may have.
+export const MAX_PASSKEY_NAME = 64;

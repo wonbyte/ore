@@ -36,6 +36,18 @@ export async function issueChallenge(
   return toBase64Url(new TextEncoder().encode(`${expires}.${nonce}.${mac}`));
 }
 
+// When a challenge expires (ms), or null when it is not one of ore's.
+export function challengeExpiry(challenge: string): number | null {
+  try {
+    const match = /^([0-9]{13,16})\./.exec(
+      new TextDecoder().decode(fromBase64Url(challenge)),
+    );
+    return match === null ? null : Number(match[1]);
+  } catch {
+    return null;
+  }
+}
+
 export async function checkChallenge(
   pepper: string,
   purpose: ChallengePurpose,

@@ -2850,13 +2850,12 @@ main details.edit-reply {
 /* ---- passkeys ---------------------------------------------------------------- */
 
 /* A passkey needs the script that asks the browser for one. */
-.passkey-form,
-.passkey-only {
+/* Hidden without it, over any layout rule; with it, each keeps its own
+   display (a write form's flex row, a details panel's). */
+html:not(.js) main form.passkey-form,
+html:not(.js) main details.passkey-only,
+html:not(.js) main p.passkey-only {
   display: none;
-}
-.js .passkey-form,
-.js .passkey-only {
-  display: block;
 }
 .js .no-script {
   display: none;

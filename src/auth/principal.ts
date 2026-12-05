@@ -93,6 +93,9 @@ async function sessionPrincipal(
       (entry) => entry.id === session.passkeyId,
     );
     if (passkey === undefined || !isPasskeyLive(passkey, user)) return null;
+    // A session from before the passkey was (last) added stays ended.
+    if (Date.parse(session.createdAt) < Date.parse(passkey.createdAt))
+      return null;
     const writes = await tokenLives(catalog, passkey.patId, user, now);
     return {
       user,
@@ -151,7 +154,8 @@ export function isPasskeyLive(
 ): boolean {
   return (
     user.tokensValidFrom === undefined ||
-    Date.parse(passkey.createdAt) >= Date.parse(user.tokensValidFrom)
+    Date.parse(passkey.lineageAt ?? passkey.createdAt) >=
+      Date.parse(user.tokensValidFrom)
   );
 }
 

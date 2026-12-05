@@ -24,8 +24,12 @@
 // Two-factor covers the web UI's sign-in only: a token used directly
 // against the API or git is a credential on its own, as before.
 
-import { checkChallenge, issueChallenge } from "../auth/challenge";
-import { hashPatSecret } from "../auth/pat";
+import {
+  challengeExpiry,
+  checkChallenge,
+  issueChallenge,
+} from "../auth/challenge";
+import { hashPatSecret, lineageOf } from "../auth/pat";
 import { isPasskeyLive } from "../auth/principal";
 import {
   clearedCookie,
@@ -44,8 +48,8 @@ import {
   type Expected,
 } from "../auth/webauthn";
 import type { Catalog } from "../catalog/catalog";
+import { MAX_PASSKEY_NAME } from "../catalog/limits";
 import {
-  MAX_PASSKEY_NAME,
   type PasskeyRecord,
   type PasskeySet,
   type UserRecord,
@@ -64,8 +68,9 @@ import { currentSession, readForm, safeNext, sameOrigin } from "./session";
 // Credentials are a few hundred bytes; an RSA key's attestation more.
 const MAX_CREDENTIAL_BYTES = 16 * 1024;
 const TIMEOUT_MS = 5 * 60 * 1000;
-// How many signed challenges a passkey remembers.
-const USED_KEPT = 4;
+// The most fresh signed challenges a passkey keeps: past that, it signs
+// no one in until some expire (64 sign-ins in 5 minutes is no person).
+const USED_KEPT = 64;
 const ALGORITHMS = [-7, -8, -257] as const;
 // A credential id: base64url, at most 1023 bytes.
 export const CREDENTIAL_ID = /^[A-Za-z0-9_-]{16,1400}$/;
@@ -354,6 +359,7 @@ export const addPasskey: ApiHandler = async (context) => {
     key: registered.key,
     signCount: registered.signCount,
     createdAt: new Date().toISOString(),
+    lineageAt: lineageOf(principal.pat),
     patId: principal.pat.id,
   };
   const outcome = await context.catalog.addPasskey(
@@ -552,11 +558,17 @@ async function checkAssertion(
     const before = current.passkeys[at];
     if (before === undefined || before.used?.includes(challenge) === true)
       return current;
+    // Only challenges that could still pass need remembering.
+    const now = Date.now();
+    const fresh = (before.used ?? []).filter(
+      (used) => (challengeExpiry(used) ?? 0) > now,
+    );
+    if (fresh.length >= USED_KEPT) return current;
     passkey = {
       ...before,
       signCount: Math.max(before.signCount, signCount),
       lastUsedAt: new Date().toISOString(),
-      used: [...(before.used ?? []), challenge].slice(-USED_KEPT),
+      used: [...fresh, challenge],
     };
     return {
       ...current,
