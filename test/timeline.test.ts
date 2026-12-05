@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { Catalog } from "../src/catalog/catalog";
 import { artifactsRepoName } from "../src/catalog/model";
 import { StrataClient } from "../src/catalog/stratadb";
-import { describeTimeline } from "../src/ui/views";
+import { ago, describeTimeline, plural } from "../src/ui/views";
 import { timelineEntry } from "../src/events/timeline";
 import {
   basic,
@@ -255,5 +255,20 @@ describe("timelines", () => {
         })
       ).status,
     ).toBe(404);
+  });
+});
+
+describe("relative times", () => {
+  const now = Date.parse("2026-12-05T12:00:00Z");
+  it("says how long ago, and reads a clock behind the server's as now", () => {
+    expect(ago("2026-12-05T11:59:30Z", now)).toBe("just now");
+    expect(ago("2026-12-05T12:05:00Z", now)).toBe("just now");
+    expect(ago("2026-12-05T11:59:00Z", now)).toBe("1 minute ago");
+    expect(ago("2026-12-05T09:00:00Z", now)).toBe("3 hours ago");
+    expect(ago("2026-12-04T11:00:00Z", now)).toBe("yesterday");
+    expect(ago("2026-11-30T12:00:00Z", now)).toBe("5 days ago");
+    expect(ago("2026-01-02T12:00:00Z", now)).toBe("on Jan 2, 2026");
+    expect(plural(1, "commit")).toBe("1 commit");
+    expect(plural(2, "reply", "replies")).toBe("2 replies");
   });
 });

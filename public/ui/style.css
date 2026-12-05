@@ -1084,24 +1084,6 @@ main details.new ~ details.new > summary {
 main details.new ~ details.new > summary:hover {
   background: var(--btn-hover);
 }
-/* The row of a pull request's own actions: review, draft, close. */
-.pull-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 0.5rem;
-  margin-top: 1.5rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--line-soft);
-}
-.pull-actions > form.write,
-.pull-actions > details {
-  margin: 0;
-}
-.pull-actions > details[open] {
-  flex-basis: 100%;
-  order: 1;
-}
 main details[open] > form,
 main details[open] > div {
   margin-top: 0.75rem;
@@ -1110,11 +1092,6 @@ main details[open] > div {
   border-radius: var(--radius);
   background: var(--bg);
   box-shadow: var(--shadow);
-}
-.issue-forms {
-  border-top: 1px solid var(--line-soft);
-  margin-top: 1.5rem;
-  padding-top: 0.5rem;
 }
 .actions {
   display: flex;
@@ -1463,9 +1440,6 @@ progress {
   div.diff > .inline-form {
     margin-left: 0.75rem;
   }
-}
-.pull-actions:empty {
-  display: none;
 }
 
 /* Code owners of a changed file, after its counts. */
@@ -1904,8 +1878,8 @@ time[title]:hover {
   width: 100%;
   justify-content: flex-start;
 }
-.sidebar .reviewers p {
-  margin: 0 0 0.5rem;
+.small {
+  font-size: 0.85rem;
 }
 
 /* The reaction picker's button: a face, not a disclosure arrow. */
@@ -2007,6 +1981,9 @@ time[title]:hover {
   .profile-name {
     margin-top: 0 !important;
   }
+}
+.profile.embedded {
+  grid-template-columns: minmax(0, 1fr);
 }
 .profile-repos > h2 {
   margin: 0 0 0.75rem;

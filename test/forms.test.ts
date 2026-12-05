@@ -1190,7 +1190,16 @@ describe("web UI forms", () => {
     expect(owner.html).toContain(">Organization</p>");
     expect(owner.html).toContain(`href="/settings/orgs/${org}"`);
     // A user's own page is still a page, not a 404.
-    expect((await page(browser, `/${admin.login}`)).status).toBe(200);
+    const userPage = await page(browser, `/${admin.login}`);
+    expect(userPage.status).toBe(200);
+    expect(userPage.html).toContain(">User</p>");
+    expect(owner.html).not.toContain(">User</p>");
+    // The front page lists the viewer's repositories without a second
+    // profile card under its greeting.
+    const home = await page(browser, "/");
+    expect(home.html).toContain("Welcome back, ");
+    expect(home.html).toContain("Your repositories");
+    expect(home.html).not.toContain("profile-card");
     // Add a member, then make them an admin.
     const other = await createUser();
     const add = (fields: Record<string, string>) =>
