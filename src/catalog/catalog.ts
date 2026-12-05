@@ -66,6 +66,7 @@ import {
   type PushRecord,
   type RepoRecord,
   type RepoRef,
+  type IssueTransfer,
   type MilestoneIssue,
   type MilestoneRecord,
   type StarEntry,
@@ -88,6 +89,7 @@ import {
   MAX_HOOK_DELIVERIES,
   type ReleaseRecord,
   type ReleaseSummary,
+  TRANSFER_FREEZE_MS,
   transferBlock,
 } from "./model";
 import {
@@ -96,6 +98,8 @@ import {
   StrataClient,
   StrataConflict,
   withRetry,
+  type CommitRead,
+  type CommitWrite,
   type Versioned,
 } from "./stratadb";
 
@@ -1936,6 +1940,100 @@ export class Catalog {
         ],
       );
       return next;
+    });
+  }
+
+  // Records on a frozen issue where its transfer `id` moved it, in one
+  // transaction with what it leaves: its place in its milestone's index
+  // and among the repository's pinned issues. Refused when the freeze is
+  // no longer this transfer's or has expired (writes may have come in).
+  async recordTransfer(
+    repo: RepoRef,
+    number: number,
+    id: string,
+    transferred: IssueTransfer,
+  ): Promise<IssueRecord> {
+    return withRetry(RETRIES, async () => {
+      const issueKey = keys.repoIssue(repo, number);
+      const metaKey = keys.repoHomeMeta(repo);
+      const [rawIssue, rawMeta] = await Promise.all([
+        this.#db.get(issueKey),
+        this.#db.get(metaKey),
+      ]);
+      const issue = parse<IssueRecord>(rawIssue);
+      const meta = parse<RepoRecord>(rawMeta);
+      if (
+        issue === null ||
+        meta === null ||
+        meta.value.generation !== repo.generation
+      )
+        throw new HttpError("not_found", "issue not found");
+      const freeze = issue.value.transferring;
+      if (
+        freeze?.id !== id ||
+        Date.now() - Date.parse(freeze.at) >= TRANSFER_FREEZE_MS
+      )
+        throw new HttpError(
+          "conflict",
+          "the transfer took too long and was given up; try again",
+        );
+      const { transferring: _done, milestone, ...rest } = issue.value;
+      const next: IssueRecord = { ...rest, transferred };
+      const reads: CommitRead[] = [
+        { key: issueKey, version: issue.version },
+        { key: metaKey, version: meta.version },
+      ];
+      const writes: CommitWrite[] = [
+        { key: issueKey, value: JSON.stringify(next) },
+      ];
+      const pinned = meta.value.pinnedIssues ?? [];
+      if (pinned.includes(number)) {
+        const left = pinned.filter((each) => each !== number);
+        const { pinnedIssues: _all, ...without } = meta.value;
+        writes.push({
+          key: metaKey,
+          value: JSON.stringify(
+            left.length > 0 ? { ...without, pinnedIssues: left } : without,
+          ),
+        });
+      }
+      if (milestone !== undefined) {
+        const indexKey = keys.milestoneIssues(repo, milestone);
+        const index = parse<MilestoneIssue[]>(await this.#db.get(indexKey));
+        const entries = index?.value ?? [];
+        if (entries.some((entry) => entry.n === number)) {
+          reads.push({ key: indexKey, version: index?.version ?? null });
+          writes.push({
+            key: indexKey,
+            value: JSON.stringify(
+              entries.filter((entry) => entry.n !== number),
+            ),
+          });
+        }
+      }
+      await this.#db.commit(reads, writes);
+      return next;
+    });
+  }
+
+  // Adds logins to a thread's subscribers (a transferred issue's, on its
+  // copy), keeping the newest MAX_THREAD_SUBSCRIBERS.
+  async addThreadSubscribers(
+    repo: RepoRef,
+    kind: NotificationKind,
+    number: number,
+    logins: readonly string[],
+  ): Promise<void> {
+    if (logins.length === 0) return;
+    await withRetry(RETRIES, async () => {
+      const key = keys.threadSubscribers(repo, kind, number);
+      const current = parse<string[]>(await this.#db.get(key));
+      const names = current?.value ?? [];
+      const next = [...new Set([...logins, ...names])].slice(
+        -MAX_THREAD_SUBSCRIBERS,
+      );
+      if (JSON.stringify(next) === JSON.stringify(names)) return;
+      await this.#db.put(key, JSON.stringify(next), writeOptions(current));
     });
   }
 

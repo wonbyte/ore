@@ -7,6 +7,7 @@ import { env, runDurableObjectAlarm } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { Catalog } from "../src/catalog/catalog";
 import { artifactsRepoName } from "../src/catalog/model";
+import { recordTimelines } from "../src/events/timeline";
 import { StrataClient } from "../src/catalog/stratadb";
 import {
   BASE,
@@ -114,6 +115,14 @@ describe("issue transfers", () => {
       }),
     );
 
+    const repoARecord = await catalog.getRepo(owner.login, a);
+    await catalog.addThreadSubscriber(
+      repoARecord!,
+      "issue",
+      number,
+      writer.login,
+    );
+
     // The writer cannot write the other repository.
     expect(
       (
@@ -206,12 +215,119 @@ describe("issue transfers", () => {
       );
       const { events } = (await ok(
         await call("GET", `/api/repos/${to}/issues/${moved.number}/timeline`),
-      )) as { events: { action: string }[] };
+      )) as { events: { action: string; at: string }[] };
       return events.some((each) => each.action === "transferred")
         ? events
         : undefined;
     });
     expect(events.at(-1)?.action).toBe("transferred");
+
+    // Its subscribers who can read the new repository follow it.
+    const repoBRecord = await catalog.getRepo(owner.login, b);
+    expect(
+      await catalog.getThreadSubscribers(repoBRecord!, "issue", moved.number),
+    ).toContain(writer.login);
+    // An entry of what happened before the move, recorded only now, is
+    // forwarded to the copy.
+    const late = new Date(Date.parse(events[0]!.at) - 1000).toISOString();
+    await recordTimelines(catalog, [
+      {
+        type: "issue",
+        action: "labeled",
+        owner: owner.login,
+        repo: a,
+        generation: repoARecord!.generation,
+        number,
+        by: owner.login,
+        at: late,
+        labels: ["late"],
+        requestId: "test",
+      },
+    ]);
+    const forwarded = await catalog.getTimeline(
+      repoBRecord!,
+      "issue",
+      moved.number,
+    );
+    expect(forwarded.some((entry) => entry.at === late)).toBe(true);
+  });
+
+  it("gives up a transfer whose freeze expired, and pins nothing frozen", async () => {
+    const owner = await createUser();
+    const [a, b] = await Promise.all([createRepo(owner), createRepo(owner)]);
+    const repoA = (await catalog.getRepo(owner.login, a))!;
+    const repoB = (await catalog.getRepo(owner.login, b))!;
+    const { number } = await newIssue(owner, `${owner.login}/${a}`, {
+      title: "frozen",
+    });
+    const freeze = (at: string) =>
+      catalog.updateIssue(
+        repoA,
+        number,
+        (current) => ({
+          ...current,
+          transferring: { id: "t1", at, by: owner.login },
+        }),
+        { touch: false, transfer: "t1" },
+      );
+    await freeze(new Date().toISOString());
+    // Frozen: no pin, no comment.
+    expect(
+      (
+        await call(
+          "PUT",
+          `/api/repos/${owner.login}/${a}/issues/${number}/pin`,
+          {
+            token: owner.token,
+          },
+        )
+      ).status,
+    ).toBe(409);
+    expect(
+      (
+        await call(
+          "POST",
+          `/api/repos/${owner.login}/${a}/issues/${number}/comments`,
+          { token: owner.token, body: { body: "hi" } },
+        )
+      ).status,
+    ).toBe(409);
+    // Expired: writes come in again, and the transfer may not record.
+    await freeze(new Date(Date.now() - 11 * 60_000).toISOString());
+    await ok(
+      await call(
+        "POST",
+        `/api/repos/${owner.login}/${a}/issues/${number}/comments`,
+        { token: owner.token, body: { body: "after" } },
+      ),
+      201,
+    );
+    await expect(
+      catalog.recordTransfer(repoA, number, "t1", {
+        owner: owner.login,
+        name: b,
+        generation: repoB.generation,
+        number: 1,
+        at: new Date().toISOString(),
+        by: owner.login,
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    // Too many comments to move in one request.
+    await catalog.updateIssue(
+      repoA,
+      number,
+      (current) => ({ ...current, comments: 251 }),
+      { transfer: "t1" },
+    );
+    expect(
+      (
+        await call(
+          "POST",
+          `/api/repos/${owner.login}/${a}/issues/${number}/transfer`,
+          { token: owner.token, body: { name: b } },
+        )
+      ).status,
+    ).toBe(422);
   });
 
   it("refuses moves across owners, to public from private, or in place", async () => {

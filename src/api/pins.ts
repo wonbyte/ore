@@ -4,7 +4,11 @@
 // transfer; a closed issue stays pinned until a writer unpins it.
 
 import { MAX_PINNED_ISSUES } from "../catalog/limits";
-import type { IssueRecord, RepoRecord } from "../catalog/model";
+import {
+  transferBlock,
+  type IssueRecord,
+  type RepoRecord,
+} from "../catalog/model";
 import { HttpError } from "../errors";
 import { roleAtLeast } from "../git/policy";
 import { json } from "../http";
@@ -30,11 +34,8 @@ async function setPin(context: ApiContext, pinned: boolean): Promise<Response> {
   // are issues moved away or copies not yet complete.
   if (issue === null || issue.pendingTransfer !== undefined)
     throw new HttpError("not_found", "issue not found");
-  if (pinned && issue.transferred !== undefined)
-    throw new HttpError(
-      "unprocessable",
-      "the issue was transferred to another repository",
-    );
+  const blocked = pinned ? transferBlock(issue) : null;
+  if (blocked !== null) throw new HttpError("conflict", blocked);
   let changed = false;
   const updated = await context.catalog.updateRepo(
     repo,
@@ -60,6 +61,31 @@ async function setPin(context: ApiContext, pinned: boolean): Promise<Response> {
     },
     { touch: false },
   );
+  // A transfer that froze the issue after it was read above leaves the
+  // pins as they were when it recorded the move; a pin that landed after
+  // that is taken back here.
+  if (changed && pinned) {
+    const after = await context.catalog.getIssue(repo, number);
+    if (after === null || transferBlock(after) !== null) {
+      await context.catalog.updateRepo(
+        repo,
+        (current) => {
+          const list = current.pinnedIssues ?? [];
+          if (current.generation !== repo.generation || !list.includes(number))
+            return current;
+          const rest = list.filter((each) => each !== number);
+          if (rest.length > 0) return { ...current, pinnedIssues: rest };
+          const { pinnedIssues: _gone, ...without } = current;
+          return without;
+        },
+        { touch: false },
+      );
+      throw new HttpError(
+        "conflict",
+        "the issue is being transferred; try again shortly",
+      );
+    }
+  }
   if (changed)
     await emitIssue(
       context.env,

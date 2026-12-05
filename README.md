@@ -683,12 +683,15 @@ it leaves the issues list, its pin and its milestone, takes no more
 writes (409), and `GET` on it answers `transferred: true` and
 `transferredTo: { owner, name, number }`; the copy answers
 `transferredFrom`. Each is told only to callers who can read the other
-repository. Both repositories get a `transferred` event.
+repository. Both repositories get a `transferred` event, and the
+original's subscribers who can read the copy follow it. An issue with
+more than 250 comments is not transferred (one request copies them all).
 
 The two repositories' records cannot change in one transaction, so a
 transfer first freezes the original (`transferring`; writes are refused
 until it ends), makes the copy hidden (`pendingTransfer`), copies the
-comments, records the move on the original, then shows the copy. A
+comments, records the move on the original (in one transaction with
+its milestone and pin), then shows the copy. A
 transfer that stopped after recording it is completed by the next read
 of the copy; one that stopped before leaves a hidden copy and a freeze
 that ends after ten minutes.
