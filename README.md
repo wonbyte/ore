@@ -1,4 +1,4 @@
-![ore logo: a copper crystal with a git branch cut into it](https://git.wonbyte.dev/ui/logo.svg)
+![ore logo: a faceted copper crystal around a commit node](https://git.wonbyte.dev/ui/logo.svg)
 
 # ore
 
