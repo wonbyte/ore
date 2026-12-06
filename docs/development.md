@@ -66,6 +66,12 @@ from the Actions tab to deploy both Workers. By hand from a machine,
 `npm run deploy` runs the same `scripts/deploy.sh production`, which
 needs the environment variables it lists.
 
+Operator tasks on production run from the **Maintenance** workflow
+(`.github/workflows/maintenance.yml`), started by hand from the Actions
+tab on `main` with the production environment's `ADMIN_TOKEN`. Its one
+task, `reindex-search`, backfills the full-text search index
+(`scripts/reindex-search.mjs`); it is safe to run again.
+
 ### One-time setup
 
 | Where                              | Name                    | Value                                                                                                                                      |

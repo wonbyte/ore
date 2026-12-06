@@ -939,7 +939,11 @@ digits (punctuation alone, such as `->`, is left to the scan):
 - Records written before the index existed are added by the operator:
   `POST /admin/search/reindex { owner, name, before? }` indexes 50
   numbers per call, newest first; call again with `before` set to the
-  answer's `next` until it is null.
+  answer's `next` until it is null. The Maintenance workflow
+  (`reindex-search`) does this for every repository of the owners it is
+  given and of every owner on Explore (an owner in neither must be
+  named), using
+  `GET /admin/owners/:owner/repos`; it is safe to run again.
 
 Without the index or words (only qualifiers), and for repositories, a
 search reads what ore already keeps, within bounds, and the page says

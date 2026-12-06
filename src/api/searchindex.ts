@@ -4,13 +4,32 @@
 // up to PAGE numbers of the repository's issues and pull requests, newest
 // first, each document written again (or removed). Answers { indexed,
 // next }: call again with before=next until next is null.
+//
+// GET /admin/owners/:owner/repos lists an owner's repositories, private
+// ones too, so scripts/reindex-search.mjs can walk every repository of
+// the owners it is given.
 
+import { isValidName } from "../catalog/model";
 import { reindexRecord } from "../events/search";
 import { HttpError } from "../errors";
 import { json, readJson } from "../http";
-import { requireOperator, type ApiHandler } from "./handlers";
+import { param, requireOperator, type ApiHandler } from "./handlers";
 
 export const PAGE = 50;
+
+export const ownerRepos: ApiHandler = async (context) => {
+  requireOperator(context);
+  const name = param(context, "owner");
+  // A brace would change the key's hash tag: such a name owns nothing.
+  const owner = isValidName(name) ? await context.catalog.getOwner(name) : null;
+  if (owner === null) throw new HttpError("not_found", "owner not found");
+  const repos = await context.catalog.listRepos(owner.name);
+  return json({
+    owner: owner.name,
+    kind: owner.kind,
+    repos: [...repos].sort(),
+  });
+};
 
 export const reindexRepo: ApiHandler = async (context) => {
   requireOperator(context);

@@ -290,6 +290,29 @@ describe("full-text index", () => {
     expect(await done.json()).toEqual({ indexed: 1, next: null });
     expect((await search(word, user.token)).items[0]!.number).toBe(number);
   });
+
+  it("lists an owner's repositories for the operator only", async () => {
+    const user = await createUser();
+    const first = await createRepo(user);
+    const second = await createRepo(user);
+    const path = `/admin/owners/${user.login}/repos`;
+    expect((await call("GET", path)).status).toBe(401);
+    expect((await call("GET", path, { token: user.token })).status).toBe(401);
+    expect(
+      (await call("GET", "/admin/owners/nobody-here/repos", { admin: true }))
+        .status,
+    ).toBe(404);
+    expect(
+      (await call("GET", "/admin/owners/x%7D/repos", { admin: true })).status,
+    ).toBe(404);
+    const listed = await call("GET", path, { admin: true });
+    expect(listed.status).toBe(200);
+    expect(await listed.json()).toEqual({
+      owner: user.login,
+      kind: "user",
+      repos: [first, second].sort(),
+    });
+  });
   it("keeps the newer of two racing writes", async () => {
     const db = env.SEARCH!;
     const word = unique("tapir");
