@@ -18,7 +18,7 @@ import {
   type CiRunSummary,
 } from "../ci/contract";
 import { mirrorUrlProblem } from "../ci/mirror";
-import { seal } from "../ci/sealed";
+import { open, seal, type Sealed } from "../ci/sealed";
 import { catalogContext } from "../ci/secrets";
 import { startRun } from "../ci/trigger";
 import { HttpError } from "../errors";
@@ -232,6 +232,23 @@ export const putSecret: ApiHandler = async (context) => {
       "unprocessable",
       `value must be a non-empty string of at most ${MAX_CI_SECRET_BYTES} bytes`,
     );
+  // Setting a secret to the value it already holds changes nothing: no
+  // write, and its updatedAt stays the time it last really changed. Sync
+  // scripts set every secret on every run, and each write would otherwise
+  // store a fresh sealing of the same value (and keep the old one in the
+  // database's history and backups).
+  const current = (await context.catalog.readCiSecrets(repo, [name])).get(name);
+  if (
+    current !== undefined &&
+    (await openOrNull(context, current, catalogContext(repo, name))) === value
+  ) {
+    context.logger.info("ci.secret_unchanged", {
+      owner: repo.owner,
+      repo: repo.name,
+      name,
+    });
+    return noContent();
+  }
   const sealed = await seal(
     context.env.CI_SECRETS_KEY,
     "catalog",
@@ -252,6 +269,25 @@ export const putSecret: ApiHandler = async (context) => {
   });
   return noContent();
 };
+
+// The plaintext of a stored secret, or null when it cannot be opened (it
+// was sealed under an earlier CI_SECRETS_KEY): then it is simply replaced.
+async function openOrNull(
+  context: ApiContext,
+  sealed: Sealed,
+  additionalData: string,
+): Promise<string | null> {
+  try {
+    return await open(
+      context.env.CI_SECRETS_KEY,
+      "catalog",
+      sealed,
+      additionalData,
+    );
+  } catch {
+    return null;
+  }
+}
 
 export const deleteSecret: ApiHandler = async (context) => {
   const { repo } = await loadRepo(context, "admin");
@@ -309,6 +345,14 @@ export const putMirror: ApiHandler = async (context) => {
       "unprocessable",
       `set the secret ${body.tokenSecret} before the mirror that uses it`,
     );
+  // The same mirror again changes nothing; answered as it is stored.
+  const existing = await context.catalog.getMirror(repo);
+  if (
+    existing !== null &&
+    existing.url === body.url &&
+    existing.tokenSecret === body.tokenSecret
+  )
+    return json(existing);
   const mirror = {
     url: body.url,
     tokenSecret: body.tokenSecret,

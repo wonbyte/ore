@@ -1531,16 +1531,19 @@ export class Catalog {
         );
       }
     }
-    if (expected === undefined) {
-      await this.#db.put(keys.repoRules(repo), JSON.stringify(rules));
-      return;
-    }
     await withRetry(RETRIES, async () => {
       const current = parse<BranchRules>(
         await this.#db.get(keys.repoRules(repo)),
       );
-      if (!expected(current?.value ?? { rules: [] }))
+      if (expected !== undefined && !expected(current?.value ?? { rules: [] }))
         throw new HttpError("conflict", "the rules were changed meanwhile");
+      // The rules already stored: nothing to write. Sync scripts send the
+      // same rules on every run.
+      if (
+        current !== null &&
+        JSON.stringify(current.value) === JSON.stringify(rules)
+      )
+        return;
       await this.#db.put(
         keys.repoRules(repo),
         JSON.stringify(rules),
