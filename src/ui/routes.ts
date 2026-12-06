@@ -213,7 +213,12 @@ export const AppRoute = Route.union({
   }),
   Discussion: Route.make("/:owner/:name/discussions/:number", {
     params: numbered,
-    search: { ...formResult, after: Schema.optional(Schema.String) },
+    search: {
+      ...formResult,
+      after: Schema.optional(Schema.String),
+      // One thread with all its replies.
+      thread: Schema.optional(Schema.String),
+    },
   }),
   DiscussionEdit: Route.make("/:owner/:name/discussions/:number/edit", {
     params: numbered,

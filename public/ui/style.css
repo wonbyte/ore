@@ -3482,6 +3482,17 @@ form.write label.category-choice {
   border-radius: var(--radius);
   background: color-mix(in srgb, var(--open) 8%, transparent);
 }
+.thread-banner {
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--canvas);
+  font-size: 0.875rem;
+}
+.more-replies {
+  margin: 0;
+  font-size: 0.875rem;
+}
 .discussion-threads {
   display: flex;
   flex-direction: column;

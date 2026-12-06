@@ -114,6 +114,7 @@ import {
 } from "./model";
 import {
   MAX_DISCUSSION_COMMENTS,
+  MAX_DISCUSSION_REPLIES,
   MAX_DISCUSSION_UPVOTES,
   MAX_WIKI_PAGES,
   WIKI_REVISIONS,
@@ -3445,10 +3446,10 @@ export class Catalog {
     ids: readonly string[],
   ): Promise<DiscussionCommentRecord[]> {
     const comments: DiscussionCommentRecord[] = [];
-    for (let at = 0; at < ids.length; at += 16) {
+    for (let at = 0; at < ids.length; at += 32) {
       const records = await Promise.all(
         ids
-          .slice(at, at + 16)
+          .slice(at, at + 32)
           .map((id) => this.#db.get(keys.discussionComment(repo, number, id))),
       );
       for (const raw of records) {
@@ -3479,7 +3480,11 @@ export class Catalog {
     number: number,
     comment: DiscussionCommentRecord,
     check: (discussion: DiscussionRecord) => void,
-  ): Promise<DiscussionRecord> {
+  ): Promise<{
+    discussion: DiscussionRecord;
+    // The index with the new comment last.
+    entries: DiscussionCommentEntry[];
+  }> {
     return withRetry(RETRIES, async () => {
       const key = keys.discussion(repo, number);
       const indexKey = keys.discussionComments(repo, number);
@@ -3514,6 +3519,15 @@ export class Catalog {
           "unprocessable",
           `a discussion holds at most ${MAX_DISCUSSION_COMMENTS} comments; start a new one`,
         );
+      if (
+        comment.replyTo !== undefined &&
+        entries.filter((each) => each.replyTo === comment.replyTo).length >=
+          MAX_DISCUSSION_REPLIES
+      )
+        throw new HttpError(
+          "unprocessable",
+          `a comment takes at most ${MAX_DISCUSSION_REPLIES} replies; add a new comment`,
+        );
       const next: DiscussionRecord = {
         ...discussion.value,
         comments: entries.length + 1,
@@ -3539,7 +3553,7 @@ export class Catalog {
           { key: commentKey, value: JSON.stringify(comment) },
         ],
       );
-      return next;
+      return { discussion: next, entries: [...entries, entry] };
     });
   }
 

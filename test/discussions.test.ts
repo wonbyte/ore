@@ -2,8 +2,16 @@
 // upvotes, closing and locking, and who may do what.
 
 import { describe, expect, it } from "vitest";
-import { ANSWER_DELETE, DISCUSSION_THREADS_PAGE } from "../src/api/discussions";
-import { MAX_DISCUSSION_COMMENT_BYTES } from "../src/catalog/limits";
+import {
+  ANSWER_DELETE,
+  DISCUSSION_REPLIES_SHOWN,
+  DISCUSSION_THREADS_PAGE,
+  commentPlace,
+} from "../src/api/discussions";
+import {
+  MAX_DISCUSSION_COMMENT_BYTES,
+  MAX_DISCUSSION_REPLIES,
+} from "../src/catalog/limits";
 import {
   BASE,
   call,
@@ -36,6 +44,8 @@ interface Comment {
   replyTo?: string;
   deleted?: { by: string };
   replies?: Comment[];
+  replyCount?: number;
+  at?: { after: string | null; thread?: string };
 }
 
 async function fixture(visibility: "public" | "private" = "public") {
@@ -213,6 +223,98 @@ describe("discussions API", () => {
     expect((await d.comments(null, 1, "?after=nope")).status).toBe(422);
   });
 
+  it("shows a few replies per thread and finds any comment's page", async () => {
+    const { owner, repo } = await fixture();
+    const d = api(repo);
+    await d.create(owner, { title: "Why?", category: "q-a" });
+    const first = await body<Comment>(
+      await d.comment(owner, 1, { body: "First" }),
+    );
+    const replies: Comment[] = [];
+    for (let i = 0; i <= DISCUSSION_REPLIES_SHOWN; i++)
+      replies.push(
+        await body<Comment>(
+          await d.comment(owner, 1, { body: `r${i}`, replyTo: first.id }),
+        ),
+      );
+    // A reply past the shown few lives on the thread's own page.
+    expect(replies[0]?.at).toEqual({ after: null });
+    expect(replies.at(-1)?.at).toEqual({ after: null, thread: first.id });
+    const page = await body<{ comments: Comment[] }>(await d.comments(null, 1));
+    expect(page.comments[0]?.replyCount).toBe(DISCUSSION_REPLIES_SHOWN + 1);
+    expect(page.comments[0]?.replies).toHaveLength(DISCUSSION_REPLIES_SHOWN);
+    const thread = await body<{ comments: Comment[]; next: string | null }>(
+      await d.comments(null, 1, `?thread=${first.id}`),
+    );
+    expect(thread.comments.map((c) => c.id)).toEqual([first.id]);
+    expect(thread.comments[0]?.replies).toHaveLength(
+      DISCUSSION_REPLIES_SHOWN + 1,
+    );
+    expect(thread.next).toBeNull();
+    expect((await d.comments(null, 1, "?thread=nope")).status).toBe(404);
+
+    // The answer on the second page says where it is.
+    let last: Comment = first;
+    for (let i = 0; i < DISCUSSION_THREADS_PAGE; i++)
+      last = await body<Comment>(
+        await d.comment(owner, 1, { body: `more ${i}` }),
+      );
+    const one = await body<{ next: string | null }>(await d.comments(null, 1));
+    expect(last.at).toEqual({ after: one.next });
+    await d.answer(owner, 1, last.id);
+    expect(
+      (await body<{ answerAt?: unknown }>(await d.get(null, 1))).answerAt,
+    ).toEqual({ after: one.next });
+  });
+
+  it("finds a comment's page from the index alone", () => {
+    const index = [
+      { id: "a" },
+      { id: "a1", replyTo: "a" },
+      ...Array.from({ length: DISCUSSION_THREADS_PAGE }, (_, i) => ({
+        id: `t${String(i).padStart(2, "0")}`,
+      })),
+    ];
+    expect(commentPlace(index, "a")).toEqual({ after: null });
+    expect(commentPlace(index, "a1")).toEqual({ after: null });
+    const tail = `t${String(DISCUSSION_THREADS_PAGE - 1).padStart(2, "0")}`;
+    expect(commentPlace(index, tail)).toEqual({
+      after: `t${String(DISCUSSION_THREADS_PAGE - 2).padStart(2, "0")}`,
+    });
+    // An unknown id falls back to the first page.
+    expect(commentPlace(index, "zz")).toEqual({ after: null });
+  });
+
+  it("caps a thread's replies", async () => {
+    const { owner, repo } = await fixture();
+    const d = api(repo);
+    await d.create(owner, { title: "Chat", category: "general" });
+    const top = await body<Comment>(await d.comment(owner, 1, { body: "Top" }));
+    for (let i = 0; i < MAX_DISCUSSION_REPLIES; i++)
+      expect(
+        (await d.comment(owner, 1, { body: `${i}`, replyTo: top.id })).status,
+      ).toBe(201);
+    const over = await d.comment(owner, 1, {
+      body: "one more",
+      replyTo: top.id,
+    });
+    expect(over.status).toBe(422);
+    expect(await over.text()).toContain("add a new comment");
+  }, 60_000);
+
+  it("refuses an opening post whose stored form is too large", async () => {
+    const { owner, repo } = await fixture();
+    const d = api(repo);
+    // Control characters stay under the byte limit but grow sixfold in JSON.
+    const text = "\u0001".repeat(Math.floor((32 * 1024) / 3));
+    const response = await d.create(owner, {
+      title: "Big",
+      body: text,
+      category: "general",
+    });
+    expect(response.status).toBe(422);
+  });
+
   it("marks one answer, by the asker or a writer", async () => {
     const { owner, repo } = await fixture();
     const [asker, helper] = await Promise.all([createUser(), createUser()]);
@@ -343,9 +445,12 @@ describe("discussions API", () => {
 
     // Only writers lock; then only writers take part.
     expect((await d.update(author, 1, { locked: true })).status).toBe(403);
+    await d.upvote(author, 1, true);
     expect((await d.update(owner, 1, { locked: true })).status).toBe(200);
     expect((await d.comment(other, 1, { body: "hi" })).status).toBe(403);
     expect((await d.upvote(other, 1, true)).status).toBe(403);
+    // An upvote given before the lock can still be taken back.
+    expect((await d.upvote(author, 1, false)).status).toBe(200);
     expect((await d.update(author, 1, { title: "Again" })).status).toBe(403);
     expect((await d.comment(owner, 1, { body: "mod note" })).status).toBe(201);
     expect((await d.update(owner, 1, { locked: false })).status).toBe(200);
@@ -477,7 +582,21 @@ describe("discussion forms", () => {
         "location",
       ),
     ).toBe(`/${repo}/discussions/1?error=answer-delete`);
-    await post("/discussions/1/answer", { comment: "" });
+    // Comment-level forms land back on the page they came from.
+    expect(
+      (
+        await post(`/discussions/1/comments/${id}`, {
+          body: "Because!",
+          after: id,
+          thread: "../evil",
+        })
+      ).headers.get("location"),
+    ).toBe(`/${repo}/discussions/1?after=${id}#comment-${id}`);
+    expect(
+      (
+        await post("/discussions/1/answer", { comment: "", was: id })
+      ).headers.get("location"),
+    ).toBe(`/${repo}/discussions/1#comment-${id}`);
     await post("/discussions/1/upvote", { on: "1" });
     await post("/discussions/1/state", { state: "closed" });
     await post("/discussions/1/edit", {

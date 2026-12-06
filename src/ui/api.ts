@@ -1390,6 +1390,7 @@ export class GetDiscussionComments extends Query.Service<GetDiscussionComments>(
       ...RepoArgs,
       number: Schema.Number,
       after: Schema.optional(Schema.String),
+      thread: Schema.optional(Schema.String),
     },
     success: DiscussionComments,
     error: ApiError,
@@ -1399,9 +1400,9 @@ export class GetDiscussionComments extends Query.Service<GetDiscussionComments>(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const ore = yield* Ore;
-      return ({ owner, name, number, after }) =>
+      return ({ owner, name, number, after, thread }) =>
         ore.get(
-          `${repoPath(owner, name)}/discussions/${number}/comments${query({ after })}`,
+          `${repoPath(owner, name)}/discussions/${number}/comments${query({ after, thread })}`,
           DiscussionComments,
         );
     }),

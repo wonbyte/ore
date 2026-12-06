@@ -879,10 +879,16 @@ export const Discussions = Schema.Struct({
   next: Schema.NullOr(Schema.Number),
 });
 export type Discussions = typeof Discussions.Type;
+// Where a comment shows: its page of comments, or its thread's view.
+const CommentPlace = Schema.Struct({
+  after: Schema.NullOr(Schema.String),
+  thread: Schema.optional(Schema.String),
+});
 export const Discussion = Schema.Struct({
   ...discussionFields,
   body: Schema.String,
   upvoted: Schema.Boolean,
+  answerAt: Schema.optional(CommentPlace),
 });
 export type Discussion = typeof Discussion.Type;
 const commentFields = {
@@ -898,6 +904,8 @@ export const DiscussionReply = Schema.Struct(commentFields);
 export type DiscussionReply = typeof DiscussionReply.Type;
 export const DiscussionThread = Schema.Struct({
   ...commentFields,
+  // All its replies; a page shows the first few.
+  replyCount: Schema.Number,
   replies: Schema.Array(DiscussionReply),
 });
 export type DiscussionThread = typeof DiscussionThread.Type;

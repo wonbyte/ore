@@ -32,9 +32,15 @@ export const WIKI_REVISIONS = 30;
 // (UTF-8 bytes), comments and replies per discussion, and upvoters.
 export const MAX_DISCUSSION_TITLE = 256;
 export const MAX_DISCUSSION_BODY_BYTES = 32 * 1024;
+// The opening post as stored, JSON-encoded (as MAX_WIKI_BODY_STORED_BYTES).
+export const MAX_DISCUSSION_BODY_STORED_BYTES = 56 * 1024;
 export const MAX_DISCUSSION_COMMENT_BYTES = 8 * 1024;
 export const MAX_DISCUSSION_COMMENTS = 1000;
-export const MAX_DISCUSSION_UPVOTES = 1000;
+// Replies under one top-level comment, so a thread reads in one page.
+export const MAX_DISCUSSION_REPLIES = 100;
+// Upvoters' logins are one value: 900 of the longest (63 characters, with
+// quotes and a comma) stay under MAX_VALUE_BYTES.
+export const MAX_DISCUSSION_UPVOTES = 900;
 // The kinds of discussion, in the order they are offered. Only writers
 // start announcements; only Q&A has answers.
 export const DISCUSSION_CATEGORIES = [

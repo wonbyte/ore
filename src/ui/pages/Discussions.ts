@@ -121,10 +121,15 @@ function isWriter(
   );
 }
 
-function discussionHref(params: Params, number: number, after?: string) {
+function discussionHref(
+  params: Params,
+  number: number,
+  after?: string | null,
+  thread?: string,
+) {
   return AppRoute.Discussion.href({
     params: { ...params, number },
-    search: { after },
+    search: { after: after ?? undefined, thread },
   });
 }
 
@@ -416,13 +421,20 @@ export const DiscussionsPage = Html.component({
                         h.p
                           .class("muted")
                           .children(
-                            "Discussions are for questions, ideas and news: conversations that are not work to track.",
+                            value.next !== null
+                              ? "None on this page match the filter; older discussions may."
+                              : "Discussions are for questions, ideas and news: conversations that are not work to track.",
                           ),
                         canStart
                           ? h.a
                               .class("button", "primary")
                               .attr("href", newHref)
                               .children("New discussion")
+                          : null,
+                        value.next !== null || h.props.before !== undefined
+                          ? pager(h, h.props.before, value.next, (before) =>
+                              href({}, before),
+                            )
                           : null,
                       )
                   : h.div(
@@ -531,11 +543,28 @@ export const DiscussionFormPage = Html.component({
             ? base(params)
             : `${base(params)}/${discussion.number}/edit`,
           session.csrf,
-          categoryPicker(
-            h,
-            chosen === "announcements" && !writer ? "general" : chosen,
-            writer,
-          ),
+          // An announcement's author who no longer has write access can
+          // still edit it, but cannot move it out of or into Announcements.
+          ...(discussion !== null && chosen === "announcements" && !writer
+            ? [
+                h.input.attrs({
+                  type: "hidden",
+                  name: "category",
+                  value: "announcements",
+                }),
+                h.p
+                  .class("muted")
+                  .children(
+                    "Category: Announcements. Only people with write access can change it.",
+                  ),
+              ]
+            : [
+                categoryPicker(
+                  h,
+                  chosen === "announcements" && !writer ? "general" : chosen,
+                  writer,
+                ),
+              ]),
           h.label.attr("for", "discussion-title").children("Title"),
           h.input
             .attrs({
@@ -634,6 +663,7 @@ export const DiscussionPage = Html.component({
     name: Schema.String,
     number: Schema.Number,
     after: Schema.optional(Schema.String),
+    thread: Schema.optional(Schema.String),
     error: Schema.optional(Schema.String),
   }),
   model: Schema.Null,
@@ -659,6 +689,7 @@ export const DiscussionPage = Html.component({
         name: props.name,
         number: props.number,
         after: props.after,
+        thread: props.thread,
       }),
     },
   },
@@ -674,7 +705,21 @@ export const DiscussionPage = Html.component({
     view: (h) => {
       const params = { owner: h.props.owner, name: h.props.name };
       const number = h.props.number;
-      const here = discussionHref(params, number, h.props.after);
+      const here = discussionHref(
+        params,
+        number,
+        h.props.after,
+        h.props.thread,
+      );
+      // Where this page is in the comments, carried by every comment-level
+      // form so the redirect lands back on the same page.
+      const place: Record<string, string> = {};
+      if (h.props.after !== undefined) place.after = h.props.after;
+      if (h.props.thread !== undefined) place.thread = h.props.thread;
+      const placeInputs = () =>
+        Object.entries(place).map(([name, value]) =>
+          h.input.key(`place-${name}`).attrs({ type: "hidden", name, value }),
+        );
       const action = `${base(params)}/${number}`;
       const session = sessionOf(h.queries.session);
       const writer = isWriter(session, h.queries.repo);
@@ -704,7 +749,7 @@ export const DiscussionPage = Html.component({
               h,
               target,
               session.csrf,
-              ...Object.entries(fields).map(([name, value]) =>
+              ...Object.entries({ ...place, ...fields }).map(([name, value]) =>
                 h.input.key(name).attrs({ type: "hidden", name, value }),
               ),
               h.button
@@ -724,7 +769,10 @@ export const DiscussionPage = Html.component({
         if (topLevel && canAnswer)
           tools.push(
             discussion?.answer?.id === comment.id
-              ? tool(`${action}/answer`, "Unmark as answer", { comment: "" })
+              ? tool(`${action}/answer`, "Unmark as answer", {
+                  comment: "",
+                  was: comment.id,
+                })
               : tool(`${action}/answer`, "Mark as answer", {
                   comment: comment.id,
                 }),
@@ -755,6 +803,7 @@ export const DiscussionPage = Html.component({
                 h,
                 `${action}/comments/${comment.id}`,
                 session.csrf,
+                ...placeInputs(),
                 h.label
                   .attr("for", `edit-${comment.id}`)
                   .class("visually-hidden")
@@ -834,6 +883,20 @@ export const DiscussionPage = Html.component({
               ? null
               : h.div.class("discussion-replies").children(
                   comment.replies.map(reply),
+                  comment.replyCount > comment.replies.length
+                    ? h.p
+                        .class("more-replies")
+                        .children(
+                          h.a
+                            .attr(
+                              "href",
+                              `${discussionHref(params, number, undefined, comment.id)}#comment-${comment.id}`,
+                            )
+                            .children(
+                              `Show all ${plural(comment.replyCount, "reply", "replies")}`,
+                            ),
+                        )
+                    : null,
                   canTalk && comment.deleted === undefined && session !== null
                     ? h.details.class("reply-box").children(
                         h.summary(
@@ -845,6 +908,7 @@ export const DiscussionPage = Html.component({
                           h,
                           `${action}/comments`,
                           session.csrf,
+                          ...placeInputs(),
                           h.input.attrs({
                             type: "hidden",
                             name: "replyTo",
@@ -877,7 +941,7 @@ export const DiscussionPage = Html.component({
       };
 
       const upvote = (value: Discussion) =>
-        joins && session !== null && !lockedOut
+        joins && session !== null && (!lockedOut || value.upvoted)
           ? writeForm(
               h,
               `${action}/upvote`,
@@ -921,13 +985,26 @@ export const DiscussionPage = Html.component({
         onFailure: (result) => failed(h, result, "comments", here),
         onSuccess: ({ value }) =>
           h.div(
-            h.props.after === undefined
-              ? null
-              : h.p(
-                  h.a
-                    .attr("href", discussionHref(params, number))
-                    .children("Back to the first comments"),
-                ),
+            h.props.thread !== undefined
+              ? h.p
+                  .class("thread-banner")
+                  .attr("role", "note")
+                  .children(
+                    "Showing one thread with all its replies. ",
+                    h.a
+                      .attr("href", discussionHref(params, number))
+                      .children("Back to the discussion"),
+                  )
+              : h.props.after === undefined
+                ? null
+                : h.p(
+                    h.a
+                      .attr("href", discussionHref(params, number))
+                      .children("Back to the first comments"),
+                  ),
+            value.comments.length === 0 && h.props.after !== undefined
+              ? h.p.class("muted").children("No more comments on this page.")
+              : null,
             value.comments.map(thread),
             value.next === null
               ? null
@@ -985,7 +1062,7 @@ export const DiscussionPage = Html.component({
                         }),
                         h.p
                           .class("form-hint")
-                          .children("Markdown is supported: @mention people."),
+                          .children("Markdown is supported."),
                       ),
                       h.div.class("comment-box-actions").children(
                         h.button
@@ -1113,7 +1190,12 @@ export const DiscussionPage = Html.component({
                         .children(
                           "Answered: ",
                           h.a
-                            .attr("href", `#comment-${discussion.answer.id}`)
+                            .attr(
+                              "href",
+                              discussion.answerAt === undefined
+                                ? `#comment-${discussion.answer.id}`
+                                : `${discussionHref(params, number, discussion.answerAt.after, discussion.answerAt.thread)}#comment-${discussion.answer.id}`,
+                            )
                             .children("see the marked answer"),
                           ` (chosen by ${discussion.answer.by}).`,
                         ),
