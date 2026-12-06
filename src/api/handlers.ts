@@ -357,8 +357,6 @@ interface CreateUserBody {
   owner?: unknown;
 }
 
-// Creates a user and the first token they will use. Operator only: ore
-// has no self sign-up in v1.
 // GET /admin/reserved-owners: which reserved names (paths ore's own pages
 // use, RESERVED_OWNER_NAMES) an existing user or organisation already
 // holds. A name reserved after an owner took it would hide that owner's
@@ -378,6 +376,8 @@ export const reservedOwners: ApiHandler = async (context) => {
   });
 };
 
+// Creates a user and the first token they will use. Operator only: ore
+// has no self sign-up in v1.
 export const createUser: ApiHandler = async (context) => {
   requireOperator(context);
   const body = await readJson<CreateUserBody>(context.request);
