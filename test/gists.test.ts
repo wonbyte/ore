@@ -8,6 +8,8 @@ import {
   MAX_GIST_BYTES,
   MAX_GIST_FILES,
 } from "../src/catalog/limits";
+import { clipJson, GIST_ENTRY_TEXT_BYTES } from "../src/catalog/catalog";
+import { byteLength } from "../src/catalog/stratadb";
 import { isHttpError } from "../src/errors";
 import { BASE, call, createUser, type TestUser } from "./helpers/api";
 
@@ -118,6 +120,21 @@ describe("gist files", () => {
     expect(parseFiles([{ name: " a.txt ", content: "one\r\ntwo" }])).toEqual([
       { name: "a.txt", content: "one\ntwo" },
     ]);
+  });
+});
+
+describe("gist list entries", () => {
+  it("cut text to a stored size, never inside a character", () => {
+    expect(clipJson("short", 240)).toBe("short");
+    const emoji = "😀".repeat(100);
+    const cut = clipJson(emoji, GIST_ENTRY_TEXT_BYTES);
+    expect(byteLength(JSON.stringify(cut))).toBeLessThanOrEqual(
+      GIST_ENTRY_TEXT_BYTES,
+    );
+    expect(cut.endsWith("…")).toBe(true);
+    expect([...cut.slice(0, -1)].every((c) => c === "😀")).toBe(true);
+    const quotes = clipJson('"'.repeat(200), 240);
+    expect(byteLength(JSON.stringify(quotes))).toBeLessThanOrEqual(240);
   });
 });
 
@@ -335,6 +352,13 @@ describe("gist forms", () => {
       ["b.txt", "b"],
     ]);
 
+    const unversioned = await post(`/gists/${owner.login}/${id}`, [
+      ["name", "a.txt"],
+      ["content", "x"],
+    ]);
+    expect(unversioned.headers.get("location")).toBe(
+      `/gists/${owner.login}/${id}/edit?error=invalid`,
+    );
     const stale = await post(`/gists/${owner.login}/${id}`, [
       ["version", "0"],
       ["name", "a.txt"],
@@ -388,6 +412,10 @@ describe("gist pages", () => {
     expect(page.status).toBe(200);
     const html = await page.text();
     expect(html).toContain("deploy.sh");
+    // Each file's anchor is unique by its place.
+    expect(html).toContain('id="file-1-deploy-sh"');
+    expect(html).toContain('id="file-2-notes-md"');
+    expect(html).toContain('id="file-1-deploy-sh-L1"');
     expect(html).toContain("<strong>wrangler</strong>");
     expect(html).toContain(
       `/api/gists/${owner.login}/${gist.id}/raw/deploy.sh`,
@@ -400,4 +428,47 @@ describe("gist pages", () => {
       (await call("GET", `/gists/${owner.login}/${gist.id}/revisions`)).status,
     ).toBe(200);
   });
+});
+
+describe("gist review fixes", () => {
+  it("keeps fields sent as null, and fits a full list of wide entries", async () => {
+    const owner = await createUser();
+    const wide = "😀".repeat(100);
+    const first = await body<Gist>(
+      await create(owner, {
+        description: wide,
+        public: true,
+        files: [{ name: wide, content: "x" }],
+      }),
+    );
+    const path = `${owner.login}/${first.id}`;
+    const kept = await body<Gist>(
+      await update(owner, path, {
+        public: null,
+        description: null,
+        files: [{ name: "b.txt", content: "y" }],
+      }),
+    );
+    expect(kept).toMatchObject({ public: true, description: wide });
+    // A user's whole allowance of gists fits, whatever their names.
+    for (let i = 1; i < 100; i++)
+      expect(
+        (
+          await create(owner, {
+            description: `${wide.slice(0, -4)}${String(i).padStart(2, "0")}`,
+            files: [
+              {
+                name: `${wide.slice(0, -4)}${String(i).padStart(2, "0")}`,
+                content: "x",
+              },
+            ],
+          })
+        ).status,
+      ).toBe(201);
+    const over = await create(owner, {
+      files: [{ name: "one-more", content: "x" }],
+    });
+    expect(over.status).toBe(422);
+    expect(await over.text()).toContain("at most 100 gists");
+  }, 60_000);
 });

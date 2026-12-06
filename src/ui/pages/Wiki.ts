@@ -470,8 +470,13 @@ export const WikiPageView = Html.component({
 
 // ---- the editor -------------------------------------------------------------
 
+// What is being written: the text, and the version it was begun from,
+// which the save names (a refresh of the page while it is edited must not
+// move it, or a save would overwrite someone else's unawares).
+const WikiDraft = Schema.Struct({ text: Schema.String, from: Schema.Number });
+
 const WikiEditMessage = UiSchema.TaggedEnum({
-  Edited: { value: Schema.String },
+  Edited: { draft: WikiDraft },
 });
 
 export const WikiEditPage = Html.component({
@@ -485,9 +490,9 @@ export const WikiEditPage = Html.component({
     title: Schema.optional(Schema.String),
     error: Schema.optional(Schema.String),
   }),
-  // The text being written; null until typed in, when the saved text
-  // shows.
-  model: Schema.NullOr(Schema.String),
+  // Null until something is typed: until then the page as it is now
+  // shows, and the save names its version.
+  model: Schema.NullOr(WikiDraft),
   message: WikiEditMessage,
   queries: {
     session: { query: CurrentSession, args: () => ({}) },
@@ -507,7 +512,7 @@ export const WikiEditPage = Html.component({
   .make({
     init: () => null,
     update: {
-      Edited: (_$, { value }) => value,
+      Edited: (_$, { draft }) => draft,
     },
     head: ({ props }) => [
       Head.title(
@@ -532,7 +537,10 @@ export const WikiEditPage = Html.component({
       const form = (page: WikiPage | null) => {
         if (session === null) return null;
         const saved = page?.body ?? "";
-        const text = draft ?? saved;
+        const text = draft?.text ?? saved;
+        const from = draft?.from ?? page?.version ?? 0;
+        const edited = (value: string) =>
+          WikiEditMessage.Edited({ draft: { text: value, from } });
         const title = page?.title ?? h.props.title ?? "";
         const key = draftKey(params, page?.slug ?? null);
         const cancel =
@@ -550,7 +558,7 @@ export const WikiEditPage = Html.component({
                   h.input.attrs({
                     type: "hidden",
                     name: "version",
-                    value: String(page.version),
+                    value: String(from),
                   }),
                 ]),
             h.label.attr("for", "wiki-title").children("Title"),
@@ -569,7 +577,9 @@ export const WikiEditPage = Html.component({
                   key: `${key}:title`,
                   restore: h.props.error !== undefined,
                 }).pipe(Mount.map(() => Component.noop)),
-              ),
+              )
+              // A title changed fixes the version the save names.
+              .on("input", () => edited(text)),
             ...(page === null
               ? [
                   h.p
@@ -590,7 +600,7 @@ export const WikiEditPage = Html.component({
                   restore: h.props.error !== undefined,
                 }).pipe(Mount.map(() => Component.noop)),
               )
-              .on("input", ({ value }) => WikiEditMessage.Edited({ value })),
+              .on("input", ({ value }) => edited(value)),
             h.label
               .attr("for", "wiki-message")
               .children("Note about this change (optional)"),

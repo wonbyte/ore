@@ -289,14 +289,14 @@ export const UserGistsPage = Html.component({
 
 // ---- one gist -----------------------------------------------------------------
 
-// An id for a file's part of the page: its name, made safe for a URL
-// fragment, and unique within the gist by its place.
-function fileAnchor(name: string, index: number): string {
+// An id for a file's part of the page: its place in the gist (which makes
+// it unique), then its name made safe for a URL fragment.
+export function fileAnchor(name: string, index: number): string {
   const slug = name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
-  return `file-${slug === "" ? String(index + 1) : slug}`;
+  return `file-${index + 1}${slug === "" ? "" : `-${slug}`}`;
 }
 
 function fileBody<Msg>(
@@ -635,8 +635,13 @@ export const GistRevisionsPage = Html.component({
 const Slot = Schema.Struct({ name: Schema.String, content: Schema.String });
 type Slot = typeof Slot.Type;
 
+// What is being written: the files, and the version they were begun
+// from (0 for a new gist), which the save names so that a save made while
+// someone else saved is refused rather than overwriting their change.
+const Draft = Schema.Struct({ slots: Schema.Array(Slot), from: Schema.Number });
+
 const GistEditMessage = UiSchema.TaggedEnum({
-  Set: { slots: Schema.Array(Slot) },
+  Set: { draft: Draft },
 });
 
 // What the editor kept in the tab, if it is the shape it writes.
@@ -752,8 +757,9 @@ export const GistEditPage = Html.component({
     id: Schema.optional(Schema.String),
     error: Schema.optional(Schema.String),
   }),
-  // The files being written; null until changed, when the saved ones show.
-  model: Schema.NullOr(Schema.Array(Slot)),
+  // Null until something is changed: until then the gist as it is now
+  // shows, and the save names its latest version.
+  model: Schema.NullOr(Draft),
   message: GistEditMessage,
   queries: {
     session: { query: CurrentSession, args: () => ({}) },
@@ -769,7 +775,7 @@ export const GistEditPage = Html.component({
   .make({
     init: () => null,
     update: {
-      Set: (_$, { slots }) => slots,
+      Set: (_$, { draft }) => draft,
     },
     head: ({ props }) => [
       Head.title(props.id === undefined ? "New gist" : "Edit gist"),
@@ -785,12 +791,15 @@ export const GistEditPage = Html.component({
       const form = (gist: Gist | null) => {
         if (session === null) return null;
         const slots: readonly Slot[] =
-          draft ??
+          draft?.slots ??
           (gist === null
             ? [{ name: "", content: "" }]
             : gist.files.map(({ name, content }) => ({ name, content })));
+        // Fixed at the first change: a later refresh of the gist (another
+        // tab saved it) must not move it.
+        const from = draft?.from ?? gist?.latest ?? 0;
         const set = (next: readonly Slot[]) =>
-          GistEditMessage.Set({ slots: next });
+          GistEditMessage.Set({ draft: { slots: next, from } });
         const change = (index: number, part: Partial<Slot>) =>
           set(
             slots.map((slot, at) =>
@@ -813,7 +822,7 @@ export const GistEditPage = Html.component({
                 h.input.attrs({
                   type: "hidden",
                   name: "version",
-                  value: String(gist.latest),
+                  value: String(from),
                 }),
               ]),
           h.input
@@ -830,13 +839,15 @@ export const GistEditPage = Html.component({
           h.label
             .attr("for", "gist-description")
             .children("Description (optional)"),
-          h.input.attrs({
-            id: "gist-description",
-            name: "description",
-            maxlength: String(MAX_GIST_DESCRIPTION),
-            placeholder: "What this gist is for",
-            value: gist?.description ?? "",
-          }),
+          h.input
+            .attrs({
+              id: "gist-description",
+              name: "description",
+              maxlength: String(MAX_GIST_DESCRIPTION),
+              placeholder: "What this gist is for",
+              value: gist?.description ?? "",
+            })
+            .on("input", () => set(slots)),
           h.div.class("gist-editor-files").children(
             slots.map((slot, index) =>
               h.div
@@ -857,8 +868,8 @@ export const GistEditPage = Html.component({
                         maxlength: "100",
                         autocomplete: "off",
                         spellcheck: "false",
-                        value: slot.name,
                       })
+                      .value(slot.name)
                       .on("input", ({ value }) =>
                         change(index, { name: value }),
                       ),
@@ -910,21 +921,25 @@ export const GistEditPage = Html.component({
               h.fieldset.class("gist-visibility").children(
                 h.legend.class("visually-hidden").children("Visibility"),
                 h.label.class("radio").children(
-                  h.input.attrs({
-                    type: "radio",
-                    name: "visibility",
-                    value: "secret",
-                    checked: gist === null || !gist.public ? "" : undefined,
-                  }),
+                  h.input
+                    .attrs({
+                      type: "radio",
+                      name: "visibility",
+                      value: "secret",
+                      checked: gist === null || !gist.public ? "" : undefined,
+                    })
+                    .on("change", () => set(slots)),
                   " Secret",
                 ),
                 h.label.class("radio").children(
-                  h.input.attrs({
-                    type: "radio",
-                    name: "visibility",
-                    value: "public",
-                    checked: gist !== null && gist.public ? "" : undefined,
-                  }),
+                  h.input
+                    .attrs({
+                      type: "radio",
+                      name: "visibility",
+                      value: "public",
+                      checked: gist !== null && gist.public ? "" : undefined,
+                    })
+                    .on("change", () => set(slots)),
                   " Public",
                 ),
               ),
