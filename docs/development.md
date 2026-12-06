@@ -72,7 +72,8 @@ needs the environment variables it lists.
 | ---------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | Actions secrets                    | `CLOUDFLARE_API_TOKEN`  | token with Workers Scripts, Durable Objects, Queues and Artifacts edit, plus Workers Routes and DNS on `wonbyte.dev` for the custom domain |
 | Actions secrets                    | `CLOUDFLARE_ACCOUNT_ID` | the Cloudflare account id                                                                                                                  |
-| Actions variables                  | `RUNNER`                | `ember` (omit to use GitHub-hosted runners)                                                                                                |
+| Actions variables                  | `RUNNER`                | `ember` for checks (omit to use GitHub-hosted runners)                                                                                     |
+| Actions variables                  | `DEPLOY_RUNNER`         | optional: a runner with Docker for the deploy job (default `ubuntu-latest`)                                                                |
 | Environment `production`, secret   | `STRATADB_TOKEN`        | stratadb production's `API_TOKEN`                                                                                                          |
 | Environment `production`, secret   | `ADMIN_TOKEN`           | `openssl rand -hex 32`                                                                                                                     |
 | Environment `production`, secret   | `PAT_PEPPER`            | a different `openssl rand -hex 32`; changing it invalidates every token                                                                    |
