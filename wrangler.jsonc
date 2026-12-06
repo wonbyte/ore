@@ -123,8 +123,28 @@
         { "binding": "STRATADB", "service": "stratadb-production" },
         { "binding": "CI", "service": "ore-ci-production" },
       ],
+      // The SSH gateway (README, "SSH gateway"): Spectrum sends ssh.wonbyte.dev
+      // port 22 to this Worker's connect handler, which passes each
+      // connection to the SshGateway container. The image is built and
+      // pushed by .github/workflows/ssh-image.yml; its tag is
+      // `node scripts/ssh-image-tag.mjs`, checked by ci/test/ssh-image.test.ts.
+      "containers": [
+        {
+          "class_name": "SshGateway",
+          "image": "registry.cloudflare.com/ore-ssh:ec93bca7d017",
+          "max_instances": 1,
+          "instance_type": "basic",
+        },
+      ],
       "durable_objects": {
-        "bindings": [{ "name": "REPO_OBJECT", "class_name": "RepoObject" }],
+        "bindings": [
+          { "name": "REPO_OBJECT", "class_name": "RepoObject" },
+          { "name": "SSH_GATEWAY_CONTAINER", "class_name": "SshGateway" },
+        ],
+      },
+      "exports": {
+        "RepoObject": { "type": "durable-object", "storage": "sqlite" },
+        "SshGateway": { "type": "durable-object", "storage": "sqlite" },
       },
       "queues": {
         "producers": [
@@ -144,6 +164,11 @@
       "vars": {
         "PUBLIC_URL": "https://git.wonbyte.dev",
         "ARTIFACTS_TOKEN_TTL_SECONDS": "3600",
+        // Git over SSH. Also needs the SSH_GATEWAY_SECRET and SSH_HOST_KEY
+        // secrets, set on the Worker (deploys keep them).
+        "SSH_GATEWAY": "on",
+        // The host clone addresses name for SSH: Spectrum's port 22.
+        "SSH_HOST": "ssh.wonbyte.dev",
       },
       "secrets": {
         "required": [

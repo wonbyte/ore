@@ -229,7 +229,11 @@ describe("SSH gateway", () => {
       { ...env, SSH_GATEWAY_SECRET: SECRET } as Env,
       { ...env, SSH_GATEWAY: "on" } as Env,
       { ...env, SSH_GATEWAY: "on", SSH_GATEWAY_SECRET: "short" } as Env,
-      { ...env, SSH_GATEWAY: "yes", SSH_GATEWAY_SECRET: SECRET } as Env,
+      {
+        ...env,
+        SSH_GATEWAY: "yes",
+        SSH_GATEWAY_SECRET: SECRET,
+      } as unknown as Env,
     ]) {
       expect(sshGatewayConfig(off)).toBeNull();
       expect(
@@ -260,5 +264,34 @@ describe("SSH gateway", () => {
       await handleConnect(socket, config);
       expect(closed).toBe(true);
     }
+  });
+});
+
+describe("the SSH clone address", () => {
+  async function repoAs(user: TestUser, name: string, withEnv: Env) {
+    const ctx = createExecutionContext();
+    const response = await worker.fetch(
+      new Request(`${BASE}/api/repos/${user.login}/${name}`, {
+        headers: { authorization: `Bearer ${user.token}` },
+      }),
+      withEnv,
+      ctx,
+    );
+    await waitOnExecutionContext(ctx);
+    expect(response.status).toBe(200);
+    return (await response.json()) as { cloneUrl: string; sshUrl?: string };
+  }
+
+  it("is given only while the gateway is on and SSH_HOST is set", async () => {
+    const user = await createUser();
+    const name = await createRepo(user);
+    const host = { SSH_HOST: "ssh.ore.test" };
+    expect((await repoAs(user, name, { ...ON, ...host } as Env)).sshUrl).toBe(
+      `ssh://git@ssh.ore.test/${user.login}/${name}.git`,
+    );
+    expect((await repoAs(user, name, ON)).sshUrl).toBeUndefined();
+    expect(
+      (await repoAs(user, name, { ...env, ...host } as Env)).sshUrl,
+    ).toBeUndefined();
   });
 });

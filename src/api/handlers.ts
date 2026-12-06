@@ -48,6 +48,7 @@ import {
   type Principal,
 } from "../auth/principal";
 import { pruneDeadKeys } from "./sshkeys";
+import { sshGatewayConfig } from "../ssh/gateway";
 import { json, noContent, readJson } from "../http";
 import { reconcileImport } from "../catalog/imports";
 import { parsePath, pathHistory } from "./browse";
@@ -212,6 +213,15 @@ export async function loadRepo(
 
 // `forkedFrom` is the source's full name, given only to callers who can
 // read the source: a private source's name is not the fork's to tell.
+// The SSH clone address, while the gateway is on and SSH_HOST names the
+// host clients reach it on (Spectrum's port 22).
+function sshCloneUrl(env: Env, repo: RepoRecord): { sshUrl?: string } {
+  const host = (env as { SSH_HOST?: string }).SSH_HOST;
+  if (host === undefined || host === "" || sshGatewayConfig(env) === null)
+    return {};
+  return { sshUrl: `ssh://git@${host}/${repo.owner}/${repo.name}.git` };
+}
+
 function repoView(
   repo: RepoRecord,
   env: Env,
@@ -226,6 +236,7 @@ function repoView(
     visibility: repo.visibility,
     defaultBranch: repo.defaultBranch,
     cloneUrl: `${env.PUBLIC_URL}/${repo.owner}/${repo.name}.git`,
+    ...sshCloneUrl(env, repo),
     createdAt: repo.createdAt,
     updatedAt: repo.updatedAt,
     lastPushAt: repo.lastPushAt,

@@ -1663,9 +1663,9 @@ with their own type, and everything else (SVG included) as
 
 Not supported: Git LFS file locking, signed pushes (`push-cert`), partial
 clone (`filter`), the dumb HTTP protocol, and push over protocol v2 (git
-itself uses v1 for push). Git over SSH is built behind a flag and off
+itself uses v1 for push). Git over SSH runs at `ssh.wonbyte.dev`
 (below); HTTPS with a token (and a credential helper) covers every git
-operation.
+operation, Git LFS included.
 
 ### SSH keys
 
@@ -1682,7 +1682,17 @@ user's keys along with their tokens.
 
 ### SSH gateway
 
-Git over SSH is built and off by default. A connection travels:
+Git over SSH is on in production, at `ssh.wonbyte.dev` on port 22:
+
+```
+git clone ssh://git@ssh.wonbyte.dev/<owner>/<name>.git
+```
+
+Its host key is `ssh-ed25519
+AAAAC3NzaC1lZDI1NTE5AAAAIM7TepswCOSQWvqjpjeD4wTZz7RpcZLbAtN1nF19PePr`
+(fingerprint `SHA256:CR4pVr8T5xzfM7UFvlKMiJkcMu+rLdmqcx3v1X12/Zc`): check
+it the first time ssh asks. A repository's page offers the SSH address
+beside the HTTPS one. A connection travels:
 
 ```
 git ──ssh──► Spectrum ──TCP──► Worker connect() ──► SshGateway Durable Object
@@ -1705,16 +1715,24 @@ an HTTPS remote (or `lfs.url`) with a token for its objects. A silent
 connection is dropped after 10 seconds before authenticating, and after
 5 minutes idle.
 
-It stays shut unless all of these are in place; until then the Worker's
-connect handler closes every connection and refuses every `OreSSH`
-credential:
+It stays shut unless all of these are in place (production has them);
+until then the Worker's connect handler closes every connection and
+refuses every `OreSSH` credential:
 
-1. The var `SSH_GATEWAY` set to `on`, and the secrets
+1. The var `SSH_GATEWAY` set to `on` (and `SSH_HOST`, the host that
+   clone addresses name), and the secrets
    `SSH_GATEWAY_SECRET` (32 or more random characters) and `SSH_HOST_KEY`
    (`ssh-keygen -t ed25519 -N '' -f host_key`, the private key file's
-   contents).
+   contents). In production both secrets are set on the Worker itself,
+   not in the GitHub environment; deploys keep secrets they do not name.
 2. The container and its Durable Object in the environment's
-   configuration:
+   configuration. Production names a prebuilt image,
+   `registry.cloudflare.com/ore-ssh:<tag>`, so a deploy needs no Docker:
+   `.github/workflows/ssh-image.yml` builds and pushes it whenever ssh/
+   changes (on the pull request, before the merge deploys), the tag is
+   `node scripts/ssh-image-tag.mjs` (a digest of the image's sources), and
+   `ci/test/ssh-image.test.ts` fails while wrangler.jsonc names another
+   tag. Locally the image can be built from the Dockerfile:
 
    ```jsonc
    "containers": [
@@ -1734,7 +1752,15 @@ credential:
 
 3. A Spectrum application on the zone with the Worker as its origin
    (public beta on Pro and Business zones, a paid add-on), on the port
-   clients will use.
+   clients will use. Production's is `ssh.wonbyte.dev`, `tcp/22`, origin
+   `ore-production`.
+
+After each deploy the smoke test (`SMOKE_SSH_HOST`) asks the host for its
+key, compares it with `SMOKE_SSH_HOST_KEY`, and checks that a key
+belonging to no one is refused, which only happens once a connection
+has crossed Spectrum, the Worker, the container and ore's key lookup.
+Setting `SSH_GATEWAY` to anything but `on` turns SSH off at the next
+deploy.
 
 The container receives the secret and host key when it starts; after
 either is rotated, the next connection restarts it with the new values,
@@ -1930,99 +1956,99 @@ read for the ore-ci deploy.
 
 ## Roadmap
 
-| Step | Scope                                                                                                             | State    |
-| ---- | ----------------------------------------------------------------------------------------------------------------- | -------- |
-| 1    | Git hosting over smart HTTP on Artifacts, PATs, users, orgs, repositories, branch rules, push events, CI/CD       | done     |
-| 2    | Repository import from public HTTPS remotes via Artifacts `import()`                                              | done     |
-| 2b   | Force-push protection (verify after apply, revert on violation) and tag rules                                     | done     |
-| 2c   | Per-ref rejection for pushes refused before forwarding                                                            | done     |
-| 2d   | Refs API: branches and tags listed, created and deleted through the control plane                                 | done     |
-| 3    | ore-native CI: `.ore/ci.json` pipelines run by `@cloudflare/ci` (Workflows, Sandbox), started from the push queue | done     |
-| 3b   | CI secrets for admin-only refs, step filters, a Node.js 26 runner image, ore's own pipeline deploying ore         | done     |
-| 3c   | Mirror pushes to another remote (GitHub) through ore-ci; GitHub deploys only ore-ci                               | done     |
-| 3d   | Parallel CI steps (`needs`), CI status on branches and tags in the refs API                                       | done     |
-| 4a   | Pull requests: open, compare (commits, diffs), merge, squash or fast-forward, `requireCiPass`                     | done     |
-| 4b-1 | Agent users, reviews with structured findings, threads, required approvals/checks/threads, merge blockers         | done     |
-| 4b-2 | Checks API (`<login>/<name>` with annotations), applying suggestions as a commit                                  | done     |
-| 4b-3 | Event feed: pull request and push events readable by agents                                                       | done     |
-| 4c   | Issues, numbered with pull requests; labels; comments; closing issues from a merge                                | done     |
-| 4d-1 | Browsing API: directory listings and file text at a branch, tag or commit                                         | done     |
-| 4d-2 | Browser sessions: sign in with a token into a read-only session cookie                                            | done     |
-| 4d-3 | Web UI rendered by the Worker with Effect UI: repositories, files, pull requests, issues; hydrated in the browser | done     |
-| 5a   | Git LFS: batch API and basic transfers, objects in R2                                                             | done     |
-| 5b   | Sign in with GitHub: OAuth with PKCE for linked accounts; a settings page to link and unlink                      | done     |
-| 5c   | SSH keys: users add, list and delete public keys (settings page and API)                                          | done     |
-| 5d   | SSH gateway: git over SSH through Spectrum, a Worker connect() handler and a Container                            | flag off |
-| 6a   | Writes from the web UI: CSRF-checked forms; open, comment on, close and reopen issues                             | done     |
-| 6b   | Pull requests from the web UI: review, approve, merge, close and reopen; reply to and resolve threads             | done     |
-| 6c   | Accounts from the web UI: create repositories; list, create and revoke tokens                                     | done     |
-| 6d   | Open a pull request from the web UI, choosing its branches                                                        | done     |
-| 6e   | Labels and assignees from the web UI: create labels, set an issue's labels and assignees                          | done     |
-| 6f   | Repository settings from the web UI: description, visibility, default branch, collaborators, branch rules         | done     |
-| 6g   | A pull request's commits and changed files (unified diffs) in the web UI                                          | done     |
-| 6h   | A repository's history, branches and tags in the web UI                                                           | done     |
-| 6i   | CI in the web UI: runs, a run's steps and logs; start a run and re-run one                                        | done     |
-| 6j   | CI secrets and the push mirror in repository settings                                                             | done     |
-| 6k   | Edit issues, pull requests and issue comments from the web UI                                                     | done     |
-| 6l   | Create and delete branches from the web UI                                                                        | done     |
-| 6m   | Review threads on lines of a pull request's Files changed tab in the web UI                                       | done     |
-| 6n   | Create and delete tags from the web UI                                                                            | done     |
-| 6o   | Delete a repository from its settings page                                                                        | done     |
-| 6p   | Organizations in the web UI: create one, see and manage its members                                               | done     |
-| 6q   | Import a repository from the web UI, and show an import's state                                                   | done     |
-| 6r   | Dismiss a review from the web UI, and show who dismissed it and why                                               | done     |
-| 6s   | A labels page: change a label's colour and description, or delete it                                              | done     |
-| 6t   | Apply review suggestions from the web UI as one commit                                                            | done     |
-| 6u   | Repository activity page from the event feed                                                                      | done     |
-| 6v   | Checks on the pull request page and a page per posted check                                                       | done     |
-| 6w   | Edit review thread comments and replies from the web UI                                                           | done     |
-| 6x   | Filter the issue list by label, assignee and author                                                               | done     |
-| 6y   | Commit page with message, parents, checks and diff                                                                | done     |
-| 6z   | Filter the pull request list by author and base branch                                                            | done     |
-| 6aa  | Branch rules listed in words and edited one at a time in fields                                                   | done     |
-| 6ab  | Compare two refs, and open a pull request from the comparison                                                     | done     |
-| 6ac  | Edit and create text files from the web UI as commits to a branch                                                 | done     |
-| 6ad  | Delete files from the API and the web UI as commits to a branch                                                   | done     |
-| 6ae  | Fork a repository from the API and the web UI                                                                     | done     |
-| 6af  | Star repositories, list stargazers and your own stars                                                             | done     |
-| 6ag  | Milestones: plan issues towards a date, with progress                                                             | done     |
-| 6ah  | Per-file history: the commits that changed a file or directory                                                    | done     |
-| 6ai  | Watch repositories; notifications of issue and pull request activity                                              | done     |
-| 6aj  | Outgoing webhooks: signed JSON deliveries of a repository's events                                                | done     |
-| 6ak  | Releases: tags with notes and downloadable files                                                                  | done     |
-| 6al  | Rename and transfer repositories; earlier names keep answering                                                    | done     |
-| 6am  | Forks list per repository                                                                                         | done     |
-| 6an  | Pull requests from forks                                                                                          | done     |
-| 6ao  | Blame                                                                                                             | done     |
-| 6ap  | Code search within a repository                                                                                   | done     |
-| 6aq  | Draft pull requests                                                                                               | done     |
-| 6ar  | Archive a repository: read-only until unarchived                                                                  | done     |
-| 6as  | CODEOWNERS: owners on a pull request's files, and a branch rule requiring their approval                          | done     |
-| 6at  | Auto-merge: merge a pull request on its own once nothing blocks it                                                | done     |
-| 6au  | Mentions: notify `@login`, and link `@login` and `#N` in Markdown                                                 | done     |
-| 6av  | Issue and pull request templates                                                                                  | done     |
-| 6aw  | Reactions on issues, pull requests and comments                                                                   | done     |
-| 6ax  | Explore public repositories; topics                                                                               | done     |
-| 6ay  | Lock conversations                                                                                                | done     |
-| 6az  | Update a pull request's branch; require up-to-date heads                                                          | done     |
-| 6ba  | Issue and pull request timelines                                                                                  | done     |
-| 6bb  | Review requests                                                                                                   | done     |
-| 6bc  | Pinned issues                                                                                                     | done     |
-| 6bd  | Transferring issues                                                                                               | done     |
-| 6be  | Your work: issues and pull requests across repositories                                                           | done     |
-| 6bf  | Syntax highlighting in files, diffs, blame and search                                                             | done     |
-| 6bg  | Keyboard shortcuts                                                                                                | done     |
-| 6bh  | Teams: groups of an organisation's members, repository access for a team, `@org/team` in CODEOWNERS               | done     |
-| 6bi  | Team review requests and `@org/team` mentions                                                                     | done     |
-| 6bj  | Search across repositories                                                                                        | done     |
-| 6bk  | Saved replies and a command palette                                                                               | done     |
-| 6bl  | Passkeys and two-factor sign-in                                                                                   | done     |
-| 6bm  | Authenticator app codes and recovery codes                                                                        | done     |
-| 6bn  | Full-text search index of issues and pull requests                                                                | done     |
-| 6bo  | Repository insights: contributors and commits by week                                                             | done     |
-| 6bp  | Repository wiki with page history                                                                                 | done     |
-| 6bq  | Repository discussions with answers and upvotes                                                                   | done     |
-| 6br  | Gists: shareable snippets with revisions                                                                          | done     |
+| Step | Scope                                                                                                             | State |
+| ---- | ----------------------------------------------------------------------------------------------------------------- | ----- |
+| 1    | Git hosting over smart HTTP on Artifacts, PATs, users, orgs, repositories, branch rules, push events, CI/CD       | done  |
+| 2    | Repository import from public HTTPS remotes via Artifacts `import()`                                              | done  |
+| 2b   | Force-push protection (verify after apply, revert on violation) and tag rules                                     | done  |
+| 2c   | Per-ref rejection for pushes refused before forwarding                                                            | done  |
+| 2d   | Refs API: branches and tags listed, created and deleted through the control plane                                 | done  |
+| 3    | ore-native CI: `.ore/ci.json` pipelines run by `@cloudflare/ci` (Workflows, Sandbox), started from the push queue | done  |
+| 3b   | CI secrets for admin-only refs, step filters, a Node.js 26 runner image, ore's own pipeline deploying ore         | done  |
+| 3c   | Mirror pushes to another remote (GitHub) through ore-ci; GitHub deploys only ore-ci                               | done  |
+| 3d   | Parallel CI steps (`needs`), CI status on branches and tags in the refs API                                       | done  |
+| 4a   | Pull requests: open, compare (commits, diffs), merge, squash or fast-forward, `requireCiPass`                     | done  |
+| 4b-1 | Agent users, reviews with structured findings, threads, required approvals/checks/threads, merge blockers         | done  |
+| 4b-2 | Checks API (`<login>/<name>` with annotations), applying suggestions as a commit                                  | done  |
+| 4b-3 | Event feed: pull request and push events readable by agents                                                       | done  |
+| 4c   | Issues, numbered with pull requests; labels; comments; closing issues from a merge                                | done  |
+| 4d-1 | Browsing API: directory listings and file text at a branch, tag or commit                                         | done  |
+| 4d-2 | Browser sessions: sign in with a token into a read-only session cookie                                            | done  |
+| 4d-3 | Web UI rendered by the Worker with Effect UI: repositories, files, pull requests, issues; hydrated in the browser | done  |
+| 5a   | Git LFS: batch API and basic transfers, objects in R2                                                             | done  |
+| 5b   | Sign in with GitHub: OAuth with PKCE for linked accounts; a settings page to link and unlink                      | done  |
+| 5c   | SSH keys: users add, list and delete public keys (settings page and API)                                          | done  |
+| 5d   | SSH gateway: git over SSH through Spectrum, a Worker connect() handler and a Container                            | done  |
+| 6a   | Writes from the web UI: CSRF-checked forms; open, comment on, close and reopen issues                             | done  |
+| 6b   | Pull requests from the web UI: review, approve, merge, close and reopen; reply to and resolve threads             | done  |
+| 6c   | Accounts from the web UI: create repositories; list, create and revoke tokens                                     | done  |
+| 6d   | Open a pull request from the web UI, choosing its branches                                                        | done  |
+| 6e   | Labels and assignees from the web UI: create labels, set an issue's labels and assignees                          | done  |
+| 6f   | Repository settings from the web UI: description, visibility, default branch, collaborators, branch rules         | done  |
+| 6g   | A pull request's commits and changed files (unified diffs) in the web UI                                          | done  |
+| 6h   | A repository's history, branches and tags in the web UI                                                           | done  |
+| 6i   | CI in the web UI: runs, a run's steps and logs; start a run and re-run one                                        | done  |
+| 6j   | CI secrets and the push mirror in repository settings                                                             | done  |
+| 6k   | Edit issues, pull requests and issue comments from the web UI                                                     | done  |
+| 6l   | Create and delete branches from the web UI                                                                        | done  |
+| 6m   | Review threads on lines of a pull request's Files changed tab in the web UI                                       | done  |
+| 6n   | Create and delete tags from the web UI                                                                            | done  |
+| 6o   | Delete a repository from its settings page                                                                        | done  |
+| 6p   | Organizations in the web UI: create one, see and manage its members                                               | done  |
+| 6q   | Import a repository from the web UI, and show an import's state                                                   | done  |
+| 6r   | Dismiss a review from the web UI, and show who dismissed it and why                                               | done  |
+| 6s   | A labels page: change a label's colour and description, or delete it                                              | done  |
+| 6t   | Apply review suggestions from the web UI as one commit                                                            | done  |
+| 6u   | Repository activity page from the event feed                                                                      | done  |
+| 6v   | Checks on the pull request page and a page per posted check                                                       | done  |
+| 6w   | Edit review thread comments and replies from the web UI                                                           | done  |
+| 6x   | Filter the issue list by label, assignee and author                                                               | done  |
+| 6y   | Commit page with message, parents, checks and diff                                                                | done  |
+| 6z   | Filter the pull request list by author and base branch                                                            | done  |
+| 6aa  | Branch rules listed in words and edited one at a time in fields                                                   | done  |
+| 6ab  | Compare two refs, and open a pull request from the comparison                                                     | done  |
+| 6ac  | Edit and create text files from the web UI as commits to a branch                                                 | done  |
+| 6ad  | Delete files from the API and the web UI as commits to a branch                                                   | done  |
+| 6ae  | Fork a repository from the API and the web UI                                                                     | done  |
+| 6af  | Star repositories, list stargazers and your own stars                                                             | done  |
+| 6ag  | Milestones: plan issues towards a date, with progress                                                             | done  |
+| 6ah  | Per-file history: the commits that changed a file or directory                                                    | done  |
+| 6ai  | Watch repositories; notifications of issue and pull request activity                                              | done  |
+| 6aj  | Outgoing webhooks: signed JSON deliveries of a repository's events                                                | done  |
+| 6ak  | Releases: tags with notes and downloadable files                                                                  | done  |
+| 6al  | Rename and transfer repositories; earlier names keep answering                                                    | done  |
+| 6am  | Forks list per repository                                                                                         | done  |
+| 6an  | Pull requests from forks                                                                                          | done  |
+| 6ao  | Blame                                                                                                             | done  |
+| 6ap  | Code search within a repository                                                                                   | done  |
+| 6aq  | Draft pull requests                                                                                               | done  |
+| 6ar  | Archive a repository: read-only until unarchived                                                                  | done  |
+| 6as  | CODEOWNERS: owners on a pull request's files, and a branch rule requiring their approval                          | done  |
+| 6at  | Auto-merge: merge a pull request on its own once nothing blocks it                                                | done  |
+| 6au  | Mentions: notify `@login`, and link `@login` and `#N` in Markdown                                                 | done  |
+| 6av  | Issue and pull request templates                                                                                  | done  |
+| 6aw  | Reactions on issues, pull requests and comments                                                                   | done  |
+| 6ax  | Explore public repositories; topics                                                                               | done  |
+| 6ay  | Lock conversations                                                                                                | done  |
+| 6az  | Update a pull request's branch; require up-to-date heads                                                          | done  |
+| 6ba  | Issue and pull request timelines                                                                                  | done  |
+| 6bb  | Review requests                                                                                                   | done  |
+| 6bc  | Pinned issues                                                                                                     | done  |
+| 6bd  | Transferring issues                                                                                               | done  |
+| 6be  | Your work: issues and pull requests across repositories                                                           | done  |
+| 6bf  | Syntax highlighting in files, diffs, blame and search                                                             | done  |
+| 6bg  | Keyboard shortcuts                                                                                                | done  |
+| 6bh  | Teams: groups of an organisation's members, repository access for a team, `@org/team` in CODEOWNERS               | done  |
+| 6bi  | Team review requests and `@org/team` mentions                                                                     | done  |
+| 6bj  | Search across repositories                                                                                        | done  |
+| 6bk  | Saved replies and a command palette                                                                               | done  |
+| 6bl  | Passkeys and two-factor sign-in                                                                                   | done  |
+| 6bm  | Authenticator app codes and recovery codes                                                                        | done  |
+| 6bn  | Full-text search index of issues and pull requests                                                                | done  |
+| 6bo  | Repository insights: contributors and commits by week                                                             | done  |
+| 6bp  | Repository wiki with page history                                                                                 | done  |
+| 6bq  | Repository discussions with answers and upvotes                                                                   | done  |
+| 6br  | Gists: shareable snippets with revisions                                                                          | done  |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

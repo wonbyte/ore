@@ -155,6 +155,8 @@ export const Repo = Schema.Struct({
   visibility: Schema.String,
   defaultBranch: Schema.String,
   cloneUrl: Schema.String,
+  // Present while git over SSH is on.
+  sshUrl: Schema.optional(Schema.String),
   // The viewer's role, after their session's scope cap.
   yourRole: Schema.optional(Schema.String),
   // active, or (shown to admins only) importing or import_failed.

@@ -42,7 +42,7 @@
     },
     {
       "name": "smoke",
-      "run": "SMOKE_URL=https://git.wonbyte.dev node scripts/smoke.mjs",
+      "run": "SMOKE_URL=https://git.wonbyte.dev SMOKE_SSH_HOST=ssh.wonbyte.dev SMOKE_SSH_HOST_KEY='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM7TepswCOSQWvqjpjeD4wTZz7RpcZLbAtN1nF19PePr' node scripts/smoke.mjs",
       "on": {
         "branches": ["main"]
       },

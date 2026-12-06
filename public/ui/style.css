@@ -3907,3 +3907,30 @@ form.write .gist-visibility input[type="radio"] {
     width: 100%;
   }
 }
+
+/* Clone over HTTPS or SSH: the radio buttons are hidden, their labels act
+   as a two-way switch, and only the chosen address shows. */
+.clone-choice input[type="radio"] {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.clone-choice .clone-label {
+  cursor: pointer;
+  user-select: none;
+}
+.clone-choice .clone-label + input + .clone-label {
+  border-left: 0;
+}
+.clone-choice input:checked + .clone-label {
+  background: var(--bg);
+  color: var(--fg);
+}
+.clone-choice input:focus-visible + .clone-label {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.clone-choice:has(#clone-ssh:checked) .clone-https,
+.clone-choice:has(#clone-https:checked) .clone-ssh {
+  display: none;
+}

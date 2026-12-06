@@ -197,6 +197,33 @@ function stars<Msg>(
   );
 }
 
+// The clone address. With SSH on, two radio buttons switch between the
+// HTTPS and SSH addresses in CSS alone (.clone:has(...)), so the choice
+// needs no state and the address stays selectable with one click.
+function cloneBox<Msg>(h: Html.H<Msg>, https: string, ssh: string | undefined) {
+  if (ssh === undefined)
+    return h.div
+      .class("clone")
+      .children(h.span.class("clone-label").children("Clone"), h.code(https));
+  return h.div
+    .class("clone", "clone-choice")
+    .attr("role", "group")
+    .attr("aria-label", "Clone address")
+    .children(
+      h.input.attrs({
+        type: "radio",
+        name: "clone-protocol",
+        id: "clone-https",
+        checked: "",
+      }),
+      h.label.class("clone-label").attr("for", "clone-https").children("HTTPS"),
+      h.input.attrs({ type: "radio", name: "clone-protocol", id: "clone-ssh" }),
+      h.label.class("clone-label").attr("for", "clone-ssh").children("SSH"),
+      h.code.class("clone-https").children(https),
+      h.code.class("clone-ssh").children(ssh),
+    );
+}
+
 // A form to watch or stop watching, for a session that may write.
 function watch<Msg>(
   h: Html.H<Msg>,
@@ -411,12 +438,7 @@ export const TreePage = Html.component({
                       }),
                     )
                     .children("Search"),
-                  h.div
-                    .class("clone")
-                    .children(
-                      h.span.class("clone-label").children("Clone"),
-                      h.code(value.cloneUrl),
-                    ),
+                  cloneBox(h, value.cloneUrl, value.sshUrl),
                 ),
               ),
             ),

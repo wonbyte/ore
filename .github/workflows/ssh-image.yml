@@ -1,0 +1,61 @@
+# Builds ore-ssh's container image (ssh/) and pushes it to Cloudflare's
+# managed registry as ore-ssh:<tag>, where <tag> is
+# `node scripts/ssh-image-tag.mjs`: a digest of what the image is built
+# from. wrangler.jsonc's production environment names that tag, so a
+# deploy only references the image and needs no Docker; ore's own pipeline
+# (.ore/ci.json), which has none, deploys the gateway this way.
+#
+# It runs on a pull request that changes ssh/, so the image exists before
+# the change merges and deploys, and again on main. Pushing a tag that
+# exists already replaces it with an identical build.
+#
+# Repository secrets: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID.
+
+name: SSH image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ssh/**"
+      - "scripts/ssh-image-tag.mjs"
+      - ".github/workflows/ssh-image.yml"
+  pull_request:
+    paths:
+      - "ssh/**"
+      - "scripts/ssh-image-tag.mjs"
+      - ".github/workflows/ssh-image.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ssh-image-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    # A fork's pull request has no secrets; its change is built once merged.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Run the gateway's tests in the image's build stage
+        run: docker build --target test ssh
+      - name: Build and push ore-ssh
+        run: |
+          tag="$(node scripts/ssh-image-tag.mjs)"
+          npx wrangler containers build ssh -t "ore-ssh:${tag}" -p
+          echo "pushed ore-ssh:${tag}" >> "${GITHUB_STEP_SUMMARY}"
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
