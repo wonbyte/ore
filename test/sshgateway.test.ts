@@ -11,7 +11,7 @@ import {
 import { describe, expect, it } from "vitest";
 import worker from "../src/index";
 import { parseSshPublicKey } from "../src/auth/sshkey";
-import { handleConnect } from "../src/ssh/container";
+import { handleConnect, retryUntilReady } from "../src/ssh/container";
 import { gatewayAuthorization, sshGatewayConfig } from "../src/ssh/gateway";
 import {
   BASE,
@@ -264,6 +264,118 @@ describe("SSH gateway", () => {
       await handleConnect(socket, config);
       expect(closed).toBe(true);
     }
+  });
+});
+
+describe("waiting for the gateway's container", () => {
+  // A clock that moves only when slept on, so no test waits for real.
+  function fakeClock() {
+    let now = 0;
+    return {
+      now: () => now,
+      sleep: async (ms: number) => {
+        now += ms;
+      },
+    };
+  }
+
+  it("retries until no container instance turns into one", async () => {
+    let tries = 0;
+    const errors: unknown[] = [];
+    const value = await retryUntilReady(
+      async () => {
+        tries += 1;
+        if (tries < 4)
+          throw new Error(
+            "There is no container instance that can be provided to this Durable Object, try again later",
+          );
+        return "socket";
+      },
+      (error) => errors.push(error),
+      { clock: fakeClock(), deadlineMs: 60_000, retryMs: 2_000 },
+    );
+    expect(value).toBe("socket");
+    expect(tries).toBe(4);
+    expect(errors).toEqual([]);
+  });
+
+  it("gives up at the deadline and reports the last error once", async () => {
+    let tries = 0;
+    const errors: unknown[] = [];
+    const clock = fakeClock();
+    const value = await retryUntilReady(
+      async () => {
+        tries += 1;
+        throw new Error(`no instance ${tries}`);
+      },
+      (error) => errors.push(error),
+      { clock, deadlineMs: 10_000, retryMs: 2_000 },
+    );
+    expect(value).toBeNull();
+    expect(tries).toBe(6);
+    expect(clock.now()).toBeLessThanOrEqual(10_000);
+    expect(errors).toHaveLength(1);
+    expect((errors[0] as Error).message).toBe("no instance 6");
+  });
+
+  it("also retries a container that never listens, and says so", async () => {
+    const errors: unknown[] = [];
+    const value = await retryUntilReady(
+      async () => null,
+      (error) => errors.push(error),
+      { clock: fakeClock(), deadlineMs: 4_000, retryMs: 2_000 },
+    );
+    expect(value).toBeNull();
+    expect((errors[0] as Error).message).toBe(
+      "container did not start listening",
+    );
+  });
+
+  it("reports an earlier failure though a later try only finds nothing", async () => {
+    let tries = 0;
+    const errors: unknown[] = [];
+    await retryUntilReady(
+      async () => {
+        tries += 1;
+        if (tries === 1) throw new Error("start failed");
+        return null;
+      },
+      (error) => errors.push(error),
+      { clock: fakeClock(), deadlineMs: 6_000, retryMs: 2_000 },
+    );
+    expect((errors[0] as Error).message).toBe("start failed");
+  });
+
+  it("hands each try the deadline", async () => {
+    const seen: number[] = [];
+    const clock = fakeClock();
+    await retryUntilReady(
+      async (deadline) => {
+        seen.push(deadline);
+        return null;
+      },
+      () => {},
+      { clock, deadlineMs: 4_000, retryMs: 2_000 },
+    );
+    expect(new Set(seen)).toEqual(new Set([4_000]));
+  });
+
+  it("stops once the client has gone, without reporting", async () => {
+    let tries = 0;
+    let gone = false;
+    const errors: unknown[] = [];
+    const value = await retryUntilReady(
+      async () => {
+        tries += 1;
+        gone = true;
+        throw new Error("no instance");
+      },
+      (error) => errors.push(error),
+      { clock: fakeClock(), abandoned: () => gone },
+    );
+    expect(value).toBeNull();
+    expect(tries).toBe(1);
+    expect(errors).toEqual([]);
   });
 });
 

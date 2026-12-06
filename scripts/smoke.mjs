@@ -162,22 +162,25 @@ if (sshHost !== "" && !hasOpenSsh) {
   // Asked to check SSH and unable to: that is a failure, not a pass.
   check("OpenSSH is installed to check SSH", false, sshHost);
 } else if (sshHost !== "") {
-  // A cold container takes a few seconds to start, so the host key is
-  // asked for a few times before the check fails. The whole SSH check
-  // stays under two minutes, inside the smoke step's limit.
+  // Right after a deploy the container may not be placed yet: the
+  // gateway holds a connection for up to a minute while it waits
+  // (src/ssh/container.ts), so each scan waits longer than that, and the
+  // host key is asked for twice before the check fails. At worst the
+  // whole SSH check takes about three and a half minutes, inside the
+  // smoke step's five.
   let scanned = "";
-  for (let attempt = 1; attempt <= 4 && scanned === ""; attempt += 1) {
+  for (let attempt = 1; attempt <= 2 && scanned === ""; attempt += 1) {
     const scan = spawnSync(
       "ssh-keyscan",
-      ["-T", "10", "-t", "ed25519", sshHost],
-      { encoding: "utf8", timeout: 15_000 },
+      ["-T", "75", "-t", "ed25519", sshHost],
+      { encoding: "utf8", timeout: 80_000 },
     );
     scanned =
       (scan.stdout ?? "")
         .split("\n")
         .find((line) => line.startsWith(`${sshHost} ssh-ed25519 `)) ?? "";
-    if (scanned === "" && attempt < 4)
-      await new Promise((resolve) => setTimeout(resolve, 3_000));
+    if (scanned === "" && attempt < 2)
+      await new Promise((resolve) => setTimeout(resolve, 5_000));
   }
   const hostKey = scanned.split(" ").slice(1, 3).join(" ");
   check("SSH host answers with a host key", hostKey !== "", sshHost);
