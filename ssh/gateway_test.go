@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -428,5 +429,47 @@ func TestSignatureCoversTheQuery(t *testing.T) {
 	b := signature(secret, digest, 1, "GET", "/a/b.git/info/refs?service=git-receive-pack")
 	if a == b {
 		t.Fatal("the query is not signed")
+	}
+}
+
+func TestKeyAnswerTellsAnUnknownKeyFromAFailedLookup(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{&refusal{status: http.StatusUnauthorized, reason: "unknown SSH key"}, true},
+		{&refusal{status: http.StatusUnauthorized, reason: "revoked SSH key"}, true},
+		{&refusal{status: http.StatusUnauthorized, reason: "SSH key belongs to a deleted user"}, true},
+		{&refusal{status: http.StatusUnauthorized, reason: "invalid gateway credential"}, false},
+		{&refusal{status: http.StatusUnauthorized, reason: "expired gateway credential"}, false},
+		{&refusal{status: http.StatusInternalServerError, reason: "unknown SSH key"}, false},
+		{errors.New("dial tcp: connection refused"), false},
+	} {
+		if got := keyAnswer(tc.err); got != tc.want {
+			t.Errorf("keyAnswer(%v) = %v, want %v", tc.err, got, tc.want)
+		}
+	}
+}
+
+func TestAFailedLookupSendsABanner(t *testing.T) {
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(broken.Close)
+	_, hostPriv, _ := ed25519.GenerateKey(rand.Reader)
+	block, err := ssh.MarshalPrivateKey(hostPriv, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := newServer(broken.URL, strings.Repeat("k", 40), string(pem.EncodeToMemory(block)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, userPriv, _ := ed25519.GenerateKey(rand.Reader)
+	signer, _ := ssh.NewSignerFromKey(userPriv)
+	_, err = srv.checkKey(nil, signer.PublicKey())
+	var banner *ssh.BannerError
+	if !errors.As(err, &banner) || !strings.Contains(banner.Message, "could not check") {
+		t.Fatalf("checkKey error = %v, want a banner saying the key could not be checked", err)
 	}
 }
