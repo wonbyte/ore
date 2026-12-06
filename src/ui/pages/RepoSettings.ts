@@ -758,7 +758,7 @@ export const RepoSettingsPage = Html.component({
                     h.p
                       .class("muted")
                       .children(
-                        "The rules as JSON, as the API takes them (see the README's branch rules), such as ",
+                        "The rules as JSON, as the API takes them (see the branch rules in ore's API reference), such as ",
                         h.code(
                           '{"rules": [{"pattern": "main", "requiredRole": "write"}]}',
                         ),

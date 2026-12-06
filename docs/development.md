@@ -1,0 +1,260 @@
+# Development and deployment
+
+Running ore on your machine, the test suite, deploying to Cloudflare, how
+ore deploys itself, and where the code lives.
+
+## Develop
+
+Requires Node.js 26 (CI uses the version in `.nvmrc`), git 2.32 or newer
+on `PATH` (the Artifacts local simulator runs it), and a checkout of
+[stratadb](https://github.com/wonbyte/stratadb) beside this one for local
+development.
+
+```sh
+npm ci
+npm run check                    # types, formatting and the full test suite
+cp .dev.vars.example .dev.vars   # local secrets, ignored by git
+npm run build:ui                 # the web UI's browser bundle
+npx wrangler dev -c wrangler.jsonc -c ../stratadb/wrangler.jsonc
+```
+
+`npm run check` is the gate: it must pass before every commit. After
+changing `wrangler.jsonc`, run `npm run types` to regenerate
+`worker-configuration.d.ts` (never edit that file by hand).
+
+The test suite runs inside `workerd` through `@cloudflare/vitest-plugin`.
+The Artifacts binding is the local simulator, the Durable Object and the
+queue are real, and the `STRATADB` service binding is replaced by an
+in-memory fake of stratadb's HTTP API (`test/helpers/fake-stratadb.ts`)
+that follows stratadb's real contract: numeric versions, conditions,
+single-slot transactions and per-transaction limits. Pushes in tests are
+real packfiles built by `test/helpers/git-objects.ts`.
+
+`scripts/e2e.sh` runs a real `git` client against `wrangler dev` with the
+stratadb Worker beside it, at a pinned stratadb commit (`STRATADB_REF`).
+It covers clone, push, protocol v2 pull, refused anonymous and bad-token
+clones, a branch rule rejection with its reason, a 3 MiB push with git's
+default 1 MiB `http.postBuffer` (probe plus chunked body), 150 tags in one
+push reaching the history, a rejection of 900 refs, and delete then
+re-create leaving nothing of the old repository, a Git LFS push and clone
+with the real git-lfs client (skipped where it is not installed), and a sign-in through
+the web UI's form followed by a server-rendered repository page. CI runs
+it after the gate.
+
+## Deploying
+
+There is one deployed environment, `production`: the Worker
+`ore-production` on `git.wonbyte.dev`, Artifacts namespace `ore`, a
+service binding to `stratadb-production`, the queue
+`ore-push-events-production`, and the CI Worker `ore-ci-production` with
+its container image, Workflow and R2 bucket `ore-ci-production`. The
+deploy builds the container image with Docker, so the runner needs it
+(GitHub-hosted runners have it).
+
+ore deploys itself. Every push to `main` on GitHub runs the **ore on ore
+setup** workflow, which pushes the commit to `greg/ore` on ore; ore's own
+pipeline there tests it and deploys the ore Worker
+(`scripts/deploy.sh production --ore-only`), and ore's mirror copies
+pushes made on ore back to GitHub. A pull request merged on GitHub is
+therefore deployed by ore a few minutes later.
+
+GitHub still deploys `ore-ci`, whose container image needs Docker:
+`.github/workflows/deploy.yml` runs on a push to `main` that changes
+`ci/`, `src/ci/contract.ts` or `src/ci/sealed.ts` (the gate, then a
+deploy that waits for approval, then a read-only smoke test), and by hand
+from the Actions tab to deploy both Workers. By hand from a machine,
+`npm run deploy` runs the same `scripts/deploy.sh production`, which
+needs the environment variables it lists.
+
+### One-time setup
+
+| Where                              | Name                    | Value                                                                                                                                      |
+| ---------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Actions secrets                    | `CLOUDFLARE_API_TOKEN`  | token with Workers Scripts, Durable Objects, Queues and Artifacts edit, plus Workers Routes and DNS on `wonbyte.dev` for the custom domain |
+| Actions secrets                    | `CLOUDFLARE_ACCOUNT_ID` | the Cloudflare account id                                                                                                                  |
+| Actions variables                  | `RUNNER`                | `ember` (omit to use GitHub-hosted runners)                                                                                                |
+| Environment `production`, secret   | `STRATADB_TOKEN`        | stratadb production's `API_TOKEN`                                                                                                          |
+| Environment `production`, secret   | `ADMIN_TOKEN`           | `openssl rand -hex 32`                                                                                                                     |
+| Environment `production`, secret   | `PAT_PEPPER`            | a different `openssl rand -hex 32`; changing it invalidates every token                                                                    |
+| Environment `production`, secret   | `CI_SECRETS_KEY`        | another `openssl rand -hex 32`; changing it makes every stored CI secret unreadable                                                        |
+| Environment `production`, secret   | `R2_ACCESS_KEY_ID`      | an R2 API token's access key id, Object Read & Write on the bucket `ore-ci-production` only                                                |
+| Environment `production`, secret   | `R2_SECRET_ACCESS_KEY`  | the same token's secret access key                                                                                                         |
+| Environment `production`, secret   | `OAUTH_CLIENT_ID`       | optional: a GitHub OAuth app's client id (callback URL `https://git.wonbyte.dev/login/oauth/callback`); turns on signing in with GitHub    |
+| Environment `production`, secret   | `OAUTH_CLIENT_SECRET`   | optional: that app's client secret; set both or neither                                                                                    |
+| Environment `production`, variable | `WORKER_URL`            | `https://git.wonbyte.dev`                                                                                                                  |
+
+Before the first deploy, create the queues once (the consumer
+configuration in `wrangler.jsonc` needs them to exist):
+
+```sh
+npx wrangler queues create ore-push-events-production
+```
+
+```sh
+npx wrangler queues create ore-push-events-production-dlq
+```
+
+and ore-ci's bucket, with a rule that removes step records and logs
+after Workflows has forgotten their runs (it keeps finished instances for
+7 days):
+
+```sh
+npx wrangler r2 bucket create ore-ci-production
+```
+
+```sh
+npx wrangler r2 bucket lifecycle add ore-ci-production expire-runs runs/ --expire-days 14
+```
+
+and ore's Git LFS bucket (no lifecycle rule: objects live as long as
+their repository):
+
+```sh
+npx wrangler r2 bucket create ore-lfs-production
+```
+
+Artifacts and Containers require the Workers Paid plan. The Artifacts
+namespace is created implicitly by the first repository. The
+`CLOUDFLARE_API_TOKEN` also needs Containers and Workflows edit and R2
+read for the ore-ci deploy.
+
+### Rules
+
+- Always deploy with `wrangler deploy` (the script does): `exports`
+  declares the Durable Object class, so `wrangler versions upload` and
+  gradual rollouts are rejected.
+- A rollback cannot cross a deploy that changed the `exports` block.
+- Catalog record shapes must stay readable by the previous version, since
+  a rollback runs old code against new data: add fields, never repurpose.
+
+## ore on ore
+
+ore's own pipeline is `.ore/ci.json` in this repository. Every branch runs
+install (cached on both lockfiles), `npm run check` and `scripts/e2e.sh`.
+`main` then runs `scripts/deploy.sh production --ore-only` and the smoke
+test. The smoke test is read-only; with `ADMIN_TOKEN` it also asks
+`GET /admin/reserved-owners` whether an account holds a name the site
+has since reserved for its own pages (such as `gists` or `work`), and
+warns without failing if one does. The deploy updates the ore Worker alone: a CI step has no Docker to
+build ore-ci's image, and must not redeploy the CI Worker it runs on, so
+ore-ci keeps deploying from GitHub Actions. The runner image
+(`ci/Dockerfile`) adds Node.js 26 to Cloudflare's Sandbox image, which
+ships Node.js 22; step commands run with it first on `PATH`, while the
+Sandbox's own processes keep the base image's Node.js.
+
+The deploy step holds every production secret of the ore Worker, the
+catalog token and `CI_SECRETS_KEY` included, so it can read any
+repository's secrets. That is why secrets only reach refs restricted to
+admins: on this repository, `main` must allow admins alone.
+
+The quickest way to set it up is the **ore on ore setup** workflow
+(Actions, "Run workflow"): in the `production` environment it mints a
+one-day token with the operator token, imports this repository, makes
+`main` admin-only, copies the eight deploy secrets from GitHub into ore,
+pushes the workflow's commit to ore's `main` (which starts a run there),
+and revokes the token (`scripts/ore-on-ore.mjs`). Run it again to bring
+ore's copy up to GitHub's `main`. A commit has one run, so run by hand
+when ore already has the commit, it restarts that run if it failed (for
+instance a runner that lost its log stream).
+No secret leaves GitHub Actions. By hand, with `ORE_TOKEN` holding an
+admin-scoped personal access token:
+
+1. Import the repository (it lands under the token's owner, here `greg`):
+
+   ```sh
+   curl -X POST https://git.wonbyte.dev/api/repos/import -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' -d '{"name":"ore","source":{"url":"https://github.com/wonbyte/ore.git"}}'
+   ```
+
+2. Restrict `main` to admins, which also lets its runs receive secrets:
+
+   ```sh
+   curl -X PUT https://git.wonbyte.dev/api/repos/greg/ore/branch-rules -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' -d '{"rules":[{"pattern":"main","requiredRole":"admin"}]}'
+   ```
+
+3. Set the deploy step's eight secrets, the same values as the GitHub
+   `production` environment and repository secrets: `CLOUDFLARE_API_TOKEN`,
+   `CLOUDFLARE_ACCOUNT_ID`, `STRATADB_TOKEN`, `ADMIN_TOKEN`, `PAT_PEPPER`,
+   `CI_SECRETS_KEY`, `OAUTH_CLIENT_ID` and `OAUTH_CLIENT_SECRET`. The OAuth
+   pair is optional for `scripts/deploy.sh`, but ore's own deploy step
+   names it, so ore on ore needs it; to turn GitHub sign-in off there,
+   remove both names from `.ore/ci.json` and `scripts/ore-on-ore.mjs`
+   together. For each, put the value in the environment
+   variable `VALUE` without echoing it (`read -s VALUE` in bash,
+   `read -s -x VALUE` in fish), then send it as JSON so it never appears in
+   a command line:
+
+   ```sh
+   node -e 'process.stdout.write(JSON.stringify({ value: process.env.VALUE }))' | curl -X PUT https://git.wonbyte.dev/api/repos/greg/ore/ci/secrets/CLOUDFLARE_API_TOKEN -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' --data-binary @-
+   ```
+
+4. Push to ore as well as GitHub:
+
+   ```sh
+   git remote add ore https://git.wonbyte.dev/greg/ore.git
+   ```
+
+   ```sh
+   git push ore main
+   ```
+
+While both remotes deploy, a commit reaching both deploys twice; both
+deploys are of the same commit, so the second changes nothing.
+
+## Code layout
+
+| File                                                                   | Purpose                                                        |
+| ---------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `src/index.ts`                                                         | Worker entry: git, then UI pages, then the API; queue handler  |
+| `src/ci/config.ts`                                                     | The `.ore/ci.json` format and its validation                   |
+| `src/ci/trigger.ts`, `client.ts`, `contract.ts`                        | Starting runs, the ore-ci client and the shared contract       |
+| `src/ci/secrets.ts`, `sealed.ts`                                       | Which runs get secrets; AES-GCM sealing shared with ore-ci     |
+| `src/api/ci.ts`                                                        | The CI runs API                                                |
+| `ci/src/pipeline.ts`                                                   | ore-ci's Workflow: the steps, in order, in Sandbox containers  |
+| `ci/src/api.ts`, `records.ts`                                          | ore-ci's internal routes and step records in R2                |
+| `src/git/proxy.ts`                                                     | The smart HTTP proxy: auth, forwarding, push inspection, probe |
+| `src/git/lfs.ts`                                                       | Git LFS: batch API, transfer tokens, objects in R2             |
+| `src/git/receive.ts`                                                   | Push command list and status report parsing, with size caps    |
+| `src/git/policy.ts`                                                    | Roles and branch rules                                         |
+| `src/git/refs.ts`                                                      | Ref name validation and branch patterns                        |
+| `src/pktline.ts`                                                       | pkt-line encoder, streaming reader, side-band framing          |
+| `src/auth/pat.ts`                                                      | Personal access tokens: mint, hash, verify                     |
+| `src/auth/credentials.ts`                                              | Basic and Bearer parsing                                       |
+| `src/auth/principal.ts`                                                | Who is calling, and the scope cap                              |
+| `src/ssh/gateway.ts`, `container.ts`                                   | SSH gateway: signed requests, connect handler, container       |
+| `ssh/*.go`, `ssh/Dockerfile`                                           | ore-ssh, the gateway's SSH server, and its image               |
+| `src/auth/session.ts`, `src/api/session.ts`                            | Browser sessions; signing in and out                           |
+| `src/api/forms.ts`                                                     | Web UI forms: CSRF-checked writes through the API's handlers   |
+| `src/auth/webauthn.ts`, `src/auth/challenge.ts`, `src/api/passkeys.ts` | Passkeys and two-factor sign-in                                |
+| `src/auth/totp.ts`, `src/api/totp.ts`, `src/ui/qr.ts`                  | Authenticator apps, recovery codes and the QR code             |
+| `src/search/fts.ts`, `src/events/search.ts`, `src/api/searchindex.ts`  | The full-text index of issues and pull requests                |
+| `src/auth/github.ts`, `src/api/oauth.ts`                               | Signing in with a linked GitHub account (OAuth with PKCE)      |
+| `src/ui/App.ts`, `routes.ts`, `pages/*.ts`                             | The web UI: root component, routes and pages (Effect UI)       |
+| `src/ui/api.ts`, `domain.ts`, `views.ts`                               | The UI's API queries and their schemas; shared views           |
+| `src/ui/render.ts`                                                     | Server rendering of a page request                             |
+| `ui/client.ts`, `ui/vite.config.ts`                                    | The browser entry (hydration) and its build                    |
+| `public/ui/style.css`                                                  | The UI's stylesheet, served as a static asset                  |
+| `src/catalog/stratadb.ts`                                              | Typed stratadb HTTP client with conditions and retries         |
+| `src/catalog/model.ts`                                                 | Records and key layout                                         |
+| `src/catalog/catalog.ts`                                               | Every catalog read and write                                   |
+| `src/artifacts/repo-object.ts`                                         | Durable Object: token cache, event outbox and feed, push lock  |
+| `src/artifacts/errors.ts`                                              | Artifacts error codes to HTTP errors                           |
+| `src/api/handlers.ts`, `routes.ts`, `router.ts`                        | The control plane                                              |
+| `src/api/refs.ts`                                                      | The refs API (branches and tags)                               |
+| `src/api/pulls.ts`                                                     | Pull requests: open, compare, merge                            |
+| `src/api/reviews.ts`, `blockers.ts`, `blocker.ts`                      | Reviews, threads, comments; what stands between a PR and merge |
+| `src/api/checks.ts`, `suggestions.ts`                                  | Posted checks; applying suggestions as a commit                |
+| `src/api/issues.ts`                                                    | Issues, comments, labels; closing issues from a merge          |
+| `src/api/events.ts`                                                    | The event feed                                                 |
+| `src/api/browse.ts`                                                    | Directory listings and file text for browsing                  |
+| `src/git/edit.ts`                                                      | Looking up and replacing files and lines in a tree             |
+| `src/git/graph.ts`, `diff.ts`, `merge.ts`                              | Merge base, tree and line diffs, file-level three-way merge    |
+| `src/git/objects.ts`                                                   | Writing trees, commits and packfiles                           |
+| `src/git/upstream.ts`                                                  | Artifacts over smart HTTP: tokens, ls-refs, single-ref updates |
+| `src/events/*.ts`                                                      | Push, pull request, check and issue events                     |
+| `src/events/consumer.ts`                                               | The queue consumer                                             |
+| `src/http.ts`, `errors.ts`, `log.ts`                                   | Responses, errors, structured logs                             |
+| `test/helpers/fake-stratadb.ts`                                        | In-memory stratadb for the suite                               |
+| `test/helpers/git-objects.ts`                                          | Git objects and packfiles in TypeScript                        |
+| `scripts/e2e.sh`                                                       | Real git client against `wrangler dev`                         |
+| `scripts/deploy.sh`, `scripts/smoke.mjs`                               | Deploy with secrets; read-only smoke test                      |
+| `docs/runbook.md`                                                      | Operating instructions                                         |

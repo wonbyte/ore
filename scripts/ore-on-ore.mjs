@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 
-// Setup and sync of ore on ore (README, "ore on ore"), run by the
+// Setup and sync of ore on ore (docs/development.md, "ore on ore"), run by the
 // "ore on ore setup" workflow so that every secret stays inside GitHub
 // Actions. Safe to run again: each step checks what is already there.
 //

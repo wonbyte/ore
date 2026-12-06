@@ -5,7 +5,7 @@
 //
 // The handler closes every connection unless the gateway is on and the
 // SSH_GATEWAY_CONTAINER binding exists; wrangler.jsonc's production
-// environment has both (README, "SSH gateway").
+// environment has both (docs/how-it-works.md, "SSH gateway").
 
 import { DurableObject } from "cloudflare:workers";
 import { sshGatewayConfig } from "./gateway";

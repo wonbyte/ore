@@ -69,7 +69,7 @@ export function unauthorized(reason = "authentication required"): HttpError {
   });
 }
 
-// An archived repository's refusal of any write (README, "Creating,
+// An archived repository's refusal of any write (docs/how-it-works.md, "Creating,
 // moving and deleting"); forms match it to say so.
 export const ARCHIVED_REASON =
   "this repository is archived and read-only; an admin can unarchive it";

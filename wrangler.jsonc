@@ -123,7 +123,7 @@
         { "binding": "STRATADB", "service": "stratadb-production" },
         { "binding": "CI", "service": "ore-ci-production" },
       ],
-      // The SSH gateway (README, "SSH gateway"): Spectrum sends ssh.wonbyte.dev
+      // The SSH gateway (docs/how-it-works.md, "SSH gateway"): Spectrum sends ssh.wonbyte.dev
       // port 22 to this Worker's connect handler, which passes each
       // connection to the SshGateway container. The image is built and
       // pushed by GitHub's Deploy workflow; its tag is
