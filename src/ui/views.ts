@@ -287,11 +287,11 @@ export function failed<Msg>(
 
 // Links between a list's pages: back to the newest, and on to older
 // items from the API's `next`.
-export function pager<Msg>(
+export function pager<Msg, Cursor extends number | string>(
   h: Html.H<Msg>,
-  before: number | undefined,
-  next: number | null,
-  href: (before: number | undefined) => string,
+  before: Cursor | undefined,
+  next: Cursor | null,
+  href: (before: Cursor | undefined) => string,
 ): View.Content<Msg> | null {
   if (before === undefined && next === null) return null;
   return h.nav

@@ -69,6 +69,16 @@ const MAX_RETRY_WAIT_MS = 2_000;
 // request is retried under its key like a dropped one.
 const ATTEMPT_TIMEOUT_MS = 10_000;
 
+export interface ListPage {
+  readonly items: readonly {
+    readonly key: string;
+    // Null when listed with `values: false`.
+    readonly value: string | null;
+    readonly version: number;
+  }[];
+  readonly next: string | null;
+}
+
 export class StrataConflict extends Error {
   constructor(message: string) {
     super(message);
@@ -275,6 +285,35 @@ export class StrataClient {
     if (response.status !== 204 && response.status !== 404)
       throw await unexpected(response, "delete");
     await response.body?.cancel();
+  }
+
+  // One page of the keys starting with `prefix`, in key order. The prefix
+  // must hold a whole hash tag, so the keys live in one slot and the page
+  // is one consistent read. `next` is the key to pass as `after` for the
+  // following page, null on the last one.
+  async list(
+    prefix: string,
+    options: { after?: string; limit?: number; values?: boolean } = {},
+  ): Promise<ListPage> {
+    StrataClient.#checkKey(prefix);
+    const query = new URLSearchParams({ prefix });
+    if (options.after !== undefined) query.set("after", options.after);
+    if (options.limit !== undefined) query.set("limit", String(options.limit));
+    if (options.values === false) query.set("values", "false");
+    const response = await this.#request("GET", `/kv?${query}`);
+    if (response.status !== 200) throw await unexpected(response, "listing");
+    const page = (await response.json()) as {
+      items: { key: string; value?: string; version: number }[];
+      next: string | null;
+    };
+    return {
+      items: page.items.map((item) => ({
+        key: item.key,
+        value: item.value ?? null,
+        version: item.version,
+      })),
+      next: page.next,
+    };
   }
 
   // Applies writes atomically if every listed read is still at its

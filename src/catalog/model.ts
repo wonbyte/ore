@@ -40,7 +40,10 @@
 //   {ore:repo:<owner>/<name>}:<generation>:issue:<n>      IssueRecord
 //   {ore:repo:<owner>/<name>}:<generation>:issue:<n>:comments      string[]: comment ids, oldest first
 //   {ore:repo:<owner>/<name>}:<generation>:issue:<n>:comment:<id>  IssueCommentRecord
-//   {ore:repo:<owner>/<name>}:<generation>:forks          ForkEntry[]: its forks, oldest first
+//   {ore:repo:<owner>/<name>}:<generation>:fork:<newest>:<fork generation>  ForkEntry, one per fork;
+//                           <newest> counts down with time (forkOrder), so a listing is newest first
+//   {ore:repo:<owner>/<name>}:<generation>:forks          ForkEntry[]: the list forks used to share,
+//                           read once and moved to per-fork keys
 //   {ore:repo:<owner>/<name>}:<generation>:labels         LabelRecord[]
 //   {ore:repo:<owner>/<name>}:<generation>:checks:<sha>             CheckSummary[] for a commit
 //   {ore:repo:<owner>/<name>}:<generation>:check:<sha>:<login>/<name>  CheckRecord
@@ -1022,13 +1025,23 @@ export interface StarEntry {
   readonly at: string;
 }
 
-// Forks of one repository its list remembers, oldest first; entries are
-// sized like StarEntry. Forks beyond the cap still exist, unlisted, until
-// listed forks are deleted (their entries are dropped when the list is
-// full).
-export const MAX_FORKS_LISTED = 250;
-
+// A fork as its source lists it: one key each, so there is no cap.
 export type ForkEntry = StarEntry;
+
+// A listed fork and its place in the listing (the `before` cursor of the
+// page after it).
+export interface ListedFork extends ForkEntry {
+  readonly cursor: string;
+}
+
+// The part of a fork's key that orders it: milliseconds until year 2286
+// minus its time, zero-padded, so newer forks sort first, then its
+// generation. Zero-padding keeps string and numeric order the same.
+export function forkOrder(at: string, generation: string): string {
+  const ms = Date.parse(at);
+  const countdown = 9_999_999_999_999 - (Number.isFinite(ms) ? ms : 0);
+  return `${String(countdown).padStart(13, "0")}:${generation}`;
+}
 
 // Watching: a repository's watchers hear of every issue and pull request
 // in it; the people taking part in one (its author, assignees, and anyone
@@ -1243,6 +1256,8 @@ export const keys = {
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:stars`,
   repoForks: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:forks`,
+  repoForkPrefix: (repo: RepoRef) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:fork:`,
   userStars: (login: string) => `{ore:user:${login}}:stars`,
   autoMerges: () => "{ore:auto-merge}:pending",
   exploreRecent: () => "{ore:explore}:recent",

@@ -973,12 +973,14 @@ async function proposingFork(
           fork.forkedFrom.owner,
           fork.forkedFrom.name,
         );
-  const inList =
-    fork.forkedFrom !== undefined &&
-    (await context.catalog.getForks(repo)).some(
-      (entry) => entry.generation === fork.generation,
-    );
-  if (!inList && (source === null || source.generation !== repo.generation))
+  // The list is only asked when the name no longer settles it.
+  if (
+    (source === null || source.generation !== repo.generation) &&
+    !(
+      fork.forkedFrom !== undefined &&
+      (await context.catalog.isForkListed(repo, fork))
+    )
+  )
     throw new HttpError(
       "unprocessable",
       `${fork.owner}/${fork.name} is not a fork of this repository`,

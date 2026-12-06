@@ -81,7 +81,8 @@ import {
   EXPLORE_REFRESH_MS,
   MAX_EXPLORE_ENTRIES,
   type ForkEntry,
-  MAX_FORKS_LISTED,
+  forkOrder,
+  type ListedFork,
   type UserRecord,
   MAX_PASSKEYS_PER_USER,
   MAX_STARS_PER_USER,
@@ -127,6 +128,7 @@ import {
 } from "./limits";
 import {
   byteLength,
+  MAX_TXN_WRITES,
   MAX_VALUE_BYTES,
   StrataClient,
   StrataConflict,
@@ -1528,7 +1530,7 @@ export class Catalog {
       this.#db.delete(keys.repoCollaborators(repo)),
       this.#db.delete(keys.repoTeams(repo)),
       this.#db.delete(keys.repoPushes(repo)),
-      this.#db.delete(keys.repoForks(repo)),
+      this.#deleteForks(repo),
       this.#db.delete(keys.repoStars(repo)),
       this.#db.delete(keys.repoWatchers(repo)),
     ]);
@@ -2630,61 +2632,131 @@ export class Catalog {
   }
 
   // ---- forks ---------------------------------------------------------------
+  //
+  // Each fork has its own key under its source, ordered newest first
+  // (forkOrder), and a page is one prefix listing: no cap, and a page
+  // costs the same however many forks there are.
 
-  async getForks(repo: RepoRef): Promise<ForkEntry[]> {
-    return (
-      parse<ForkEntry[]>(await this.#db.get(keys.repoForks(repo)))?.value ?? []
-    );
-  }
-
-  // Lists a fork under its source. When the list is full, entries for
-  // forks that are gone make room; if none are, the fork goes unlisted.
-  // Answers whether it was listed.
-  async addFork(
-    source: RepoRef,
-    fork: RepoRef,
-    now = new Date(),
-  ): Promise<boolean> {
-    return withRetry(RETRIES, async () => {
-      const key = keys.repoForks(source);
-      const current = parse<ForkEntry[]>(await this.#db.get(key));
-      const entries = current?.value ?? [];
-      if (entries.some((entry) => entry.generation === fork.generation))
-        return true;
-      const live =
-        entries.length < MAX_FORKS_LISTED
-          ? entries
-          : await this.#liveEntries(entries, ["import_failed"]);
-      const next = [
-        ...live,
-        {
-          owner: fork.owner,
-          name: fork.name,
-          generation: fork.generation,
-          at: now.toISOString(),
-        },
-      ];
-      const text = JSON.stringify(next);
-      if (next.length > MAX_FORKS_LISTED || byteLength(text) > MAX_VALUE_BYTES)
-        return false;
-      await this.#db.put(key, text, writeOptions(current));
-      return true;
+  // A page of a repository's forks, newest first, after the `before`
+  // cursor of the previous page. `next` is the cursor for the page after.
+  async listForks(
+    repo: RepoRef,
+    before: string | null,
+    limit: number,
+  ): Promise<{ entries: ListedFork[]; next: string | null }> {
+    await this.#moveForkList(repo);
+    const prefix = keys.repoForkPrefix(repo);
+    const page = await this.#db.list(prefix, {
+      limit,
+      ...(before === null ? {} : { after: `${prefix}${before}` }),
     });
+    const entries = page.items.flatMap((item) =>
+      item.value === null
+        ? []
+        : [
+            {
+              ...(JSON.parse(item.value) as ForkEntry),
+              cursor: item.key.slice(prefix.length),
+            },
+          ],
+    );
+    return {
+      entries,
+      next: page.next === null ? null : page.next.slice(prefix.length),
+    };
   }
 
-  // Drops these entries (by generation) from a repository's fork list.
-  async pruneForks(repo: RepoRef, stale: readonly ForkEntry[]): Promise<void> {
-    if (stale.length === 0) return;
-    const gone = new Set(stale.map((entry) => entry.generation));
-    await withRetry(RETRIES, async () => {
-      const key = keys.repoForks(repo);
-      const current = parse<ForkEntry[]>(await this.#db.get(key));
-      if (current === null) return;
-      const next = current.value.filter((entry) => !gone.has(entry.generation));
-      if (next.length === current.value.length) return;
-      await this.#db.put(key, JSON.stringify(next), {
-        ifMatch: current.version,
+  // Whether a repository lists this fork.
+  async isForkListed(
+    repo: RepoRef,
+    fork: { readonly generation: string; readonly createdAt: string },
+  ): Promise<boolean> {
+    const prefix = keys.repoForkPrefix(repo);
+    const exact = `${prefix}${forkOrder(fork.createdAt, fork.generation)}`;
+    if ((await this.#db.get(exact)) !== null) return true;
+    // A fork listed before forks had their own keys is keyed by the time
+    // it was listed, a moment after it was made: look for it by name.
+    await this.#moveForkList(repo);
+    const suffix = `:${fork.generation}`;
+    let after: string | undefined;
+    do {
+      const page = await this.#db.list(prefix, {
+        limit: 1000,
+        values: false,
+        ...(after === undefined ? {} : { after }),
       });
+      if (page.items.some((item) => item.key.endsWith(suffix))) return true;
+      after = page.next ?? undefined;
+    } while (after !== undefined);
+    return false;
+  }
+
+  // Lists a fork under its source, as of when it was made. Idempotent.
+  async addFork(source: RepoRef, fork: RepoRef, at: string): Promise<void> {
+    const entry: ForkEntry = {
+      owner: fork.owner,
+      name: fork.name,
+      generation: fork.generation,
+      at,
+    };
+    try {
+      await this.#db.put(
+        `${keys.repoForkPrefix(source)}${forkOrder(at, fork.generation)}`,
+        JSON.stringify(entry),
+        { create: true },
+      );
+    } catch (error) {
+      // Already listed: a retried fork.
+      if (!(error instanceof StrataConflict)) throw error;
+    }
+  }
+
+  // Drops these listed forks from a repository's forks.
+  async pruneForks(repo: RepoRef, stale: readonly ListedFork[]): Promise<void> {
+    const prefix = keys.repoForkPrefix(repo);
+    await this.#deleteKeys(stale.map((entry) => `${prefix}${entry.cursor}`));
+  }
+
+  // Deletes every key of a repository's forks list.
+  async #deleteForks(repo: RepoRef): Promise<void> {
+    const prefix = keys.repoForkPrefix(repo);
+    for (;;) {
+      const page = await this.#db.list(prefix, { limit: 1000, values: false });
+      await this.#deleteKeys(page.items.map((item) => item.key));
+      if (page.next === null) break;
+    }
+    await this.#db.delete(keys.repoForks(repo));
+  }
+
+  // Deletes keys of one hash tag, MAX_TXN_WRITES to a transaction.
+  async #deleteKeys(all: readonly string[]): Promise<void> {
+    for (let start = 0; start < all.length; start += MAX_TXN_WRITES) {
+      await this.#db.commit(
+        [],
+        all
+          .slice(start, start + MAX_TXN_WRITES)
+          .map((key) => ({ key, delete: true as const })),
+      );
+    }
+  }
+
+  // Moves the list forks used to share (capped at 250) to per-fork keys,
+  // once: written before the list is deleted, so a crash in between only
+  // means writing the same entries again next time.
+  async #moveForkList(repo: RepoRef): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const legacy = parse<ForkEntry[]>(
+        await this.#db.get(keys.repoForks(repo)),
+      );
+      if (legacy === null) return;
+      const prefix = keys.repoForkPrefix(repo);
+      const writes = legacy.value.map((entry) => ({
+        key: `${prefix}${forkOrder(entry.at, entry.generation)}`,
+        value: JSON.stringify(entry),
+      }));
+      for (let start = 0; start < writes.length; start += MAX_TXN_WRITES)
+        await this.#db.commit([], writes.slice(start, start + MAX_TXN_WRITES));
+      await this.#db.delete(keys.repoForks(repo), { ifMatch: legacy.version });
     });
   }
 

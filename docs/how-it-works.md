@@ -334,11 +334,14 @@ by default). Like an import, the copy may still be running when the call
 returns: the fork is `importing` with the source as its import source
 and answers 202, then moves to `active` or `import_failed` the same way.
 A fork records its source as `forkedFrom` (`owner/name`), shown on its
-page; it shares nothing with the source afterwards. The source lists its
-forks (up to 250; when the list is full, forks since deleted make room,
-else a new fork goes unlisted) at `/:owner/:name/forks` and `GET
-/api/repos/:owner/:name/forks`, each as it is named now and only to
-callers who can read it.
+page; it shares nothing with the source afterwards. The source lists
+every one of its forks at `/:owner/:name/forks` and `GET
+/api/repos/:owner/:name/forks`, newest first, each as it is named now
+and only to callers who can read it. Each fork is one key under the
+source, ordered newest first, and a page is one stratadb prefix listing,
+so there is no cap and a page costs the same however many forks there
+are. (Forks used to share one list value, capped at 250; such a list is
+moved to per-fork keys the first time it is read.)
 
 ## Creating, moving and deleting
 

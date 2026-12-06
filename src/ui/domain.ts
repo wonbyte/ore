@@ -997,7 +997,7 @@ export const Forks = Schema.Struct({
       forkedAt: Schema.String,
     }),
   ),
-  next: Schema.NullOr(Schema.Number),
+  next: Schema.NullOr(Schema.String),
 });
 export type Forks = typeof Forks.Type;
 

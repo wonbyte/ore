@@ -1,45 +1,41 @@
-// A repository's forks, from the list its forks are added to.
+// A repository's forks, one key each under it, newest first.
 
 import { reconcileImport } from "../catalog/imports";
-import type { ForkEntry, RepoRecord } from "../catalog/model";
+import type { ListedFork, RepoRecord } from "../catalog/model";
 import { roleAtLeast } from "../git/policy";
 import { json } from "../http";
 import { effectiveRole } from "../auth/principal";
-import { loadRepo, type ApiContext, type ApiHandler } from "./handlers";
+import { loadRepo, type ApiHandler } from "./handlers";
 
 const PAGE = 30;
 // Forks still copying that one page brings up to date (each asks
 // Artifacts); the rest wait for a later page view.
 const RECONCILE = 5;
 
-function position(context: ApiContext, length: number): number {
-  const raw = new URL(context.request.url).searchParams.get("before");
-  return raw === null || !/^\d{1,6}$/.test(raw)
-    ? length
-    : Math.min(Number(raw), length);
-}
+// A `before` cursor from a previous page's `next`.
+const CURSOR = /^\d{13}:[^\s]{1,200}$/;
 
-// GET /api/repos/:owner/:name/forks?before=: newest first, PAGE entries
-// of the list at a time. Each fork is shown as it is named now, if the
-// caller can read it and it has finished copying; forks that are gone
-// are dropped from the list. `before` is a position in the list, from a
-// previous page's `next`; pruning can shift positions, so a page may
-// repeat a fork the previous one showed.
+// GET /api/repos/:owner/:name/forks?before=: newest first, PAGE forks a
+// page. Each fork is shown as it is named now, if the caller can read it
+// and it has finished copying; forks that are gone are dropped from the
+// list. `before` is the previous page's `next`.
 export const listForks: ApiHandler = async (context) => {
   const { principal, repo } = await loadRepo(context, "read");
-  const entries = await context.catalog.getForks(repo);
-  const before = position(context, entries.length);
-  const start = Math.max(0, before - PAGE);
-  const page = entries.slice(start, before).reverse();
+  const raw = new URL(context.request.url).searchParams.get("before");
+  const { entries: page, next } = await context.catalog.listForks(
+    repo,
+    raw !== null && CURSOR.test(raw) ? raw : null,
+    PAGE,
+  );
   let reconciling = RECONCILE;
   const checked = await Promise.all(
     page.map(
       async (
         entry,
       ): Promise<
-        | { readonly entry: ForkEntry; readonly stale: boolean }
+        | { readonly entry: ListedFork; readonly stale: boolean }
         | {
-            readonly entry: ForkEntry;
+            readonly entry: ListedFork;
             readonly stale: false;
             readonly fork: RepoRecord;
           }
@@ -108,6 +104,6 @@ export const listForks: ApiHandler = async (context) => {
           ]
         : [],
     ),
-    next: start > 0 ? start : null,
+    next,
   });
 };

@@ -478,3 +478,68 @@ describe("catalog", () => {
     expect(await client.get(keys.milestoneIssues(record, "c"))).toBeNull();
   });
 });
+
+describe("forks lists", () => {
+  const fork = (at: number) => ({
+    ref: { ...repo(unique("f"), "x"), createdAt: new Date(at).toISOString() },
+  });
+
+  it("lists any number of forks, newest first, page by page", async () => {
+    const source = await createRepo(repo(unique("o"), unique("r")));
+    const start = Date.parse("2026-01-01T00:00:00Z");
+    // More than the old list could hold.
+    const forks = Array.from({ length: 260 }, (_, i) => fork(start + i * 1000));
+    for (const { ref } of forks)
+      await catalog.addFork(source, ref, ref.createdAt);
+    // Adding again changes nothing.
+    await catalog.addFork(source, forks[0]!.ref, forks[0]!.ref.createdAt);
+
+    const seen: string[] = [];
+    let before: string | null = null;
+    do {
+      const page: Awaited<ReturnType<typeof catalog.listForks>> =
+        await catalog.listForks(source, before, 100);
+      seen.push(...page.entries.map((entry) => entry.generation));
+      before = page.next;
+    } while (before !== null);
+    expect(seen).toEqual(forks.map(({ ref }) => ref.generation).reverse());
+
+    expect(await catalog.isForkListed(source, forks[5]!.ref)).toBe(true);
+    expect(await catalog.isForkListed(source, fork(start).ref)).toBe(false);
+
+    const first = await catalog.listForks(source, null, 2);
+    await catalog.pruneForks(source, first.entries);
+    const after = await catalog.listForks(source, null, 1);
+    expect(after.entries[0]?.generation).toBe(forks[257]!.ref.generation);
+  });
+
+  it("moves a list from before forks had their own keys", async () => {
+    const source = await createRepo(repo(unique("o"), unique("r")));
+    const old = [
+      fork(Date.parse("2025-05-01T00:00:00Z")),
+      fork(Date.parse("2025-06-01T00:00:00Z")),
+    ];
+    await client.put(
+      keys.repoForks(source),
+      JSON.stringify(
+        old.map(({ ref }) => ({
+          owner: ref.owner,
+          name: ref.name,
+          generation: ref.generation,
+          // Listed a moment after the fork was made.
+          at: new Date(Date.parse(ref.createdAt) + 7).toISOString(),
+        })),
+      ),
+    );
+    expect(await catalog.isForkListed(source, old[0]!.ref)).toBe(true);
+    expect(await client.get(keys.repoForks(source))).toBeNull();
+    const page = await catalog.listForks(source, null, 10);
+    expect(page.entries.map((entry) => entry.generation)).toEqual([
+      old[1]!.ref.generation,
+      old[0]!.ref.generation,
+    ]);
+
+    await catalog.removeRepo(source);
+    expect((await catalog.listForks(source, null, 10)).entries).toEqual([]);
+  });
+});

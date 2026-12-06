@@ -158,7 +158,7 @@ export const ForksPage = Html.component({
   props: Schema.Struct({
     owner: Schema.String,
     name: Schema.String,
-    before: Schema.optional(Schema.Number),
+    before: Schema.optional(Schema.String),
   }),
   model: Schema.Null,
   message: Schema.Never,
@@ -183,7 +183,7 @@ export const ForksPage = Html.component({
     head: ({ props }) => [Head.title(`Forks · ${props.owner}/${props.name}`)],
     view: (h) => {
       const { owner, name, before } = h.props;
-      const href = (at: number | undefined) =>
+      const href = (at: string | undefined) =>
         AppRoute.Forks.href({
           params: { owner, name },
           search: { before: at },

@@ -284,7 +284,8 @@ export const AppRoute = Route.union({
   }),
   Forks: Route.make("/:owner/:name/forks", {
     params: repo,
-    search: before,
+    // An opaque cursor: the previous page's `next`.
+    search: { before: Schema.optional(Schema.String) },
   }),
   // Forking the repository; `error` is a refused fork.
   RepoFork: Route.make("/:owner/:name/fork", {

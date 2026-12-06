@@ -12,6 +12,9 @@
 //   Idempotency-Key and the same request (200 + Idempotent-Replayed: true
 //   for a put), and answer 409 idempotency_conflict for another request;
 //   only applied writes are stored (a refused condition is checked again)
+//   GET    /kv?prefix=&after=&limit=&values=  200 { items, next }: keys
+//                           starting with the prefix, in key order; the
+//                           prefix must hold a whole {hash tag} (400)
 //   POST   /transactions/commit  { reads, writes } -> 200 { snapshot };
 //                           Idempotency-Key required (400); a read version
 //                           must be a number or null (400); at most 64
@@ -75,6 +78,8 @@ export class FakeStrataDb {
       if (request.method === "PUT") return this.#put(key, request);
       if (request.method === "DELETE") return this.#delete(key, request);
     }
+    if (url.pathname === "/kv" && request.method === "GET")
+      return this.#list(url.searchParams);
     if (url.pathname === "/transactions/commit" && request.method === "POST")
       return this.#commit(request);
     return error(404, "not_found", "no such route");
@@ -86,6 +91,36 @@ export class FakeStrataDb {
     return new Response(entry.value, {
       status: 200,
       headers: { etag: `"${entry.version}"` },
+    });
+  }
+
+  #list(params: URLSearchParams): Response {
+    const prefix = params.get("prefix") ?? "";
+    const open = prefix.indexOf("{");
+    const close = prefix.indexOf("}", open + 1);
+    if (open === -1 || close <= open + 1)
+      return error(400, "invalid_request", "the prefix needs a hash tag");
+    const after = params.get("after");
+    const limit = Number(params.get("limit") ?? 100);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 1000)
+      return error(400, "invalid_request", "bad limit");
+    const values = params.get("values") !== "false";
+    const keys = [...this.#store.keys()]
+      .filter(
+        (key) => key.startsWith(prefix) && (after === null || key > after),
+      )
+      .sort();
+    const page = keys.slice(0, limit);
+    return Response.json({
+      slot: 0,
+      snapshot: this.#clock,
+      items: page.map((key) => {
+        const entry = this.#store.get(key) as Entry;
+        return values
+          ? { key, value: entry.value, version: entry.version }
+          : { key, version: entry.version };
+      }),
+      next: keys.length > limit ? (page.at(-1) ?? null) : null,
     });
   }
 
