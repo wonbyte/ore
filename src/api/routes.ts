@@ -64,6 +64,7 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("POST", "/admin/users", h.createUser)
     .add("POST", "/admin/users/:login/tokens", h.issueUserToken)
     .add("POST", "/admin/search/reindex", searchindex.reindexRepo)
+    .add("GET", "/admin/owners/:owner/repos", searchindex.ownerRepos)
     .add("GET", "/api/user", h.whoami)
     .add("GET", "/api/user/starred", stars.listStarred)
     .add("GET", "/api/user/notifications", notifications.listNotifications)
