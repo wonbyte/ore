@@ -194,7 +194,6 @@ hr {
 .brand:hover {
   text-decoration: none;
 }
-/* A faceted nugget of ore: a rotated square with a lit face. */
 /* ore's logo (public/ui/logo.svg): a copper crystal with a git branch. */
 .brand .logo {
   width: 1.5rem;

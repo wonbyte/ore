@@ -97,5 +97,5 @@ ore was built in numbered steps; each row is one shipped piece.
 | 6br  | Gists: shareable snippets with revisions                                                                          | done  |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
-(reflink-shared worktrees) works with ore as with any remote; it will be
-recommended in the CI runner image when step 3 lands.
+(reflink-shared worktrees) works with ore as with any remote; the CI
+runner image does not include it.
