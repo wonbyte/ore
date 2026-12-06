@@ -11,7 +11,7 @@ import {
 import { describe, expect, it } from "vitest";
 import worker from "../src/index";
 import { parseSshPublicKey } from "../src/auth/sshkey";
-import { handleConnect } from "../src/ssh/container";
+import { handleConnect, retryUntilReady } from "../src/ssh/container";
 import { gatewayAuthorization, sshGatewayConfig } from "../src/ssh/gateway";
 import {
   BASE,
@@ -264,6 +264,77 @@ describe("SSH gateway", () => {
       await handleConnect(socket, config);
       expect(closed).toBe(true);
     }
+  });
+});
+
+describe("waiting for the gateway's container", () => {
+  // A clock that moves only when slept on, so no test waits for real.
+  function fakeClock() {
+    let now = 0;
+    return {
+      now: () => now,
+      sleep: async (ms: number) => {
+        now += ms;
+      },
+    };
+  }
+
+  it("retries until no container instance turns into one", async () => {
+    let tries = 0;
+    const errors: unknown[] = [];
+    const value = await retryUntilReady(
+      async () => {
+        tries += 1;
+        if (tries < 4)
+          throw new Error(
+            "There is no container instance that can be provided to this Durable Object, try again later",
+          );
+        return "socket";
+      },
+      (error) => errors.push(error),
+      fakeClock(),
+      60_000,
+      2_000,
+    );
+    expect(value).toBe("socket");
+    expect(tries).toBe(4);
+    expect(errors).toEqual([]);
+  });
+
+  it("gives up at the deadline and reports the last error once", async () => {
+    let tries = 0;
+    const errors: unknown[] = [];
+    const clock = fakeClock();
+    const value = await retryUntilReady(
+      async () => {
+        tries += 1;
+        throw new Error(`no instance ${tries}`);
+      },
+      (error) => errors.push(error),
+      clock,
+      10_000,
+      2_000,
+    );
+    expect(value).toBeNull();
+    expect(tries).toBe(6);
+    expect(clock.now()).toBeLessThanOrEqual(10_000);
+    expect(errors).toHaveLength(1);
+    expect((errors[0] as Error).message).toBe("no instance 6");
+  });
+
+  it("also retries a container that never listens, and says so", async () => {
+    const errors: unknown[] = [];
+    const value = await retryUntilReady(
+      async () => null,
+      (error) => errors.push(error),
+      fakeClock(),
+      4_000,
+      2_000,
+    );
+    expect(value).toBeNull();
+    expect((errors[0] as Error).message).toBe(
+      "container did not start listening",
+    );
   });
 });
 

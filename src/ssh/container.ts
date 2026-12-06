@@ -15,6 +15,13 @@ export const CONTAINER_PORT = 2222;
 // How long a cold container has to start listening.
 const START_TRIES = 40;
 const START_INTERVAL_MS = 250;
+// How long a connection waits for a container at all. Right after a
+// deploy creates or rolls out the container application, start() fails
+// with "There is no container instance that can be provided to this
+// Durable Object, try again later" until an instance is placed; a client
+// waiting for the SSH banner is held through that rather than hung up on.
+export const READY_DEADLINE_MS = 60_000;
+export const READY_RETRY_MS = 2_000;
 
 type GatewayBinding = DurableObjectNamespace<SshGateway>;
 
@@ -47,6 +54,43 @@ export async function handleConnect(socket: Socket, env: Env): Promise<void> {
   await splice(socket, upstream);
 }
 
+export interface RetryClock {
+  now(): number;
+  sleep(ms: number): Promise<void>;
+}
+
+const realClock: RetryClock = {
+  now: () => Date.now(),
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+};
+
+// Calls attempt until it gives a value, retrying after a failure or a
+// null until the deadline passes. Giving up is reported (with the last
+// error, if the last try threw), not thrown.
+export async function retryUntilReady<T>(
+  attempt: () => Promise<T | null>,
+  onError: (error: unknown) => void,
+  clock: RetryClock = realClock,
+  deadlineMs = READY_DEADLINE_MS,
+  retryMs = READY_RETRY_MS,
+): Promise<T | null> {
+  const deadline = clock.now() + deadlineMs;
+  for (;;) {
+    let lastError: unknown = null;
+    try {
+      const value = await attempt();
+      if (value !== null) return value;
+    } catch (error) {
+      lastError = error;
+    }
+    if (clock.now() + retryMs > deadline) {
+      onError(lastError ?? new Error("container did not start listening"));
+      return null;
+    }
+    await clock.sleep(retryMs);
+  }
+}
+
 export class SshGateway extends DurableObject<Env> {
   // A start under way, so connections that arrive together while the
   // container is cold start it once.
@@ -59,16 +103,24 @@ export class SshGateway extends DurableObject<Env> {
       await socket.close();
       return;
     }
-    try {
-      this.#starting ??= this.#ensureStarted(container, config.secret);
-      await this.#starting;
-    } catch {
-      await socket.close();
-      return;
-    } finally {
-      this.#starting = null;
-    }
-    const upstream = await this.#open(container);
+    const upstream = await retryUntilReady(
+      async () => {
+        try {
+          this.#starting ??= this.#ensureStarted(container, config.secret);
+          await this.#starting;
+        } finally {
+          this.#starting = null;
+        }
+        return this.#open(container);
+      },
+      (error) =>
+        console.error(
+          JSON.stringify({
+            msg: "ssh gateway: no container",
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        ),
+    );
     if (upstream === null) {
       await socket.close();
       return;
