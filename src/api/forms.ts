@@ -104,6 +104,7 @@ export type FormError =
   | "milestone-exists"
   | "wiki-exists"
   | "wiki-stale"
+  | "wiki-stale-delete"
   | "release-exists"
   | "name-taken"
   | "same-name"
@@ -199,8 +200,7 @@ function formRoute(spec: FormSpec): ApiHandler {
     const passkey = context.params["passkey"];
     const page = context.params["page"];
     if (
-      (page !== undefined &&
-        (page.length > wiki.MAX_WIKI_SLUG || !wiki.WIKI_SLUG.test(page))) ||
+      (page !== undefined && !wiki.isWikiSlug(page)) ||
       (passkey !== undefined && !passkeys.CREDENTIAL_ID.test(passkey)) ||
       (team !== undefined && !TEAM_SLUG.test(team)) ||
       RESERVED_OWNER_NAMES.has(context.params["owner"] ?? "") ||
@@ -1005,7 +1005,7 @@ function withMilestone(handler: ApiHandler, method: string): ApiHandler {
 
 function wikiPath(params: RouteParams, slug?: unknown): string {
   const page = slug ?? params["page"];
-  return `${repoPath(params)}/wiki${typeof page === "string" ? `/${page}` : ""}`;
+  return `${repoPath(params)}/wiki${typeof page === "string" ? `/${encodeURIComponent(page)}` : ""}`;
 }
 
 // The largest wiki form: a page's text, URL-encoded (up to 9 bytes for
@@ -1020,7 +1020,12 @@ export const createWikiPage = formRoute({
     body: field(form, "body"),
     message: (form.get("message") ?? "").trim(),
   }),
-  back: (params) => `${wikiPath(params)}/new`,
+  // Refused: back to the editor with the title typed (the text is kept
+  // in the tab, src/ui/pages/Wiki.ts).
+  back: (params, form) => {
+    const title = (form?.get("title") ?? "").trim().slice(0, 100);
+    return `${wikiPath(params)}/new${title === "" ? "" : `?title=${encodeURIComponent(title)}`}`;
+  },
   done: (params, answer) =>
     wikiPath(params, (answer as { slug?: unknown } | null)?.slug),
   refusal: (status) => (status === 409 ? "wiki-exists" : undefined),
@@ -1051,7 +1056,7 @@ export const deleteWikiPage = formRoute({
   back: (params) => wikiPath(params),
   // Back to the wiki itself: the page is gone.
   done: (params) => `${repoPath(params)}/wiki?done=deleted`,
-  refusal: (status) => (status === 409 ? "wiki-stale" : undefined),
+  refusal: (status) => (status === 409 ? "wiki-stale-delete" : undefined),
 });
 
 const milestoneExists = (status: number) =>

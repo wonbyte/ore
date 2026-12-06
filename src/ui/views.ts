@@ -141,7 +141,12 @@ export function repoHeader<Msg>(
             tab(
               "wiki",
               "Wiki",
-              AppRoute.Wiki.href({ params: { owner, name }, search: {} }),
+              // The wiki opens on its home page, at /wiki/home, so its
+              // relative links name the pages beside it.
+              AppRoute.WikiPage.href({
+                params: { owner, name, page: "home" },
+                search: {},
+              }),
             ),
             tab(
               "insights",
@@ -349,6 +354,8 @@ const FORM_ERRORS: Record<string, string> = {
     "A page with that title (or one that names it the same way) already exists.",
   "wiki-stale":
     "Someone saved this page after you opened it. Your text is kept below, but the page now has their change: check it before you save again.",
+  "wiki-stale-delete":
+    "Someone saved this page after you opened it, so it was not deleted. Read their change, then delete it again if you still mean to.",
   "release-exists": "That tag already has a release.",
   "fork-busy":
     "That repository is being forked by someone else right now. Try again shortly.",

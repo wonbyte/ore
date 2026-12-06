@@ -798,23 +798,28 @@ comments, and the pull request page lists them under History.
 
 ### Wiki
 
-Each repository has a wiki (the Wiki tab, `/<owner>/<name>/wiki`): pages
+Each repository has a wiki (the Wiki tab, `/<owner>/<name>/wiki/home`): pages
 of Markdown that its readers read and its writers edit, signed in with a
 token that writes (an archived repository's wiki only reads). A page is
 named by a slug made from its first title (`Getting started` ->
-`/wiki/getting-started`, accents dropped, at most 60 characters; `new` is
-taken by the page that makes pages, so a page titled "New" is `new-page`),
-and keeps it when its title changes, so links to it never break. The page
-named `home` is the one the wiki opens on; without it the wiki lists its
-pages.
+`/wiki/getting-started`; accents dropped from Latin letters, other scripts
+kept (`Руководство` -> `/wiki/руководство`), `C++` and `C#` spelled
+`c-plus-plus` and `c-sharp`, at most 60 characters; `new` is taken by the
+page that makes pages, so a page titled "New" is `new-page`), and keeps it
+when its title changes, so links to it never break. The page named `home`
+is the one the wiki opens on, so a relative link in it (`[Setup](setup)`)
+names a page beside it; until it exists, home says how to begin, or lists
+the pages. `/<owner>/<name>/wiki` lists every page.
 
 Every save is a new version, and names the version it was made from: a
 save made from an older one is refused (409), and the editor comes back
 with the text that was typed, so two writers never overwrite each other
-unawares. The text of the last 30 versions is kept and can be read back
+unawares (the editor keeps the title, text and note typed in the tab
+until the page is shown saved). The text of the last 30 versions is kept and can be read back
 from a page's history. Deleting a page keeps its history, and a page made
 again under the same slug numbers on from it. A page holds at most 32 KiB
-of text, and a wiki at most 250 pages; each change is one catalog
+of text (less when it is mostly quotes, backslashes or control characters,
+which take more room stored), and a wiki at most 250 pages; each change is one catalog
 transaction (the page, its revision and the wiki's index).
 
 ### Insights

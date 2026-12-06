@@ -2,7 +2,11 @@
 
 import { describe, expect, it } from "vitest";
 import { wikiSlug } from "../src/api/wiki";
-import { MAX_WIKI_BODY_BYTES, WIKI_REVISIONS } from "../src/catalog/limits";
+import {
+  MAX_WIKI_BODY_BYTES,
+  MAX_WIKI_BODY_STORED_BYTES,
+  WIKI_REVISIONS,
+} from "../src/catalog/limits";
 import {
   BASE,
   call,
@@ -54,7 +58,16 @@ describe("wikiSlug", () => {
     expect(wikiSlug("Getting started")).toBe("getting-started");
     expect(wikiSlug("  Café   & Crème!! ")).toBe("cafe-creme");
     expect(wikiSlug("API v2.1")).toBe("api-v2-1");
-    expect(wikiSlug("日本語")).toBeNull();
+    // Other scripts keep their letters and marks.
+    expect(wikiSlug("日本語ガイド")).toBe("日本語ガイド");
+    expect(wikiSlug("Руководство Пользователя")).toBe(
+      "руководство-пользователя",
+    );
+    expect(wikiSlug("हिन्दी पृष्ठ")).toBe("हिन्दी-पृष्ठ");
+    expect(wikiSlug("Straße")).toBe("straße");
+    // C++ and C# are different pages.
+    expect(wikiSlug("C++")).toBe("c-plus-plus");
+    expect(wikiSlug("C#")).toBe("c-sharp");
     expect(wikiSlug("!!!")).toBeNull();
     // "new" is the page that makes pages.
     expect(wikiSlug("New")).toBe("new-page");
@@ -63,6 +76,8 @@ describe("wikiSlug", () => {
     expect(long.length).toBeLessThanOrEqual(60);
     expect(long.endsWith("-")).toBe(false);
     expect(wikiSlug("x".repeat(80))).toBe("x".repeat(60));
+    // Never cut inside a character.
+    expect(wikiSlug(`${"x".repeat(59)}𠀀`)).toBe("x".repeat(59));
   });
 });
 
@@ -151,6 +166,14 @@ describe("wiki API", () => {
     });
     // A slug that cannot be one is simply not found.
     expect((await wiki.get(owner, "Not_A_Slug")).status).toBe(404);
+    expect((await wiki.get(owner, "Getting-Started")).status).toBe(404);
+
+    // A title in another script names its page in that script.
+    const russian = await wiki.create(owner.token, { title: "Руководство" });
+    expect(russian.status).toBe(201);
+    expect(((await russian.json()) as Page).slug).toBe("руководство");
+    const read = await wiki.get(owner, encodeURIComponent("руководство"));
+    expect(read.status).toBe(200);
   });
 
   it("deletes a page, keeps its history and numbers on when remade", async () => {
@@ -230,6 +253,33 @@ describe("wiki API", () => {
         })
       ).status,
     ).toBe(201);
+    // Text that takes more room stored (quotes, backslashes, control
+    // characters) is refused up front, never by the store.
+    const escaped = '"\\'.repeat(MAX_WIKI_BODY_STORED_BYTES / 4 + 1);
+    expect(escaped.length).toBeLessThan(MAX_WIKI_BODY_BYTES);
+    const refused = await wiki.create(owner.token, {
+      title: "Quoted",
+      body: escaped,
+    });
+    expect(refused.status).toBe(422);
+    expect(await refused.text()).toContain("quotes");
+    const ansi = "\u001b".repeat(MAX_WIKI_BODY_BYTES / 3);
+    expect(
+      (await wiki.create(owner.token, { title: "Log", body: ansi })).status,
+    ).toBe(422);
+    const fits = '"'.repeat(MAX_WIKI_BODY_STORED_BYTES / 2 - 64);
+    expect(
+      (await wiki.create(owner.token, { title: "Fits", body: fits })).status,
+    ).toBe(201);
+    expect(
+      (
+        await wiki.save(owner.token, "fits", {
+          title: "Fits",
+          body: fits,
+          version: 1,
+        })
+      ).status,
+    ).toBe(200);
   });
 
   it("lets readers read and only writers edit", async () => {
@@ -272,15 +322,29 @@ describe("wiki pages", () => {
   it("renders an empty wiki as a page, and a missing page as not found", async () => {
     const { owner, repo } = await fixture("public");
     const render = (path: string) => call("GET", `/${repo}${path}`);
-    // No home page yet: the wiki's home is still a page.
-    const empty = await render("/wiki");
-    expect(empty.status).toBe(200);
-    expect(await empty.text()).toContain("Welcome to the wiki");
+    // No home page yet: the wiki's home is still a page, saying how to
+    // begin; so is its list of pages.
+    for (const path of ["/wiki/home", "/wiki"]) {
+      const empty = await render(path);
+      expect(empty.status).toBe(200);
+      expect(await empty.text()).toContain("Welcome to the wiki");
+    }
     expect((await render("/wiki/nothing-here")).status).toBe(404);
+    expect((await render("/wiki/home?version=3")).status).toBe(404);
+    // Pages but no home: home lists them.
+    await api(repo).create(owner.token, { title: "Setup", body: "Steps" });
+    const listed = await render("/wiki/home");
+    expect(listed.status).toBe(200);
+    expect(await listed.text()).toContain(`href="/${repo}/wiki/setup"`);
     await api(repo).create(owner.token, { title: "Home", body: "Hi there" });
-    const home = await render("/wiki");
+    const home = await render("/wiki/home");
     expect(home.status).toBe(200);
     expect(await home.text()).toContain("Hi there");
+    // The repository's tabs open the wiki at its home page, where its
+    // relative links name the pages beside it.
+    expect(await (await render("")).text()).toContain(
+      `href="/${repo}/wiki/home"`,
+    );
   });
 });
 
@@ -318,10 +382,10 @@ describe("wiki forms", () => {
     });
     expect(made.status).toBe(303);
     expect(made.headers.get("location")).toBe(`/${repo}/wiki/team-notes`);
-    // The same title again comes back to the editor.
+    // The same title again comes back to the editor, with that title.
     const twice = await post("/wiki", { title: "Team Notes", body: "" });
     expect(twice.headers.get("location")).toBe(
-      `/${repo}/wiki/new?error=wiki-exists`,
+      `/${repo}/wiki/new?title=Team%20Notes&error=wiki-exists`,
     );
 
     const saved = await post("/wiki/team-notes", {
@@ -348,6 +412,18 @@ describe("wiki forms", () => {
     // A page name that cannot be a slug is no route.
     expect((await post("/wiki/Bad_Name", { title: "x" })).status).toBe(404);
 
+    // A delete from an older version is refused, said as a delete.
+    const staleDelete = await post("/wiki/team-notes/delete", {
+      version: "1",
+    });
+    expect(staleDelete.headers.get("location")).toBe(
+      `/${repo}/wiki/team-notes?error=wiki-stale-delete`,
+    );
+    // A page named in another script comes back to its own address.
+    const russian = await post("/wiki", { title: "Заметки", body: "x" });
+    expect(russian.headers.get("location")).toBe(
+      `/${repo}/wiki/${encodeURIComponent("заметки")}`,
+    );
     const deleted = await post("/wiki/team-notes/delete", { version: "2" });
     expect(deleted.headers.get("location")).toBe(`/${repo}/wiki?done=deleted`);
     expect(
