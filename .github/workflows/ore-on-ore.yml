@@ -10,7 +10,7 @@
 # a path the Deploy workflow deploys (DEPLOYED_BY_GITHUB below) is left to
 # Deploy, which calls this workflow after the new version is live; synced
 # earlier, ore's old version would run the commit. See
-# scripts/ore-on-ore.mjs and the README's "ore on ore" section. The
+# scripts/ore-on-ore.mjs and docs/development.md, "ore on ore". The
 # secrets never leave GitHub Actions.
 
 name: ore on ore setup

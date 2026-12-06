@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="ore">
+  <title>ore</title>
+  <defs>
+    <linearGradient id="ore-a" x1="10" y1="6" x2="54" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffb86b"/>
+      <stop offset="0.55" stop-color="#e8913a"/>
+      <stop offset="1" stop-color="#a8431a"/>
+    </linearGradient>
+  </defs>
+  <!-- The crystal: a hexagonal nugget with three lit facets. -->
+  <path d="M32 3 56 17v30L32 61 8 47V17Z" fill="url(#ore-a)"/>
+  <path d="M32 3 56 17 32 31 8 17Z" fill="#fff" fill-opacity=".28"/>
+  <path d="M8 17 32 31v30L8 47Z" fill="#000" fill-opacity=".10"/>
+  <path d="M56 17v30L32 61V31Z" fill="#000" fill-opacity=".22"/>
+  <!-- A git branch, cut into the crystal. -->
+  <g fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round">
+    <path d="M24 22v20"/>
+    <path d="M40 26c0 8-16 6-16 16"/>
+  </g>
+  <g fill="#fff">
+    <circle cx="24" cy="21" r="3.6"/>
+    <circle cx="24" cy="43" r="3.6"/>
+    <circle cx="40" cy="25" r="3.6"/>
+  </g>
+</svg>

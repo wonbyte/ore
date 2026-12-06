@@ -1,4 +1,4 @@
-// The SSH gateway's side of ore (README, "SSH gateway"). Git over SSH
+// The SSH gateway's side of ore (docs/how-it-works.md, "SSH gateway"). Git over SSH
 // reaches ore as raw TCP: Spectrum hands the connection to this Worker's
 // connect handler, which passes it to a container running ore's SSH server
 // (ssh/ in this repository). That server checks the client's key and

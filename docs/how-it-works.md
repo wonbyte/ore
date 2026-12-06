@@ -1,0 +1,1344 @@
+# How ore works
+
+Every part of ore in depth: how git requests travel, how sign-in and
+permissions work, and how each feature behaves. Start with the
+[README](../README.md) for what ore is and how to use it.
+
+## Architecture at a glance
+
+```mermaid
+flowchart LR
+    client(["git client / API client"])
+    subgraph ore["ore Worker (git.wonbyte.dev)"]
+        proxy["git smart HTTP proxy\nauth, branch rules, streaming"]
+        api["control plane API\nusers, tokens, orgs, repos"]
+        repoobj["RepoObject DO, one per repository\ntoken cache + push-event outbox"]
+        consumer["queue consumer\npush history"]
+    end
+    artifacts[("Cloudflare Artifacts\nobjects + refs, one repo each")]
+    strata[("stratadb\ncatalog: users, tokens,\nrepos, permissions")]
+    queue[("Queue\nore-push-events")]
+    client -- "HTTPS + personal access token" --> proxy
+    client -- "HTTPS + personal access token" --> api
+    proxy -- "token, accepted pushes" --> repoobj
+    repoobj -- "mint read/write token" --> artifacts
+    proxy -- "smart HTTP, streamed" --> artifacts
+    proxy -. "catalog reads" .-> strata
+    api -- "service binding" --> strata
+    api -- "create / delete / read" --> artifacts
+    repoobj -- "alarm: batched, retried" --> queue
+    queue --> consumer --> strata
+    subgraph oreci["ore-ci Worker (no public route)"]
+        workflow["OreCI Workflow\none instance per commit"]
+        sandbox["Sandbox containers\none per step"]
+    end
+    r2[("R2\nsnapshots, step logs")]
+    consumer -- "service binding: start run" --> workflow
+    api -- "service binding: runs, logs" --> workflow
+    workflow --> sandbox
+    sandbox -- "clone (read token)" --> artifacts
+    sandbox --> r2
+```
+
+| Component        | Platform primitive                        | Role                                                                                                                                |
+| ---------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| git proxy        | Worker                                    | Authenticates the caller, applies branch rules to the push command list, streams every request to the repository's Artifacts remote |
+| control plane    | Worker                                    | JSON API for users, personal access tokens, organisations, repositories, collaborators, branch rules, commits and file contents     |
+| catalog          | stratadb over a service binding           | Users, tokens, owners, repositories, permissions and push history, with compare-and-set on every update                             |
+| objects and refs | Cloudflare Artifacts                      | One Artifacts repository per ore repository; clone, fetch and push go to it through the proxy                                       |
+| RepoObject       | SQLite Durable Object, one per repository | Caches the short-lived Artifacts tokens the proxy presents upstream, and is the durable outbox for push events                      |
+| push events      | Queue                                     | One message per accepted ref update; the consumer records the push history and starts CI runs                                       |
+| ore-ci           | Worker, Workflow, Sandbox containers, R2  | Runs a repository's `.ore/ci.json` for a commit: one Workflow instance per commit, each step a Workflow step in a Sandbox container |
+
+## A clone or fetch
+
+1. `git` asks `GET /<owner>/<repo>.git/info/refs?service=git-upload-pack`.
+   Without credentials on a private repository the answer is 401 with a
+   Basic challenge, so git looks up or prompts for credentials and retries.
+2. The proxy verifies the personal access token (PAT), resolves the
+   caller's role on the repository (owner, organisation membership,
+   collaborator, or public), and caps it at the token's scope.
+3. It takes an Artifacts read token from the repository's Durable Object
+   (minting one per TTL, not per request; concurrent cold requests share
+   one mint) and forwards the request to
+   `https://<account>.artifacts.cloudflare.net/git/<ns>/<repo>.git/...`.
+   The `Git-Protocol` header passes through, so protocol v2 (`ls-refs`,
+   `fetch`) works unchanged.
+4. The response streams back to the client.
+
+## A push
+
+1. `POST /<owner>/<repo>.git/git-receive-pack` arrives. The body starts
+   with the command list (`old-id new-id refname`, one per ref, the first
+   carrying the client's capabilities), then a flush, then the packfile.
+2. A body of exactly one flush packet (`0000`) is git's probe: when a push
+   is larger than `http.postBuffer` (1 MiB by default), git first sends
+   this to check authentication, then sends the real body with chunked
+   encoding. The proxy answers the probe with an empty 200 once the caller
+   is authorised to write.
+3. The body is split with `tee()`. One branch is read only as far as the
+   end of the command list (through `DecompressionStream` when the client
+   gzipped the body) and then cancelled; the other is forwarded whole and
+   untouched. The command section is capped at 1 MiB and 10,000 commands,
+   which bounds what the tee holds before forwarding starts; Artifacts
+   itself accepts at most 1 MiB of ref updates per push.
+4. The commands are validated (ref names per `git check-ref-format`, 40 hex
+   ids) and checked against the repository's branch rules: writers need
+   write access, protected patterns may demand admin, deletes are refused
+   unless a rule allows them, the default branch can never be deleted, and
+   only `refs/heads`, `refs/tags` and `refs/notes` may be written.
+5. A refused ref is answered in the status report, not with an HTTP
+   error, so git prints the reason beside it:
+   `! [remote rejected] main -> main (protected branch (main) requires admin access)`.
+   The other refs of the push still go through: the proxy rewrites the
+   command section to hold only the allowed ones and streams the original
+   packfile behind it (objects for the refused refs ride along unused). An
+   atomic push, or one whose every ref is refused, is refused whole. The
+   report is split across as many side-band packets as it needs.
+6. An allowed push is forwarded with an Artifacts write token. The status
+   report Artifacts returns is streamed to the client and parsed from a
+   `tee()` copy: every `ok refs/...` line becomes a push event, handed to
+   the repository's Durable Object, which stores it before returning and
+   delivers it to the queue from an alarm, in batches the queue accepts,
+   retrying until it succeeds.
+
+What the proxy cannot see before forwarding is whether an update is a
+fast-forward: the new commits are inside the packfile it has not sent
+yet. So force-push protection works after the fact. For an update to a
+branch matched by a rule without `allowForcePush`, the proxy takes the
+repository's push lock, forwards the push, holds the status report, and
+walks the new tip's parents through Artifacts until it meets the old tip
+(at most 1,000 commits). If it does not, the ref is pointed back at the
+old tip with an empty packfile, and the client's report says
+`! [remote rejected] main -> main (force push to protected branch (main) refused)`.
+An update whose history cannot be verified, because Artifacts failed
+mid-walk or a commit could not be read, is reverted too and the client
+told to retry. For an atomic push every ref goes back; otherwise only
+the offending ones. Between applying and reverting, a reader can see the rewritten tip
+for a few hundred milliseconds; that window is the price of verifying
+after the fact. Pushes that add more than 1,000 commits above a protected
+tip cannot be verified and are refused; set `allowForcePush` on the rule
+for the occasion.
+
+Tag rules (`tagRules`) are checked before forwarding: a protected tag can
+be created by the required role, and neither moved nor deleted unless
+the rule allows it.
+
+## Authentication and authorisation
+
+- Users are created by an operator (`POST /admin/users` with the
+  `ADMIN_TOKEN`). There is no self sign-up in v1. The operator can also
+  issue a new token for an existing user, which is the way back in after
+  a user loses their last token, and can revoke all of a user's tokens at
+  once. Revocation is a cutoff time on the user record: a token is valid
+  only if its lineage began after it, and a token minted through the API
+  inherits the lineage of the token that minted it, so a leaked token's
+  descendants are revoked with it.
+- A PAT looks like `ore_<id>_<secret>`. The catalog stores
+  `HMAC-SHA256(PAT_PEPPER, secret)`; the pepper is a Worker secret, so a
+  copy of the catalog cannot be used to log in. Comparison is constant
+  time. git sends the token in the Basic password slot; API clients send it
+  as a Bearer token.
+- A token has a scope, `read`, `write` or `admin`, which caps the user's
+  role. Only an `admin` token can mint or delete tokens, create
+  repositories or organisations. A minted token never outlives the token
+  that minted it: its expiry is clamped to the parent's.
+- Roles on a repository: `none < read < write < admin`. A site admin and
+  the owning user are admins; organisation admins are admins and members
+  are writers on the organisation's repositories unless an explicit grant
+  says otherwise: a collaborator entry, or a role the repository gives a
+  team they are in, the strongest grant winning in either direction;
+  collaborators have the role they were given; anyone, including
+  anonymous callers, can read a public repository. An organisation always
+  keeps at least one admin.
+- Teams group an organisation's members. Its members see its teams; its
+  admins create, rename and delete them and choose their members, who
+  must belong to the organisation. A team grant counts only while its
+  member is still in the organisation, and leaving the organisation also
+  takes them out of its teams (joining again starts in none). Granting
+  a team access to a repository takes a repository admin who is also an
+  organisation member; an outside repository admin sees only the teams
+  it grants, and can remove them. A team's handle (`@org/slug`, from its
+  name when created) never changes, so CODEOWNERS files keep naming it.
+- Artifacts tokens are internal. Users never see an Artifacts remote or
+  token, and the proxy mints the narrowest scope the request needs.
+- The web UI signs in with a token once: a form posts it to `/login`
+  (refused unless it comes from ore's own origin) and ore answers with a
+  session cookie (`__Host-ore_session` over HTTPS; HttpOnly, SameSite=Lax,
+  7 days). The token itself is never stored in the cookie; the catalog
+  keeps an HMAC of the session secret and the token the session started
+  with, so revoking or expiring that token ends the session and its scope
+  caps the session. The cookie alone authenticates only `GET` and `HEAD`
+  requests to `/api/...`, never git and never a write. A write from the
+  browser is a form post from ore's own origin carrying the session's
+  CSRF token (an HMAC of the session id under `PAT_PEPPER`, served by
+  `GET /api/session` and in ore's pages, never readable by another
+  origin), checked against a live session whose token is unexpired and
+  unrevoked; it then runs the API's own handler as that session's user,
+  under the token's scope. So another site cannot make a signed-in
+  browser change anything. A stale cookie reads
+  as signed out. `POST /logout` ends the session; signing in over a live
+  session ends that one; a user keeps at most 20 sessions (the oldest
+  ends) and expired ones are pruned at each sign-in.
+- The web UI can also sign in with GitHub, when the server has a GitHub
+  OAuth app (`OAUTH_CLIENT_ID` and `OAUTH_CLIENT_SECRET`). GitHub never
+  creates an ore account: a user signed in with an admin-scoped token
+  links a GitHub account on `/settings` (a link is a way in, as a token
+  is), and from then on that account signs in as them. The flow
+  is the authorization code flow with PKCE and a state value; both, with
+  where to return, travel in a signed 10-minute cookie (`__Host-ore_oauth`)
+  bound to the browser that started it. ore asks for no scope, reads the
+  account's numeric id (which never changes, unlike its login) and
+  discards GitHub's token. A GitHub session acts with write scope
+  while the admin-scoped token that made the link lives (deleted,
+  expired or revoked, it reads); like any session it writes only through
+  CSRF-checked forms. Unlinking the account (on `/settings` or with
+  `DELETE /api/user/github`) ends its sessions, and linking it again
+  does not bring them back. Revoking all of the user's tokens (an
+  operator's `revokeExisting` included) also revokes every link made
+  before, so an account an intruder linked does not outlive the
+  recovery; the user links again. One GitHub account links to one user.
+- The web UI can sign in with a passkey (WebAuthn), and two-factor
+  sign-in can ask for one after a token or GitHub sign-in: see
+  [Passkeys and two-factor sign-in](#passkeys-and-two-factor-sign-in). Owner names the UI
+  uses for its own paths (`login`, `logout`, `api`, `admin`, `assets`,
+  `health`, `new`, `settings`, `ui`, `favicon.ico`, `robots.txt`,
+  `.well-known`) cannot be taken by new users or organisations.
+
+## Passkeys and two-factor sign-in
+
+A user signed in with an admin-scoped token adds passkeys on
+`/settings` (or with `POST /api/user/passkeys`): the browser makes a
+key pair on the device, unlocked with its fingerprint, face or PIN, and
+ore keeps the public key. "Sign in with a passkey" on the sign-in page
+then signs in with no token; a passkey is both factors at once (held,
+and unlocked by the person: user verification is required). ore checks
+the ceremonies itself (`src/auth/webauthn.ts`, no dependencies): ES256,
+EdDSA and RS256 keys, attestation `none`, the origin, the relying party
+(ore's host name), the signature and the signature counter.
+
+- A challenge is stored nowhere: it carries its expiry (5 minutes) and a
+  nonce under an HMAC with `PAT_PEPPER`, bound to what it serves: the
+  token adding a passkey, a sign-in's nonce cookie (`ore_webauthn`,
+  HttpOnly, SameSite=Strict, only for `/login`), or the pending session
+  a second factor completes. Each passkey keeps the last few challenges
+  it signed, so a captured sign-in cannot be sent again.
+- A passkey session writes (through CSRF-checked forms, as any session)
+  while the token that added the passkey lives, else reads; it is never
+  admin-scoped, so it cannot add passkeys or mint tokens. Deleting the
+  passkey ends its sessions; an operator's revoke-all ends every passkey
+  added before it, with its sessions.
+- Two-factor sign-in (on `/settings`, or `PUT /api/user/two-factor`)
+  makes a token or GitHub sign-in to the web UI wait for a second
+  factor: the browser gets a pending session (10 minutes) that lets
+  nothing in, and `/login/verify` exchanges it for a full one once a
+  passkey, an authenticator code or a recovery code of the same user
+  answers. Turning it on takes a live passkey or authenticator app, and
+  the last one cannot be removed while it is on. It covers the web UI only: a token
+  used directly with the API or git is a credential on its own, as
+  before, so keep tokens as safe as ever.
+- Up to 10 passkeys per user; adding, deleting and the switch take an
+  admin-scoped token.
+
+An authenticator app (1Password, Google Authenticator and the like) also
+answers two-factor sign-in, with six-digit codes (TOTP, RFC 6238):
+
+- `/settings` shows a new secret as a QR code drawn by the server
+  (`src/ui/qr.ts`, no script needed) and as text. Setting up is
+  stateless: `GET /api/user/totp/setup` seals the secret to the token
+  for 10 minutes, and `POST /api/user/totp` stores it, sealed under
+  `CI_SECRETS_KEY`, only once a code from the app matches.
+- A code is accepted within one step (30 seconds) either side, and
+  each only once: a code that set up the app or signed in never passes
+  again.
+- Setting up an authenticator app gives 10 recovery codes
+  (`abcde-23456`) when none are live; anyone with a passkey or app makes
+  them from `/settings` ("Make recovery codes") or
+  `POST /api/user/recovery-codes`. They are shown once and kept only as
+  HMACs; each signs in once in place of a passkey or code. New codes end
+  the old.
+- Ten wrong codes in 15 minutes pause code sign-ins for the rest of that
+  time; a passkey still works.
+- The app and the codes end with the token lineage that set them up, as
+  passkeys do, and the last factor cannot be removed while two-factor is
+  on. Recovery codes alone do not count as a factor.
+
+## Storage
+
+| What                                                                                 | Where                                                             | Why                                                                             |
+| ------------------------------------------------------------------------------------ | ----------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Commits, trees, blobs, refs                                                          | Artifacts, one repository per ore repository (`<owner>--<name>`)  | A durable, replicated git server with a smart HTTP remote and a Workers binding |
+| Users, tokens, owners, orgs, repositories, collaborators, branch rules, push history | stratadb, JSON values under `{ore:...}` hash-tagged keys          | Versioned keys with compare-and-set make every update a safe read-modify-write  |
+| Cached Artifacts tokens, undelivered push events                                     | one SQLite Durable Object per repository                          | Durable, and single-threaded per repository                                     |
+| Git LFS objects                                                                      | R2 (`ore-lfs-production`), keyed by repository generation and oid | Large files Artifacts' 32 MiB file limit cannot hold                            |
+
+Every repository gets a random generation id at creation, and its rules,
+collaborators and push history are keyed under it. A repository deleted
+and created again under the same name therefore starts empty, even if a
+crash left old records behind or a late event arrives for the old one.
+
+Key layout and record shapes are documented in `src/catalog/model.ts`.
+
+## Git LFS
+
+Git LFS works with no configuration: git-lfs derives
+`<clone URL>/info/lfs` from the remote, and ore serves the
+[batch API](https://github.com/git-lfs/git-lfs/blob/main/docs/api/batch.md)
+there with the basic transfer. The batch request is authenticated as git
+is (the same token, the same roles): downloading needs read, uploading
+needs write. Each action carries a transfer token valid for 30 minutes,
+bound to the repository's generation, the object and the operation, so
+a token cannot read or write anything else; a transfer may instead carry
+the repository's own credentials (git-lfs sends `http.extraHeader`
+there). Uploads stream through the Worker into R2, which checks the body
+against its SHA-256 oid and the token's size, so a stored object is
+always what its name says. Objects are keyed by the repository's
+generation; deleting a repository removes them after the response, and
+any left behind are unreachable. File locking is not served: git-lfs
+reports that and pushes anyway (`git config lfs.<url>.locksverify false`
+silences it).
+
+## Importing
+
+`POST /api/repos/import` creates a repository by copying a public HTTPS
+git remote through Artifacts' import. Only public remotes work: Artifacts
+fetches the source itself and has no credentials for it, so a private
+repository, or a URL that does not exist, is refused with 422. `branch`
+imports one branch, which becomes the default; `depth` makes a shallow
+copy.
+
+Artifacts may still be copying when the call returns. The repository is
+then in state `importing`: only its admins can see it (the API shows the
+state and the source), and git answers 503 with `Retry-After` until it is
+ready, so a clone started early simply retries. The next read after the
+copy finishes moves it to `active`. If the copy never completes, for
+example because the source exceeds the repository limits, the state
+becomes `import_failed` with the reason, and a `DELETE` removes it so the
+name can be reused. Two timers guard the transitions: storage that is not
+visible yet counts as still importing for the first two minutes, so a
+slow registration is not mistaken for a failure, and an import that
+Artifacts still reports in progress after six hours is given up as
+failed. Admins see importing and failed imports in their repository
+listing and can edit their metadata; everyone else sees nothing until
+the import is active.
+
+## Forking
+
+`POST /api/repos/:owner/:name/forks` copies a repository the caller can
+read into a new one under the caller, or an organization they
+administer, through Artifacts' fork. The body takes `owner`, `name` (the
+source's by default), `description` (the source's by default),
+`visibility` (the source's by default; a private repository's fork must
+be private) and `defaultBranchOnly` (copy only the default branch; false
+by default). Like an import, the copy may still be running when the call
+returns: the fork is `importing` with the source as its import source
+and answers 202, then moves to `active` or `import_failed` the same way.
+A fork records its source as `forkedFrom` (`owner/name`), shown on its
+page; it shares nothing with the source afterwards. The source lists its
+forks (up to 250; when the list is full, forks since deleted make room,
+else a new fork goes unlisted) at `/:owner/:name/forks` and `GET
+/api/repos/:owner/:name/forks`, each as it is named now and only to
+callers who can read it.
+
+## Creating, moving and deleting
+
+A create reserves the name on the owner's list (checking the owner's
+limit before anything exists), creates the Artifacts repository, then
+writes the catalog record create-only. A crash at any step leaves state
+the next create of the same name repairs. An Artifacts repository left
+over from an unfinished delete is adopted only if it holds no data;
+otherwise the create is refused until an operator removes it.
+
+A delete marks the record `deleting` (the repository disappears and its
+name stays taken), deletes the Artifacts repository, then removes the
+catalog records. If the Artifacts delete fails, the client gets the error
+and repeating the delete resumes.
+
+Admins rename a repository; its owner (the user, or an admin of the
+owning organisation) can also transfer it to themselves or an
+organisation they administer. Both happen from its settings page or the
+API (with an admin-scoped token). Its records do not move: they stay
+under the name it was created under (its home), the new name holds an
+alias to it, and each earlier name keeps answering for it, so clones,
+pushes, links and API calls by an old name keep working, and the web
+pages redirect to the new name. Another repository may take an earlier
+name, which ends that redirect, but not the home, which holds the
+records until the repository is deleted. Stars, notifications and queued
+events made under an earlier name find the repository by its generation.
+
+An admin can archive a repository (settings page, or
+`PUT /api/repos/:owner/:name/archive`). It stays readable, cloneable,
+forkable, starrable and watchable, with a banner on its pages, and
+refuses every write until an admin unarchives it (`DELETE` on the same
+path): pushes and LFS uploads, issues, pull requests, comments, reviews,
+labels, releases, refs, file edits, CI runs and settings. Deleting it is
+still allowed. Its fork pull requests stay on the head last copied, and
+pushes accepted just before it was archived start no CI runs. New issues
+and pull requests, CI secrets and the mirror are re-checked where they
+commit; a comment, push or other write already past its check when the
+archive lands may still finish.
+
+## Explore and topics
+
+`/explore` lists public repositories, most recently active first (a
+push moves one to the front, at most hourly; a repository from before
+the lists existed joins at its next push, or when its topics, name or
+visibility change), and
+`/explore?topic=<t>` those under a topic. A repository's admins give it
+up to 10 topics (lower-case letters, digits and hyphens, at most 35
+characters each) in its settings or with `PATCH` `{ topics }`; its page
+shows them as links to their lists. The lists hold the 250 latest
+entries each and are checked as they are read: a repository gone,
+private or renamed since is dropped or followed.
+
+## Pull requests
+
+A pull request asks to bring a head branch's commits into a base branch
+of the same repository, or of one of its forks (below). The record (number, title,
+body, state, author) lives in the catalog; the branches are read live
+from Artifacts, so pushing to the head branch updates the pull request.
+Numbers count up per repository and will be shared with issues.
+
+A pull request can be opened as a draft (`draft: true`, or "Open as a
+draft" on the forms): it shows a draft badge and cannot merge, a blocker
+like the others, until its author or a writer marks it ready for review
+(`PATCH` with `draft: false`, or the button on its page). An open pull
+request can be turned back into a draft the same way. Each change is a
+`ready_for_review` or `converted_to_draft` event, and webhooks' pull
+request payload carries `draft`.
+
+Reading one pull request compares the branches: the merge base, the
+commits only the head has, how many the base gained meanwhile, whether it
+merges cleanly and the head commit's CI run. The comparison walks both
+histories through the Artifacts binding, newest commit first, up to 2,000
+commits; in a repository imported with a depth, it stops at the import's
+boundary. The file list is the head's changes since the merge base (a
+"three-dot" diff), each with a unified diff computed in the Worker;
+files are listed without one, and say why in `patchOmitted`: `binary`,
+`too_large` (a side over 512 KiB, a diff past 2,000 edits, or the answer's
+1 MiB of patches used up), `submodule` or `unavailable` (a read failed).
+
+Merging is a write to the base branch, so it goes through what a push
+does: the base's branch rules and the caller's role, the push lock, and a
+push event by the merger (which starts the base branch's CI). Three
+methods:
+
+- `merge` (the default): a merge commit whose parents are the base and
+  the head.
+- `squash`: one commit on top of the base with the head's changes,
+  authored by the pull request's author.
+- `fast-forward`: the base moves to the head commit; refused when the
+  base has commits the head lacks.
+
+The merged tree comes from a three-way merge at the level of whole files:
+a file one side left alone takes the other side's version, and a file
+both sides changed differently is a conflict. ore does not merge lines
+inside a file; a conflict answers 409 with the paths, and the user merges
+locally and pushes. ore writes the new trees and commit itself and pushes
+them to Artifacts in a small packfile, so merging needs no container and
+is not exposed to the CI runner's problems.
+
+An open pull request whose head commit (as it was when the pull request
+was opened, reopened or retargeted) is now in its base, because it was
+merged locally and pushed, is marked merged, with method `external`, the
+next time it is read. A head branch reset to a commit the base already
+had stays open with no commits. Opening, editing, closing, reopening and
+merging are recorded as `pull_request` events in the repository's
+outbox, next to push events; nothing consumes them yet beyond a log
+line. A read-only token changes no pull request and takes no part in a
+review, as for issues, even its author's.
+
+A pull request can also come from a fork: the body's `headRepo`
+(`owner/name`) names a fork of the base repository, `head` a branch in
+it. Opening one takes write access to the fork, not to the base, and
+read access to the base. ore copies the fork's commits into the base
+over git (a protocol v2 fetch of only the objects the base lacks, at
+most 50 MiB, then a push of `refs/pull/<number>/head` with the base's
+own write token), so comparing, reviewing and merging work as for a
+branch of the base. While the pull request is open, each read copies the
+fork branch's tip again, so pushes to the fork show up, as long as the
+pull request's author can still push to the fork and the fork is not
+private while the base is public (a private fork's later commits are
+not copied into a public repository). Once it is closed or merged, or
+the fork or its branch is gone, it keeps the last copied commit. A copy
+that fails (too large, storage trouble) leaves the last one in place and
+is not retried for that tip for 10 minutes. CI does not start on its
+own for the fork's code: a writer starts it with `POST
+/api/repos/:owner/:name/ci/runs` and `ref` `refs/pull/<number>/head`,
+and such a run gets no secrets. Merging cannot delete the head branch
+(it is in the fork), and suggestions cannot be applied to it. Events and
+webhook deliveries for a fork's pull request carry `headRepo`, and
+webhooks give every pull request's `headRef` (the ref its head is read
+from here). A fork's page shows, to its writers, a form to propose its
+branch to the source.
+
+## Reviews
+
+ore is built for pull requests that agents write and agents review, with
+people deciding what needs a person. An operator creates an agent user
+(`POST /admin/users` with `kind: "agent"` and an `owner`, the human who
+answers for it); it holds tokens and roles like any user, and every
+review and comment it writes is marked `authorKind: "agent"`.
+
+A review is a verdict on the head commit as it stands: `approve`,
+`request_changes` or `comment`, with a body and structured findings. Each
+finding opens a thread on a line of a file (the head's side, or `old` for
+the merge base's) or on the pull request as a whole, with a `severity`
+(`info`, `warning`, `error`), a `category` slug and, optionally, a
+`suggestion` replacing the line. A finding must name a file and a line
+that exist on its side. Approving or requesting changes needs write
+access, and the author cannot review their own pull request; anyone who
+can read the repository may comment, open threads and reply. Threads are
+resolved by the pull request's author, the thread's author or a writer.
+Comments are edited by their author and never deleted. An admin may
+dismiss a review, with a reason that is kept.
+
+Reviews count as on GitHub: each reviewer's latest approval or request
+for changes stands. Branch rules decide what a merge needs, the strictest
+of every rule matching the base:
+
+- `requiredApprovals: { humans, agents }`: approvals counted apart, so no
+  number of agents stands in for a person, nor the reverse.
+- `requiredChecks`: checks that must have concluded `success`, `neutral`
+  or `skipped` on the head commit. `ore/ci` is ore's own pipeline; others
+  are posted as `<login>/<name>` (see Checks). `requireCiPass` is
+  shorthand for `["ore/ci"]`.
+- `requireResolvedThreads`: every thread resolved.
+- `requireCodeOwnerReview`: every changed file with code owners needs an
+  approval from one of them (see Code owners).
+- `requireUpToDate`: the head must have every commit of the base (the
+  `behind` blocker says how many it lacks; see Updating a branch).
+- `dismissStaleApprovals` (default true): an approval stops counting once
+  the head moves past the commit it approved. A request for changes stands
+  until its author reviews again or it is dismissed.
+
+Reading an open pull request returns `reviewDecision` (`approved`,
+`changes_requested`, `review_required` or `none`), the `approvals`
+counted, `staleApprovals`, the `requirements` and `blockers`: everything
+still standing between it and a merge (`conflict`, `changes_requested`,
+`approvals_missing`, `check_failed`, `check_pending`, `check_missing`,
+`threads_unresolved`, `code_owners_missing`, `code_owners_unchecked`), each with what an agent needs to act on it, and
+the head commit's `checks` (a required one whose poster can no longer
+write is marked `counted: false`; a closed pull request returns its
+head's checks too). A merge with blockers answers 409 with the same
+list. Pushes to the base branch are not checked by these rules; give the
+rule `requiredRole: admin` to make merging the way in. Reviews,
+dismissals, comments and resolving or reopening a thread are
+`pull_request` events too (`reviewed`, `review_dismissed`, `commented`,
+`thread_resolved`, `thread_reopened`).
+
+## Code owners
+
+A `CODEOWNERS` file names who owns which files, as on GitHub. ore reads
+it from the pull request's base branch, at the first of
+`.ore/CODEOWNERS`, `.github/CODEOWNERS`, `CODEOWNERS` and
+`docs/CODEOWNERS` that exists (up to 128 KiB and 1000 rules):
+
+```
+# pattern      owners
+*.ts           @alice
+/docs/         @docs-org @bob
+src/**/db/     @carol
+/vendor/
+```
+
+Patterns follow gitignore: without a slash they match at any depth, a
+leading or middle slash anchors them at the root, a trailing slash
+matches a directory's contents, `*` stays within a path segment, `**`
+crosses segments, `?` is one character and a backslash makes the next
+character literal (`\ ` for a space). A pattern also matches what is
+under a directory it names, unless its last segment has a wildcard:
+`docs/*` matches `docs/a.md`, not `docs/a/b.md`. The last matching line wins,
+and a line with no owners leaves its files unowned. Owners are `@login`
+of a user, `@name` of an organisation, any of whose members may approve
+for it, or `@org/team` of a team, any of whose members still in the
+organisation may. E-mail owners, `!` negation and `[...]` ranges are not
+supported: such lines are skipped and listed as problems.
+
+The pull request's files list gives each file's `owners` and the file it
+read (`codeOwners: { path, errors }`), and the Files changed tab shows
+both. Under a branch rule with `requireCodeOwnerReview`, a merge waits
+until each owned changed file has an approval that counts (current, by
+someone who can still write) from one of its owners: the
+`code_owners_missing` blocker names the first 20 files still waiting.
+When ore cannot tell (more than 300 files changed, a CODEOWNERS file
+over the limit, or more than 100 owners to look up) the merge is held
+with `code_owners_unchecked`; either way `reviewDecision` stays
+`review_required`. As on GitHub, the author's own ownership
+does not count: an author cannot approve their pull request, so a file
+only they own needs another owner named.
+
+## Updating a branch
+
+An open pull request reports `behindBy`, the base commits its head
+lacks. A writer brings the head up to date with
+`POST …/pulls/:number/update-branch` (or the "Update branch" button in
+the merge box): ore merges the base into the head as a merge commit
+`Merge branch '<base>' into <head>` (the head first among its parents),
+or simply moves a head with no commits of its own to the base, and
+pushes it under the head branch's rules. Files changed on both sides
+are refused with `409` and the `conflicts` to merge locally. A pull
+request from a fork is refused: its head is updated in the fork. Approvals
+of the head before the update still count for the merge commit (only the
+base came in), and an auto-merge agreed to that head carries over.
+
+## Auto-merge
+
+A writer can ask for an open pull request to merge on its own once
+nothing blocks it: `PUT …/pulls/:number/auto-merge` with a `method` and
+`deleteHeadBranch`, or "Merge when ready" beside the merge button. If
+nothing blocks it already, it merges at once (the answer says `merged`).
+Otherwise the pull request shows `autoMerge: { by, at, method }` and ore
+tries again after each review, dismissal, resolved thread, edit or
+"ready for review", and on a sweep every minute (the Worker's scheduled
+trigger), which is what notices a CI run or a posted check finishing.
+The merge is ore's own merge route, run as the writer who asked (with
+the scope of the token they asked with, so an admin's request can merge
+into a branch only admins may push to), so it is refused for the same
+reasons and its commit names them. It merges only the head commit seen
+when it was asked (`sha`, which "Merge when ready" sends from the page):
+blockers and conflicting files wait, as on GitHub.
+
+Auto-merge ends when the pull request closes or merges (reopening does
+not bring it back), when its base changes, when new commits reach its
+head (whoever pushed them; ask again for the new head), when a writer
+turns it off (`DELETE`, or "Turn off"), when the writer who asked can no
+longer write or has revoked all their tokens since, and when a merge
+fails for a reason waiting will not fix (a first attempt that ends it
+answers with that reason).
+Turning it on or off is an `auto_merge_enabled` or `auto_merge_disabled`
+event (`by` is empty when ore ended it), shown in the activity feed and
+sent to webhooks but not notified. At most 500 pull requests wait
+site-wide; each sweep tries 25, oldest first.
+
+## Checks
+
+A check is a result posted on a commit by a user or an agent with write
+access: a linter, a test suite, a scanner, a reviewing agent's own
+verdict. `PUT .../commits/:sha/checks/:name` creates or updates the
+check `<login>/<name>`, so a check is always its poster's and nobody
+posts as another; `ore/ci` is computed from ore's own CI run and can
+never be posted. A check has a `status` (`queued`, `in_progress`,
+`completed`), a `conclusion` once completed (`success`, `failure`,
+`neutral`, `cancelled`, `skipped`, `timed_out`), an optional title,
+summary and https details link, and up to 100 annotations on file lines
+(`notice`, `warning`, `failure`), which replace the earlier ones when
+sent. Listing a commit's checks, and reading an open pull request,
+include `ore/ci` beside the posted ones. Creating a check, or changing
+its status or conclusion, is a `check` event in the repository's outbox.
+
+## Suggestions
+
+A review finding or thread may carry a `suggestion`: the text to put in
+place of its line (an empty suggestion deletes the line).
+`POST .../pulls/:number/suggestions` with `{ threads: [ids], message? }`
+turns up to 50 of them into one commit on the head branch, written by
+ore with the caller as author and the suggestions' authors as
+`Co-authored-by` trailers, and pushed through the head branch's rules.
+The threads are resolved and record the commit as `applied`. A
+suggestion applies only while its file is as it was at the commit its
+thread was opened on; if a later push changed that file, it is refused
+as outdated. Only regular text files up to 512 KiB are edited.
+
+## Issues
+
+Issues share one number sequence with pull requests, so `#12` names one
+thing in a repository. Anyone who can read a repository and is signed in
+with a token that is not read-only can open an issue and comment; the
+author edits, closes (`reason`: `completed` or `not_planned`) and reopens
+their own issue and edits their own comments; writers do all of that on
+any issue, set labels and assignees and manage the repository's labels.
+Assignees must be able to read the repository. Labels are a set per
+repository (name, color, description; names unique ignoring case); a
+label deleted from the set is no longer shown on the issues that carried
+it, and one made again under the same name is a new label. The list
+filters by `state`, `labels` (all of them), `assignee` and `author`, and
+pages with `before`, reading at most 200 numbers per page.
+
+A pull request whose title or body says `closes #N`, `fixes #N` or
+`resolves #N` (and their other tenses) closes those open issues when it
+is merged into the default branch, by ore or outside it, recording
+`closedByPull`. Issue activity is in the event feed as `issue` events.
+
+## Review requests
+
+The author of an open pull request or a writer asks people to review it
+with `PATCH …/pulls/:number { reviewers }` (or the page's "Request
+reviewers" form), which replaces the list: users who can read the
+repository, never the author, at most 15. Those newly asked are told
+(reason `review_requested`, ranked above a mention while unread), follow
+the pull request from then on, and see it in
+`GET …/pulls?reviewer=<login>`; the request is a `review_requested`
+event in the feed and on the timeline. Reviewing takes a reviewer off
+the list.
+
+On an organisation's repository, `{ teamReviewers }` asks up to 5 of its
+teams by slug (the form takes `org/team` among the logins). Their members
+who are still in the organisation and can read the repository are told
+the same way, and a review by any of them takes the team off. A locked
+conversation is asked writers by name, not teams. A team needs a
+member besides the author who can read the repository, the author is
+never asked through one, and `?reviewer=<login>` includes the pull
+requests asking a team they are in; Your work lists only those asked by
+name. A team deleted after being asked is no longer shown.
+
+## Mentions
+
+`@login` in an issue, pull request, comment, review or review thread
+notifies that user (reason `mention`, ranked above `participating` and
+`watching` while unread) if they can read the repository, and makes them
+follow the thread from then on; a draft pull request, which notifies
+nobody else when opened, still tells the people it mentions. Mentions
+count only in prose (not in code blocks, indented or fenced, code spans,
+links or autolinks, and never right after a word character, code or a
+link, so e-mail addresses are left alone), at most 20 per text, and an
+edit, of a comment or review thread too, notifies only the people it adds
+(a comment's edit as `comment_edited`). `@org/team` names a team of the
+repository's organisation: its members still in the organisation who can
+read the repository are told (at most 100 per event); another
+organisation's team tells no one. Rendered Markdown links `@login` to the
+user's page, `@org/team` to the team's and `#N` to
+`/<owner>/<name>/number/N`, which redirects to the pull request with that
+number or else to the issue.
+
+## Templates
+
+A new issue's or pull request's description starts from the repository's
+template on its default branch: `ISSUE_TEMPLATE.md` or
+`PULL_REQUEST_TEMPLATE.md` (or the same name in lower case), looked for
+in `.ore/`, `.github/`, the root, then `docs/`, as CODEOWNERS is. A
+template larger than the description it would fill (32 KiB), or a
+symbolic link, is skipped.
+
+## Reactions
+
+Anyone who can read a repository and is signed in with a token that is
+not read-only puts reactions (`+1`, `-1`, `laugh`, `hooray`, `confused`,
+`heart`, `rocket`, `eyes`) on an issue, a pull request or an issue
+comment: one of each per person, at most 240 reactions on each. The
+record's `reactions` names who reacted with each. A reaction is not
+activity: it leaves `updatedAt`, notifications and the event feed alone.
+Pages show the reactions under each text, with buttons to add or take
+yours away.
+
+## Locked conversations
+
+A collaborator with write access locks an issue's or a pull request's
+conversation (`PUT …/lock`, or the page's "Lock conversation" button) to
+end a heated or settled thread. While it is locked, only writers comment,
+review, start, answer, edit or resolve threads, edit the title and text
+and react; everyone else still reads it,
+and the page says it is locked and hides the forms they could not use.
+The record's `locked` says when and by whom; `DELETE …/lock` unlocks it.
+Locking and unlocking are `locked` and `unlocked` events in the feed.
+
+## Pinned issues
+
+A writer pins up to three issues (`PUT …/issues/:number/pin`, or the
+issue page's "Pin issue" button), and the issues list shows them as
+cards above the first page, in the order they were pinned. The order
+is the repository's `pinnedIssues`; `GET …/pinned-issues` lists them.
+`DELETE …/pin` unpins one. Pins belong to the repository record, so they
+follow a rename or a transfer and leave its `updatedAt` alone; a closed
+issue stays pinned until it is unpinned. Pull requests are never
+pinned. Pinning and unpinning are `pinned` and `unpinned` events, shown
+on the issue's timeline.
+
+## Transferring issues
+
+A collaborator with write access to two repositories of one owner moves
+an issue from one to the other (`POST …/issues/:number/transfer` with
+`{ name }`, or the issue page's "Transfer issue" form). The copy takes
+the next number there and keeps the title, text, state, reactions, lock,
+comments (with their authors and times) and timeline; labels go by name
+(those the new repository lacks are dropped), assignees who cannot read
+it are dropped, and the milestone stays behind. An issue of a private
+repository never moves to a public one. The original keeps its number:
+it leaves the issues list, its pin and its milestone, takes no more
+writes (409), and `GET` on it answers `transferred: true` and
+`transferredTo: { owner, name, number }`; the copy answers
+`transferredFrom`. Each is told only to callers who can read the other
+repository. Both repositories get a `transferred` event, and the
+original's subscribers who can read the copy follow it. An issue with
+more than 250 comments is not transferred (one request copies them all).
+
+The two repositories' records cannot change in one transaction, so a
+transfer first freezes the original (`transferring`; writes are refused
+until it ends), makes the copy hidden (`pendingTransfer`), copies the
+comments, records the move on the original (in one transaction with
+its milestone and pin), then shows the copy. A
+transfer that stopped after recording it is completed by the next read
+of the copy; one that stopped before leaves a hidden copy and a freeze
+that ends after ten minutes.
+
+## Timelines
+
+`GET …/issues/:number/timeline` and `GET …/pulls/:number/timeline`
+list what happened to an issue or a pull request besides its comments
+and reviews, oldest first: closed, reopened, merged, renamed (`title:
+{ from, to }`), labels set (`labels`, the names after the change),
+assignees set, milestone set or cleared, locked, unlocked, draft and
+ready for review, a review dismissed, auto-merge turned on or off. The
+entries are written from the event feed once each event settles, so
+they appear a moment after the change; the newest 200 are kept. Issue
+events in the feed now carry those `labels`, `assignees`, `milestone`
+and `title` fields too. The issue page shows the entries among the
+comments, and the pull request page lists them under History.
+
+## Discussions
+
+Each repository has discussions (the Discussions tab,
+`/<owner>/<name>/discussions`): conversations that are not work to track,
+in four categories: General, Q&A, Ideas and Announcements (only writers
+start announcements). Its readers take part when signed in with a token
+that writes, while the repository is not archived. Comments are top-level
+or a reply to one top-level comment, served 30 top-level comments a page
+with up to five replies each; a thread with more shows them all on its own
+page (`?thread=`), and a link to any comment lands on the page that holds
+it. In Q&A, the asker or a writer marks one top-level
+comment as the answer, highlighted on the page and found with the list's
+Answered filter; the answer cannot be deleted until it is unmarked.
+Anyone taking part upvotes a discussion once. Its author or a writer
+edits, closes and reopens it, and edits or deletes comments (deleting
+keeps the replies); only writers lock it, after which only writers take
+part. A discussion holds at most 1,000 comments of 8 KiB and an opening
+post of 32 KiB; every change is one catalog transaction. Discussions are
+numbered on their own, apart from issues and pull requests, and send no
+notifications yet.
+
+## Wiki
+
+Each repository has a wiki (the Wiki tab, `/<owner>/<name>/wiki/home`): pages
+of Markdown that its readers read and its writers edit, signed in with a
+token that writes (an archived repository's wiki only reads). A page is
+named by a slug made from its first title (`Getting started` ->
+`/wiki/getting-started`; accents dropped from Latin letters, other scripts
+kept (`Руководство` -> `/wiki/руководство`), `C++` and `C#` spelled
+`c-plus-plus` and `c-sharp`, at most 60 characters; `new` is taken by the
+page that makes pages, so a page titled "New" is `new-page`), and keeps it
+when its title changes, so links to it never break. The page named `home`
+is the one the wiki opens on, so a relative link in it (`[Setup](setup)`)
+names a page beside it; until it exists, home says how to begin, or lists
+the pages. `/<owner>/<name>/wiki` lists every page.
+
+Every save is a new version, and names the version it was made from: a
+save made from an older one is refused (409), and the editor comes back
+with the text that was typed, so two writers never overwrite each other
+unawares (the editor keeps the title, text and note typed in the tab
+until the page is shown saved). The text of the last 30 versions is kept and can be read back
+from a page's history. Deleting a page keeps its history, and a page made
+again under the same slug numbers on from it. A page holds at most 32 KiB
+of text (less when it is mostly quotes, backslashes or control characters,
+which take more room stored), and a wiki at most 250 pages; each change is one catalog
+transaction (the page, its revision and the wiki's index).
+
+## Gists
+
+A gist (`/gists`) is one or more files of text a user shares by address:
+a snippet, a config, a note. A public gist is listed on its owner's gists
+(`/gists/<login>`); a secret one is listed only to its owner, but anyone
+with its address can read it (its id is 80 random bits). Only its owner
+changes or deletes it, signed in with a token that writes. Files are
+highlighted by name, Markdown files are rendered, and each has a raw link
+served as plain text that a browser never runs.
+
+Every save is a new version and names the version it was made from: a
+save from an older one is refused (409), and the editor comes back with
+the files that were typed (kept in the tab until the gist is shown saved).
+The files of the last 10 versions are kept and can be read back from the
+gist's revisions. A gist holds at most 10 files and 40 KiB of text (less
+when it is mostly quotes, backslashes or control characters), and a user
+at most 100 gists. A gist and its owner's list share a hash tag, so each
+change is one catalog transaction. `gists` is a reserved owner name.
+
+## Insights
+
+`/<owner>/<name>/insights` (the Insights tab) shows a branch's commits by
+week over the last 52 weeks and who wrote them, most commits first. It
+reads the branch's first-parent line, as `git log --first-parent` lists
+it, at most 1,000 commits in one storage call: past that the page says it
+counted only the newest ones, and weeks older than the oldest commit read
+are marked as not counted rather than shown empty. Authors are told apart
+by email address (ignoring case), or by name when a commit has none, and
+show under the name on their newest commit along the line (an author with
+no name shows as "unknown"); email addresses are never part of the
+answer. Commit dates are the commits' own: a date ahead of now counts in
+no week. A `ref` that names no branch, tag or commit is a 404.
+
+## Blame
+
+`GET /api/repos/:owner/:name/blame?ref=&path=` says which commit last
+changed each line of a text file (up to 512 KiB): it walks the
+first-parent line from the ref, as `git blame --first-parent` does, and
+at each commit that changed the file, diffs the version before with the
+one after (the same Myers diff as pull request files); lines the commit
+added keep it, and the others are followed further back. Renames and
+copies are not followed, and a merge commit owns what its other parents
+brought in. One answer reads at most 1,000 commits, 60 versions of the
+file and 400 trees; lines not traced back within those, or past a diff
+over 2,000 edits, go to the oldest commit reached, and `complete` is
+false. The answer holds the file's `lines`, `ranges` of consecutive
+lines from one commit (`start` counts from 1) and those `commits`
+(author, date, first line of the message).
+
+## Code search
+
+`GET /api/repos/:owner/:name/search?q=&ref=&path=&case=` finds a literal
+text (2 to 200 characters; no regular expressions) in the file paths
+and in the lines of the text files under `path` (the whole tree by
+default) at `ref` (the default branch by default), ignoring case unless
+`case=sensitive`. ore keeps no search index: each search walks the tree
+and reads the files from Artifacts, so one answer reads at most 200
+trees and 500 files (16 MiB in all, each at most 256 KiB; a file not
+read, for its size or once 16 MiB are spent, is matched by its path only
+and counted in `skipped`) and lists at most 100 matching files, in tree
+order, with up to 5 matching lines each (`count` says how many there
+were, `lineCount` how long the file is). A path matches by its part below `path`. When a bound stops it
+before the end of the tree, or more files matched than are listed,
+`truncated` is true. A repository with nothing pushed answers no results
+(`commit` null). Code search covers one repository.
+
+## Search across ore
+
+The header's search box (`s` focuses it) opens `/search`, which finds
+repositories, or issues and pull requests (`GET /api/search?q=&type=&before=`).
+All the words of `q` must match, ignoring case; qualifiers narrow it:
+`owner:<name>` (or `user:`, `org:`) searches all of one owner's
+repositories, `repo:<owner>/<name>` one repository's issues and pull
+requests, and `is:issue`, `is:pr`, `is:open`, `is:closed` (merged too)
+and `is:merged` their kind and state. A query is at most 256 characters
+and 10 words.
+
+Issues and pull requests are searched in a full-text index when the
+`SEARCH` binding (D1) is set and the query has words with letters or
+digits (punctuation alone, such as `->`, is left to the scan):
+
+- One document per record: its title, body and, for issues, its first
+  100 comments (65,536 characters at most), in SQLite FTS5
+  (`src/search/fts.ts`). The schema is made on first use.
+- The queue's settled step writes a record's document after each of its
+  events (`src/events/search.ts`); a comment edit, which sends no event,
+  reindexes in the request, and so does completing a transfer that
+  stopped part-way. A transferred issue is found as its copy. Each write
+  carries when its record was read, and a write from an earlier read
+  never replaces a later one.
+- Each word matches as a prefix, all must match, and a title match
+  weighs five times one in the text; each hit shows its passage with the
+  words marked. Every hit is checked against what the caller may read
+  now (40 repositories a page), so a private repository's issues show
+  only to its readers; a deleted repository's documents are removed when
+  a search meets them.
+- `owner:` narrows to that owner's repositories (the first 120).
+- `offset` pages on (the `next` a page answers), up to 10,000; `before`
+  is refused with words, since it is the scan's cursor. `next` is null
+  when no more rows match.
+- If the index fails, the search is answered by the scan below.
+- Records written before the index existed are added by the operator:
+  `POST /admin/search/reindex { owner, name, before? }` indexes 50
+  numbers per call, newest first; call again with `before` set to the
+  answer's `next` until it is null.
+
+Without the index or words (only qualifiers), and for repositories, a
+search reads what ore already keeps, within bounds, and the page says
+what it covered:
+
+- Repositories match by name, description or topic, name matches first,
+  among the caller's own, their stars, the repositories of their
+  issues and pull requests, those under a topic named by a word, and
+  recently active public ones (signed out, only these last two). At
+  most 120 records are read; `complete` is false when there were more.
+- Issues and pull requests within one repository match by title and
+  text, 100 numbers per page, newest first, with `next` the cursor for
+  older ones. Without `repo:`, a search covers the caller's Your work
+  list, by title, in at most 40 repositories (`complete` is false when
+  there were more). From the header, a query with `repo:` or `is:`
+  searches these.
+
+Every result is one the caller can read now, at most 30 a page.
+
+## Web UI
+
+The Worker serves the web UI itself, built with [Effect
+UI](https://ui.effect.website). A `GET` for any path that is not git,
+`/api/...`, `/admin/...` or `/health` is a page: the route is resolved
+(an unknown path answers 404, a bad search value a redirect to the clean
+URL), the `App` component renders on the server, and its queries read
+the JSON API in the same Worker with the request's session cookie, so a
+page shows exactly what the viewer's browser could read and makes no
+network round trip. The HTML carries the settled query results;
+`/ui/client.js` hydrates them without fetching again and handles later
+navigation in the page. Pages: home (your repositories), sign-in, an
+owner's repositories, a repository's tree and README (Markdown, without
+raw HTML), its history (first-parent, from any ref, or of one file or
+directory; each commit has a page with its message, parents, checks and
+diff), a file's text with a link to each line (`#L<n>`, for files of
+up to 5,000 lines; search results and blame link to them), its blame
+(`/<owner>/<name>/blame?ref=&path=`), a search
+of its files (`/<owner>/<name>/search`) and its branches and tags, a comparison of two refs
+(`/<owner>/<name>/compare?base=&head=`: the head's commits and three-dot
+diff, with a form to open a pull request between two branches), its CI
+runs (each with its steps and their logs as downloads), its activity
+(the event feed, newest first, narrowed by type), a file, pull requests
+(with their merge blockers, the head commit's checks (each posted check
+has a page with its summary and annotations), commits and changed files
+as unified diffs; commits show author names, not email addresses; the
+list filters by author and base branch) and issues (with comments; the
+list filters by label, assignee and author), and settings. Code is highlighted in the browser's
+page as it is rendered, with no script and no extra request: files and
+blame are read whole (so comments and strings that span lines keep their
+colors), diff and search lines one by one, for about twenty languages
+chosen by extension or file name (`Dockerfile`, `Makefile`, …); other
+files stay plain. Keyboard shortcuts (`?` lists them): `g` then `h`, `e`
+or `w` for home, Explore and your work; in a repository `g` then `c`,
+`p`, `i`, `a` or `y` for its tabs and `/` to search its files; `j` and
+`k` move through a list, `c` opens the page's create form and Escape
+closes it. Each acts on the link or form the page shows, so a shortcut
+only works where its target does. Ctrl+K (Cmd+K on a Mac), or the
+button beside the search box, opens a command palette from anywhere, a
+text field included: typing filters the site's pages and, on a
+repository's pages, its tabs, search and create forms (letters in
+order, word starts first), adds searches across ore and, after a pause,
+the repositories `GET /api/search` finds; arrow keys move and Enter
+goes. Saved replies (`/settings/replies`, up to 30 per user, each a
+one-line title and at most 2,000 characters, all of them within one
+64 KiB value) are text a user keeps for comment boxes: the Saved
+replies menu beside an issue's comment box and a pull request's review
+box puts one where the cursor is. A read-only token lists them but
+cannot change them. Signed in,
+issues and pull requests can be edited (title and description: the
+author or a writer; a comment, on an issue or in a review thread: its
+author), the issue pages have forms to open an issue, comment, and close
+(as completed or not planned) or reopen one; writers also create labels
+(and change or delete them on the labels page, `/<owner>/<name>/labels`)
+and set an issue's labels, assignees and milestone; writers also plan
+milestones (`/<owner>/<name>/milestones`: each with its due date and
+progress, created, changed, closed, reopened or deleted there; the issue
+list filters by milestone); the pull request list has a form to open one
+from two of the repository's branches (writers); the pull request page
+has forms to comment on it, approve it or request changes (writers other
+than its author), merge it at the head commit the page showed (writers),
+close or reopen it (its author or a writer), reply to or resolve its
+threads, commit the suggestions checked in them to the head branch
+(writers), and dismiss an approval or a request for changes with a
+reason (admins). Its Files changed tab numbers each line; selecting a
+number opens a form to start a review thread on that line (a removed
+line on the old side), and threads written against the head show beneath
+their lines. Writers start a CI run at a branch's tip and re-run a
+finished one. Writers also create and delete branches and tags from the
+branches page, and edit a text file (Edit on its page), write a new one
+(New file in the tree) or delete a file (on its page) as a commit to a
+branch, through its rules. Signed in with an admin-scoped session,
+anyone who can read a repository forks it (Fork on its page,
+`/<owner>/<name>/fork`); a fork's page names its source. A repository's
+page shows its stars, linked to its stargazers
+(`/<owner>/<name>/stargazers`), with a Star or Unstar button for a
+session that may write; your own stars are at `/settings/stars`, linked
+from the home page. A Watch button on a repository's page (on by default
+for its creator) brings every issue and pull request in it to
+`/settings/notifications`, which also lists the threads you opened, are
+assigned to, commented on or reviewed, one entry each with its latest
+activity, and marks them read. `/work` (Your work, in the header) lists
+the issues and pull requests you opened, are assigned to or are asked to
+review, across every repository you can read, newest activity first,
+by role (created, assigned, review requests), kind and state; each is
+checked against its record when shown, so one you were taken off, or
+whose repository you can no longer read, drops out. A repository's
+admins get a settings page
+(`/<owner>/<name>/settings`) with forms for its description, visibility
+and default branch, its collaborators, the teams with access (for an
+organisation's repository), its branch rules (listed in
+words, each added, changed or removed in fields) and tag rules (both
+also editable as the API's JSON), its CI secrets (names only once set; a
+value is never shown again), its push mirror, its webhooks (each with
+its latest delivery, a Ping, and forms to turn it off or delete it), and
+deleting it (once its full name is typed). The home page has forms to
+create a repository (for yourself or an organization) and to import one
+from a public https remote (its page shows the import while it runs, and
+a failed one with a link to delete it), settings have one to create an
+organization, whose page (`/settings/orgs/<org>`, linked from its owner
+page for its members) lists its members, with forms for its admins to
+add, re-role and remove them; and settings list your tokens with forms
+to create and revoke them (admin-scoped sessions only, as in the API). A
+new token's secret is shown once at `/settings/new-token`: the form's
+answer carries it there in a five-minute cookie sealed to the session
+and sent only to that path, which the first view clears, so it never
+goes in a URL and reloading cannot mint another. Every form, sign-in and
+sign-out included, is a plain form post that answers with a redirect, so
+it works before the script loads; a form the API refuses comes back to
+its page with a fixed error code (`expired`, `invalid`, `forbidden`,
+`missing`, `conflict`, `too-large`, `cannot-merge` when a merge is
+blocked or the branch moved, `no-pipeline` when a ref has nothing to
+run, `run-active` for a re-run of an unfinished run, `ci-secrets` when
+the pipeline's secrets are missing or withheld from that ref,
+`ci-unavailable`, and `branch-kept` when a merged branch could not be
+deleted). Pages are `no-store` and send a Content-Security-Policy that
+allows scripts and styles from ore only.
+
+The browser bundle is built by `npm run build:ui` (Vite, `ui/`) into
+`public/ui/`, which Workers static assets serve; `check`, `test`, `dev`,
+`scripts/deploy.sh` and `scripts/e2e.sh` build it first.
+
+## Event feed
+
+Everything that happens in a repository is also an event in its feed:
+pushes, pull request activity (opened, edited, reviewed, commented,
+thread resolved, merged and so on), checks and issue activity. `GET .../events` returns
+them oldest first, each with a sequence number `seq`, plus `next`, the
+number to pass as `after` on the next call. Without `after` it returns the
+newest events. With `wait=<seconds>` (up to 25) and an `after` cursor, the
+call is held until an event arrives (one that `types` keeps), so an agent can follow a repository
+with a loop of reads instead of polling every route. `types` narrows the
+list to `push`, `pull_request`, `check` or `issue`.
+
+The repository's Durable Object numbers each event as it takes it into
+the outbox, in the same storage write, and keeps the newest 10,000. A
+reader whose cursor fell behind what was kept gets `gap: true` and should
+re-read the state it follows. Each answer also carries `earliest`, the
+first of this repository's events still kept (null for none), so a
+reader paging back knows where to stop. Deleting a repository clears its feed; a
+repository made again under the same name shows only its own events, and
+its numbers carry on from the old feed's, so an old cursor never skips
+new events.
+
+## CI
+
+A repository opts in with `.ore/ci.json` at the root of a commit:
+
+```json
+{
+  "on": { "branches": ["main", "release/*"], "tags": ["stable/*"] },
+  "steps": [
+    { "name": "install", "run": "npm ci", "cache": ["package-lock.json"] },
+    { "name": "test", "run": "npm test", "timeoutMinutes": 20 },
+    {
+      "name": "deploy",
+      "run": "npx wrangler deploy",
+      "on": { "branches": ["main"] },
+      "secrets": ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"]
+    }
+  ]
+}
+```
+
+A step's own `on` narrows where it runs (the deploy above runs on `main`
+only; elsewhere the run skips it). `secrets` names repository secrets the
+step receives as environment variables. `"fresh": true` starts a step from
+a clean checkout instead of the previous step's workspace, for steps that
+need nothing an earlier step built. `needs` lists earlier steps a step
+waits for, and it starts from the first one's workspace; steps whose needs
+are done run at the same time (at most two per run). Without `needs`, a
+step waits for the step before it. ore's own pipeline runs `check` and
+`e2e` side by side after `install`, then `deploy` after both.
+
+1. The push queue's consumer records a push, then reads `.ore/ci.json` at
+   each commit a branch or tag now points at. The file at that commit
+   decides, so a branch carries its own pipeline. `on` uses the
+   branch-rule pattern syntax (a name, `prefix/*` or `*`); without it every
+   branch runs and no tag does. Deletes start nothing.
+2. ore validates the file (unknown fields are errors) and asks `ore-ci`,
+   over a service binding, to start a run. The run id comes from the
+   repository, the commit, the ref kind (branch or tag) and the steps the
+   run executes. The same commit pushed to a second branch that runs the
+   same steps, or a redelivered queue message, finds the first run.
+   Tagging a commit that ran on a branch starts the tag's own run, and so
+   does `main` when its steps differ: a commit tested on a topic branch
+   still runs its main-only deploy step once `main` points at it.
+   At most two runs execute at once (the Workflow's concurrency limit),
+   each with at most two steps running together, so they fit the four
+   containers; more runs wait in the Workflows queue.
+3. `ore-ci` runs the steps in order with `@cloudflare/ci`. Each step is a
+   Workflow step whose command runs in a Sandbox container, starting from
+   the workspace the previous step left. A step with `cache` inputs reuses
+   an earlier snapshot when those files are unchanged and skips its
+   command. A step is retried once, since the container layer
+   occasionally hangs on its own; a step that fails twice fails the run,
+   so steps must be safe to repeat.
+4. Containers clone the commit with a one-hour, read-only Artifacts token.
+   A step receives only the secrets it names, and only in a run for a ref
+   that a branch or tag rule restricts to admins (`requiredRole: "admin"`).
+   A pipeline runs whatever code the commit holds, so anyone who can push
+   to a ref could make a step reveal its secrets; on an admin-only ref,
+   those people are the admins who manage the secrets anyway. A run for
+   another ref whose steps name secrets is not started, and says why.
+   Secrets are sealed with AES-256-GCM at rest in the catalog and again in
+   the run's parameters, and opened by ore-ci only when the steps run; the
+   values ore-ci reports in step logs are redacted.
+5. `ore-ci` records each step's start, outcome and the tail of its output
+   (stdout and stderr together; a step prints at most its last 250 KB) in
+   R2, which the API serves. A run that could not start (an invalid
+   file, `ore-ci` unreachable) is still recorded, with the reason.
+
+## Mirroring
+
+A repository can copy every push to another git remote, which keeps
+GitHub current while ore takes over. Set a repository secret holding a
+token that may push there (for GitHub, a fine-grained token with Contents
+and Workflows write on that repository), then the mirror:
+
+```sh
+curl -X PUT https://git.wonbyte.dev/api/repos/greg/ore/mirror -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' -d '{"url":"https://github.com/wonbyte/ore.git","tokenSecret":"GITHUB_MIRROR_TOKEN"}'
+```
+
+After each batch of pushes, ore starts a mirror run in ore-ci (listed
+with the other runs, trigger `mirror`). Its single step is a command ore
+writes, not code from the repository: it clones the repository from
+Artifacts with a one-hour read-only token, force-pushes every branch and
+tag to the mirror, and deletes there the refs the pushes deleted. Refs
+that exist only on the mirror, such as a bot's branches, are left alone.
+Because no repository code runs, the mirror token reaches mirror runs for
+any branch, unlike CI secrets. Pushing to GitHub's `main` this way also
+starts GitHub's own workflows there.
+
+## Releases
+
+A release names a tag, with notes (Markdown) and attached files. Writers
+make one from the Releases page (linked from the repository's page) or
+the API. If the tag does not exist yet, the release creates it at a
+target branch or commit, through the same push rules as any tag, once
+the release is recorded; if the tag is refused, so is the release. A
+release saved as a draft is shown only to writers until it is published,
+and a draft's new tag is created only when it is published (the draft
+shows its `target` until then). Files are uploaded through the API (raw
+bytes with a Content-Length, up to 100 MB, streamed into the R2 bucket
+that holds Git LFS objects) or from the release page (up to 25 MiB).
+Uploading a file under a name already used replaces it once the new one
+is stored. They download from
+`/api/repos/<owner>/<name>/releases/<id>/assets/<file>` for anyone who
+can read the repository; only a published release's files in a public
+repository may be kept by shared caches, for a minute. Deleting a
+release deletes its files but keeps its tag. Deleting the repository
+purges every file with its LFS objects.
+
+## Webhooks
+
+A repository's admins can add up to 10 webhooks (on its settings page or
+through the API). A webhook names an https URL and the events it wants:
+`push`, `issues`, `pull_request` and `check`. Once the queue consumer
+has settled an event (for a push, recorded it in the repository's
+history), it POSTs JSON to each active webhook that asked for that kind
+of event. The JSON holds `event`, `repository`, `by` and `at`, plus the
+event's own fields: the ref and commit ids for a push, the action and
+the issue or pull request (number, title, state, author, url), or the
+check. The headers are `X-Ore-Event`, a unique `X-Ore-Delivery`, and,
+for a webhook with a secret, `X-Ore-Signature-256`: `sha256=` and the
+hex HMAC-SHA-256 of the body under the secret. The secret is sealed at
+rest like a CI secret and never shown again.
+
+Delivery is at most once. A request that gets no answer in 10 seconds,
+or answers outside 2xx, is recorded as failed and not retried; so is a
+signed one whose secret no longer opens (set it again after changing
+`CI_SECRETS_KEY`). Redirects are not followed. A queue batch spends at
+most about 30 seconds on deliveries, and records the ones it had no time
+to start as not sent, so a slow endpoint cannot hold up pushes, CI and
+notifications. An issue's or pull request's title, state and author are
+read at delivery, so they are the current ones. Each webhook keeps its
+latest 20 deliveries, and a Ping delivers a `ping` event at once to test
+the endpoint. URLs must name a host by its DNS name: IP addresses,
+single-label names, local suffixes and ore's own host are refused. The
+check is on the name; reaching private addresses is left to the Workers
+runtime, which sends requests to the public internet only.
+
+## SSH keys
+
+A user adds the public keys they will use over SSH on their settings
+page or with `POST /api/user/keys`: one line of a `.pub` file. ore accepts
+Ed25519, ECDSA (P-256, P-384, P-521), security keys (`sk-ssh-ed25519`,
+`sk-ecdsa-sha2-nistp256`) and RSA of 2048 bits or more; DSA and private
+keys are refused. Each key shows its fingerprint as `ssh-keygen -lf`
+prints it (`SHA256:...`). A key belongs to one user at a time; up to 50
+per user. Adding or deleting a key takes an admin-scoped token, as
+minting a token does. An operator's revoke-all
+(`POST /admin/users/:login/tokens` with `revokeExisting`) deletes the
+user's keys along with their tokens.
+
+## SSH gateway
+
+Git over SSH is on in production, at `ssh.wonbyte.dev` on port 22:
+
+```
+git clone ssh://git@ssh.wonbyte.dev/<owner>/<name>.git
+```
+
+Its host key is `ssh-ed25519
+AAAAC3NzaC1lZDI1NTE5AAAAIM7TepswCOSQWvqjpjeD4wTZz7RpcZLbAtN1nF19PePr`
+(fingerprint `SHA256:CR4pVr8T5xzfM7UFvlKMiJkcMu+rLdmqcx3v1X12/Zc`): check
+it the first time ssh asks. A repository's page offers the SSH address
+beside the HTTPS one. A connection travels:
+
+```
+git ──ssh──► Spectrum ──TCP──► Worker connect() ──► SshGateway Durable Object
+                                                     └─► container: ore-ssh (ssh/)
+                                                           └─HTTPS─► ore's smart HTTP, as the key's owner
+```
+
+`ore-ssh` is a small Go SSH server (golang.org/x/crypto/ssh). When a
+client offers a key it asks ore whose it is (`GET /api/ssh-gateway/whoami`),
+then replays git over ore's own smart HTTP endpoints, so every rule
+(roles, branch rules, the push inspection) applies exactly as over
+HTTPS. A key acts with write scope, never admin. The gateway holds no
+token: each request it makes carries `Authorization: OreSSH
+<key digest>.<time>.<HMAC>`, signed with a secret it shares with the
+Worker, for one method, path and query, valid five minutes. Fetches use
+git protocol version 2, current git's default (`git config --global
+protocol.version 2` on older clients); a shell gets a greeting naming the
+user and exits. Git LFS does not run over SSH: an LFS repository keeps
+an HTTPS remote (or `lfs.url`) with a token for its objects. A silent
+connection is dropped after 10 seconds before authenticating, and after
+5 minutes idle.
+
+It stays shut unless all of these are in place (production has them);
+until then the Worker's connect handler closes every connection and
+refuses every `OreSSH` credential:
+
+1. The var `SSH_GATEWAY` set to `on` (and `SSH_HOST`, the host that
+   clone addresses name), and the secrets
+   `SSH_GATEWAY_SECRET` (32 or more random characters) and `SSH_HOST_KEY`
+   (`ssh-keygen -t ed25519 -N '' -f host_key`, the private key file's
+   contents). In production both secrets are set on the Worker itself,
+   not in the GitHub environment; deploys keep secrets they do not name.
+2. The container and its Durable Object in the environment's
+   configuration. Production names a prebuilt image,
+   `registry.cloudflare.com/ore-ssh:<tag>`, so a deploy needs no Docker:
+   GitHub's Deploy workflow builds and pushes it before deploying, and
+   handles every commit that changes ssh/. The tag is
+   `node scripts/ssh-image-tag.mjs` (a digest of the image's sources), and
+   `ci/test/ssh-image.test.ts` fails while wrangler.jsonc names another
+   tag, so a change to ssh/ (Dependabot's too) must also paste the new
+   tag there. Locally the image can be built from the Dockerfile:
+
+   ```jsonc
+   "containers": [
+     { "class_name": "SshGateway", "image": "./ssh/Dockerfile", "max_instances": 1 },
+   ],
+   "durable_objects": {
+     "bindings": [
+       { "name": "REPO_OBJECT", "class_name": "RepoObject" },
+       { "name": "SSH_GATEWAY_CONTAINER", "class_name": "SshGateway" },
+     ],
+   },
+   "exports": {
+     "RepoObject": { "type": "durable-object", "storage": "sqlite" },
+     "SshGateway": { "type": "durable-object", "storage": "sqlite" },
+   },
+   ```
+
+3. A Spectrum application on the zone with the Worker as its origin
+   (public beta on Pro and Business zones, a paid add-on), on the port
+   clients will use. Production's is `ssh.wonbyte.dev`, `tcp/22`, origin
+   `ore-production`.
+
+After each deploy the smoke test (`SMOKE_SSH_HOST`) asks the host for its
+key, compares it with `SMOKE_SSH_HOST_KEY`, and checks that a key
+belonging to no one is refused, which only happens once a connection
+has crossed Spectrum, the Worker, the container and ore's key lookup.
+Setting `SSH_GATEWAY` to anything but `on` turns SSH off at the next
+deploy.
+
+The container receives the secret and host key when it starts; after
+either is rotated, the next connection restarts it with the new values,
+ending connections still open.
+
+Clone with `git clone ssh://git@<host>:<port>/<owner>/<name>.git`.
+`scripts/e2e.sh` runs `ore-ssh` beside `wrangler dev` and clones, pushes
+and deletes over real SSH whenever Go and OpenSSH are installed;
+`ssh/gateway_test.go` covers the server on its own.

@@ -169,7 +169,7 @@ export interface RepoRecord {
   // Present once renamed or transferred: "<owner>/<name>" it was created
   // under, whose slot still holds its records (repoHome).
   readonly home?: string;
-  // Present while archived: read-only for everyone (README, "Archiving").
+  // Present while archived: read-only for everyone (docs/how-it-works.md, "Creating, moving and deleting").
   readonly archived?: { readonly at: string; readonly by: string };
   // Words that say what it is about (TOPIC_PATTERN), at most MAX_TOPICS;
   // a public repository is listed under each on the explore page.
