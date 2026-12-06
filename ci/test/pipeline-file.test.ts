@@ -55,11 +55,15 @@ describe("ore's own .ore/ci.json", () => {
       "PAT_PEPPER",
       "STRATADB_TOKEN",
     ]);
-    // No other step receives a secret.
+    // The smoke test, on main only, gets the operator token for its
+    // read-only audit of reserved owner names; no other step gets one.
+    const smoke = config.steps.find((step) => step.name === "smoke");
+    expect(smoke?.secrets).toEqual(["ADMIN_TOKEN"]);
+    expect(smoke?.branches).toEqual(["main"]);
     expect(
       config.steps
         .filter((step) => step.secrets !== undefined)
         .map((step) => step.name),
-    ).toEqual(["deploy"]);
+    ).toEqual(["deploy", "smoke"]);
   });
 });

@@ -1254,7 +1254,10 @@ runtime, which sends requests to the public internet only.
 ore's own pipeline is `.ore/ci.json` in this repository. Every branch runs
 install (cached on both lockfiles), `npm run check` and `scripts/e2e.sh`.
 `main` then runs `scripts/deploy.sh production --ore-only` and the smoke
-test. The deploy updates the ore Worker alone: a CI step has no Docker to
+test. The smoke test is read-only; with `ADMIN_TOKEN` it also asks
+`GET /admin/reserved-owners` whether an account holds a name the site
+has since reserved for its own pages (such as `gists` or `work`), and
+warns without failing if one does. The deploy updates the ore Worker alone: a CI step has no Docker to
 build ore-ci's image, and must not redeploy the CI Worker it runs on, so
 ore-ci keeps deploying from GitHub Actions. The runner image
 (`ci/Dockerfile`) adds Node.js 26 to Cloudflare's Sandbox image, which
@@ -1332,6 +1335,7 @@ route means an admin-scoped token is required.
 | `POST /admin/users`                                                     | ADMIN                | create a user: `{ login, name?, email?, siteAdmin?, kind?: "human" \| "agent", owner? }` (an agent needs a human `owner`); returns the user's first token                                                                                                                                                                   |
 | `POST /admin/users/:login/tokens`                                       | ADMIN                | issue a new token for an existing user: `{ label?, scope?, expiresInDays?, revokeExisting? }`; admin scope and no expiry by default                                                                                                                                                                                         |
 | `POST /admin/search/reindex`                                            | ADMIN                | `{ owner, name, before? }`: index 50 numbers of a repository's issues and pull requests; `{ indexed, next }`; 409 without the index                                                                                                                                                                                         |
+| `GET /admin/reserved-owners`                                            | ADMIN                | `{ checked, taken }`: the reserved owner names and the `{ name, kind }` of each one an account or organisation holds, whose pages the site's own route would hide                                                                                                                                                           |
 | `POST /login`                                                           | none                 | form `token`, `next`: start a browser session (same-origin only); 303 to `next`                                                                                                                                                                                                                                             |
 | `POST /<owner>/<name>.git/info/lfs/objects/batch`                       | token (as git)       | Git LFS batch API; actions carry 30-minute transfer tokens                                                                                                                                                                                                                                                                  |
 | `POST /logout`                                                          | session              | end the browser session; 303 to `/`                                                                                                                                                                                                                                                                                         |

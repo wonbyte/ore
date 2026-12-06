@@ -20,6 +20,7 @@ import {
   MAX_TOPICS,
   repoHome,
   RESERVED_OWNER_NAMES,
+  type OwnerRecord,
   TOPIC_PATTERN,
   type CollaboratorRole,
   type OrgRole,
@@ -358,6 +359,25 @@ interface CreateUserBody {
 
 // Creates a user and the first token they will use. Operator only: ore
 // has no self sign-up in v1.
+// GET /admin/reserved-owners: which reserved names (paths ore's own pages
+// use, RESERVED_OWNER_NAMES) an existing user or organisation already
+// holds. A name reserved after an owner took it would hide that owner's
+// pages behind ore's own, so the deploy's smoke test asks this after each
+// deploy and warns about any it finds. Only reads.
+export const reservedOwners: ApiHandler = async (context) => {
+  requireOperator(context);
+  const names = [...RESERVED_OWNER_NAMES].sort();
+  const owners = await Promise.all(
+    names.map((name) => context.catalog.getOwner(name)),
+  );
+  return json({
+    checked: names,
+    taken: owners
+      .filter((owner): owner is OwnerRecord => owner !== null)
+      .map((owner) => ({ name: owner.name, kind: owner.kind })),
+  });
+};
+
 export const createUser: ApiHandler = async (context) => {
   requireOperator(context);
   const body = await readJson<CreateUserBody>(context.request);

@@ -46,6 +46,7 @@
       "on": {
         "branches": ["main"]
       },
+      "secrets": ["ADMIN_TOKEN"],
       "timeoutMinutes": 3,
       "fresh": true,
       "needs": ["deploy"]
