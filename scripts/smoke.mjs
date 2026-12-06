@@ -165,8 +165,9 @@ if (sshHost !== "" && !hasOpenSsh) {
   // Right after a deploy the container may not be placed yet: the
   // gateway holds a connection for up to a minute while it waits
   // (src/ssh/container.ts), so each scan waits longer than that, and the
-  // host key is asked for twice before the check fails. The whole SSH
-  // check stays under three minutes.
+  // host key is asked for twice before the check fails. At worst the
+  // whole SSH check takes about three and a half minutes, inside the
+  // smoke step's five.
   let scanned = "";
   for (let attempt = 1; attempt <= 2 && scanned === ""; attempt += 1) {
     const scan = spawnSync(
