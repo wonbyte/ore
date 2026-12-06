@@ -15,6 +15,9 @@
 //   {ore:user:<login>}:passkeys                   PasskeySet: the user's passkeys, and whether sign-in requires one
 //   {ore:passkey:<sha256 hex>}                    PasskeyClaim: whose passkey a credential id is
 //   {ore:user:<login>}:replies                    SavedReply[]: the user's saved replies
+//   {ore:user:<login>}:gists                      GistEntry[]: the user's gists, newest first
+//   {ore:user:<login>}:gist:<id>                  GistRecord
+//   {ore:user:<login>}:gist:<id>:<v>              GistRevision: a gist's files at version v
 //   {ore:owner:<name>}                            OwnerRecord: reserves a name for a user or an org
 //   {ore:generation:<id>}                         home ("<owner>/<name>") of a moved repository
 //   {ore:owner:<name>}:repos                      string[] of repository names under the owner
@@ -510,6 +513,54 @@ export interface WikiRevision {
   readonly body: string;
 }
 
+// A gist in its owner's list: what the list shows.
+export interface GistEntry {
+  readonly id: string;
+  readonly description: string;
+  readonly public: boolean;
+  // The first file's name, and how many files there are.
+  readonly file: string;
+  readonly files: number;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface GistFile {
+  readonly name: string;
+  readonly content: string;
+}
+
+// One saved version of a gist, as its revisions list it.
+export interface GistChange {
+  readonly version: number;
+  readonly at: string;
+  // Files added, changed and removed from the version before.
+  readonly added: number;
+  readonly changed: number;
+  readonly removed: number;
+}
+
+// A gist: files of text a user shares. A public one is listed on its
+// owner's gists; a secret one is not, but anyone with its address can
+// read it (its id is random). Every save is a new version; the last
+// GIST_REVISIONS versions' files are kept and can be read back.
+export interface GistRecord {
+  readonly id: string;
+  readonly owner: string;
+  readonly description: string;
+  readonly public: boolean;
+  readonly files: readonly GistFile[];
+  readonly version: number;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly history: readonly GistChange[];
+}
+
+export interface GistRevision {
+  readonly description: string;
+  readonly files: readonly GistFile[];
+}
+
 // A discussion: a conversation that is not work to do (a question, an
 // idea, an announcement), numbered on its own from 1. Comments are
 // top-level or a reply to one top-level comment (one level deep). A Q&A
@@ -757,6 +808,7 @@ export const RESERVED_OWNER_NAMES: ReadonlySet<string> = new Set([
   "assets",
   "explore",
   "favicon.ico",
+  "gists",
   "health",
   "login",
   "logout",
@@ -1204,6 +1256,10 @@ export const keys = {
   userNotifications: (login: string) => `{ore:user:${login}}:notifications`,
   userWork: (login: string) => `{ore:user:${login}}:work`,
   userReplies: (login: string) => `{ore:user:${login}}:replies`,
+  userGists: (login: string) => `{ore:user:${login}}:gists`,
+  gist: (login: string, id: string) => `{ore:user:${login}}:gist:${id}`,
+  gistRevision: (login: string, id: string, version: number) =>
+    `{ore:user:${login}}:gist:${id}:${version}`,
   repoReleases: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:releases`,
   repoRelease: (repo: RepoRef, id: string) =>

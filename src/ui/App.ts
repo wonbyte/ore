@@ -42,6 +42,13 @@ import {
 } from "./pages/Discussions";
 import { StargazersPage, StarsPage } from "./pages/Stars";
 import { ExplorePage } from "./pages/Explore";
+import {
+  GistEditPage,
+  GistPage,
+  GistRevisionsPage,
+  GistsPage,
+  UserGistsPage,
+} from "./pages/Gists";
 import { SiteSearchPage } from "./pages/SiteSearch";
 import { NotificationsPage } from "./pages/Notifications";
 import { WorkPage } from "./pages/Work";
@@ -101,6 +108,11 @@ export const App = Html.component({
                     .attr("data-hotkey", "g w")
                     .children("Your work")
                 : null,
+              h.a
+                .class("explore-link")
+                .attr("href", AppRoute.Gists.href({ search: {} }))
+                .attr("data-hotkey", "g g")
+                .children("Gists"),
             ),
           // Search across ore; a plain GET form, so it works before the
           // page's script runs.
@@ -279,6 +291,40 @@ export const App = Html.component({
                   error: r.search.error,
                   done: r.search.done,
                 },
+              }),
+            Gists: (r) =>
+              GistsPage(h, {
+                key: AppRoute.print(r),
+                props: { done: r.search.done },
+              }),
+            GistNew: (r) =>
+              GistEditPage(h, {
+                key: AppRoute.print(r),
+                props: { error: r.search.error },
+              }),
+            UserGists: (r) =>
+              UserGistsPage(h, {
+                key: AppRoute.print(r),
+                props: { login: r.params.login, done: r.search.done },
+              }),
+            Gist: (r) =>
+              GistPage(h, {
+                key: AppRoute.print(r),
+                props: {
+                  ...r.params,
+                  version: r.search.version,
+                  error: r.search.error,
+                },
+              }),
+            GistEdit: (r) =>
+              GistEditPage(h, {
+                key: AppRoute.print(r),
+                props: { ...r.params, error: r.search.error },
+              }),
+            GistRevisions: (r) =>
+              GistRevisionsPage(h, {
+                key: AppRoute.print(r),
+                props: r.params,
               }),
             Owner: (r) =>
               OwnerPage(h, {

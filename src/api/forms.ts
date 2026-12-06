@@ -40,6 +40,8 @@ import * as refs from "./refs";
 import * as reviews from "./reviews";
 import * as milestones from "./milestones";
 import * as wiki from "./wiki";
+import * as gists from "./gists";
+import { MAX_GIST_BYTES } from "../catalog/limits";
 import * as discussions from "./discussions";
 import * as stars from "./stars";
 import * as notifications from "./notifications";
@@ -106,6 +108,7 @@ export type FormError =
   | "wiki-exists"
   | "wiki-stale"
   | "wiki-stale-delete"
+  | "gist-stale"
   | "answer-delete"
   | "release-exists"
   | "name-taken"
@@ -206,8 +209,10 @@ function formRoute(spec: FormSpec): ApiHandler {
     const team = context.params["team"];
     const passkey = context.params["passkey"];
     const page = context.params["page"];
+    const gist = context.params["gist"];
     if (
       (page !== undefined && !wiki.isWikiSlug(page)) ||
+      (gist !== undefined && !gists.GIST_ID.test(gist)) ||
       (passkey !== undefined && !passkeys.CREDENTIAL_ID.test(passkey)) ||
       (team !== undefined && !TEAM_SLUG.test(team)) ||
       RESERVED_OWNER_NAMES.has(context.params["owner"] ?? "") ||
@@ -1064,6 +1069,91 @@ export const deleteWikiPage = formRoute({
   // Back to the wiki itself: the page is gone.
   done: (params) => `${repoPath(params)}/wiki?done=deleted`,
   refusal: (status) => (status === 409 ? "wiki-stale-delete" : undefined),
+});
+
+// ---- gists -------------------------------------------------------------------
+
+function gistPath(login: unknown, id: unknown): string {
+  return `/gists/${encodeURIComponent(String(login ?? ""))}/${encodeURIComponent(String(id ?? ""))}`;
+}
+
+// The gist's API handler under the form route's parameter names.
+function gistParams(handler: ApiHandler): ApiHandler {
+  return (context) =>
+    handler({
+      ...context,
+      params: {
+        login: context.params["login"] ?? "",
+        id: context.params["gist"] ?? "",
+      },
+    });
+}
+
+// The editor's files: a name field and a content field per file, in
+// order; a slot left with both blank is no file.
+function gistFiles(form: URLSearchParams) {
+  const names = form.getAll("name");
+  const contents = form.getAll("content");
+  const files: { name: string; content: string }[] = [];
+  for (
+    let index = 0;
+    index < Math.max(names.length, contents.length);
+    index++
+  ) {
+    const name = (names[index] ?? "").trim();
+    const content = (contents[index] ?? "").replace(/\r\n/g, "\n");
+    if (name === "" && content.trim() === "") continue;
+    files.push({ name, content });
+  }
+  return files;
+}
+
+function gistBody(form: URLSearchParams) {
+  return {
+    description: (form.get("description") ?? "").trim(),
+    public: form.get("visibility") === "public",
+    files: gistFiles(form),
+  };
+}
+
+// Every file's text, URL-encoded (a byte can take 9 characters as a
+// percent-encoded part of a wide character, counted generously).
+const MAX_GIST_FORM = 9 * MAX_GIST_BYTES + 16384;
+
+// POST /gists: makes a gist. A refused one comes back to the editor,
+// whose fields the tab keeps (src/ui/pages/Gists.ts).
+export const createGist = formRoute({
+  handler: gists.createGist,
+  body: gistBody,
+  back: () => "/gists/new",
+  done: (_params, answer) => {
+    const gist = answer as { owner?: unknown; id?: unknown } | null;
+    return gistPath(gist?.owner, gist?.id);
+  },
+  maxBytes: MAX_GIST_FORM,
+});
+
+// POST /gists/<login>/<gist>: saves a change made from `version` (its
+// owner); one made from an older version comes back to the editor.
+export const saveGist = formRoute({
+  handler: gistParams(gists.updateGist),
+  body: (form) => ({
+    ...gistBody(form),
+    version: Number(form.get("version") ?? ""),
+  }),
+  back: (params) => `${gistPath(params["login"], params["gist"])}/edit`,
+  done: (params) => gistPath(params["login"], params["gist"]),
+  refusal: (status) => (status === 409 ? "gist-stale" : undefined),
+  maxBytes: MAX_GIST_FORM,
+});
+
+// POST /gists/<login>/<gist>/delete: deletes it (its owner).
+export const deleteGist = formRoute({
+  handler: gistParams(gists.deleteGist),
+  body: () => ({}),
+  back: (params) => gistPath(params["login"], params["gist"]),
+  done: (params) =>
+    `/gists/${encodeURIComponent(params["login"] ?? "")}?done=deleted`,
 });
 
 // ---- discussions -------------------------------------------------------------

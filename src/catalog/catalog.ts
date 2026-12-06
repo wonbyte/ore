@@ -107,6 +107,10 @@ import {
   type DiscussionCommentEntry,
   type DiscussionCommentRecord,
   type DiscussionRecord,
+  type GistChange,
+  type GistEntry,
+  type GistRecord,
+  type GistRevision,
   type WikiChange,
   type WikiEntry,
   type WikiPageRecord,
@@ -116,6 +120,8 @@ import {
   MAX_DISCUSSION_COMMENTS,
   MAX_DISCUSSION_REPLIES,
   MAX_DISCUSSION_UPVOTES,
+  GIST_REVISIONS,
+  MAX_GISTS_PER_USER,
   MAX_WIKI_PAGES,
   WIKI_REVISIONS,
 } from "./limits";
@@ -3842,6 +3848,158 @@ export class Catalog {
         ],
         writes,
       );
+      return record;
+    });
+  }
+
+  // ---- gists -----------------------------------------------------------------
+
+  // A user's gists, newest saved first: public and secret.
+  async getGists(login: string): Promise<GistEntry[]> {
+    return (
+      parse<GistEntry[]>(await this.#db.get(keys.userGists(login)))?.value ?? []
+    );
+  }
+
+  async getGist(login: string, id: string): Promise<GistRecord | null> {
+    return (
+      parse<GistRecord>(await this.#db.get(keys.gist(login, id)))?.value ?? null
+    );
+  }
+
+  async getGistRevision(
+    login: string,
+    id: string,
+    version: number,
+  ): Promise<GistRevision | null> {
+    return (
+      parse<GistRevision>(
+        await this.#db.get(keys.gistRevision(login, id, version)),
+      )?.value ?? null
+    );
+  }
+
+  // Saves a gist as one change: its record, the files of the new version
+  // and its line in the owner's list, committed together under the
+  // versions read (a gist and its owner's list share a hash tag), and the
+  // revision now GIST_REVISIONS old deleted. `edit` sees the gist as it
+  // is on every attempt (null if there is none) and returns its new
+  // description, visibility and files, or throws an HttpError to refuse;
+  // `null` from it deletes the gist and every revision it keeps. Answers
+  // the gist saved, or null once deleted.
+  async writeGist(
+    login: string,
+    id: string,
+    edit: (
+      current: GistRecord | null,
+    ) => (GistRevision & { readonly public: boolean }) | null,
+  ): Promise<GistRecord | null> {
+    return withRetry(RETRIES, async () => {
+      const indexKey = keys.userGists(login);
+      const gistKey = keys.gist(login, id);
+      const [index, stored] = await Promise.all([
+        this.#db.get(indexKey).then((raw) => parse<GistEntry[]>(raw)),
+        this.#db.get(gistKey).then((raw) => parse<GistRecord>(raw)),
+      ]);
+      const current = stored?.value ?? null;
+      const next = edit(current);
+      const others = (index?.value ?? []).filter((entry) => entry.id !== id);
+      const reads = [
+        { key: indexKey, version: index?.version ?? null },
+        { key: gistKey, version: stored?.version ?? null },
+      ];
+      if (next === null) {
+        if (current === null) return null;
+        const writes: CommitWrite[] = [
+          { key: indexKey, value: JSON.stringify(others) },
+          { key: gistKey, delete: true },
+        ];
+        for (
+          let version = Math.max(1, current.version - GIST_REVISIONS + 1);
+          version <= current.version;
+          version++
+        )
+          writes.push({
+            key: keys.gistRevision(login, id, version),
+            delete: true,
+          });
+        await this.#db.commit(reads, writes);
+        return null;
+      }
+      if (current === null && others.length >= MAX_GISTS_PER_USER)
+        throw new HttpError(
+          "unprocessable",
+          `a user keeps at most ${MAX_GISTS_PER_USER} gists`,
+        );
+      const version = (current?.version ?? 0) + 1;
+      const at = new Date().toISOString();
+      const before = new Map(
+        (current?.files ?? []).map((file) => [file.name, file.content]),
+      );
+      const names = new Set(next.files.map((file) => file.name));
+      const change: GistChange = {
+        version,
+        at,
+        added: next.files.filter((file) => !before.has(file.name)).length,
+        changed: next.files.filter(
+          (file) =>
+            before.has(file.name) && before.get(file.name) !== file.content,
+        ).length,
+        removed: [...before.keys()].filter((name) => !names.has(name)).length,
+      };
+      let record: GistRecord = {
+        id,
+        owner: login,
+        description: next.description,
+        public: next.public,
+        files: next.files,
+        version,
+        createdAt: current?.createdAt ?? at,
+        updatedAt: at,
+        history: [...(current?.history ?? []), change].slice(-GIST_REVISIONS),
+      };
+      while (
+        record.history.length > 1 &&
+        byteLength(JSON.stringify(record)) > MAX_VALUE_BYTES
+      )
+        record = { ...record, history: record.history.slice(1) };
+      if (byteLength(JSON.stringify(record)) > MAX_VALUE_BYTES)
+        throw new HttpError("unprocessable", "the gist is too large");
+      const entries: GistEntry[] = [
+        {
+          id,
+          description: [...next.description].slice(0, 100).join(""),
+          public: next.public,
+          file: next.files[0]?.name ?? "",
+          files: next.files.length,
+          createdAt: record.createdAt,
+          updatedAt: at,
+        },
+        ...others,
+      ];
+      if (byteLength(JSON.stringify(entries)) > MAX_VALUE_BYTES)
+        throw new HttpError(
+          "unprocessable",
+          "your list of gists holds as much as it can: delete one first",
+        );
+      const revision: GistRevision = {
+        description: next.description,
+        files: next.files,
+      };
+      const writes: CommitWrite[] = [
+        { key: indexKey, value: JSON.stringify(entries) },
+        { key: gistKey, value: JSON.stringify(record) },
+        {
+          key: keys.gistRevision(login, id, version),
+          value: JSON.stringify(revision),
+        },
+      ];
+      if (version > GIST_REVISIONS)
+        writes.push({
+          key: keys.gistRevision(login, id, version - GIST_REVISIONS),
+          delete: true,
+        });
+      await this.#db.commit(reads, writes);
       return record;
     });
   }

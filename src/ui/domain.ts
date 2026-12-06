@@ -825,6 +825,50 @@ const WikiEntry = Schema.Struct({
   updatedAt: Schema.String,
   updatedBy: Schema.String,
 });
+export const GistEntry = Schema.Struct({
+  id: Schema.String,
+  owner: Schema.String,
+  description: Schema.String,
+  public: Schema.Boolean,
+  // The first file's name, and how many files there are.
+  file: Schema.String,
+  files: Schema.Number,
+  createdAt: Schema.String,
+  updatedAt: Schema.String,
+});
+export type GistEntry = typeof GistEntry.Type;
+export const GistList = Schema.Struct({ gists: Schema.Array(GistEntry) });
+export type GistList = typeof GistList.Type;
+export const Gist = Schema.Struct({
+  id: Schema.String,
+  owner: Schema.String,
+  description: Schema.String,
+  public: Schema.Boolean,
+  files: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      content: Schema.String,
+      size: Schema.Number,
+    }),
+  ),
+  // The version shown, and the gist's latest.
+  version: Schema.Number,
+  latest: Schema.Number,
+  createdAt: Schema.String,
+  updatedAt: Schema.String,
+  // Newest first.
+  history: Schema.Array(
+    Schema.Struct({
+      version: Schema.Number,
+      at: Schema.String,
+      added: Schema.Number,
+      changed: Schema.Number,
+      removed: Schema.Number,
+    }),
+  ),
+});
+export type Gist = typeof Gist.Type;
+
 export const WikiPages = Schema.Struct({ pages: Schema.Array(WikiEntry) });
 export type WikiPages = typeof WikiPages.Type;
 export const WikiPage = Schema.Struct({

@@ -50,3 +50,16 @@ export const DISCUSSION_CATEGORIES = [
   "announcements",
 ] as const;
 export type DiscussionCategory = (typeof DISCUSSION_CATEGORIES)[number];
+
+// Gists: a user's snippets of one or more files.
+export const MAX_GISTS_PER_USER = 100;
+export const MAX_GIST_FILES = 10;
+export const MAX_GIST_FILE_NAME = 100;
+export const MAX_GIST_DESCRIPTION = 256;
+// All of a gist's files together, as typed.
+export const MAX_GIST_BYTES = 40 * 1024;
+// All of a gist's files together as stored, JSON-encoded: quotes,
+// backslashes and control characters grow when escaped.
+export const MAX_GIST_STORED_BYTES = 52 * 1024;
+// How many earlier versions of a gist keep their files.
+export const GIST_REVISIONS = 10;
