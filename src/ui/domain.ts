@@ -856,6 +856,57 @@ export const WikiHistory = Schema.Struct({
 });
 export type WikiHistory = typeof WikiHistory.Type;
 
+// Discussions (src/api/discussions.ts).
+const Stamp = Schema.Struct({ at: Schema.String, by: Schema.String });
+const discussionFields = {
+  number: Schema.Number,
+  title: Schema.String,
+  category: Schema.String,
+  author: Schema.String,
+  createdAt: Schema.String,
+  updatedAt: Schema.String,
+  comments: Schema.Number,
+  upvotes: Schema.Number,
+  answer: Schema.optional(
+    Schema.Struct({ id: Schema.String, by: Schema.String, at: Schema.String }),
+  ),
+  closed: Schema.optional(Stamp),
+  locked: Schema.optional(Stamp),
+  editedAt: Schema.optional(Schema.String),
+};
+export const Discussions = Schema.Struct({
+  discussions: Schema.Array(Schema.Struct(discussionFields)),
+  next: Schema.NullOr(Schema.Number),
+});
+export type Discussions = typeof Discussions.Type;
+export const Discussion = Schema.Struct({
+  ...discussionFields,
+  body: Schema.String,
+  upvoted: Schema.Boolean,
+});
+export type Discussion = typeof Discussion.Type;
+const commentFields = {
+  id: Schema.String,
+  author: Schema.String,
+  body: Schema.String,
+  createdAt: Schema.String,
+  updatedAt: Schema.optional(Schema.String),
+  replyTo: Schema.optional(Schema.String),
+  deleted: Schema.optional(Stamp),
+};
+export const DiscussionReply = Schema.Struct(commentFields);
+export type DiscussionReply = typeof DiscussionReply.Type;
+export const DiscussionThread = Schema.Struct({
+  ...commentFields,
+  replies: Schema.Array(DiscussionReply),
+});
+export type DiscussionThread = typeof DiscussionThread.Type;
+export const DiscussionComments = Schema.Struct({
+  comments: Schema.Array(DiscussionThread),
+  next: Schema.NullOr(Schema.String),
+});
+export type DiscussionComments = typeof DiscussionComments.Type;
+
 // Who wrote a branch's commits, and its commits by week (src/api/insights.ts).
 export const Contributors = Schema.Struct({
   ref: Schema.String,

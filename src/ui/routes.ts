@@ -6,6 +6,7 @@
 
 import { Schema } from "effect";
 import { Route } from "effect/ui";
+import { DISCUSSION_CATEGORIES } from "../catalog/limits";
 
 const repo = { owner: Schema.String, name: Schema.String };
 const numbered = {
@@ -190,6 +191,33 @@ export const AppRoute = Route.union({
   Insights: Route.make("/:owner/:name/insights", {
     params: repo,
     search: { ref: Schema.optional(Schema.String) },
+  }),
+  // Discussions: the list (by category, state, answered), a new one, one
+  // discussion (`after` pages its comments) and its editor.
+  Discussions: Route.make("/:owner/:name/discussions", {
+    params: repo,
+    search: {
+      category: Schema.optional(Schema.Literals(DISCUSSION_CATEGORIES)),
+      state: Schema.optional(Schema.Literals(["open", "closed"])),
+      answered: Schema.optional(Schema.Literals(["true", "false"])),
+      ...before,
+    },
+  }),
+  DiscussionNew: Route.make("/:owner/:name/discussions/new", {
+    params: repo,
+    search: {
+      ...formResult,
+      category: Schema.optional(Schema.Literals(DISCUSSION_CATEGORIES)),
+      title: Schema.optional(Schema.String),
+    },
+  }),
+  Discussion: Route.make("/:owner/:name/discussions/:number", {
+    params: numbered,
+    search: { ...formResult, after: Schema.optional(Schema.String) },
+  }),
+  DiscussionEdit: Route.make("/:owner/:name/discussions/:number/edit", {
+    params: numbered,
+    search: formResult,
   }),
   // The wiki: its home page (or its list of pages), a new page, a page
   // (now or at a kept version), its editor and its history.

@@ -40,6 +40,7 @@ import * as refs from "./refs";
 import * as reviews from "./reviews";
 import * as milestones from "./milestones";
 import * as wiki from "./wiki";
+import * as discussions from "./discussions";
 import * as stars from "./stars";
 import * as notifications from "./notifications";
 import * as hooks from "./hooks";
@@ -105,6 +106,7 @@ export type FormError =
   | "wiki-exists"
   | "wiki-stale"
   | "wiki-stale-delete"
+  | "answer-delete"
   | "release-exists"
   | "name-taken"
   | "same-name"
@@ -1057,6 +1059,138 @@ export const deleteWikiPage = formRoute({
   // Back to the wiki itself: the page is gone.
   done: (params) => `${repoPath(params)}/wiki?done=deleted`,
   refusal: (status) => (status === 409 ? "wiki-stale-delete" : undefined),
+});
+
+// ---- discussions -------------------------------------------------------------
+
+function discussionPath(params: RouteParams): string {
+  return `${repoPath(params)}/discussions/${params["number"] ?? ""}`;
+}
+
+// The longest discussion form: an opening post, URL-encoded.
+const MAX_DISCUSSION_FORM = 9 * 32 * 1024 + 8192;
+
+// POST /<owner>/<name>/discussions: starts a discussion.
+export const createDiscussion = formRoute({
+  handler: discussions.createDiscussion,
+  body: (form) => ({
+    title: (form.get("title") ?? "").trim(),
+    body: field(form, "body"),
+    category: form.get("category") ?? "",
+  }),
+  // Refused: back to the form with its category and title (the text is
+  // kept in the tab, src/ui/pages/Discussions.ts).
+  back: (params, form) => {
+    const search = new URLSearchParams();
+    const category = form?.get("category") ?? "";
+    if (discussions.isCategory(category)) search.set("category", category);
+    const title = (form?.get("title") ?? "").trim().slice(0, 256);
+    if (title !== "") search.set("title", title);
+    const query = search.toString().replace(/\+/g, "%20");
+    return `${repoPath(params)}/discussions/new${query === "" ? "" : `?${query}`}`;
+  },
+  done: (params, answer) =>
+    `${repoPath(params)}/discussions/${(answer as { number?: unknown } | null)?.number ?? ""}`,
+  maxBytes: MAX_DISCUSSION_FORM,
+});
+
+// POST /<owner>/<name>/discussions/<n>/edit: its title, text, category.
+export const editDiscussion = formRoute({
+  handler: discussions.updateDiscussion,
+  body: (form) => ({
+    title: (form.get("title") ?? "").trim(),
+    body: field(form, "body"),
+    category: form.get("category") ?? "",
+  }),
+  back: (params) => `${discussionPath(params)}/edit`,
+  done: (params) => discussionPath(params),
+  maxBytes: MAX_DISCUSSION_FORM,
+});
+
+// POST /<owner>/<name>/discussions/<n>/state: closes or reopens it.
+export const discussionState = formRoute({
+  handler: discussions.updateDiscussion,
+  body: (form) => ({ state: form.get("state") ?? "" }),
+  back: (params) => discussionPath(params),
+  done: (params) => discussionPath(params),
+});
+
+// POST /<owner>/<name>/discussions/<n>/lock: locks or unlocks it.
+export const lockDiscussion = formRoute({
+  handler: discussions.updateDiscussion,
+  body: (form) => ({ locked: form.get("locked") === "1" }),
+  back: (params) => discussionPath(params),
+  done: (params) => discussionPath(params),
+});
+
+// POST /<owner>/<name>/discussions/<n>/comments: a comment, or a reply
+// to `replyTo`.
+export const addDiscussionComment = formRoute({
+  handler: discussions.addDiscussionComment,
+  body: (form) => {
+    const replyTo = form.get("replyTo") ?? "";
+    return {
+      body: field(form, "body"),
+      ...(replyTo === "" ? {} : { replyTo }),
+    };
+  },
+  back: (params) => discussionPath(params),
+  done: (params, answer) =>
+    `${discussionPath(params)}#comment-${(answer as { id?: unknown } | null)?.id ?? ""}`,
+});
+
+// POST /<owner>/<name>/discussions/<n>/comments/<id>: edits a comment.
+export const editDiscussionComment = formRoute({
+  handler: discussions.editDiscussionComment,
+  body: (form) => ({ body: field(form, "body") }),
+  back: (params) => discussionPath(params),
+  done: (params) =>
+    `${discussionPath(params)}#comment-${params["comment"] ?? ""}`,
+});
+
+// POST /<owner>/<name>/discussions/<n>/comments/<id>/delete.
+export const deleteDiscussionComment = formRoute({
+  handler: discussions.deleteDiscussionComment,
+  body: () => ({}),
+  back: (params) => discussionPath(params),
+  done: (params) => discussionPath(params),
+  refusal: (status) => (status === 409 ? "answer-delete" : undefined),
+});
+
+// POST /<owner>/<name>/discussions/<n>/answer: marks `comment` as the
+// answer, or unmarks it when `comment` is empty.
+export const discussionAnswer = formRoute({
+  handler: async (context) => {
+    const { comment } = (await context.request.clone().json()) as {
+      comment: string | null;
+    };
+    return comment === null
+      ? discussions.unmarkAnswer(context)
+      : discussions.markAnswer(context);
+  },
+  body: (form) => {
+    const comment = form.get("comment") ?? "";
+    return { comment: comment === "" ? null : comment };
+  },
+  back: (params) => discussionPath(params),
+  done: (params, answer) => {
+    const id = (answer as { answer?: { id?: unknown } } | null)?.answer?.id;
+    return `${discussionPath(params)}${typeof id === "string" ? `#comment-${id}` : ""}`;
+  },
+});
+
+// POST /<owner>/<name>/discussions/<n>/upvote: on=1 upvotes, on=0 takes
+// it back.
+export const discussionUpvote = formRoute({
+  handler: async (context) => {
+    const { on } = (await context.request.clone().json()) as { on: boolean };
+    return on
+      ? discussions.addUpvote(context)
+      : discussions.removeUpvote(context);
+  },
+  body: (form) => ({ on: form.get("on") === "1" }),
+  back: (params) => discussionPath(params),
+  done: (params) => discussionPath(params),
 });
 
 const milestoneExists = (status: number) =>

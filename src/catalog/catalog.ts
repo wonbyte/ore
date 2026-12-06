@@ -104,12 +104,20 @@ import {
   type ReleaseSummary,
   TRANSFER_FREEZE_MS,
   transferBlock,
+  type DiscussionCommentEntry,
+  type DiscussionCommentRecord,
+  type DiscussionRecord,
   type WikiChange,
   type WikiEntry,
   type WikiPageRecord,
   type WikiRevision,
 } from "./model";
-import { MAX_WIKI_PAGES, WIKI_REVISIONS } from "./limits";
+import {
+  MAX_DISCUSSION_COMMENTS,
+  MAX_DISCUSSION_UPVOTES,
+  MAX_WIKI_PAGES,
+  WIKI_REVISIONS,
+} from "./limits";
 import {
   byteLength,
   MAX_VALUE_BYTES,
@@ -3305,6 +3313,388 @@ export class Catalog {
 
   async deleteHookDeliveries(repo: RepoRef, id: string): Promise<void> {
     await this.#db.delete(keys.hookDeliveries(repo, id));
+  }
+
+  // ---- discussions -----------------------------------------------------------
+
+  // Opens a discussion, numbered after the last one, unless the
+  // repository was archived or replaced since the caller looked.
+  async createDiscussion(
+    repo: RepoRef,
+    draft: Omit<DiscussionRecord, "number">,
+  ): Promise<DiscussionRecord> {
+    return withRetry(RETRIES, async () => {
+      const metaKey = keys.repoHomeMeta(repo);
+      const numbersKey = keys.discussionNumbers(repo);
+      const [rawMeta, rawNumbers] = await Promise.all([
+        this.#db.get(metaKey),
+        this.#db.get(numbersKey),
+      ]);
+      const meta = parse<RepoRecord>(rawMeta);
+      if (
+        meta === null ||
+        meta.value.state !== "active" ||
+        meta.value.generation !== repo.generation
+      )
+        throw new HttpError("not_found", "repository not found");
+      if (meta.value.archived !== undefined) throw archivedError();
+      const numbers = parse<NumberCounter>(rawNumbers);
+      const number = numbers?.value.next ?? 1;
+      const record: DiscussionRecord = { number, ...draft };
+      const key = keys.discussion(repo, number);
+      await this.#db.commit(
+        [
+          { key: metaKey, version: meta.version },
+          { key: numbersKey, version: numbers?.version ?? null },
+          { key, version: null },
+        ],
+        [
+          {
+            key: numbersKey,
+            value: JSON.stringify({ next: number + 1 } satisfies NumberCounter),
+          },
+          { key, value: JSON.stringify(record) },
+        ],
+      );
+      return record;
+    });
+  }
+
+  async getDiscussion(
+    repo: RepoRef,
+    number: number,
+  ): Promise<DiscussionRecord | null> {
+    return (
+      parse<DiscussionRecord>(await this.#db.get(keys.discussion(repo, number)))
+        ?.value ?? null
+    );
+  }
+
+  // Changes a discussion under its version; `change` sees the current
+  // record on every retry, may throw to refuse, and returns it unchanged
+  // to write nothing.
+  async updateDiscussion(
+    repo: RepoRef,
+    number: number,
+    change: (current: DiscussionRecord) => DiscussionRecord,
+    { touch = true }: { readonly touch?: boolean } = {},
+  ): Promise<DiscussionRecord> {
+    return withRetry(RETRIES, async () => {
+      const key = keys.discussion(repo, number);
+      const current = parse<DiscussionRecord>(await this.#db.get(key));
+      if (current === null)
+        throw new HttpError("not_found", "discussion not found");
+      const changed = change(current.value);
+      if (changed === current.value) return changed;
+      const next: DiscussionRecord = {
+        ...changed,
+        number,
+        updatedAt: touch ? new Date().toISOString() : current.value.updatedAt,
+      };
+      await this.#db.put(key, JSON.stringify(next), {
+        ifMatch: current.version,
+      });
+      return next;
+    });
+  }
+
+  // Discussions numbered below `before` (all when null), newest first,
+  // that `keep` accepts, until `limit` are found or `scan` numbers were
+  // read; `next` is the following page's cursor, null at the end.
+  async listDiscussions(
+    repo: RepoRef,
+    keep: (discussion: DiscussionRecord) => boolean,
+    before: number | null,
+    limit: number,
+    scan = 200,
+  ): Promise<{ discussions: DiscussionRecord[]; next: number | null }> {
+    const counter = parse<NumberCounter>(
+      await this.#db.get(keys.discussionNumbers(repo)),
+    );
+    let number = Math.min(before ?? Infinity, counter?.value.next ?? 1) - 1;
+    const discussions: DiscussionRecord[] = [];
+    const floor = Math.max(0, number - scan);
+    while (number > floor && discussions.length < limit) {
+      const chunk: number[] = [];
+      for (let n = number; n > floor && chunk.length < 25; n--) chunk.push(n);
+      const records = await Promise.all(
+        chunk.map((entry) => this.getDiscussion(repo, entry)),
+      );
+      for (const [index, record] of records.entries()) {
+        number = (chunk[index] as number) - 1;
+        if (record !== null && keep(record)) {
+          discussions.push(record);
+          if (discussions.length >= limit) break;
+        }
+      }
+    }
+    return { discussions, next: number > 0 ? number + 1 : null };
+  }
+
+  async getDiscussionCommentIndex(
+    repo: RepoRef,
+    number: number,
+  ): Promise<DiscussionCommentEntry[]> {
+    return (
+      parse<DiscussionCommentEntry[]>(
+        await this.#db.get(keys.discussionComments(repo, number)),
+      )?.value ?? []
+    );
+  }
+
+  async getDiscussionComments(
+    repo: RepoRef,
+    number: number,
+    ids: readonly string[],
+  ): Promise<DiscussionCommentRecord[]> {
+    const comments: DiscussionCommentRecord[] = [];
+    for (let at = 0; at < ids.length; at += 16) {
+      const records = await Promise.all(
+        ids
+          .slice(at, at + 16)
+          .map((id) => this.#db.get(keys.discussionComment(repo, number, id))),
+      );
+      for (const raw of records) {
+        const record = parse<DiscussionCommentRecord>(raw)?.value;
+        if (record !== undefined) comments.push(record);
+      }
+    }
+    return comments;
+  }
+
+  async getDiscussionComment(
+    repo: RepoRef,
+    number: number,
+    id: string,
+  ): Promise<DiscussionCommentRecord | null> {
+    return (
+      parse<DiscussionCommentRecord>(
+        await this.#db.get(keys.discussionComment(repo, number, id)),
+      )?.value ?? null
+    );
+  }
+
+  // Adds a comment or reply: its record, its id in the index and the
+  // discussion's count, in one transaction. A reply's parent is read in
+  // it too, so it is a live top-level comment of this discussion.
+  async addDiscussionComment(
+    repo: RepoRef,
+    number: number,
+    comment: DiscussionCommentRecord,
+    check: (discussion: DiscussionRecord) => void,
+  ): Promise<DiscussionRecord> {
+    return withRetry(RETRIES, async () => {
+      const key = keys.discussion(repo, number);
+      const indexKey = keys.discussionComments(repo, number);
+      const parentKey =
+        comment.replyTo === undefined
+          ? null
+          : keys.discussionComment(repo, number, comment.replyTo);
+      const [rawDiscussion, rawIndex, rawParent] = await Promise.all([
+        this.#db.get(key),
+        this.#db.get(indexKey),
+        parentKey === null ? Promise.resolve(null) : this.#db.get(parentKey),
+      ]);
+      const discussion = parse<DiscussionRecord>(rawDiscussion);
+      if (discussion === null)
+        throw new HttpError("not_found", "discussion not found");
+      check(discussion.value);
+      const parent = parse<DiscussionCommentRecord>(rawParent);
+      if (
+        parentKey !== null &&
+        (parent === null ||
+          parent.value.replyTo !== undefined ||
+          parent.value.deleted !== undefined)
+      )
+        throw new HttpError(
+          "unprocessable",
+          "a reply answers a top-level comment of this discussion that is not deleted",
+        );
+      const index = parse<DiscussionCommentEntry[]>(rawIndex);
+      const entries = index?.value ?? [];
+      if (entries.length >= MAX_DISCUSSION_COMMENTS)
+        throw new HttpError(
+          "unprocessable",
+          `a discussion holds at most ${MAX_DISCUSSION_COMMENTS} comments; start a new one`,
+        );
+      const next: DiscussionRecord = {
+        ...discussion.value,
+        comments: entries.length + 1,
+        updatedAt: comment.createdAt,
+      };
+      const entry: DiscussionCommentEntry =
+        comment.replyTo === undefined
+          ? { id: comment.id }
+          : { id: comment.id, replyTo: comment.replyTo };
+      const commentKey = keys.discussionComment(repo, number, comment.id);
+      await this.#db.commit(
+        [
+          { key, version: discussion.version },
+          { key: indexKey, version: index?.version ?? null },
+          { key: commentKey, version: null },
+          ...(parentKey === null || parent === null
+            ? []
+            : [{ key: parentKey, version: parent.version }]),
+        ],
+        [
+          { key, value: JSON.stringify(next) },
+          { key: indexKey, value: JSON.stringify([...entries, entry]) },
+          { key: commentKey, value: JSON.stringify(comment) },
+        ],
+      );
+      return next;
+    });
+  }
+
+  // Changes a comment under its version, with its discussion read in the
+  // same transaction for `check` (a lock, or the answer it may be).
+  async updateDiscussionComment(
+    repo: RepoRef,
+    number: number,
+    id: string,
+    change: (
+      current: DiscussionCommentRecord,
+      discussion: DiscussionRecord,
+    ) => DiscussionCommentRecord,
+  ): Promise<DiscussionCommentRecord> {
+    return withRetry(RETRIES, async () => {
+      const key = keys.discussion(repo, number);
+      const commentKey = keys.discussionComment(repo, number, id);
+      const [rawDiscussion, rawComment] = await Promise.all([
+        this.#db.get(key),
+        this.#db.get(commentKey),
+      ]);
+      const discussion = parse<DiscussionRecord>(rawDiscussion);
+      const current = parse<DiscussionCommentRecord>(rawComment);
+      if (discussion === null || current === null)
+        throw new HttpError("not_found", "comment not found");
+      const next = change(current.value, discussion.value);
+      if (next === current.value) return next;
+      await this.#db.commit(
+        [
+          { key, version: discussion.version },
+          { key: commentKey, version: current.version },
+        ],
+        [{ key: commentKey, value: JSON.stringify(next) }],
+      );
+      return next;
+    });
+  }
+
+  // Marks a top-level, live comment as the answer (or, with id null,
+  // unmarks it), the comment read in the same transaction.
+  async setDiscussionAnswer(
+    repo: RepoRef,
+    number: number,
+    id: string | null,
+    by: string,
+    check: (discussion: DiscussionRecord) => void,
+  ): Promise<DiscussionRecord> {
+    return withRetry(RETRIES, async () => {
+      const key = keys.discussion(repo, number);
+      const commentKey =
+        id === null ? null : keys.discussionComment(repo, number, id);
+      const [rawDiscussion, rawComment] = await Promise.all([
+        this.#db.get(key),
+        commentKey === null ? Promise.resolve(null) : this.#db.get(commentKey),
+      ]);
+      const discussion = parse<DiscussionRecord>(rawDiscussion);
+      if (discussion === null)
+        throw new HttpError("not_found", "discussion not found");
+      check(discussion.value);
+      const comment = parse<DiscussionCommentRecord>(rawComment);
+      if (commentKey !== null) {
+        if (comment === null)
+          throw new HttpError("not_found", "comment not found");
+        if (
+          comment.value.replyTo !== undefined ||
+          comment.value.deleted !== undefined
+        )
+          throw new HttpError(
+            "unprocessable",
+            "only a top-level comment that is not deleted can be the answer",
+          );
+      }
+      if ((discussion.value.answer?.id ?? null) === id) return discussion.value;
+      const { answer: _, ...rest } = discussion.value;
+      const next: DiscussionRecord =
+        id === null
+          ? rest
+          : { ...rest, answer: { id, by, at: new Date().toISOString() } };
+      await this.#db.commit(
+        [
+          { key, version: discussion.version },
+          ...(commentKey === null || comment === null
+            ? []
+            : [{ key: commentKey, version: comment.version }]),
+        ],
+        [{ key, value: JSON.stringify(next) }],
+      );
+      return next;
+    });
+  }
+
+  async getDiscussionUpvoters(
+    repo: RepoRef,
+    number: number,
+  ): Promise<string[]> {
+    return (
+      parse<string[]>(await this.#db.get(keys.discussionUpvotes(repo, number)))
+        ?.value ?? []
+    );
+  }
+
+  // Adds or removes `login`'s upvote: the list and the discussion's
+  // count, in one transaction.
+  async setDiscussionUpvote(
+    repo: RepoRef,
+    number: number,
+    login: string,
+    on: boolean,
+    check: (discussion: DiscussionRecord) => void,
+  ): Promise<DiscussionRecord> {
+    return withRetry(RETRIES, async () => {
+      const key = keys.discussion(repo, number);
+      const listKey = keys.discussionUpvotes(repo, number);
+      const [rawDiscussion, rawList] = await Promise.all([
+        this.#db.get(key),
+        this.#db.get(listKey),
+      ]);
+      const discussion = parse<DiscussionRecord>(rawDiscussion);
+      if (discussion === null)
+        throw new HttpError("not_found", "discussion not found");
+      check(discussion.value);
+      const list = parse<string[]>(rawList);
+      const logins = list?.value ?? [];
+      const has = logins.includes(login);
+      if (has === on && discussion.value.upvotes === logins.length)
+        return discussion.value;
+      const next = on
+        ? has
+          ? logins
+          : [...logins, login]
+        : logins.filter((each) => each !== login);
+      if (next.length > MAX_DISCUSSION_UPVOTES)
+        throw new HttpError(
+          "unprocessable",
+          `a discussion takes at most ${MAX_DISCUSSION_UPVOTES} upvotes`,
+        );
+      const record: DiscussionRecord = {
+        ...discussion.value,
+        upvotes: next.length,
+      };
+      await this.#db.commit(
+        [
+          { key, version: discussion.version },
+          { key: listKey, version: list?.version ?? null },
+        ],
+        [
+          { key, value: JSON.stringify(record) },
+          { key: listKey, value: JSON.stringify(next) },
+        ],
+      );
+      return record;
+    });
   }
 
   // ---- wiki ------------------------------------------------------------------

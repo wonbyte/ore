@@ -35,6 +35,11 @@ import {
   WikiHomePage,
   WikiPageView,
 } from "./pages/Wiki";
+import {
+  DiscussionFormPage,
+  DiscussionPage,
+  DiscussionsPage,
+} from "./pages/Discussions";
 import { StargazersPage, StarsPage } from "./pages/Stars";
 import { ExplorePage } from "./pages/Explore";
 import { SiteSearchPage } from "./pages/SiteSearch";
@@ -470,6 +475,26 @@ export const App = Html.component({
               WikiHistoryPage(h, {
                 key: AppRoute.print(r),
                 props: r.params,
+              }),
+            Discussions: (r) =>
+              DiscussionsPage(h, {
+                key: AppRoute.print(r),
+                props: { ...r.params, ...r.search },
+              }),
+            DiscussionNew: (r) =>
+              DiscussionFormPage(h, {
+                key: AppRoute.print(r),
+                props: { ...r.params, ...r.search },
+              }),
+            Discussion: (r) =>
+              DiscussionPage(h, {
+                key: AppRoute.print(r),
+                props: { ...r.params, ...r.search },
+              }),
+            DiscussionEdit: (r) =>
+              DiscussionFormPage(h, {
+                key: AppRoute.print(r),
+                props: { ...r.params, ...r.search },
               }),
             Insights: (r) =>
               InsightsPage(h, {

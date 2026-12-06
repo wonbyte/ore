@@ -46,6 +46,11 @@
 //   {ore:repo:<owner>/<name>}:<generation>:pull:<n>:threads        ThreadIndex
 //   {ore:repo:<owner>/<name>}:<generation>:pull:<n>:thread:<id>    ThreadRecord (with its opening comment)
 //   {ore:repo:<owner>/<name>}:<generation>:pull:<n>:thread:<id>:<cid>  CommentRecord (a reply)
+//   {ore:repo:<owner>/<name>}:<generation>:discussion-numbers  NumberCounter: the next discussion's number
+//   {ore:repo:<owner>/<name>}:<generation>:discussion:<n>  DiscussionRecord
+//   {ore:repo:<owner>/<name>}:<generation>:discussion:<n>:comments  DiscussionCommentEntry[]: its comments, oldest first
+//   {ore:repo:<owner>/<name>}:<generation>:discussion:<n>:comment:<id>  DiscussionCommentRecord
+//   {ore:repo:<owner>/<name>}:<generation>:discussion:<n>:upvotes  string[]: the logins that upvoted it
 //   {ore:repo:<owner>/<name>}:<generation>:wiki           WikiEntry[]: the wiki's pages, by title
 //   {ore:repo:<owner>/<name>}:<generation>:wiki:<slug>    WikiPageRecord (or the tombstone of a deleted page)
 //   {ore:repo:<owner>/<name>}:<generation>:wiki:<slug>:<v>  WikiRevision: the page as saved at version v
@@ -67,6 +72,7 @@
 // and map has a bound sized to stay below it with the longest names allowed.
 
 import type { Reactions } from "../reactions";
+import type { DiscussionCategory } from "./limits";
 import type { Sealed } from "../ci/sealed";
 import type { BranchRules, Role } from "../git/policy";
 import type { PatRecord } from "../auth/pat";
@@ -502,6 +508,51 @@ export interface WikiPageRecord {
 export interface WikiRevision {
   readonly title: string;
   readonly body: string;
+}
+
+// A discussion: a conversation that is not work to do (a question, an
+// idea, an announcement), numbered on its own from 1. Comments are
+// top-level or a reply to one top-level comment (one level deep). A Q&A
+// discussion may mark one top-level comment as its answer.
+export interface DiscussionRecord {
+  readonly number: number;
+  readonly title: string;
+  readonly body: string;
+  readonly category: DiscussionCategory;
+  readonly author: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  // Comments and replies.
+  readonly comments: number;
+  readonly upvotes: number;
+  readonly answer?: {
+    readonly id: string;
+    readonly by: string;
+    readonly at: string;
+  };
+  readonly closed?: { readonly at: string; readonly by: string };
+  readonly locked?: ConversationLock;
+  // When the title or text was last edited.
+  readonly editedAt?: string;
+}
+
+// A comment in its discussion's index, oldest first: enough to page by
+// top-level comment with their replies.
+export interface DiscussionCommentEntry {
+  readonly id: string;
+  readonly replyTo?: string;
+}
+
+export interface DiscussionCommentRecord {
+  readonly id: string;
+  readonly author: string;
+  readonly body: string;
+  readonly createdAt: string;
+  readonly updatedAt?: string;
+  // The top-level comment this replies to.
+  readonly replyTo?: string;
+  // Deleted: its text is gone, its replies stay.
+  readonly deleted?: { readonly at: string; readonly by: string };
 }
 export const MAX_BASE_MERGES = 20;
 export const MAX_REVIEWERS = 15;
@@ -1161,6 +1212,16 @@ export const keys = {
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:hooks`,
   hookDeliveries: (repo: RepoRef, id: string) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:hook:${id}:deliveries`,
+  discussionNumbers: (repo: RepoRef) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:discussion-numbers`,
+  discussion: (repo: RepoRef, number: number) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:discussion:${number}`,
+  discussionComments: (repo: RepoRef, number: number) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:discussion:${number}:comments`,
+  discussionComment: (repo: RepoRef, number: number, id: string) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:discussion:${number}:comment:${id}`,
+  discussionUpvotes: (repo: RepoRef, number: number) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:discussion:${number}:upvotes`,
   repoWiki: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:wiki`,
   wikiPage: (repo: RepoRef, slug: string) =>
