@@ -257,16 +257,14 @@ export const updateGist: ApiHandler = async (context) => {
   if (gist.owner !== login)
     throw new HttpError("forbidden", "only a gist's owner can change it");
   const body = await readObject(context);
+  // A field left out, or null, stays as it is.
   const description =
-    body["description"] === undefined
+    body["description"] == null
       ? undefined
       : parseDescription(body["description"]);
   const visible =
-    body["public"] === undefined
-      ? undefined
-      : parsePublic(body["public"], false);
-  const files =
-    body["files"] === undefined ? undefined : parseFiles(body["files"]);
+    body["public"] == null ? undefined : parsePublic(body["public"], false);
+  const files = body["files"] == null ? undefined : parseFiles(body["files"]);
   const from = body["version"];
   if (
     from !== undefined &&

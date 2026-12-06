@@ -138,6 +138,27 @@ import {
 
 const RETRIES = 5;
 
+// Room for a gist list entry's description and its file name, each as
+// stored: with the entry's other fields (about 150 bytes), 100 entries
+// stay under a value's 64 KiB.
+export const GIST_ENTRY_TEXT_BYTES = 240;
+
+// `text` cut, never inside a character, so that its JSON form takes at
+// most `max` bytes; "…" marks a cut.
+export function clipJson(text: string, max: number): string {
+  if (byteLength(JSON.stringify(text)) <= max) return text;
+  const chars = [...text];
+  let low = 0;
+  let high = chars.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (byteLength(JSON.stringify(`${chars.slice(0, mid).join("")}…`)) <= max)
+      low = mid;
+    else high = mid - 1;
+  }
+  return `${chars.slice(0, low).join("")}…`;
+}
+
 function parse<T>(raw: Versioned<string> | null): Versioned<T> | null {
   if (raw === null) return null;
   return { value: JSON.parse(raw.value) as T, version: raw.version };
@@ -3853,6 +3874,10 @@ export class Catalog {
   }
 
   // ---- gists -----------------------------------------------------------------
+  //
+  // A list entry's description and file name are cut to GIST_ENTRY_TEXT_BYTES
+  // each as stored (JSON-encoded), so MAX_GISTS_PER_USER entries of any
+  // script always fit one value.
 
   // A user's gists, newest saved first: public and secret.
   async getGists(login: string): Promise<GistEntry[]> {
@@ -3968,9 +3993,9 @@ export class Catalog {
       const entries: GistEntry[] = [
         {
           id,
-          description: [...next.description].slice(0, 100).join(""),
+          description: clipJson(next.description, GIST_ENTRY_TEXT_BYTES),
           public: next.public,
-          file: next.files[0]?.name ?? "",
+          file: clipJson(next.files[0]?.name ?? "", GIST_ENTRY_TEXT_BYTES),
           files: next.files.length,
           createdAt: record.createdAt,
           updatedAt: at,

@@ -1137,10 +1137,14 @@ export const createGist = formRoute({
 // owner); one made from an older version comes back to the editor.
 export const saveGist = formRoute({
   handler: gistParams(gists.updateGist),
-  body: (form) => ({
-    ...gistBody(form),
-    version: Number(form.get("version") ?? ""),
-  }),
+  // A form without its version is refused as invalid, not as stale.
+  body: (form) => {
+    const version = (form.get("version") ?? "").trim();
+    return {
+      ...gistBody(form),
+      version: version === "" ? "missing" : Number(version),
+    };
+  },
   back: (params) => `${gistPath(params["login"], params["gist"])}/edit`,
   done: (params) => gistPath(params["login"], params["gist"]),
   refusal: (status) => (status === 409 ? "gist-stale" : undefined),
