@@ -15,6 +15,7 @@ import {
   DISCUSSION_CATEGORIES,
   type DiscussionCategory,
   MAX_DISCUSSION_BODY_BYTES,
+  MAX_DISCUSSION_BODY_STORED_BYTES,
   MAX_DISCUSSION_COMMENT_BYTES,
   MAX_DISCUSSION_TITLE,
 } from "../catalog/limits";
@@ -34,8 +35,10 @@ import { LOCKED_REASON } from "./locks";
 export const DISCUSSION_NOT_FOUND = "discussion not found";
 export const ANSWER_DELETE =
   "this comment is the discussion's answer: unmark it before deleting it";
-// Top-level comments (each with its replies) on one page.
+// Top-level comments on one page, and the replies shown under each
+// there (the rest with ?thread=, which shows one thread whole).
 export const DISCUSSION_THREADS_PAGE = 30;
+export const DISCUSSION_REPLIES_SHOWN = 5;
 const LIST_PAGE = 25;
 const MAX_BODY = 6 * MAX_DISCUSSION_BODY_BYTES + 4096;
 
@@ -69,16 +72,19 @@ function parseText(
   required: boolean,
 ): string {
   if (value === undefined && !required) return "";
+  const text = typeof value === "string" ? value.replace(/\r\n?/g, "\n") : "";
   if (
     typeof value !== "string" ||
-    (required && value.trim() === "") ||
-    byteLength(value) > maxBytes
+    (required && text.trim() === "") ||
+    byteLength(text) > maxBytes ||
+    // As stored, JSON-encoded, an opening post must still fit its record.
+    byteLength(JSON.stringify(text)) > MAX_DISCUSSION_BODY_STORED_BYTES
   )
     throw new HttpError(
       "unprocessable",
-      `${field} must be ${required ? "non-empty " : ""}text of at most ${maxBytes / 1024} KiB`,
+      `${field} must be ${required ? "non-empty " : ""}text of at most ${maxBytes / 1024} KiB (less with many quotes, backslashes or control characters)`,
     );
-  return value.replace(/\r\n?/g, "\n");
+  return text;
 }
 
 function parseCategory(value: unknown): DiscussionCategory {
@@ -225,17 +231,52 @@ export const listDiscussions: ApiHandler = async (context) => {
 
 // GET /api/repos/:owner/:name/discussions/:number: with `upvoted` for the
 // signed-in caller.
+// `answerAt` says which page of comments holds the answer.
 export const getDiscussion: ApiHandler = async (context) => {
   const { repo, principal } = await loadRepo(context, "read");
   const discussion = await loadDiscussion(context, repo);
-  const upvoted =
+  const [upvoters, index] = await Promise.all([
     principal === null || discussion.upvotes === 0
-      ? false
-      : (
-          await context.catalog.getDiscussionUpvoters(repo, discussion.number)
-        ).includes(principal.user.login);
-  return json({ ...discussion, upvoted });
+      ? Promise.resolve([])
+      : context.catalog.getDiscussionUpvoters(repo, discussion.number),
+    discussion.answer === undefined
+      ? Promise.resolve([])
+      : context.catalog.getDiscussionCommentIndex(repo, discussion.number),
+  ]);
+  return json({
+    ...discussion,
+    upvoted: principal !== null && upvoters.includes(principal.user.login),
+    ...(discussion.answer === undefined
+      ? {}
+      : { answerAt: commentPlace(index, discussion.answer.id) }),
+  });
 };
+
+// Where a comment shows: `after`, the page of top-level comments that
+// holds it (null for the first), and `thread` when it is a reply beyond
+// those a page shows (its thread's own view).
+export function commentPlace(
+  index: readonly DiscussionCommentEntry[],
+  id: string,
+): { after: string | null; thread?: string } {
+  const entry = index.find((each) => each.id === id);
+  const parent = entry?.replyTo ?? id;
+  const top = index.filter((each) => each.replyTo === undefined);
+  const position = Math.max(
+    0,
+    top.findIndex((each) => each.id === parent),
+  );
+  const start = position - (position % DISCUSSION_THREADS_PAGE);
+  const after = start === 0 ? null : (top[start - 1]?.id ?? null);
+  if (entry?.replyTo !== undefined) {
+    const siblings = index.filter((each) => each.replyTo === parent);
+    if (
+      siblings.findIndex((each) => each.id === id) >= DISCUSSION_REPLIES_SHOWN
+    )
+      return { after, thread: parent };
+  }
+  return { after };
+}
 
 // POST /api/repos/:owner/:name/discussions {title, body?, category}.
 export const createDiscussion: ApiHandler = async (context) => {
@@ -360,21 +401,38 @@ export const updateDiscussion: ApiHandler = async (context) => {
 export const listDiscussionComments: ApiHandler = async (context) => {
   const { repo } = await loadRepo(context, "read");
   const discussion = await loadDiscussion(context, repo);
-  const after = context.url.searchParams.get("after");
+  const search = context.url.searchParams;
+  const after = search.get("after");
+  const only = search.get("thread");
   const index = await context.catalog.getDiscussionCommentIndex(
     repo,
     discussion.number,
   );
   const top = index.filter((entry) => entry.replyTo === undefined);
-  const start =
-    after === null ? 0 : top.findIndex((entry) => entry.id === after) + 1;
-  if (after !== null && start === 0)
-    throw new HttpError("unprocessable", "after names no comment here");
-  const page = top.slice(start, start + DISCUSSION_THREADS_PAGE);
+  let start = 0;
+  let page: DiscussionCommentEntry[];
+  if (only !== null) {
+    // One thread, with every reply.
+    page = top.filter((entry) => entry.id === only);
+    if (page.length === 0)
+      throw new HttpError("not_found", "comment not found");
+  } else {
+    start =
+      after === null ? 0 : top.findIndex((entry) => entry.id === after) + 1;
+    if (after !== null && start === 0)
+      throw new HttpError("unprocessable", "after names no comment here");
+    page = top.slice(start, start + DISCUSSION_THREADS_PAGE);
+  }
   const shown = new Set(page.map((entry) => entry.id));
+  const counts = new Map<string, number>();
   const replies = index.filter(
-    (entry): entry is Required<DiscussionCommentEntry> =>
-      entry.replyTo !== undefined && shown.has(entry.replyTo),
+    (entry): entry is Required<DiscussionCommentEntry> => {
+      if (entry.replyTo === undefined || !shown.has(entry.replyTo))
+        return false;
+      const count = (counts.get(entry.replyTo) ?? 0) + 1;
+      counts.set(entry.replyTo, count);
+      return only !== null || count <= DISCUSSION_REPLIES_SHOWN;
+    },
   );
   const records = await context.catalog.getDiscussionComments(
     repo,
@@ -388,6 +446,7 @@ export const listDiscussionComments: ApiHandler = async (context) => {
     return [
       {
         ...commentView(comment),
+        replyCount: counts.get(entry.id) ?? 0,
         replies: replies
           .filter((reply) => reply.replyTo === entry.id)
           .flatMap((reply) => {
@@ -401,7 +460,9 @@ export const listDiscussionComments: ApiHandler = async (context) => {
   return json({
     comments: threads,
     next:
-      last !== undefined && start + page.length < top.length ? last.id : null,
+      only === null && last !== undefined && start + page.length < top.length
+        ? last.id
+        : null,
   });
 };
 
@@ -424,13 +485,14 @@ export const addDiscussionComment: ApiHandler = async (context) => {
     createdAt: new Date().toISOString(),
     ...(replyTo === undefined ? {} : { replyTo }),
   };
-  await context.catalog.addDiscussionComment(
+  const { entries } = await context.catalog.addDiscussionComment(
     repo,
     number,
     comment,
     (discussion) => refuseLocked(discussion, writer),
   );
-  return json(comment, 201);
+  // `at`: where it shows (see commentPlace).
+  return json({ ...comment, at: commentPlace(entries, comment.id) }, 201);
 };
 
 // PATCH /api/repos/:owner/:name/discussions/:number/comments/:comment
@@ -546,7 +608,10 @@ async function upvote(context: ApiContext, on: boolean): Promise<Response> {
     number,
     login,
     on,
-    (current) => refuseLocked(current, writer),
+    // Taking an upvote back is allowed even when locked.
+    (current) => {
+      if (on) refuseLocked(current, writer);
+    },
   );
   return json({ upvotes: discussion.upvotes, upvoted: on });
 }

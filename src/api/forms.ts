@@ -161,8 +161,13 @@ interface FormSpec {
   // The page the form is on; once the form is read, from its fields too
   // (to reopen what was being written).
   readonly back: (params: RouteParams, form?: URLSearchParams) => string;
-  // Where to go once the API accepted it, from its JSON answer.
-  readonly done: (params: RouteParams, answer: unknown) => string;
+  // Where to go once the API accepted it, from its JSON answer (and the
+  // form's fields).
+  readonly done: (
+    params: RouteParams,
+    answer: unknown,
+    form?: URLSearchParams,
+  ) => string;
   // An answer of the form's own instead of the redirect to `done`, for an
   // answer that must not go in a URL (a new token's secret).
   readonly respond?: (
@@ -266,7 +271,7 @@ function formRoute(spec: FormSpec): ApiHandler {
     const after = (code: FormError | "done") =>
       redirect(
         code === "done"
-          ? spec.done(context.params, null)
+          ? spec.done(context.params, null, form)
           : withError(backHere, code),
       );
     let response: Response;
@@ -291,7 +296,7 @@ function formRoute(spec: FormSpec): ApiHandler {
       response.status === 204 ? null : await response.json();
     if (spec.respond !== undefined)
       return spec.respond(answer, context, found.sessionId);
-    return redirect(spec.done(context.params, answer));
+    return redirect(spec.done(context.params, answer, form));
   };
 }
 
@@ -1067,6 +1072,34 @@ function discussionPath(params: RouteParams): string {
   return `${repoPath(params)}/discussions/${params["number"] ?? ""}`;
 }
 
+// The discussion at the page of comments a form was sent from (its
+// `after` and `thread` fields, comment ids), and at `anchor` there.
+const COMMENT_ID = /^[0-9a-z]{9}[0-9a-f]{8}$/;
+function discussionPage(
+  params: RouteParams,
+  place: { after?: unknown; thread?: unknown } | undefined,
+  anchor?: unknown,
+): string {
+  const search = new URLSearchParams();
+  for (const key of ["after", "thread"] as const) {
+    const value = place?.[key];
+    if (typeof value === "string" && COMMENT_ID.test(value))
+      search.set(key, value);
+  }
+  const query = search.toString();
+  return `${discussionPath(params)}${query === "" ? "" : `?${query}`}${
+    typeof anchor === "string" && COMMENT_ID.test(anchor)
+      ? `#comment-${anchor}`
+      : ""
+  }`;
+}
+function formPlace(form: URLSearchParams | undefined) {
+  return {
+    after: form?.get("after") ?? undefined,
+    thread: form?.get("thread") ?? undefined,
+  };
+}
+
 // The longest discussion form: an opening post, URL-encoded.
 const MAX_DISCUSSION_FORM = 9 * 32 * 1024 + 8192;
 
@@ -1134,26 +1167,30 @@ export const addDiscussionComment = formRoute({
       ...(replyTo === "" ? {} : { replyTo }),
     };
   },
-  back: (params) => discussionPath(params),
-  done: (params, answer) =>
-    `${discussionPath(params)}#comment-${(answer as { id?: unknown } | null)?.id ?? ""}`,
+  back: (params, form) => discussionPage(params, formPlace(form)),
+  // To the page that shows it.
+  done: (params, answer) => {
+    const made = answer as { id?: unknown; at?: { after?: unknown } } | null;
+    return discussionPage(params, made?.at, made?.id);
+  },
 });
 
 // POST /<owner>/<name>/discussions/<n>/comments/<id>: edits a comment.
 export const editDiscussionComment = formRoute({
   handler: discussions.editDiscussionComment,
   body: (form) => ({ body: field(form, "body") }),
-  back: (params) => discussionPath(params),
-  done: (params) =>
-    `${discussionPath(params)}#comment-${params["comment"] ?? ""}`,
+  back: (params, form) => discussionPage(params, formPlace(form)),
+  done: (params, _answer, form) =>
+    discussionPage(params, formPlace(form), params["comment"]),
 });
 
 // POST /<owner>/<name>/discussions/<n>/comments/<id>/delete.
 export const deleteDiscussionComment = formRoute({
   handler: discussions.deleteDiscussionComment,
   body: () => ({}),
-  back: (params) => discussionPath(params),
-  done: (params) => discussionPath(params),
+  back: (params, form) => discussionPage(params, formPlace(form)),
+  done: (params, _answer, form) =>
+    discussionPage(params, formPlace(form), params["comment"]),
   refusal: (status) => (status === 409 ? "answer-delete" : undefined),
 });
 
@@ -1172,11 +1209,13 @@ export const discussionAnswer = formRoute({
     const comment = form.get("comment") ?? "";
     return { comment: comment === "" ? null : comment };
   },
-  back: (params) => discussionPath(params),
-  done: (params, answer) => {
-    const id = (answer as { answer?: { id?: unknown } } | null)?.answer?.id;
-    return `${discussionPath(params)}${typeof id === "string" ? `#comment-${id}` : ""}`;
-  },
+  back: (params, form) => discussionPage(params, formPlace(form)),
+  done: (params, _answer, form) =>
+    discussionPage(
+      params,
+      formPlace(form),
+      form?.get("comment") || form?.get("was"),
+    ),
 });
 
 // POST /<owner>/<name>/discussions/<n>/upvote: on=1 upvotes, on=0 takes
