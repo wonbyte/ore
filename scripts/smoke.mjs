@@ -3,6 +3,17 @@
 // error shape, and challenges git clients. Nothing is written.
 //
 //   SMOKE_URL=https://git.wonbyte.dev node scripts/smoke.mjs
+//
+// With SMOKE_SSH_HOST (and OpenSSH installed) it also checks git over SSH
+// end to end: the host answers with its host key (SMOKE_SSH_HOST_KEY, the
+// public key line, if given) and refuses a key that belongs to no one,
+// which only happens once the connection has crossed Spectrum, the
+// Worker, the gateway container and ore's key lookup.
+
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const base = (process.env.SMOKE_URL ?? "").replace(/\/$/, "");
 if (base === "") {
@@ -140,6 +151,78 @@ if (adminToken !== "") {
         found.taken.map((owner) => owner.name).join(", ") || "none"
       }`,
     );
+  }
+}
+
+const sshHost = process.env.SMOKE_SSH_HOST ?? "";
+const hasOpenSsh = ["ssh", "ssh-keyscan", "ssh-keygen"].every(
+  (tool) => spawnSync(tool, ["-V"], { stdio: "ignore" }).error === undefined,
+);
+if (sshHost !== "" && !hasOpenSsh) {
+  console.log(
+    `::warning title=SSH not checked::WARNING: OpenSSH is not installed here, so git over SSH at ${sshHost} was not checked.`,
+  );
+} else if (sshHost !== "") {
+  // A cold container takes a few seconds to start, so the host key is
+  // asked for a few times before the check fails.
+  let scanned = "";
+  for (let attempt = 1; attempt <= 6 && scanned === ""; attempt += 1) {
+    const scan = spawnSync(
+      "ssh-keyscan",
+      ["-T", "20", "-t", "ed25519", sshHost],
+      { encoding: "utf8", timeout: 30_000 },
+    );
+    scanned =
+      (scan.stdout ?? "")
+        .split("\n")
+        .find((line) => line.startsWith(`${sshHost} ssh-ed25519 `)) ?? "";
+    if (scanned === "" && attempt < 6)
+      await new Promise((resolve) => setTimeout(resolve, 5_000));
+  }
+  const hostKey = scanned.split(" ").slice(1, 3).join(" ");
+  check("SSH host answers with a host key", hostKey !== "", sshHost);
+  const expected = (process.env.SMOKE_SSH_HOST_KEY ?? "")
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .join(" ");
+  if (expected !== "" && hostKey !== "")
+    check("SSH host key is the expected one", hostKey === expected, hostKey);
+  if (hostKey !== "") {
+    const dir = mkdtempSync(join(tmpdir(), "smoke-ssh-"));
+    try {
+      const key = join(dir, "id");
+      spawnSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", key], {
+        stdio: "ignore",
+      });
+      const attempt = spawnSync(
+        "ssh",
+        [
+          "-i",
+          key,
+          "-o",
+          "IdentitiesOnly=yes",
+          "-o",
+          "BatchMode=yes",
+          "-o",
+          "StrictHostKeyChecking=no",
+          "-o",
+          `UserKnownHostsFile=${join(dir, "known_hosts")}`,
+          "-o",
+          "ConnectTimeout=20",
+          `git@${sshHost}`,
+          "git-upload-pack 'nobody/nothing.git'",
+        ],
+        { encoding: "utf8", timeout: 60_000 },
+      );
+      check(
+        "SSH refuses a key that belongs to no one",
+        /Permission denied \(publickey\)/.test(attempt.stderr ?? ""),
+        (attempt.stderr ?? "").trim().split("\n").pop() ?? "",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 }
 

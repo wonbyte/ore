@@ -101,6 +101,9 @@ jobs:
         run: node scripts/smoke.mjs
         env:
           SMOKE_URL: ${{ vars.WORKER_URL }}
+          # Git over SSH through Spectrum (README, "SSH gateway").
+          SMOKE_SSH_HOST: ssh.wonbyte.dev
+          SMOKE_SSH_HOST_KEY: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM7TepswCOSQWvqjpjeD4wTZz7RpcZLbAtN1nF19PePr
           # Only for the read-only audit of reserved owner names.
           ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
 

@@ -3,9 +3,9 @@
 // SshGateway Durable Object, whose container runs ore's SSH server
 // (ssh/), and bytes flow both ways until either side closes.
 //
-// The container is not in wrangler.jsonc yet: the handler closes every
-// connection unless the gateway is on and the SSH_GATEWAY_CONTAINER
-// binding exists. README, "SSH gateway", has the configuration to add.
+// The handler closes every connection unless the gateway is on and the
+// SSH_GATEWAY_CONTAINER binding exists; wrangler.jsonc's production
+// environment has both (README, "SSH gateway").
 
 import { DurableObject } from "cloudflare:workers";
 import { sshGatewayConfig } from "./gateway";
