@@ -76,6 +76,9 @@ import {
   Tree,
   Org,
   OrgMembers,
+  Discussions,
+  Discussion,
+  DiscussionComments,
 } from "./domain";
 
 export class ApiFetch extends Context.Service<
@@ -1323,6 +1326,83 @@ export class GetWikiHistory extends Query.Service<GetWikiHistory>()(
         ore.get(
           `${repoPath(owner, name)}/wiki/${encodeURIComponent(page)}/history`,
           WikiHistory,
+        );
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A repository's discussions, newest first.
+export class ListDiscussions extends Query.Service<ListDiscussions>()(
+  "ore/ListDiscussions",
+  {
+    args: {
+      ...RepoArgs,
+      category: Schema.optional(Schema.String),
+      state: Schema.optional(Schema.String),
+      answered: Schema.optional(Schema.String),
+      before: Schema.optional(Schema.Number),
+    },
+    success: Discussions,
+    error: ApiError,
+    staleTime: "15 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, category, state, answered, before }) =>
+        ore.get(
+          `${repoPath(owner, name)}/discussions${query({
+            category,
+            state,
+            answered,
+            before: before?.toString(),
+          })}`,
+          Discussions,
+        );
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+export class GetDiscussion extends Query.Service<GetDiscussion>()(
+  "ore/GetDiscussion",
+  {
+    args: { ...RepoArgs, number: Schema.Number },
+    success: Discussion,
+    error: ApiError,
+    staleTime: "0 millis",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, number }) =>
+        ore.get(`${repoPath(owner, name)}/discussions/${number}`, Discussion);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A page of a discussion's top-level comments, each with its replies.
+export class GetDiscussionComments extends Query.Service<GetDiscussionComments>()(
+  "ore/GetDiscussionComments",
+  {
+    args: {
+      ...RepoArgs,
+      number: Schema.Number,
+      after: Schema.optional(Schema.String),
+    },
+    success: DiscussionComments,
+    error: ApiError,
+    staleTime: "0 millis",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, number, after }) =>
+        ore.get(
+          `${repoPath(owner, name)}/discussions/${number}/comments${query({ after })}`,
+          DiscussionComments,
         );
     }),
   ).pipe(Layer.provide(Ore.layer));

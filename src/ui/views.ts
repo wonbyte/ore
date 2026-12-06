@@ -16,6 +16,7 @@ export type Tab =
   | "code"
   | "pulls"
   | "issues"
+  | "discussions"
   | "ci"
   | "activity"
   | "wiki"
@@ -125,6 +126,14 @@ export function repoHeader<Msg>(
               "Issues",
               AppRoute.Issues.href({ params: { owner, name }, search: {} }),
               "g i",
+            ),
+            tab(
+              "discussions",
+              "Discussions",
+              AppRoute.Discussions.href({
+                params: { owner, name },
+                search: {},
+              }),
             ),
             tab(
               "ci",
@@ -354,6 +363,8 @@ const FORM_ERRORS: Record<string, string> = {
     "A page with that title (or one that names it the same way) already exists.",
   "wiki-stale":
     "Someone saved this page after you opened it. Your text is kept below, but the page now has their change: check it before you save again.",
+  "answer-delete":
+    "That comment is the discussion's answer: unmark it before deleting it.",
   "wiki-stale-delete":
     "Someone saved this page after you opened it, so it was not deleted. Read their change, then delete it again if you still mean to.",
   "release-exists": "That tag already has a release.",

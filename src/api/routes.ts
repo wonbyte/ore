@@ -18,6 +18,7 @@ import * as search from "./search";
 import * as contents from "./contents";
 import * as milestones from "./milestones";
 import * as wiki from "./wiki";
+import * as discussions from "./discussions";
 import * as forks from "./forks";
 import * as stars from "./stars";
 import * as insights from "./insights";
@@ -277,6 +278,66 @@ export function buildRouter(): Router<h.ApiHandler> {
       "/api/repos/:owner/:name/milestones/:id",
       milestones.deleteMilestone,
     )
+    .add(
+      "GET",
+      "/api/repos/:owner/:name/discussions",
+      discussions.listDiscussions,
+    )
+    .add(
+      "POST",
+      "/api/repos/:owner/:name/discussions",
+      discussions.createDiscussion,
+    )
+    .add(
+      "GET",
+      "/api/repos/:owner/:name/discussions/:number",
+      discussions.getDiscussion,
+    )
+    .add(
+      "PATCH",
+      "/api/repos/:owner/:name/discussions/:number",
+      discussions.updateDiscussion,
+    )
+    .add(
+      "GET",
+      "/api/repos/:owner/:name/discussions/:number/comments",
+      discussions.listDiscussionComments,
+    )
+    .add(
+      "POST",
+      "/api/repos/:owner/:name/discussions/:number/comments",
+      discussions.addDiscussionComment,
+    )
+    .add(
+      "PATCH",
+      "/api/repos/:owner/:name/discussions/:number/comments/:comment",
+      discussions.editDiscussionComment,
+    )
+    .add(
+      "DELETE",
+      "/api/repos/:owner/:name/discussions/:number/comments/:comment",
+      discussions.deleteDiscussionComment,
+    )
+    .add(
+      "PUT",
+      "/api/repos/:owner/:name/discussions/:number/answer",
+      discussions.markAnswer,
+    )
+    .add(
+      "DELETE",
+      "/api/repos/:owner/:name/discussions/:number/answer",
+      discussions.unmarkAnswer,
+    )
+    .add(
+      "PUT",
+      "/api/repos/:owner/:name/discussions/:number/upvote",
+      discussions.addUpvote,
+    )
+    .add(
+      "DELETE",
+      "/api/repos/:owner/:name/discussions/:number/upvote",
+      discussions.removeUpvote,
+    )
     .add("GET", "/api/repos/:owner/:name/wiki", wiki.listWikiPages)
     .add("POST", "/api/repos/:owner/:name/wiki", wiki.createWikiPage)
     .add("GET", "/api/repos/:owner/:name/wiki/:page", wiki.getWikiPage)
@@ -527,6 +588,39 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/:owner/:name/files", forms.writeFile)
     .add("POST", "/:owner/:name/files/delete", forms.deleteFile)
     .add("POST", "/:owner/:name/fork", forms.forkRepo)
+    .add("POST", "/:owner/:name/discussions", forms.createDiscussion)
+    .add("POST", "/:owner/:name/discussions/:number/edit", forms.editDiscussion)
+    .add(
+      "POST",
+      "/:owner/:name/discussions/:number/state",
+      forms.discussionState,
+    )
+    .add("POST", "/:owner/:name/discussions/:number/lock", forms.lockDiscussion)
+    .add(
+      "POST",
+      "/:owner/:name/discussions/:number/comments",
+      forms.addDiscussionComment,
+    )
+    .add(
+      "POST",
+      "/:owner/:name/discussions/:number/comments/:comment",
+      forms.editDiscussionComment,
+    )
+    .add(
+      "POST",
+      "/:owner/:name/discussions/:number/comments/:comment/delete",
+      forms.deleteDiscussionComment,
+    )
+    .add(
+      "POST",
+      "/:owner/:name/discussions/:number/answer",
+      forms.discussionAnswer,
+    )
+    .add(
+      "POST",
+      "/:owner/:name/discussions/:number/upvote",
+      forms.discussionUpvote,
+    )
     .add("POST", "/:owner/:name/wiki", forms.createWikiPage)
     .add("POST", "/:owner/:name/wiki/:page", forms.saveWikiPage)
     .add("POST", "/:owner/:name/wiki/:page/delete", forms.deleteWikiPage)

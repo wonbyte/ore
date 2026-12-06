@@ -28,3 +28,19 @@ export const MAX_WIKI_MESSAGE = 200;
 export const MAX_WIKI_PAGES = 250;
 // Revisions kept per page, newest last; older ones are deleted.
 export const WIKI_REVISIONS = 30;
+// Discussions: a title (one line), its opening post and each comment
+// (UTF-8 bytes), comments and replies per discussion, and upvoters.
+export const MAX_DISCUSSION_TITLE = 256;
+export const MAX_DISCUSSION_BODY_BYTES = 32 * 1024;
+export const MAX_DISCUSSION_COMMENT_BYTES = 8 * 1024;
+export const MAX_DISCUSSION_COMMENTS = 1000;
+export const MAX_DISCUSSION_UPVOTES = 1000;
+// The kinds of discussion, in the order they are offered. Only writers
+// start announcements; only Q&A has answers.
+export const DISCUSSION_CATEGORIES = [
+  "general",
+  "q-a",
+  "ideas",
+  "announcements",
+] as const;
+export type DiscussionCategory = (typeof DISCUSSION_CATEGORIES)[number];
