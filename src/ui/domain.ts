@@ -816,6 +816,46 @@ export const Stargazers = Schema.Struct({
 });
 export type Stargazers = typeof Stargazers.Type;
 
+// A repository's wiki (src/api/wiki.ts): its pages by title, one page
+// (now, or at a kept version), and a page's changes, newest first.
+const WikiEntry = Schema.Struct({
+  slug: Schema.String,
+  title: Schema.String,
+  version: Schema.Number,
+  updatedAt: Schema.String,
+  updatedBy: Schema.String,
+});
+export const WikiPages = Schema.Struct({ pages: Schema.Array(WikiEntry) });
+export type WikiPages = typeof WikiPages.Type;
+export const WikiPage = Schema.Struct({
+  slug: Schema.String,
+  title: Schema.String,
+  body: Schema.String,
+  version: Schema.Number,
+  updatedAt: Schema.optional(Schema.String),
+  updatedBy: Schema.optional(Schema.String),
+  // Only for a version asked for: whether it is the page as it is now.
+  current: Schema.optional(Schema.Boolean),
+});
+export type WikiPage = typeof WikiPage.Type;
+export const WikiHistory = Schema.Struct({
+  slug: Schema.String,
+  title: Schema.String,
+  version: Schema.Number,
+  deleted: Schema.Boolean,
+  history: Schema.Array(
+    Schema.Struct({
+      version: Schema.Number,
+      title: Schema.String,
+      at: Schema.String,
+      by: Schema.String,
+      message: Schema.String,
+      deleted: Schema.optional(Schema.Boolean),
+    }),
+  ),
+});
+export type WikiHistory = typeof WikiHistory.Type;
+
 // Who wrote a branch's commits, and its commits by week (src/api/insights.ts).
 export const Contributors = Schema.Struct({
   ref: Schema.String,

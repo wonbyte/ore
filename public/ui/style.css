@@ -3167,3 +3167,121 @@ ol.contributor-list li:first-child {
     display: none;
   }
 }
+
+/* ---- wiki ---------------------------------------------------------------------- */
+
+/* The page, and the list of pages beside it (under it on a phone). */
+.wiki-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 15rem;
+  gap: 2rem;
+  align-items: start;
+}
+.wiki-layout > .wiki-main:only-child {
+  grid-column: 1 / -1;
+}
+.wiki-page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin-bottom: 0.25rem;
+}
+.wiki-page-head h2 {
+  margin: 0;
+  font-size: 1.75rem;
+  overflow-wrap: anywhere;
+}
+.wiki-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.wiki-meta {
+  margin: 0.25rem 0 1.25rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 0.875rem;
+}
+.wiki-old {
+  margin: 0.75rem 0;
+  padding: 0.625rem 0.875rem;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--warn);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+}
+.wiki-sidebar {
+  position: sticky;
+  top: 4.5rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+.wiki-sidebar h3 {
+  margin: 0 0 0.5rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.wiki-sidebar ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wiki-sidebar a {
+  display: block;
+  padding: 0.3125rem 0.5rem;
+  border-radius: var(--radius-sm);
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+.wiki-sidebar a:hover {
+  background: var(--hover);
+  text-decoration: none;
+}
+.wiki-sidebar a.active {
+  background: var(--hover);
+  font-weight: 600;
+  box-shadow: inset 2px 0 0 var(--brand);
+}
+.wiki-history .wiki-change {
+  overflow-wrap: anywhere;
+}
+.wiki-note {
+  margin: 0.25rem 0 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+/* An empty wiki, or a page that is gone: a centred invitation. */
+.blank-slate {
+  padding: 3rem 1.5rem;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  text-align: center;
+}
+.blank-slate h2 {
+  margin: 0 0 0.5rem;
+}
+.blank-slate p {
+  margin: 0 0 1rem;
+}
+.write .hint {
+  margin: -0.25rem 0 0.25rem;
+  font-size: 0.8125rem;
+}
+#wiki-body {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+@media (max-width: 900px) {
+  .wiki-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wiki-sidebar {
+    position: static;
+  }
+}

@@ -67,9 +67,10 @@ export function isPagePath(method: string, pathname: string): boolean {
 }
 
 // API reads whose 404 means "none set", not a missing page: a
-// repository's push mirror, and whether an owner is an organisation.
+// repository's push mirror, whether an owner is an organisation, and
+// whether a wiki has its home page yet (its home shows the list then).
 const ABSENT_IS_AN_ANSWER =
-  /^\/api\/(repos\/[^/?]+\/[^/?]+\/mirror|orgs\/[^/?]+)(\?|$)/;
+  /^\/api\/(repos\/[^/?]+\/[^/?]+\/(mirror|wiki\/home)|orgs\/[^/?]+)(\?|$)/;
 
 export async function renderPage(
   request: Request,

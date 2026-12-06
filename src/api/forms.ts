@@ -39,6 +39,7 @@ import * as pulls from "./pulls";
 import * as refs from "./refs";
 import * as reviews from "./reviews";
 import * as milestones from "./milestones";
+import * as wiki from "./wiki";
 import * as stars from "./stars";
 import * as notifications from "./notifications";
 import * as hooks from "./hooks";
@@ -101,6 +102,8 @@ export type FormError =
   | "fork-private"
   | "fork-busy"
   | "milestone-exists"
+  | "wiki-exists"
+  | "wiki-stale"
   | "release-exists"
   | "name-taken"
   | "same-name"
@@ -194,7 +197,10 @@ function formRoute(spec: FormSpec): ApiHandler {
     const release = context.params["release"];
     const team = context.params["team"];
     const passkey = context.params["passkey"];
+    const page = context.params["page"];
     if (
+      (page !== undefined &&
+        (page.length > wiki.MAX_WIKI_SLUG || !wiki.WIKI_SLUG.test(page))) ||
       (passkey !== undefined && !passkeys.CREDENTIAL_ID.test(passkey)) ||
       (team !== undefined && !TEAM_SLUG.test(team)) ||
       RESERVED_OWNER_NAMES.has(context.params["owner"] ?? "") ||
@@ -996,6 +1002,57 @@ function withMilestone(handler: ApiHandler, method: string): ApiHandler {
       });
     });
 }
+
+function wikiPath(params: RouteParams, slug?: unknown): string {
+  const page = slug ?? params["page"];
+  return `${repoPath(params)}/wiki${typeof page === "string" ? `/${page}` : ""}`;
+}
+
+// The largest wiki form: a page's text, URL-encoded (up to 9 bytes for
+// each UTF-8 byte), with its other fields.
+const MAX_WIKI_FORM = 9 * 32 * 1024 + 8192;
+
+// POST /<owner>/<name>/wiki: a new page (writers).
+export const createWikiPage = formRoute({
+  handler: wiki.createWikiPage,
+  body: (form) => ({
+    title: (form.get("title") ?? "").trim(),
+    body: field(form, "body"),
+    message: (form.get("message") ?? "").trim(),
+  }),
+  back: (params) => `${wikiPath(params)}/new`,
+  done: (params, answer) =>
+    wikiPath(params, (answer as { slug?: unknown } | null)?.slug),
+  refusal: (status) => (status === 409 ? "wiki-exists" : undefined),
+  maxBytes: MAX_WIKI_FORM,
+});
+
+// POST /<owner>/<name>/wiki/<page>: saves a change made from `version`
+// (writers); one made from an older version comes back to the editor.
+export const saveWikiPage = formRoute({
+  handler: wiki.updateWikiPage,
+  body: (form) => ({
+    title: (form.get("title") ?? "").trim(),
+    body: field(form, "body"),
+    message: (form.get("message") ?? "").trim(),
+    version: Number(form.get("version") ?? ""),
+  }),
+  back: (params) => `${wikiPath(params)}/edit`,
+  done: (params) => wikiPath(params),
+  refusal: (status) => (status === 409 ? "wiki-stale" : undefined),
+  maxBytes: MAX_WIKI_FORM,
+});
+
+// POST /<owner>/<name>/wiki/<page>/delete: deletes it (writers), from the
+// version the page showed.
+export const deleteWikiPage = formRoute({
+  handler: wiki.deleteWikiPage,
+  body: (form) => ({ version: Number(form.get("version") ?? "") }),
+  back: (params) => wikiPath(params),
+  // Back to the wiki itself: the page is gone.
+  done: (params) => `${repoPath(params)}/wiki?done=deleted`,
+  refusal: (status) => (status === 409 ? "wiki-stale" : undefined),
+});
 
 const milestoneExists = (status: number) =>
   status === 409 ? ("milestone-exists" as const) : undefined;

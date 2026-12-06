@@ -16,3 +16,11 @@ export const MAX_SAVED_REPLY_TITLE = 80;
 export const MAX_SAVED_REPLY_BODY = 2000;
 // The longest name a passkey may have.
 export const MAX_PASSKEY_NAME = 64;
+// Wiki pages: a title (one line), its text (UTF-8 bytes: a page and its
+// revision are each one catalog value) and an edit's note.
+export const MAX_WIKI_TITLE = 100;
+export const MAX_WIKI_BODY_BYTES = 32 * 1024;
+export const MAX_WIKI_MESSAGE = 200;
+export const MAX_WIKI_PAGES = 250;
+// Revisions kept per page, newest last; older ones are deleted.
+export const WIKI_REVISIONS = 30;
