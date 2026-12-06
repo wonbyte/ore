@@ -14,7 +14,7 @@ port="${E2E_PORT:-8797}"
 # The stratadb commit the catalog runs at. Pinned so the gate is
 # reproducible and never runs unreviewed code on the runners that also
 # deploy; bump it deliberately when stratadb changes.
-stratadb_ref="${STRATADB_REF:-2eac85ac2f34a252cc8b5f96860ae50c39b6463b}"
+stratadb_ref="${STRATADB_REF:-c3b40e3732813d1eefc86bebbd9e16128d4017b6}"
 base="http://127.0.0.1:${port}"
 # The SSH gateway's port, when Go and OpenSSH are present (see below).
 ssh_port="${E2E_SSH_PORT:-2297}"
