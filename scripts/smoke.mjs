@@ -97,6 +97,40 @@ check(
   `status ${issue.status}`,
 );
 
+const reserved = await fetch(`${base}/admin/reserved-owners`);
+check(
+  "reserved-name audit needs the operator token",
+  reserved.status === 401,
+  `status ${reserved.status}`,
+);
+
+// With the operator token (the deploy passes it): warn about any reserved
+// name an existing account already holds, whose pages ore's own now hide.
+// It reads only, and a warning does not fail the deploy.
+const adminToken = process.env.ADMIN_TOKEN ?? "";
+if (adminToken !== "") {
+  const audit = await fetch(`${base}/admin/reserved-owners`, {
+    headers: { authorization: `Bearer ${adminToken}` },
+  });
+  const found = await audit.json().catch(() => null);
+  check(
+    "reserved-name audit answers",
+    audit.status === 200 && Array.isArray(found?.taken),
+    `status ${audit.status}`,
+  );
+  if (Array.isArray(found?.taken)) {
+    for (const owner of found.taken)
+      console.log(
+        `::warning title=Reserved name taken::The ${owner.kind} "${owner.name}" holds a name ore reserves for its own pages; its pages are hidden until it is renamed.`,
+      );
+    console.log(
+      `reserved names checked: ${found.checked.length}; taken: ${
+        found.taken.map((owner) => owner.name).join(", ") || "none"
+      }`,
+    );
+  }
+}
+
 if (failures > 0) {
   console.error(`smoke: ${failures} check(s) failed`);
   process.exit(1);

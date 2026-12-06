@@ -60,6 +60,7 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("GET", "/api/session", session.sessionInfo)
     .add("GET", forms.NEW_TOKEN_PATH, forms.showNewToken)
     .add("GET", forms.RECOVERY_PATH, forms.showRecoveryCodes)
+    .add("GET", "/admin/reserved-owners", h.reservedOwners)
     .add("POST", "/admin/users", h.createUser)
     .add("POST", "/admin/users/:login/tokens", h.issueUserToken)
     .add("POST", "/admin/search/reindex", searchindex.reindexRepo)

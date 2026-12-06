@@ -101,6 +101,8 @@ jobs:
         run: node scripts/smoke.mjs
         env:
           SMOKE_URL: ${{ vars.WORKER_URL }}
+          # Only for the read-only audit of reserved owner names.
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
 
   # Bring ore's copy up to this commit once the new version is live, so
   # ore's pipeline runs against it (for these commits the push-triggered
