@@ -292,9 +292,7 @@ describe("waiting for the gateway's container", () => {
         return "socket";
       },
       (error) => errors.push(error),
-      fakeClock(),
-      60_000,
-      2_000,
+      { clock: fakeClock(), deadlineMs: 60_000, retryMs: 2_000 },
     );
     expect(value).toBe("socket");
     expect(tries).toBe(4);
@@ -311,9 +309,7 @@ describe("waiting for the gateway's container", () => {
         throw new Error(`no instance ${tries}`);
       },
       (error) => errors.push(error),
-      clock,
-      10_000,
-      2_000,
+      { clock, deadlineMs: 10_000, retryMs: 2_000 },
     );
     expect(value).toBeNull();
     expect(tries).toBe(6);
@@ -327,14 +323,59 @@ describe("waiting for the gateway's container", () => {
     const value = await retryUntilReady(
       async () => null,
       (error) => errors.push(error),
-      fakeClock(),
-      4_000,
-      2_000,
+      { clock: fakeClock(), deadlineMs: 4_000, retryMs: 2_000 },
     );
     expect(value).toBeNull();
     expect((errors[0] as Error).message).toBe(
       "container did not start listening",
     );
+  });
+
+  it("reports an earlier failure though a later try only finds nothing", async () => {
+    let tries = 0;
+    const errors: unknown[] = [];
+    await retryUntilReady(
+      async () => {
+        tries += 1;
+        if (tries === 1) throw new Error("start failed");
+        return null;
+      },
+      (error) => errors.push(error),
+      { clock: fakeClock(), deadlineMs: 6_000, retryMs: 2_000 },
+    );
+    expect((errors[0] as Error).message).toBe("start failed");
+  });
+
+  it("hands each try the deadline", async () => {
+    const seen: number[] = [];
+    const clock = fakeClock();
+    await retryUntilReady(
+      async (deadline) => {
+        seen.push(deadline);
+        return null;
+      },
+      () => {},
+      { clock, deadlineMs: 4_000, retryMs: 2_000 },
+    );
+    expect(new Set(seen)).toEqual(new Set([4_000]));
+  });
+
+  it("stops once the client has gone, without reporting", async () => {
+    let tries = 0;
+    let gone = false;
+    const errors: unknown[] = [];
+    const value = await retryUntilReady(
+      async () => {
+        tries += 1;
+        gone = true;
+        throw new Error("no instance");
+      },
+      (error) => errors.push(error),
+      { clock: fakeClock(), abandoned: () => gone },
+    );
+    expect(value).toBeNull();
+    expect(tries).toBe(1);
+    expect(errors).toEqual([]);
   });
 });
 

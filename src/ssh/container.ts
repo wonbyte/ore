@@ -64,25 +64,36 @@ const realClock: RetryClock = {
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 };
 
-// Calls attempt until it gives a value, retrying after a failure or a
-// null until the deadline passes. Giving up is reported (with the last
-// error, if the last try threw), not thrown.
+export interface RetryOptions {
+  readonly clock?: RetryClock;
+  readonly deadlineMs?: number;
+  readonly retryMs?: number;
+  // True once the client has gone: there is no one left to wait for.
+  readonly abandoned?: () => boolean;
+}
+
+// Calls attempt, which is given the deadline (a clock reading) and must
+// not run past it, until it gives a value; a failure or a null is
+// retried until the deadline passes or the client goes. Giving up is
+// reported with the last error any try threw, not thrown.
 export async function retryUntilReady<T>(
-  attempt: () => Promise<T | null>,
+  attempt: (deadline: number) => Promise<T | null>,
   onError: (error: unknown) => void,
-  clock: RetryClock = realClock,
-  deadlineMs = READY_DEADLINE_MS,
-  retryMs = READY_RETRY_MS,
+  options: RetryOptions = {},
 ): Promise<T | null> {
-  const deadline = clock.now() + deadlineMs;
+  const clock = options.clock ?? realClock;
+  const retryMs = options.retryMs ?? READY_RETRY_MS;
+  const abandoned = options.abandoned ?? (() => false);
+  const deadline = clock.now() + (options.deadlineMs ?? READY_DEADLINE_MS);
+  let lastError: unknown = null;
   for (;;) {
-    let lastError: unknown = null;
     try {
-      const value = await attempt();
+      const value = await attempt(deadline);
       if (value !== null) return value;
     } catch (error) {
       lastError = error;
     }
+    if (abandoned()) return null;
     if (clock.now() + retryMs > deadline) {
       onError(lastError ?? new Error("container did not start listening"));
       return null;
@@ -103,15 +114,20 @@ export class SshGateway extends DurableObject<Env> {
       await socket.close();
       return;
     }
+    let gone = false;
+    socket.closed.then(
+      () => (gone = true),
+      () => (gone = true),
+    );
     const upstream = await retryUntilReady(
-      async () => {
+      async (deadline) => {
         try {
           this.#starting ??= this.#ensureStarted(container, config.secret);
           await this.#starting;
         } finally {
           this.#starting = null;
         }
-        return this.#open(container);
+        return this.#open(container, deadline);
       },
       (error) =>
         console.error(
@@ -120,8 +136,10 @@ export class SshGateway extends DurableObject<Env> {
             error: error instanceof Error ? error.message : String(error),
           }),
         ),
+      { abandoned: () => gone },
     );
-    if (upstream === null) {
+    if (upstream === null || gone) {
+      await upstream?.close();
       await socket.close();
       return;
     }
@@ -147,9 +165,10 @@ export class SshGateway extends DurableObject<Env> {
     container.start({ enableInternet: true, env: vars });
   }
 
-  async #open(container: Container): Promise<Socket | null> {
+  // Connects to the server once it listens, giving up at the deadline.
+  async #open(container: Container, deadline: number): Promise<Socket | null> {
     const port = container.getTcpPort(CONTAINER_PORT);
-    for (let i = 0; i < START_TRIES; i++) {
+    for (let i = 0; i < START_TRIES && Date.now() < deadline; i++) {
       const upstream = port.connect(`10.0.0.1:${CONTAINER_PORT}`);
       try {
         await upstream.opened;
