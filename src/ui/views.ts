@@ -365,6 +365,8 @@ const FORM_ERRORS: Record<string, string> = {
     "Someone saved this page after you opened it. Your text is kept below, but the page now has their change: check it before you save again.",
   "answer-delete":
     "That comment is the discussion's answer: unmark it before deleting it.",
+  "gist-stale":
+    "This gist was saved after you opened it. Your files are kept below, but the gist now has that change: check it before you save again.",
   "wiki-stale-delete":
     "Someone saved this page after you opened it, so it was not deleted. Read their change, then delete it again if you still mean to.",
   "release-exists": "That tag already has a release.",

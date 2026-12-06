@@ -18,6 +18,7 @@ import * as search from "./search";
 import * as contents from "./contents";
 import * as milestones from "./milestones";
 import * as wiki from "./wiki";
+import * as gists from "./gists";
 import * as discussions from "./discussions";
 import * as forks from "./forks";
 import * as stars from "./stars";
@@ -72,6 +73,13 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("GET", "/api/user/tokens", h.listTokens)
     .add("POST", "/api/user/tokens", h.createToken)
     .add("DELETE", "/api/user/tokens/:id", h.deleteToken)
+    .add("GET", "/api/user/gists", gists.listMyGists)
+    .add("GET", "/api/users/:login/gists", gists.listUserGists)
+    .add("POST", "/api/gists", gists.createGist)
+    .add("GET", "/api/gists/:login/:id", gists.getGist)
+    .add("PATCH", "/api/gists/:login/:id", gists.updateGist)
+    .add("DELETE", "/api/gists/:login/:id", gists.deleteGist)
+    .add("GET", "/api/gists/:login/:id/raw/:file", gists.rawGistFile)
     .add("GET", "/api/user/replies", replies.listReplies)
     .add("POST", "/api/user/replies", replies.createReply)
     .add("PATCH", "/api/user/replies/:id", replies.updateReply)
@@ -554,6 +562,9 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/settings/totp", forms.addTotp)
     .add("POST", "/settings/totp/delete", forms.deleteTotp)
     .add("POST", forms.RECOVERY_PATH, forms.regenerateRecoveryCodes)
+    .add("POST", "/gists", forms.createGist)
+    .add("POST", "/gists/:login/:gist", forms.saveGist)
+    .add("POST", "/gists/:login/:gist/delete", forms.deleteGist)
     .add("POST", "/settings/replies", forms.createReply)
     .add("POST", "/settings/replies/:reply", forms.updateReply)
     .add("POST", "/settings/replies/:reply/delete", forms.deleteReply)

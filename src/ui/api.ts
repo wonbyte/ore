@@ -38,6 +38,8 @@ import {
   Comparison,
   Stargazers,
   Contributors,
+  Gist,
+  GistList,
   WikiHistory,
   WikiPage,
   WikiPages,
@@ -1260,6 +1262,61 @@ export class GetStargazers extends Query.Service<GetStargazers>()(
         ore.get(
           `${repoPath(owner, name)}/stargazers${query({ before: before?.toString() })}`,
           Stargazers,
+        );
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// The viewer's gists, public and secret. Never cached: a save from the
+// editor lands on these, which must show it.
+export class ListMyGists extends Query.Service<ListMyGists>()(
+  "ore/ListMyGists",
+  { success: GistList, error: ApiError, staleTime: "0 millis" },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return () => ore.get("/user/gists", GistList);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A user's gists: public ones, or all of them for the user.
+export class ListUserGists extends Query.Service<ListUserGists>()(
+  "ore/ListUserGists",
+  {
+    args: { login: Schema.String },
+    success: GistList,
+    error: ApiError,
+    staleTime: "0 millis",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ login }) =>
+        ore.get(`/users/${encodeURIComponent(login)}/gists`, GistList);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+export class GetGist extends Query.Service<GetGist>()("ore/GetGist", {
+  args: {
+    login: Schema.String,
+    id: Schema.String,
+    version: Schema.optional(Schema.Number),
+  },
+  success: Gist,
+  error: ApiError,
+  staleTime: "0 millis",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ login, id, version }) =>
+        ore.get(
+          `/gists/${encodeURIComponent(login)}/${encodeURIComponent(id)}${query({ version: version?.toString() })}`,
+          Gist,
         );
     }),
   ).pipe(Layer.provide(Ore.layer));

@@ -25,6 +25,7 @@ export const SHORTCUTS: readonly ShortcutGroup[] = [
       { keys: "g h", label: "Go home" },
       { keys: "g e", label: "Go to Explore" },
       { keys: "g w", label: "Go to your work" },
+      { keys: "g g", label: "Go to gists" },
       { keys: "s", label: "Search ore" },
       { keys: "Ctrl+K", label: "Open the command palette (Cmd+K on a Mac)" },
       { keys: "?", label: "Show keyboard shortcuts" },

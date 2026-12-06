@@ -804,7 +804,9 @@ in four categories: General, Q&A, Ideas and Announcements (only writers
 start announcements). Its readers take part when signed in with a token
 that writes, while the repository is not archived. Comments are top-level
 or a reply to one top-level comment, served 30 top-level comments a page
-with their replies. In Q&A, the asker or a writer marks one top-level
+with up to five replies each; a thread with more shows them all on its own
+page (`?thread=`), and a link to any comment lands on the page that holds
+it. In Q&A, the asker or a writer marks one top-level
 comment as the answer, highlighted on the page and found with the list's
 Answered filter; the answer cannot be deleted until it is unmarked.
 Anyone taking part upvotes a discussion once. Its author or a writer
@@ -840,6 +842,25 @@ again under the same slug numbers on from it. A page holds at most 32 KiB
 of text (less when it is mostly quotes, backslashes or control characters,
 which take more room stored), and a wiki at most 250 pages; each change is one catalog
 transaction (the page, its revision and the wiki's index).
+
+### Gists
+
+A gist (`/gists`) is one or more files of text a user shares by address:
+a snippet, a config, a note. A public gist is listed on its owner's gists
+(`/gists/<login>`); a secret one is listed only to its owner, but anyone
+with its address can read it (its id is 80 random bits). Only its owner
+changes or deletes it, signed in with a token that writes. Files are
+highlighted by name, Markdown files are rendered, and each has a raw link
+served as plain text that a browser never runs.
+
+Every save is a new version and names the version it was made from: a
+save from an older one is refused (409), and the editor comes back with
+the files that were typed (kept in the tab until the gist is shown saved).
+The files of the last 10 versions are kept and can be read back from the
+gist's revisions. A gist holds at most 10 files and 40 KiB of text (less
+when it is mostly quotes, backslashes or control characters), and a user
+at most 100 gists. A gist and its owner's list share a hash tag, so each
+change is one catalog transaction. `gists` is a reserved owner name.
 
 ### Insights
 
@@ -1355,6 +1376,9 @@ route means an admin-scoped token is required.
 | `POST /:owner/:name/discussions/:number/comments/:id/delete`            | session + CSRF       | form `csrf`: delete a comment (`error=answer-delete` while it is the answer)                                                                                                                                                                                                                                                |
 | `POST /:owner/:name/discussions/:number/answer`                         | session + CSRF       | form `csrf`, `comment` (empty unmarks): choose the answer                                                                                                                                                                                                                                                                   |
 | `POST /:owner/:name/discussions/:number/upvote`                         | session + CSRF       | form `csrf`, `on` (`1` or `0`)                                                                                                                                                                                                                                                                                              |
+| `POST /gists`                                                           | session + CSRF       | form `csrf`, `description`, `visibility` (`public` or `secret`), `name` and `content` per file: make a gist; 303 to it                                                                                                                                                                                                      |
+| `POST /gists/:login/:id`                                                | session + CSRF       | form as above plus `version`: save it (`error=gist-stale` from an older version)                                                                                                                                                                                                                                            |
+| `POST /gists/:login/:id/delete`                                         | session + CSRF       | form `csrf`: delete it and its revisions                                                                                                                                                                                                                                                                                    |
 | `POST /:owner/:name/branch-rules`                                       | session + CSRF       | form `csrf`, `rules` (the `PUT .../branch-rules` JSON): replace the branch and tag rules (admins)                                                                                                                                                                                                                           |
 | `POST /:owner/:name/branch-rules/rule`                                  | session + CSRF       | form `csrf`, `shown` (the rules' digest), `pattern`, `requiredRole`, `allowForcePush`, `allowDelete`, `humans`, `agents`, `requiredChecks`, `requireResolvedThreads`, `requireCodeOwnerReview`, `requireUpToDate`, `keepStaleApprovals`: add the branch rule, or replace the one with that pattern (admins)                 |
 | `POST /:owner/:name/branch-rules/remove`                                | session + CSRF       | form `csrf`, `shown`, `pattern`: remove the branch rule with that pattern (admins)                                                                                                                                                                                                                                          |
@@ -1527,6 +1551,11 @@ route means an admin-scoped token is required.
 | `PATCH`/`DELETE …/discussions/:number/comments/:id`                     | author, write        | edit `{ body }`; delete keeps its replies (409 while it is the answer)                                                                                                                                                                                                                                                      |
 | `PUT`/`DELETE /api/repos/:o/:n/discussions/:number/answer`              | asker, write         | mark `{ comment }` (top-level) as a Q&A discussion's answer, or unmark it                                                                                                                                                                                                                                                   |
 | `PUT`/`DELETE /api/repos/:o/:n/discussions/:number/upvote`              | PAT(write)           | upvote, or take it back: `{ upvotes, upvoted }`                                                                                                                                                                                                                                                                             |
+| `GET /api/users/:login/gists`                                           | none                 | a user's public gists `{ gists }`, newest saved first (all of them for the user)                                                                                                                                                                                                                                            |
+| `GET /api/user/gists`                                                   | signed in            | the caller's gists, public and secret                                                                                                                                                                                                                                                                                       |
+| `POST /api/gists`                                                       | PAT(write)           | make a gist `{ description?, public?, files: [{ name, content }] }` (201; secret unless `public`)                                                                                                                                                                                                                           |
+| `GET`/`PATCH`/`DELETE /api/gists/:login/:id`                            | none / owner         | a gist (`?version=` reads a kept version); change `{ description?, public?, files?, version? }` (409 from an older version); delete                                                                                                                                                                                         |
+| `GET /api/gists/:login/:id/raw/:file`                                   | none                 | one file's text as `text/plain` (`?version=`)                                                                                                                                                                                                                                                                               |
 | `GET /api/repos/:owner/:name/commits/:sha/checks`                       | read                 | `ore/ci` and the posted checks on a commit                                                                                                                                                                                                                                                                                  |
 | `PUT /api/repos/:owner/:name/commits/:sha/checks/:name`                 | write                | post or update `<login>/<name>`: `{ status?, conclusion?, title?, summary?, detailsUrl?, annotations?: [{ path, line, endLine?, level?, message, title? }] }`                                                                                                                                                               |
 | `GET /api/repos/:owner/:name/commits/:sha/checks/:login/:name`          | read                 | one check with its annotations                                                                                                                                                                                                                                                                                              |
@@ -1989,6 +2018,7 @@ read for the ore-ci deploy.
 | 6bo  | Repository insights: contributors and commits by week                                                             | done     |
 | 6bp  | Repository wiki with page history                                                                                 | done     |
 | 6bq  | Repository discussions with answers and upvotes                                                                   | done     |
+| 6br  | Gists: shareable snippets with revisions                                                                          | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

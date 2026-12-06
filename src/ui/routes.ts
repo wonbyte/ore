@@ -130,6 +130,35 @@ export const AppRoute = Route.union({
       ),
     },
   }),
+  // Gists (src/api/gists.ts): the viewer's, a new one, a user's, one
+  // gist (now or at a kept version), its editor and its revisions.
+  Gists: Route.make("/gists", {
+    search: { done: Schema.optional(Schema.String) },
+  }),
+  GistNew: Route.make("/gists/new", { search: formResult }),
+  UserGists: Route.make("/gists/:login", {
+    params: { login: Schema.String },
+    search: { done: Schema.optional(Schema.String) },
+  }),
+  Gist: Route.make("/gists/:login/:id", {
+    params: { login: Schema.String, id: Schema.String },
+    search: {
+      version: Schema.optional(
+        Schema.FiniteFromString.check(
+          Schema.isInt(),
+          Schema.isBetween({ minimum: 1, maximum: 999_999_999 }),
+        ),
+      ),
+      ...formResult,
+    },
+  }),
+  GistEdit: Route.make("/gists/:login/:id/edit", {
+    params: { login: Schema.String, id: Schema.String },
+    search: formResult,
+  }),
+  GistRevisions: Route.make("/gists/:login/:id/revisions", {
+    params: { login: Schema.String, id: Schema.String },
+  }),
   Owner: Route.make("/:owner", { params: { owner: Schema.String } }),
   Repo: Route.make("/:owner/:name", { params: repo }),
   Tree: Route.make("/:owner/:name/tree", {
