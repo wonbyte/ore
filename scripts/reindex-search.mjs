@@ -1,6 +1,8 @@
 // Backfills ore's full-text search index (docs/how-it-works.md, "Search")
 // for every repository of the given owners, plus every owner of a public
-// repository on Explore. Run by the Maintenance workflow
+// repository on Explore. ore keeps no list of every owner, and Explore
+// holds only the 250 most recently active public repositories, so an
+// owner found in neither is not covered: name them in OWNERS. Run by the Maintenance workflow
 // (.github/workflows/maintenance.yml); safe to run again at any time,
 // since each document is simply written again.
 //
@@ -22,14 +24,22 @@ if (base === "" || token === "") {
 
 async function call(method, path, body) {
   for (let attempt = 1; ; attempt += 1) {
-    const response = await fetch(`${base}${path}`, {
-      method,
-      headers: {
-        authorization: `Bearer ${token}`,
-        ...(body === undefined ? {} : { "content-type": "application/json" }),
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    let response;
+    try {
+      response = await fetch(`${base}${path}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${token}`,
+          ...(body === undefined ? {} : { "content-type": "application/json" }),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch (error) {
+      // A dropped connection: tried again like a 503.
+      if (attempt >= 4) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 1_000 * attempt));
+      continue;
+    }
     // ore answers 503 while the catalog is briefly unavailable.
     if ((response.status === 503 || response.status === 429) && attempt < 4) {
       await response.body?.cancel();
@@ -59,7 +69,7 @@ for (let page = 1; page !== null;) {
   page = found.next;
 }
 console.log(
-  `owners: ${owners.size} (${given} given, ${owners.size - given} more from Explore)`,
+  `owners: ${owners.size} (${given} given, ${owners.size - given} more from Explore); owners in neither are not covered`,
 );
 
 let repositories = 0;
@@ -88,8 +98,12 @@ for (const owner of [...owners].sort()) {
         ...(before === null ? {} : { before }),
       });
       if (response.status !== 200) {
-        // A repository being imported or deleted answers 404 or 409.
         const text = await response.text();
+        if (response.status === 409 && text.includes("not set up")) {
+          console.error("reindex-search: the search index is not set up here");
+          process.exit(1);
+        }
+        // A repository being imported or deleted answers 404 or 409.
         console.error(
           `owner ${owner}: a repository answered ${response.status}: ${text.slice(0, 200)}`,
         );

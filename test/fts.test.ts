@@ -302,6 +302,9 @@ describe("full-text index", () => {
       (await call("GET", "/admin/owners/nobody-here/repos", { admin: true }))
         .status,
     ).toBe(404);
+    expect(
+      (await call("GET", "/admin/owners/x%7D/repos", { admin: true })).status,
+    ).toBe(404);
     const listed = await call("GET", path, { admin: true });
     expect(listed.status).toBe(200);
     expect(await listed.json()).toEqual({

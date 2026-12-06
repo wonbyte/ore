@@ -9,6 +9,7 @@
 // ones too, so scripts/reindex-search.mjs can walk every repository of
 // the owners it is given.
 
+import { isValidName } from "../catalog/model";
 import { reindexRecord } from "../events/search";
 import { HttpError } from "../errors";
 import { json, readJson } from "../http";
@@ -18,7 +19,9 @@ export const PAGE = 50;
 
 export const ownerRepos: ApiHandler = async (context) => {
   requireOperator(context);
-  const owner = await context.catalog.getOwner(param(context, "owner"));
+  const name = param(context, "owner");
+  // A brace would change the key's hash tag: such a name owns nothing.
+  const owner = isValidName(name) ? await context.catalog.getOwner(name) : null;
   if (owner === null) throw new HttpError("not_found", "owner not found");
   const repos = await context.catalog.listRepos(owner.name);
   return json({
