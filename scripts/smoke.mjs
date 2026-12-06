@@ -106,22 +106,34 @@ check(
 
 // With the operator token (the deploy passes it): warn about any reserved
 // name an existing account already holds, whose pages ore's own now hide.
-// It reads only, and a warning does not fail the deploy.
+// It reads only, and neither a taken name nor a failed audit fails the
+// deploy: each is a warning. GitHub shows a "::warning" line as an
+// annotation; ore's CI shows it as the plain log line it is, which starts
+// with "WARNING" so it stands out there too.
+function warn(title, message) {
+  console.log(`::warning title=${title}::WARNING: ${message}`);
+}
 const adminToken = process.env.ADMIN_TOKEN ?? "";
 if (adminToken !== "") {
   const audit = await fetch(`${base}/admin/reserved-owners`, {
     headers: { authorization: `Bearer ${adminToken}` },
-  });
-  const found = await audit.json().catch(() => null);
-  check(
-    "reserved-name audit answers",
-    audit.status === 200 && Array.isArray(found?.taken),
-    `status ${audit.status}`,
-  );
-  if (Array.isArray(found?.taken)) {
+  }).catch((error) => error);
+  const found =
+    audit instanceof Response && audit.status === 200
+      ? await audit.json().catch(() => null)
+      : null;
+  if (!Array.isArray(found?.taken) || !Array.isArray(found?.checked)) {
+    warn(
+      "Reserved-name audit failed",
+      `the reserved-name audit did not answer (${
+        audit instanceof Response ? `status ${audit.status}` : String(audit)
+      }); run it again with GET /admin/reserved-owners.`,
+    );
+  } else {
     for (const owner of found.taken)
-      console.log(
-        `::warning title=Reserved name taken::The ${owner.kind} "${owner.name}" holds a name ore reserves for its own pages; its pages are hidden until it is renamed.`,
+      warn(
+        "Reserved name taken",
+        `the ${owner.kind} "${owner.name}" holds a name ore reserves for its own pages; its pages are hidden until it is renamed.`,
       );
     console.log(
       `reserved names checked: ${found.checked.length}; taken: ${
