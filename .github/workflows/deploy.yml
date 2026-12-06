@@ -8,8 +8,8 @@
 #
 #   - on a push to main that changes what ore-ci is built from (ci/ and
 #     the two files it imports from src/ci), the pipeline file parser
-#     (src/ci/config.ts), or ore-ssh's image (ssh/ and the script that
-#     names its tag). Container images need Docker, which ore's CI steps
+#     (src/ci/config.ts), ore-ssh's image (ssh/ and the script that
+#     names its tag), or this workflow itself. Container images need Docker, which ore's CI steps
 #     do not have, so GitHub builds them; and a new parser must be live
 #     before ore reads a pipeline file that uses it. These paths must
 #     match DEPLOYED_BY_GITHUB in ore-on-ore.yml. After the deploy, the
@@ -24,7 +24,10 @@
 #
 # One-time setup (see docs/development.md, "Deploying"):
 #   Repository secrets     CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID
-#   Repository variable    RUNNER (optional; the self-hosted runner label)
+#   Repository variables   RUNNER (optional; the self-hosted runner label
+#                          for checks), DEPLOY_RUNNER (optional; a runner
+#                          with Docker for this deploy, default
+#                          ubuntu-latest)
 #   Environment "production"  secrets STRATADB_TOKEN, ADMIN_TOKEN,
 #                             PAT_PEPPER, CI_SECRETS_KEY, R2_ACCESS_KEY_ID and
 #                             R2_SECRET_ACCESS_KEY, OAUTH_CLIENT_ID and
@@ -48,6 +51,7 @@ on:
       - "src/ci/config.ts"
       - "ssh/**"
       - "scripts/ssh-image-tag.mjs"
+      - ".github/workflows/deploy.yml"
   # Adds a "Run workflow" button, for deploying by hand.
   workflow_dispatch:
 
@@ -65,7 +69,10 @@ jobs:
 
   production:
     needs: check
-    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    # This job builds container images (ore-ci's and ore-ssh's), so its
+    # runner needs Docker. RUNNER's ember runners have none, so it runs on
+    # GitHub's hosted runners unless DEPLOY_RUNNER names one that has it.
+    runs-on: ${{ vars.DEPLOY_RUNNER || 'ubuntu-latest' }}
     # Building and pushing ore-ci's container image adds a few minutes.
     timeout-minutes: 25
     # With required reviewers on this environment, GitHub pauses here until
