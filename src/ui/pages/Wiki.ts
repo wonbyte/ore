@@ -5,7 +5,7 @@
 // text that was typed (kept in the tab's session storage, as the file
 // editor keeps it).
 
-import { Option, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Head, Mount, UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -30,7 +30,7 @@ import {
   writeForm,
   writes,
 } from "../views";
-import { EditorText } from "./FileEdit";
+import { draftStore, EditorText } from "./FileEdit";
 
 // The page a wiki opens on, when it has one.
 export const WIKI_HOME = "home";
@@ -53,22 +53,31 @@ function notFound(result: AsyncResult.AsyncResult<unknown, unknown>): boolean {
   return error?.status === 404;
 }
 
-// The pages beside the one shown, by title, with Home first.
+// Pages by title, with Home first.
+function homeFirst(pages: WikiPages["pages"]): WikiPages["pages"] {
+  return [
+    ...pages.filter((page) => page.slug === WIKI_HOME),
+    ...pages.filter((page) => page.slug !== WIKI_HOME),
+  ];
+}
+
+// The pages beside the one shown.
 function sidebar<Msg>(
   h: Html.H<Msg>,
   params: Params,
   pages: WikiPages["pages"],
   active: string | undefined,
 ): View.Content<Msg> {
-  const sorted = [
-    ...pages.filter((page) => page.slug === WIKI_HOME),
-    ...pages.filter((page) => page.slug !== WIKI_HOME),
-  ];
+  const sorted = homeFirst(pages);
   return h.nav
     .class("wiki-sidebar")
     .attr("aria-label", "Wiki pages")
     .children(
-      h.h3(plural(pages.length, "page")),
+      h.h3(
+        h.a
+          .attr("href", AppRoute.Wiki.href({ params, search: {} }))
+          .children(plural(pages.length, "page")),
+      ),
       h.ul.children(
         sorted.map((page) =>
           h.li.key(page.slug).children(
@@ -164,6 +173,29 @@ function article<Msg>(
   );
 }
 
+// Where the editor keeps what is typed in this tab (title, text and note),
+// so a refused save puts it back. Cleared once the page is shown saved,
+// so a later refusal never brings back an earlier edit.
+function draftKey(params: Params, slug: string | null): string {
+  return `ore-wiki-draft:${params.owner}/${params.name}:${slug ?? "new"}`;
+}
+
+const ClearWikiDrafts = Mount.make(
+  "ClearWikiDrafts",
+  { args: { keys: Schema.Array(Schema.String) } },
+  (_node: unknown, { keys }) =>
+    Effect.sync(() => {
+      try {
+        const store = draftStore();
+        for (const key of keys)
+          for (const field of ["title", "body", "message"])
+            store?.removeItem(`${key}:${field}`);
+      } catch {
+        // Storage may be unavailable: nothing was kept.
+      }
+    }),
+);
+
 function sessionOf(
   session: AsyncResult.AsyncResult<
     { csrf: string; scope: string } | null,
@@ -173,7 +205,86 @@ function sessionOf(
   return AsyncResult.isSuccess(session) ? session.value : null;
 }
 
-// ---- the home page ----------------------------------------------------------
+// ---- the list of pages -----------------------------------------------------
+
+// The wiki's pages, or how to begin one. /wiki shows it, and so does
+// /wiki/home until the wiki has a home page.
+function wikiIndex<Msg>(
+  h: Html.H<Msg>,
+  params: Params,
+  pages: WikiPages["pages"],
+  canWrite: boolean,
+): View.Content<Msg> {
+  if (pages.length === 0)
+    return h.div
+      .class("blank-slate")
+      .children(
+        h.h2("Welcome to the wiki"),
+        h.p
+          .class("muted")
+          .children(
+            "Wikis hold a project's long-form documentation: guides, decisions, how-tos.",
+          ),
+        canWrite
+          ? newPageLink(h, params, "Home")
+          : h.p.class("muted").children("This wiki has no pages yet."),
+      );
+  const hasHome = pages.some((page) => page.slug === WIKI_HOME);
+  return h.div(
+    h.div.class("wiki-page-head").children(
+      h.h2("Pages"),
+      canWrite
+        ? h.div.class("wiki-actions").children(
+            ...(hasHome
+              ? []
+              : [
+                  h.a
+                    .class("button")
+                    .attr(
+                      "href",
+                      AppRoute.WikiNew.href({
+                        params,
+                        search: { title: "Home" },
+                      }),
+                    )
+                    .children("Add a home page"),
+                ]),
+            newPageLink(h, params),
+          )
+        : null,
+    ),
+    h.ul
+      .class("list")
+      .children(
+        homeFirst(pages).map((page) =>
+          h.li
+            .key(page.slug)
+            .children(
+              h.a
+                .attr("href", pageHref(params, page.slug))
+                .children(h.strong(page.title)),
+              h.span
+                .class("muted")
+                .children(` · ${page.updatedBy}, `, when(h, page.updatedAt)),
+            ),
+        ),
+      ),
+  );
+}
+
+function canWriteTo(
+  session: { csrf: string; scope: string } | null,
+  repo: AsyncResult.AsyncResult<
+    { archived?: unknown; yourRole?: string | undefined },
+    unknown
+  >,
+): boolean {
+  return (
+    AsyncResult.isSuccess(repo) &&
+    repo.value.archived === undefined &&
+    writes(session, repo.value.yourRole)
+  );
+}
 
 export const WikiHomePage = Html.component({
   name: "WikiHomePage",
@@ -194,28 +305,18 @@ export const WikiHomePage = Html.component({
       query: ListWikiPages,
       args: ({ props }) => ({ owner: props.owner, name: props.name }),
     },
-    home: {
-      query: GetWikiPage,
-      args: ({ props }) => ({
-        owner: props.owner,
-        name: props.name,
-        page: WIKI_HOME,
-      }),
-    },
   },
 })
   .make({
     init: () => null,
     update: () => null,
-    head: ({ props }) => [Head.title(`Wiki · ${props.owner}/${props.name}`)],
+    head: ({ props }) => [
+      Head.title(`Pages · Wiki · ${props.owner}/${props.name}`),
+    ],
     view: (h) => {
       const params = { owner: h.props.owner, name: h.props.name };
       const here = AppRoute.Wiki.href({ params, search: {} });
-      const session = sessionOf(h.queries.session);
-      const canWrite =
-        AsyncResult.isSuccess(h.queries.repo) &&
-        h.queries.repo.value.archived === undefined &&
-        writes(session, h.queries.repo.value.yourRole);
+      const canWrite = canWriteTo(sessionOf(h.queries.session), h.queries.repo);
       const done =
         h.props.done !== undefined && Object.hasOwn(DONE, h.props.done)
           ? DONE[h.props.done]
@@ -226,80 +327,8 @@ export const WikiHomePage = Html.component({
         AsyncResult.match(h.queries.pages, {
           onInitial: () => loading(h, "wiki"),
           onFailure: (result) => failed(h, result, "repository", here),
-          onSuccess: ({ value: { pages } }) => {
-            const side =
-              pages.length === 0 ? null : sidebar(h, params, pages, WIKI_HOME);
-            if (AsyncResult.isSuccess(h.queries.home))
-              return layout(
-                h,
-                article(h, params, h.queries.home.value, canWrite),
-                side,
-              );
-            if (AsyncResult.isInitial(h.queries.home))
-              return loading(h, "wiki");
-            if (!notFound(h.queries.home))
-              return failed(h, h.queries.home, "page", here);
-            // No home page: the list of pages, or how to begin.
-            if (pages.length === 0)
-              return h.div
-                .class("blank-slate")
-                .children(
-                  h.h2("Welcome to the wiki"),
-                  h.p
-                    .class("muted")
-                    .children(
-                      "Wikis hold a project's long-form documentation: guides, decisions, how-tos.",
-                    ),
-                  canWrite
-                    ? newPageLink(h, params, "Home")
-                    : h.p
-                        .class("muted")
-                        .children("This wiki has no pages yet."),
-                );
-            return layout(
-              h,
-              h.div(
-                h.div.class("wiki-page-head").children(
-                  h.h2("Pages"),
-                  canWrite
-                    ? h.div.class("wiki-actions").children(
-                        h.a
-                          .class("button")
-                          .attr(
-                            "href",
-                            AppRoute.WikiNew.href({
-                              params,
-                              search: { title: "Home" },
-                            }),
-                          )
-                          .children("Add a home page"),
-                        newPageLink(h, params),
-                      )
-                    : null,
-                ),
-                h.ul
-                  .class("list")
-                  .children(
-                    pages.map((page) =>
-                      h.li
-                        .key(page.slug)
-                        .children(
-                          h.a
-                            .attr("href", pageHref(params, page.slug))
-                            .children(h.strong(page.title)),
-                          h.span
-                            .class("muted")
-                            .children(
-                              ` · ${page.updatedBy}, `,
-                              when(h, page.updatedAt),
-                            ),
-                        ),
-                    ),
-                  ),
-              ),
-              null,
-            );
-          },
+          onSuccess: ({ value: { pages } }) =>
+            layout(h, wikiIndex(h, params, pages, canWrite), null),
         }),
       );
     },
@@ -309,7 +338,6 @@ export const WikiHomePage = Html.component({
       CurrentSession.layer,
       GetRepo.layer,
       ListWikiPages.layer,
-      GetWikiPage.layer,
     ]),
   );
 
@@ -356,55 +384,79 @@ export const WikiPageView = Html.component({
     view: (h) => {
       const params = { owner: h.props.owner, name: h.props.name };
       const here = pageHref(params, h.props.page, h.props.version);
-      const session = sessionOf(h.queries.session);
-      const canWrite =
-        AsyncResult.isSuccess(h.queries.repo) &&
-        h.queries.repo.value.archived === undefined &&
-        writes(session, h.queries.repo.value.yourRole);
+      const canWrite = canWriteTo(sessionOf(h.queries.session), h.queries.repo);
       const side = AsyncResult.isSuccess(h.queries.pages)
         ? sidebar(h, params, h.queries.pages.value.pages, h.props.page)
         : null;
-      return h.section(
-        repoHeader(h, params.owner, params.name, "wiki", h.queries.repo),
-        formError(h, h.props.error),
-        AsyncResult.match(h.queries.page, {
-          onInitial: () => loading(h, "page"),
-          onFailure: (result) =>
-            notFound(result) && h.props.version === undefined
-              ? layout(
-                  h,
-                  h.div.class("blank-slate").children(
-                    h.h2("No such page"),
-                    h.p
-                      .class("muted")
-                      .children(
-                        "This wiki has no page here: it was deleted, or never made.",
+      const missing = (result: AsyncResult.Failure<WikiPage, unknown>) =>
+        notFound(result) && h.props.version === undefined;
+      // Shown after a save (not a refusal): the editor's drafts are done.
+      return h.section
+        .onMount(
+          ClearWikiDrafts({
+            keys:
+              h.props.error === undefined
+                ? [draftKey(params, h.props.page), draftKey(params, null)]
+                : [],
+          }).pipe(Mount.map(() => Component.noop)),
+        )
+        .children(
+          repoHeader(h, params.owner, params.name, "wiki", h.queries.repo),
+          formError(h, h.props.error),
+          AsyncResult.match(h.queries.page, {
+            onInitial: () => loading(h, "page"),
+            onFailure: (result) =>
+              missing(result) && h.props.page === WIKI_HOME
+                ? // No home page yet: how to begin, or the pages there are.
+                  AsyncResult.isSuccess(h.queries.pages)
+                  ? layout(
+                      h,
+                      wikiIndex(
+                        h,
+                        params,
+                        h.queries.pages.value.pages,
+                        canWrite,
                       ),
-                    h.p(
-                      h.a
-                        .attr(
-                          "href",
-                          AppRoute.WikiHistory.href({
-                            params: { ...params, page: h.props.page },
-                          }),
-                        )
-                        .children("See its history"),
-                      " · ",
-                      h.a
-                        .attr(
-                          "href",
-                          AppRoute.Wiki.href({ params, search: {} }),
-                        )
-                        .children("Back to the wiki"),
-                    ),
-                  ),
-                  side,
-                )
-              : failed(h, result, "page", here),
-          onSuccess: ({ value }) =>
-            layout(h, article(h, params, value, canWrite), side),
-        }),
-      );
+                      null,
+                    )
+                  : AsyncResult.isFailure(h.queries.pages)
+                    ? failed(h, h.queries.pages, "repository", here)
+                    : loading(h, "wiki")
+                : missing(result)
+                  ? layout(
+                      h,
+                      h.div.class("blank-slate").children(
+                        h.h2("No such page"),
+                        h.p
+                          .class("muted")
+                          .children(
+                            "This wiki has no page here: it was deleted, or never made.",
+                          ),
+                        h.p(
+                          h.a
+                            .attr(
+                              "href",
+                              AppRoute.WikiHistory.href({
+                                params: { ...params, page: h.props.page },
+                              }),
+                            )
+                            .children("See its history"),
+                          " · ",
+                          h.a
+                            .attr(
+                              "href",
+                              AppRoute.Wiki.href({ params, search: {} }),
+                            )
+                            .children("Back to the wiki"),
+                        ),
+                      ),
+                      side,
+                    )
+                  : failed(h, result, "page", here),
+            onSuccess: ({ value }) =>
+              layout(h, article(h, params, value, canWrite), side),
+          }),
+        );
     },
   })
   .pipe(
@@ -481,6 +533,8 @@ export const WikiEditPage = Html.component({
         if (session === null) return null;
         const saved = page?.body ?? "";
         const text = draft ?? saved;
+        const title = page?.title ?? h.props.title ?? "";
+        const key = draftKey(params, page?.slug ?? null);
         const cancel =
           page === null
             ? AppRoute.Wiki.href({ params, search: {} })
@@ -488,7 +542,7 @@ export const WikiEditPage = Html.component({
         return h.div(
           writeForm(
             h,
-            page === null ? base : `${base}/${page.slug}`,
+            page === null ? base : `${base}/${encodeURIComponent(page.slug)}`,
             session.csrf,
             ...(page === null
               ? []
@@ -500,14 +554,22 @@ export const WikiEditPage = Html.component({
                   }),
                 ]),
             h.label.attr("for", "wiki-title").children("Title"),
-            h.input.attrs({
-              id: "wiki-title",
-              name: "title",
-              required: "",
-              maxlength: "100",
-              value: page?.title ?? h.props.title ?? "",
-              autofocus: page === null ? "" : undefined,
-            }),
+            h.input
+              .attrs({
+                id: "wiki-title",
+                name: "title",
+                required: "",
+                maxlength: "100",
+                value: title,
+                autofocus: page === null ? "" : undefined,
+              })
+              .onMount(
+                EditorText({
+                  text: title,
+                  key: `${key}:title`,
+                  restore: h.props.error !== undefined,
+                }).pipe(Mount.map(() => Component.noop)),
+              ),
             ...(page === null
               ? [
                   h.p
@@ -524,7 +586,7 @@ export const WikiEditPage = Html.component({
               .onMount(
                 EditorText({
                   text,
-                  key: `ore-wiki-draft:${params.owner}/${params.name}:${page?.slug ?? "new"}`,
+                  key: `${key}:body`,
                   restore: h.props.error !== undefined,
                 }).pipe(Mount.map(() => Component.noop)),
               )
@@ -532,13 +594,21 @@ export const WikiEditPage = Html.component({
             h.label
               .attr("for", "wiki-message")
               .children("Note about this change (optional)"),
-            h.input.attrs({
-              id: "wiki-message",
-              name: "message",
-              maxlength: "200",
-              placeholder:
-                page === null ? "Create the page" : `Update ${page.title}`,
-            }),
+            h.input
+              .attrs({
+                id: "wiki-message",
+                name: "message",
+                maxlength: "200",
+                placeholder:
+                  page === null ? "Create the page" : `Update ${page.title}`,
+              })
+              .onMount(
+                EditorText({
+                  text: "",
+                  key: `${key}:message`,
+                  restore: h.props.error !== undefined,
+                }).pipe(Mount.map(() => Component.noop)),
+              ),
             h.div.class("form-actions").children(
               h.button
                 .class("primary")
@@ -553,7 +623,7 @@ export const WikiEditPage = Html.component({
                 h.summary("Delete this page"),
                 writeForm(
                   h,
-                  `${base}/${page.slug}/delete`,
+                  `${base}/${encodeURIComponent(page.slug)}/delete`,
                   session.csrf,
                   h.input.attrs({
                     type: "hidden",

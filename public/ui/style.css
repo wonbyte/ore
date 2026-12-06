@@ -3242,6 +3242,17 @@ ol.contributor-list li:first-child {
   background: var(--hover);
   text-decoration: none;
 }
+/* "N pages": the list of pages, its text in line with the pages'. */
+.wiki-sidebar h3 a {
+  display: inline-block;
+  padding: 0 0.5rem;
+  color: inherit;
+  font-weight: inherit;
+}
+.wiki-sidebar h3 a:hover {
+  background: none;
+  text-decoration: underline;
+}
 .wiki-sidebar a.active {
   background: var(--hover);
   font-weight: 600;

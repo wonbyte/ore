@@ -49,8 +49,9 @@ export function uneditable(blob: Blob): string | null {
 interface DraftStore {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
+  removeItem(key: string): void;
 }
-function draftStore(): DraftStore | undefined {
+export function draftStore(): DraftStore | undefined {
   return (globalThis as { sessionStorage?: DraftStore }).sessionStorage;
 }
 

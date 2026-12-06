@@ -14,6 +14,7 @@
 
 import {
   MAX_WIKI_BODY_BYTES,
+  MAX_WIKI_BODY_STORED_BYTES,
   MAX_WIKI_MESSAGE,
   MAX_WIKI_TITLE,
 } from "../catalog/limits";
@@ -26,27 +27,45 @@ import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
 export const WIKI_PAGE_NOT_FOUND = "wiki page not found";
 export const WIKI_PAGE_EXISTS = "a wiki page with that name exists";
 export const WIKI_STALE = "the page changed since it was opened";
-// A slug: lower-case letters and digits in words joined by single dashes.
-export const WIKI_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+// A slug: words of lower-case letters (in any script, with their marks)
+// and digits, joined by single dashes.
+export const WIKI_SLUG = /^[\p{L}\p{M}\p{N}]+(?:-[\p{L}\p{M}\p{N}]+)*$/u;
 export const MAX_WIKI_SLUG = 60;
+
+// Whether a page name from a path can be a slug wikiSlug gives.
+export function isWikiSlug(slug: string): boolean {
+  return (
+    slug.length <= MAX_WIKI_SLUG &&
+    WIKI_SLUG.test(slug) &&
+    slug === slug.toLowerCase() &&
+    slug === slug.normalize("NFC")
+  );
+}
 // The largest request body: the text with JSON's escapes.
 const MAX_BODY = 6 * MAX_WIKI_BODY_BYTES + 4096;
 
-// The slug a title gives: accents dropped, every run of other characters
-// a dash, cut at a word break to at most MAX_WIKI_SLUG characters. Null
-// when the title has no letter or digit it can keep.
+// The slug a title gives: lower case, accents dropped from Latin letters
+// (other scripts keep theirs), "+" and "#" spelled out (so C++ and C#
+// differ), every run of other characters a dash, cut at a word break to
+// at most MAX_WIKI_SLUG characters. Null when the title has no letter or
+// digit it can keep.
 export function wikiSlug(title: string): string | null {
   const words = title
     .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "")
+    .replace(/(\p{Script=Latin})\p{M}+/gu, "$1")
+    .normalize("NFC")
     .toLowerCase()
-    .split(/[^a-z0-9]+/)
+    .replace(/\+/g, " plus ")
+    .replace(/#/g, " sharp ")
+    .split(/[^\p{L}\p{M}\p{N}]+/u)
     .filter((word) => word !== "");
   let slug = "";
   for (const word of words) {
     const longer = slug === "" ? word : `${slug}-${word}`;
     if (longer.length > MAX_WIKI_SLUG) {
-      if (slug === "") slug = word.slice(0, MAX_WIKI_SLUG);
+      // One word longer than a slug: cut it, never inside a character.
+      if (slug === "")
+        slug = word.slice(0, MAX_WIKI_SLUG).replace(/[\ud800-\udbff]$/, "");
       break;
     }
     slug = longer;
@@ -58,8 +77,7 @@ export function wikiSlug(title: string): string | null {
 
 function slugParam(context: ApiContext): string {
   const slug = param(context, "page");
-  if (slug.length > MAX_WIKI_SLUG || !WIKI_SLUG.test(slug))
-    throw new HttpError("not_found", WIKI_PAGE_NOT_FOUND);
+  if (!isWikiSlug(slug)) throw new HttpError("not_found", WIKI_PAGE_NOT_FOUND);
   return slug;
 }
 
@@ -80,10 +98,13 @@ function parseBody(value: unknown): string {
   if (typeof value !== "string")
     throw new HttpError("unprocessable", "body must be a string");
   const body = value.replace(/\r\n?/g, "\n");
-  if (byteLength(body) > MAX_WIKI_BODY_BYTES)
+  if (
+    byteLength(body) > MAX_WIKI_BODY_BYTES ||
+    byteLength(JSON.stringify(body)) > MAX_WIKI_BODY_STORED_BYTES
+  )
     throw new HttpError(
       "unprocessable",
-      `a page's text must be at most ${MAX_WIKI_BODY_BYTES / 1024} KiB`,
+      `a page's text must be at most ${MAX_WIKI_BODY_BYTES / 1024} KiB (less with many quotes, backslashes or control characters)`,
     );
   return body;
 }

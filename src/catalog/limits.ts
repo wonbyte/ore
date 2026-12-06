@@ -20,6 +20,10 @@ export const MAX_PASSKEY_NAME = 64;
 // revision are each one catalog value) and an edit's note.
 export const MAX_WIKI_TITLE = 100;
 export const MAX_WIKI_BODY_BYTES = 32 * 1024;
+// A page's text as stored, JSON-encoded: quotes, backslashes and control
+// characters take more room there, and a record must stay within
+// MAX_VALUE_BYTES with the page's title and history beside it.
+export const MAX_WIKI_BODY_STORED_BYTES = 56 * 1024;
 export const MAX_WIKI_MESSAGE = 200;
 export const MAX_WIKI_PAGES = 250;
 // Revisions kept per page, newest last; older ones are deleted.
