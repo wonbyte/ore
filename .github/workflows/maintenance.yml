@@ -24,7 +24,10 @@ permissions:
 
 jobs:
   run:
-    # Main's scripts only: the job holds the operator token.
+    # The job holds the operator token. This check keeps a run started on
+    # another branch from going further, but that branch's copy of this
+    # file is what runs; the real guard is the production environment's
+    # rule that only main may deploy to it.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
