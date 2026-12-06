@@ -36,8 +36,10 @@ jobs:
         && 'ubuntu-latest'
         || vars.RUNNER || 'ubuntu-latest'
       }}
-    # Always bounded: a hung job on a self-hosted runner costs money.
-    timeout-minutes: 20
+    # Always bounded: a hung job on a self-hosted runner costs money. The
+    # suite takes about 5 minutes on GitHub's runners but about 17 on ember,
+    # before e2e, so 20 minutes cancelled whole passing runs.
+    timeout-minutes: 45
     steps:
       # Actions are pinned to a full commit SHA: a tag can be moved to
       # different code later, a SHA cannot. Dependabot keeps them current.
