@@ -1,22 +1,12 @@
-<p align="center">
-  <img src="public/ui/logo.svg" width="104" height="104" alt="ore logo: a copper crystal with a git branch cut into it">
-</p>
+![ore logo: a copper crystal with a git branch cut into it](https://git.wonbyte.dev/ui/logo.svg)
 
-<h1 align="center">ore</h1>
+# ore
 
-<p align="center">
-  <strong>A complete git forge that runs entirely on Cloudflare.</strong><br>
-  Repositories, pull requests, code review, issues, CI and more, with no servers to run.
-</p>
+**A complete git forge that runs entirely on Cloudflare.** Repositories,
+pull requests, code review, issues, CI and more, with no servers to run.
 
-<p align="center">
-  <a href="https://git.wonbyte.dev">git.wonbyte.dev</a> ·
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#features">Features</a> ·
-  <a href="#documentation">Documentation</a>
-</p>
-
----
+[git.wonbyte.dev](https://git.wonbyte.dev) · [Quick start](#quick-start) ·
+[Features](#features) · [Documentation](#documentation)
 
 ## What is ore?
 
@@ -65,8 +55,8 @@ never need to paste a token again.
 `write` scope. git uses it as a password; your operating system's
 credential helper remembers it after the first push.
 
-**3. Create a repository and push.** Use the green **+** on your home
-page, or push an existing project:
+**3. Create a repository and push.** Choose the green **+** on your home
+page to create the repository, then push your project to it:
 
 ```sh
 git remote add origin https://git.wonbyte.dev/<you>/<project>.git
@@ -149,8 +139,9 @@ flowchart LR
   rules, then streamed straight to Artifacts.
 - **A second Worker runs CI.** Each commit's pipeline is a Cloudflare
   Workflow, and each step runs in its own container.
-- **No runtime dependencies.** The ore Worker ships only its own code, and
-  every test runs inside the real Workers runtime.
+- **One runtime dependency.** Besides its own code the ore Worker ships
+  only [Effect](https://effect.website), whose Effect UI renders the
+  pages, and every test runs inside the real Workers runtime.
 
 The full design, from a single `git push` to how reviews decide what may
 merge, is in [How it works](docs/how-it-works.md).
