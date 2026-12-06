@@ -191,6 +191,35 @@ export const AppRoute = Route.union({
     params: repo,
     search: { ref: Schema.optional(Schema.String) },
   }),
+  // The wiki: its home page (or its list of pages), a new page, a page
+  // (now or at a kept version), its editor and its history.
+  Wiki: Route.make("/:owner/:name/wiki", {
+    params: repo,
+    search: { done: Schema.optional(Schema.String) },
+  }),
+  WikiNew: Route.make("/:owner/:name/wiki/new", {
+    params: repo,
+    search: { ...formResult, title: Schema.optional(Schema.String) },
+  }),
+  WikiPage: Route.make("/:owner/:name/wiki/:page", {
+    params: { ...repo, page: Schema.String },
+    search: {
+      version: Schema.optional(
+        Schema.FiniteFromString.check(
+          Schema.isInt(),
+          Schema.isBetween({ minimum: 1, maximum: 999_999_999 }),
+        ),
+      ),
+      ...formResult,
+    },
+  }),
+  WikiEdit: Route.make("/:owner/:name/wiki/:page/edit", {
+    params: { ...repo, page: Schema.String },
+    search: formResult,
+  }),
+  WikiHistory: Route.make("/:owner/:name/wiki/:page/history", {
+    params: { ...repo, page: Schema.String },
+  }),
   Forks: Route.make("/:owner/:name/forks", {
     params: repo,
     search: before,

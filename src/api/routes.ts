@@ -17,6 +17,7 @@ import * as browse from "./browse";
 import * as search from "./search";
 import * as contents from "./contents";
 import * as milestones from "./milestones";
+import * as wiki from "./wiki";
 import * as forks from "./forks";
 import * as stars from "./stars";
 import * as insights from "./insights";
@@ -276,6 +277,16 @@ export function buildRouter(): Router<h.ApiHandler> {
       "/api/repos/:owner/:name/milestones/:id",
       milestones.deleteMilestone,
     )
+    .add("GET", "/api/repos/:owner/:name/wiki", wiki.listWikiPages)
+    .add("POST", "/api/repos/:owner/:name/wiki", wiki.createWikiPage)
+    .add("GET", "/api/repos/:owner/:name/wiki/:page", wiki.getWikiPage)
+    .add("PUT", "/api/repos/:owner/:name/wiki/:page", wiki.updateWikiPage)
+    .add("DELETE", "/api/repos/:owner/:name/wiki/:page", wiki.deleteWikiPage)
+    .add(
+      "GET",
+      "/api/repos/:owner/:name/wiki/:page/history",
+      wiki.getWikiHistory,
+    )
     .add("GET", "/api/repos/:owner/:name/labels", issues.listLabels)
     .add("GET", "/api/repos/:owner/:name/templates", templates.getTemplates)
     .add("PUT", "/api/repos/:owner/:name/issues/:number/pin", pins.pinIssue)
@@ -516,6 +527,9 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/:owner/:name/files", forms.writeFile)
     .add("POST", "/:owner/:name/files/delete", forms.deleteFile)
     .add("POST", "/:owner/:name/fork", forms.forkRepo)
+    .add("POST", "/:owner/:name/wiki", forms.createWikiPage)
+    .add("POST", "/:owner/:name/wiki/:page", forms.saveWikiPage)
+    .add("POST", "/:owner/:name/wiki/:page/delete", forms.deleteWikiPage)
     .add("POST", "/:owner/:name/milestones", forms.createMilestone)
     .add("POST", "/:owner/:name/milestones/edit", forms.updateMilestone)
     .add("POST", "/:owner/:name/milestones/state", forms.setMilestoneState)

@@ -796,6 +796,27 @@ events in the feed now carry those `labels`, `assignees`, `milestone`
 and `title` fields too. The issue page shows the entries among the
 comments, and the pull request page lists them under History.
 
+### Wiki
+
+Each repository has a wiki (the Wiki tab, `/<owner>/<name>/wiki`): pages
+of Markdown that its readers read and its writers edit, signed in with a
+token that writes (an archived repository's wiki only reads). A page is
+named by a slug made from its first title (`Getting started` ->
+`/wiki/getting-started`, accents dropped, at most 60 characters; `new` is
+taken by the page that makes pages, so a page titled "New" is `new-page`),
+and keeps it when its title changes, so links to it never break. The page
+named `home` is the one the wiki opens on; without it the wiki lists its
+pages.
+
+Every save is a new version, and names the version it was made from: a
+save made from an older one is refused (409), and the editor comes back
+with the text that was typed, so two writers never overwrite each other
+unawares. The text of the last 30 versions is kept and can be read back
+from a page's history. Deleting a page keeps its history, and a page made
+again under the same slug numbers on from it. A page holds at most 32 KiB
+of text, and a wiki at most 250 pages; each change is one catalog
+transaction (the page, its revision and the wiki's index).
+
 ### Insights
 
 `/<owner>/<name>/insights` (the Insights tab) shows a branch's commits by
@@ -1298,6 +1319,9 @@ route means an admin-scoped token is required.
 | `POST /:owner/:name/milestones/edit`                                    | session + CSRF       | form `csrf`, `id`, `title`/`shownTitle`, `dueOn`/`shownDueOn`, `description`/`shownDescription`: change what differs from what the page showed                                                                                                                                                                              |
 | `POST /:owner/:name/milestones/state`                                   | session + CSRF       | form `csrf`, `id`, `state`: close or reopen it                                                                                                                                                                                                                                                                              |
 | `POST /:owner/:name/milestones/delete`                                  | session + CSRF       | form `csrf`, `id`: delete it (already gone counts as done)                                                                                                                                                                                                                                                                  |
+| `POST /:owner/:name/wiki`                                               | session + CSRF       | form `csrf`, `title`, `body`, `message`: create a page; 303 to it                                                                                                                                                                                                                                                           |
+| `POST /:owner/:name/wiki/:page`                                         | session + CSRF       | form `csrf`, `title`, `body`, `message`, `version`: save the page; a stale save comes back with `error=wiki-stale`                                                                                                                                                                                                          |
+| `POST /:owner/:name/wiki/:page/delete`                                  | session + CSRF       | form `csrf`, `version`: delete the page; 303 to the wiki                                                                                                                                                                                                                                                                    |
 | `POST /:owner/:name/branch-rules`                                       | session + CSRF       | form `csrf`, `rules` (the `PUT .../branch-rules` JSON): replace the branch and tag rules (admins)                                                                                                                                                                                                                           |
 | `POST /:owner/:name/branch-rules/rule`                                  | session + CSRF       | form `csrf`, `shown` (the rules' digest), `pattern`, `requiredRole`, `allowForcePush`, `allowDelete`, `humans`, `agents`, `requiredChecks`, `requireResolvedThreads`, `requireCodeOwnerReview`, `requireUpToDate`, `keepStaleApprovals`: add the branch rule, or replace the one with that pattern (admins)                 |
 | `POST /:owner/:name/branch-rules/remove`                                | session + CSRF       | form `csrf`, `shown`, `pattern`: remove the branch rule with that pattern (admins)                                                                                                                                                                                                                                          |
@@ -1459,6 +1483,11 @@ route means an admin-scoped token is required.
 | `PATCH`/`DELETE /api/repos/:owner/:name/labels/:name`                   | write                | change `{ color?, description? }`; delete                                                                                                                                                                                                                                                                                   |
 | `GET`/`POST /api/repos/:owner/:name/milestones`                         | read / write         | list (`state`: open (default), closed or all; by due date) with `open` and `closed` issue counts; create `{ title, description?, dueOn? }` (YYYY-MM-DD)                                                                                                                                                                     |
 | `PATCH`/`DELETE /api/repos/:owner/:name/milestones/:id`                 | write                | change `{ title?, description?, dueOn? (null clears), state? }`; delete it (its issues keep none)                                                                                                                                                                                                                           |
+| `GET`/`POST /api/repos/:owner/:name/wiki`                               | read / write         | list `{ pages }` by title; create `{ title, body?, message? }` (201; its slug comes from the title, 409 when taken)                                                                                                                                                                                                         |
+| `GET /api/repos/:owner/:name/wiki/:page?version=`                       | read                 | a page `{ slug, title, body, version, updatedAt, updatedBy }`, or a kept version of it (with `current`)                                                                                                                                                                                                                     |
+| `GET /api/repos/:owner/:name/wiki/:page/history`                        | read                 | `{ slug, title, version, deleted, history }`: its last 30 changes, newest first (also for a deleted page)                                                                                                                                                                                                                   |
+| `PUT /api/repos/:owner/:name/wiki/:page`                                | write                | save `{ title, body, message?, version }` made from `version`; 409 when the page has changed since                                                                                                                                                                                                                          |
+| `DELETE /api/repos/:owner/:name/wiki/:page?version=`                    | write                | delete a page (from `version` when given: else any); its history stays                                                                                                                                                                                                                                                      |
 | `GET /api/repos/:owner/:name/commits/:sha/checks`                       | read                 | `ore/ci` and the posted checks on a commit                                                                                                                                                                                                                                                                                  |
 | `PUT /api/repos/:owner/:name/commits/:sha/checks/:name`                 | write                | post or update `<login>/<name>`: `{ status?, conclusion?, title?, summary?, detailsUrl?, annotations?: [{ path, line, endLine?, level?, message, title? }] }`                                                                                                                                                               |
 | `GET /api/repos/:owner/:name/commits/:sha/checks/:login/:name`          | read                 | one check with its annotations                                                                                                                                                                                                                                                                                              |
@@ -1919,6 +1948,7 @@ read for the ore-ci deploy.
 | 6bm  | Authenticator app codes and recovery codes                                                                        | done     |
 | 6bn  | Full-text search index of issues and pull requests                                                                | done     |
 | 6bo  | Repository insights: contributors and commits by week                                                             | done     |
+| 6bp  | Repository wiki with page history                                                                                 | done     |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; it will be

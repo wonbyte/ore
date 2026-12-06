@@ -13,7 +13,14 @@ import type { ApiError, Commit, Templates, TimelineEntry } from "./domain";
 import { AppRoute } from "./routes";
 
 export type Tab =
-  "code" | "pulls" | "issues" | "ci" | "activity" | "insights" | "settings";
+  | "code"
+  | "pulls"
+  | "issues"
+  | "ci"
+  | "activity"
+  | "wiki"
+  | "insights"
+  | "settings";
 
 // Hydration adopts the server's textarea, finds its controlled value
 // already equal and skips writing it, then drops the text child, which
@@ -130,6 +137,11 @@ export function repoHeader<Msg>(
               "Activity",
               AppRoute.Activity.href({ params: { owner, name }, search: {} }),
               "g y",
+            ),
+            tab(
+              "wiki",
+              "Wiki",
+              AppRoute.Wiki.href({ params: { owner, name }, search: {} }),
             ),
             tab(
               "insights",
@@ -333,6 +345,10 @@ const FORM_ERRORS: Record<string, string> = {
   "same-name": "The repository already has that name.",
   "fork-private": "A fork of a private repository must be private.",
   "milestone-exists": "A milestone with that title already exists.",
+  "wiki-exists":
+    "A page with that title (or one that names it the same way) already exists.",
+  "wiki-stale":
+    "Someone saved this page after you opened it. Your text is kept below, but the page now has their change: check it before you save again.",
   "release-exists": "That tag already has a release.",
   "fork-busy":
     "That repository is being forked by someone else right now. Try again shortly.",

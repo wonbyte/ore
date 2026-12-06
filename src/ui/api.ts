@@ -38,6 +38,9 @@ import {
   Comparison,
   Stargazers,
   Contributors,
+  WikiHistory,
+  WikiPage,
+  WikiPages,
   Forks,
   Starred,
   Subscription,
@@ -1254,6 +1257,72 @@ export class GetStargazers extends Query.Service<GetStargazers>()(
         ore.get(
           `${repoPath(owner, name)}/stargazers${query({ before: before?.toString() })}`,
           Stargazers,
+        );
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A repository's wiki pages. Never cached: a save from the editor lands
+// on these, which must show it.
+export class ListWikiPages extends Query.Service<ListWikiPages>()(
+  "ore/ListWikiPages",
+  {
+    args: RepoArgs,
+    success: WikiPages,
+    error: ApiError,
+    staleTime: "0 millis",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name }) =>
+        ore.get(`${repoPath(owner, name)}/wiki`, WikiPages);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+export class GetWikiPage extends Query.Service<GetWikiPage>()(
+  "ore/GetWikiPage",
+  {
+    args: {
+      ...RepoArgs,
+      page: Schema.String,
+      version: Schema.optional(Schema.Number),
+    },
+    success: WikiPage,
+    error: ApiError,
+    staleTime: "0 millis",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, page, version }) =>
+        ore.get(
+          `${repoPath(owner, name)}/wiki/${encodeURIComponent(page)}${query({ version: version?.toString() })}`,
+          WikiPage,
+        );
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+export class GetWikiHistory extends Query.Service<GetWikiHistory>()(
+  "ore/GetWikiHistory",
+  {
+    args: { ...RepoArgs, page: Schema.String },
+    success: WikiHistory,
+    error: ApiError,
+    staleTime: "0 millis",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, page }) =>
+        ore.get(
+          `${repoPath(owner, name)}/wiki/${encodeURIComponent(page)}/history`,
+          WikiHistory,
         );
     }),
   ).pipe(Layer.provide(Ore.layer));

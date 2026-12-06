@@ -54,7 +54,7 @@ function draftStore(): DraftStore | undefined {
   return (globalThis as { sessionStorage?: DraftStore }).sessionStorage;
 }
 
-const EditorText = Mount.make(
+export const EditorText = Mount.make(
   "EditorText",
   {
     args: { text: Schema.String, key: Schema.String, restore: Schema.Boolean },

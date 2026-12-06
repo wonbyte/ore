@@ -104,7 +104,12 @@ import {
   type ReleaseSummary,
   TRANSFER_FREEZE_MS,
   transferBlock,
+  type WikiChange,
+  type WikiEntry,
+  type WikiPageRecord,
+  type WikiRevision,
 } from "./model";
+import { MAX_WIKI_PAGES, WIKI_REVISIONS } from "./limits";
 import {
   byteLength,
   MAX_VALUE_BYTES,
@@ -3297,6 +3302,141 @@ export class Catalog {
 
   async deleteHookDeliveries(repo: RepoRef, id: string): Promise<void> {
     await this.#db.delete(keys.hookDeliveries(repo, id));
+  }
+
+  // ---- wiki ------------------------------------------------------------------
+
+  async getWikiIndex(repo: RepoRef): Promise<WikiEntry[]> {
+    return (
+      parse<WikiEntry[]>(await this.#db.get(keys.repoWiki(repo)))?.value ?? []
+    );
+  }
+
+  // A page, or its tombstone when deleted (`deleted`), or null if it never
+  // existed.
+  async getWikiPage(
+    repo: RepoRef,
+    slug: string,
+  ): Promise<WikiPageRecord | null> {
+    return (
+      parse<WikiPageRecord>(await this.#db.get(keys.wikiPage(repo, slug)))
+        ?.value ?? null
+    );
+  }
+
+  async getWikiRevision(
+    repo: RepoRef,
+    slug: string,
+    version: number,
+  ): Promise<WikiRevision | null> {
+    return (
+      parse<WikiRevision>(
+        await this.#db.get(keys.wikiRevision(repo, slug, version)),
+      )?.value ?? null
+    );
+  }
+
+  // Saves a page as one change: its record, the revision of the new
+  // version and its line in the index, committed together under the
+  // versions read, and the revision now WIKI_REVISIONS old deleted.
+  // `edit` sees the page as it is on every attempt (null if it never
+  // existed, a tombstone if deleted) and returns the new title and text,
+  // or throws an HttpError to refuse (a stale version, a page that
+  // exists when making one). `null` from it deletes the page instead.
+  async writeWikiPage(
+    repo: RepoRef,
+    slug: string,
+    by: string,
+    message: string,
+    edit: (current: WikiPageRecord | null) => WikiRevision | null,
+  ): Promise<WikiPageRecord> {
+    return withRetry(RETRIES, async () => {
+      const indexKey = keys.repoWiki(repo);
+      const pageKey = keys.wikiPage(repo, slug);
+      const [index, page] = await Promise.all([
+        this.#db.get(indexKey).then((raw) => parse<WikiEntry[]>(raw)),
+        this.#db.get(pageKey).then((raw) => parse<WikiPageRecord>(raw)),
+      ]);
+      const current = page?.value ?? null;
+      const next = edit(current);
+      const entries = (index?.value ?? []).filter(
+        (entry) => entry.slug !== slug,
+      );
+      const version = (current?.version ?? 0) + 1;
+      const at = new Date().toISOString();
+      const change: WikiChange = {
+        version,
+        title: next?.title ?? current?.title ?? slug,
+        at,
+        by,
+        message,
+        ...(next === null ? { deleted: true as const } : {}),
+      };
+      const history = [...(current?.history ?? []), change].slice(
+        -WIKI_REVISIONS,
+      );
+      let record: WikiPageRecord = {
+        slug,
+        title: change.title,
+        body: next?.body ?? "",
+        version,
+        updatedAt: at,
+        updatedBy: by,
+        history,
+        ...(next === null ? { deleted: true as const } : {}),
+      };
+      // The history is a summary: its oldest entries go first if titles
+      // and notes in wide scripts would take the record past its cap.
+      while (
+        record.history.length > 1 &&
+        byteLength(JSON.stringify(record)) > MAX_VALUE_BYTES
+      )
+        record = { ...record, history: record.history.slice(1) };
+      if (next !== null) {
+        if (entries.length >= MAX_WIKI_PAGES)
+          throw new HttpError(
+            "unprocessable",
+            `a wiki holds at most ${MAX_WIKI_PAGES} pages`,
+          );
+        entries.push({
+          slug,
+          title: record.title,
+          version,
+          updatedAt: at,
+          updatedBy: by,
+        });
+        entries.sort((a, b) =>
+          a.title.localeCompare(b.title, "en", { sensitivity: "base" }),
+        );
+        if (byteLength(JSON.stringify(entries)) > MAX_VALUE_BYTES)
+          throw new HttpError(
+            "unprocessable",
+            "the wiki's list of pages holds as much as it can",
+          );
+      }
+      const writes: CommitWrite[] = [
+        { key: indexKey, value: JSON.stringify(entries) },
+        { key: pageKey, value: JSON.stringify(record) },
+      ];
+      if (next !== null)
+        writes.push({
+          key: keys.wikiRevision(repo, slug, version),
+          value: JSON.stringify(next),
+        });
+      if (version > WIKI_REVISIONS)
+        writes.push({
+          key: keys.wikiRevision(repo, slug, version - WIKI_REVISIONS),
+          delete: true,
+        });
+      await this.#db.commit(
+        [
+          { key: indexKey, version: index?.version ?? null },
+          { key: pageKey, version: page?.version ?? null },
+        ],
+        writes,
+      );
+      return record;
+    });
   }
 
   // ---- milestones ------------------------------------------------------------

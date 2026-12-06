@@ -46,6 +46,9 @@
 //   {ore:repo:<owner>/<name>}:<generation>:pull:<n>:threads        ThreadIndex
 //   {ore:repo:<owner>/<name>}:<generation>:pull:<n>:thread:<id>    ThreadRecord (with its opening comment)
 //   {ore:repo:<owner>/<name>}:<generation>:pull:<n>:thread:<id>:<cid>  CommentRecord (a reply)
+//   {ore:repo:<owner>/<name>}:<generation>:wiki           WikiEntry[]: the wiki's pages, by title
+//   {ore:repo:<owner>/<name>}:<generation>:wiki:<slug>    WikiPageRecord (or the tombstone of a deleted page)
+//   {ore:repo:<owner>/<name>}:<generation>:wiki:<slug>:<v>  WikiRevision: the page as saved at version v
 //   {ore:explore}:recent                          ExploreEntry[]: recently active public repositories
 //   {ore:topic:<topic>}:repos                     ExploreEntry[]: public repositories under a topic
 //
@@ -458,6 +461,48 @@ export interface MilestoneIssue {
 }
 
 export const MAX_MILESTONES_PER_REPO = 100;
+
+// A wiki page in the wiki's index: what its list and sidebar show.
+export interface WikiEntry {
+  readonly slug: string;
+  readonly title: string;
+  readonly version: number;
+  readonly updatedAt: string;
+  readonly updatedBy: string;
+}
+
+// One saved version of a page, as its history lists it.
+export interface WikiChange {
+  readonly version: number;
+  readonly title: string;
+  readonly at: string;
+  readonly by: string;
+  readonly message: string;
+  // This version deleted the page (it has no text).
+  readonly deleted?: true;
+}
+
+// A wiki page: its slug (fixed when it is made, from its first title) and
+// its current version, with the last WIKI_REVISIONS changes. A deleted
+// page stays as a tombstone (`deleted`, no text) so a page made again
+// under its slug numbers its versions on from it, and never reuses a
+// revision's key.
+export interface WikiPageRecord {
+  readonly slug: string;
+  readonly title: string;
+  readonly body: string;
+  readonly version: number;
+  readonly updatedAt: string;
+  readonly updatedBy: string;
+  readonly history: readonly WikiChange[];
+  readonly deleted?: true;
+}
+
+// The text of a page at one version.
+export interface WikiRevision {
+  readonly title: string;
+  readonly body: string;
+}
 export const MAX_BASE_MERGES = 20;
 export const MAX_REVIEWERS = 15;
 export const MAX_TEAM_REVIEWERS = 5;
@@ -1116,6 +1161,12 @@ export const keys = {
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:hooks`,
   hookDeliveries: (repo: RepoRef, id: string) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:hook:${id}:deliveries`,
+  repoWiki: (repo: RepoRef) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:wiki`,
+  wikiPage: (repo: RepoRef, slug: string) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:wiki:${slug}`,
+  wikiRevision: (repo: RepoRef, slug: string, version: number) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:wiki:${slug}:${version}`,
   repoMilestones: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:milestones`,
   milestoneIssues: (repo: RepoRef, id: string) =>

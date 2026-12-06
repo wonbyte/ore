@@ -29,6 +29,12 @@ import { ForkPage, ForksPage } from "./pages/Fork";
 import { MilestonesPage } from "./pages/Milestones";
 import { SavedRepliesPage } from "./pages/SavedReplies";
 import { InsightsPage } from "./pages/Insights";
+import {
+  WikiEditPage,
+  WikiHistoryPage,
+  WikiHomePage,
+  WikiPageView,
+} from "./pages/Wiki";
 import { StargazersPage, StarsPage } from "./pages/Stars";
 import { ExplorePage } from "./pages/Explore";
 import { SiteSearchPage } from "./pages/SiteSearch";
@@ -431,6 +437,39 @@ export const App = Html.component({
               StargazersPage(h, {
                 key: AppRoute.print(r),
                 props: { ...r.params, before: r.search.before },
+              }),
+            Wiki: (r) =>
+              WikiHomePage(h, {
+                key: AppRoute.print(r),
+                props: { ...r.params, done: r.search.done },
+              }),
+            WikiNew: (r) =>
+              WikiEditPage(h, {
+                key: AppRoute.print(r),
+                props: {
+                  ...r.params,
+                  title: r.search.title,
+                  error: r.search.error,
+                },
+              }),
+            WikiPage: (r) =>
+              WikiPageView(h, {
+                key: AppRoute.print(r),
+                props: {
+                  ...r.params,
+                  version: r.search.version,
+                  error: r.search.error,
+                },
+              }),
+            WikiEdit: (r) =>
+              WikiEditPage(h, {
+                key: AppRoute.print(r),
+                props: { ...r.params, error: r.search.error },
+              }),
+            WikiHistory: (r) =>
+              WikiHistoryPage(h, {
+                key: AppRoute.print(r),
+                props: r.params,
               }),
             Insights: (r) =>
               InsightsPage(h, {
