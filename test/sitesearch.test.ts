@@ -289,12 +289,9 @@ describe("search", () => {
       token: owner.token,
       body: { state: "closed" },
     });
-    for (let at = 0; at < SCAN; at += 10)
-      await Promise.all(
-        Array.from({ length: 10 }, (_, i) =>
-          issue(owner, repo, `Filler ${at + i}`),
-        ),
-      );
+    // One at a time: concurrent creates contend on the issue counter and
+    // can run out of retries on a slow runner.
+    for (let at = 0; at < SCAN; at++) await issue(owner, repo, `Filler ${at}`);
     const page = await search(
       q(`repo:${repo} is:closed`, "&type=issues"),
       owner,
