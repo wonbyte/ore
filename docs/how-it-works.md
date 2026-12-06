@@ -1338,6 +1338,15 @@ The container receives the secret and host key when it starts; after
 either is rotated, the next connection restarts it with the new values,
 ending connections still open.
 
+Right after a deploy creates or rolls out the container application,
+starting the container fails with "There is no container instance that
+can be provided to this Durable Object, try again later" until
+Cloudflare places an instance, which can take a few minutes. A
+connection is held for up to a minute while the gateway retries, so a
+client sees a slow first connection rather than a closed one; past that
+it is closed, and `ssh gateway: no container` in the Worker's logs gives
+the last error.
+
 Clone with `git clone ssh://git@<host>:<port>/<owner>/<name>.git`.
 `scripts/e2e.sh` runs `ore-ssh` beside `wrangler dev` and clones, pushes
 and deletes over real SSH whenever Go and OpenSSH are installed;
