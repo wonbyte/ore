@@ -60,7 +60,7 @@ jobs:
         if: github.event_name == 'push' && inputs.after_deploy != true
         env:
           BEFORE: ${{ github.event.before }}
-          DEPLOYED_BY_GITHUB: '^(ci/|src/ci/(contract|sealed|config)\.ts$)'
+          DEPLOYED_BY_GITHUB: '^(ci/|ssh/|scripts/ssh-image-tag\.mjs$|src/ci/(contract|sealed|config)\.ts$)'
         run: |
           if [ -n "${BEFORE}" ] && [ "${BEFORE}" != "0000000000000000000000000000000000000000" ] \
             && git diff --name-only "${BEFORE}" "${GITHUB_SHA}" | grep -qE "${DEPLOYED_BY_GITHUB}"; then

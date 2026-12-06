@@ -4,11 +4,15 @@
 // go.sum and the Go sources), so the tag changes exactly when the image
 // would.
 //
-// GitHub builds and pushes registry.cloudflare.com/ore-ssh:<tag>
-// (.github/workflows/ssh-image.yml); wrangler.jsonc's production
-// environment names that tag, and ci/test/ssh-image.test.ts checks the
-// two agree. A deploy then only references the image, so ore's own
-// pipeline, which has no Docker, can deploy the gateway too.
+// GitHub's Deploy workflow builds and pushes
+// registry.cloudflare.com/ore-ssh:<tag> before it deploys, and handles
+// every commit that changes ssh/; wrangler.jsonc's production environment
+// names that tag, and ci/test/ssh-image.test.ts checks the two agree. A
+// deploy then only references the image, so ore's own pipeline, which
+// has no Docker, can deploy the gateway too.
+//
+// A change to ssh/ (Dependabot's included) must also set the new tag in
+// wrangler.jsonc: run this script and paste its output there.
 
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";

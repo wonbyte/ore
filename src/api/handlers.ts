@@ -211,17 +211,26 @@ export async function loadRepo(
   return { principal, repo, role };
 }
 
-// `forkedFrom` is the source's full name, given only to callers who can
-// read the source: a private source's name is not the fork's to tell.
-// The SSH clone address, while the gateway is on and SSH_HOST names the
-// host clients reach it on (Spectrum's port 22).
+// The SSH clone address, while the gateway can answer (it is on and its
+// container is bound, as src/ssh/container.ts's handleConnect requires)
+// and SSH_HOST names the host clients reach it on (Spectrum's port 22).
 function sshCloneUrl(env: Env, repo: RepoRecord): { sshUrl?: string } {
-  const host = (env as { SSH_HOST?: string }).SSH_HOST;
-  if (host === undefined || host === "" || sshGatewayConfig(env) === null)
+  const { SSH_HOST: host, SSH_GATEWAY_CONTAINER: container } = env as {
+    SSH_HOST?: string;
+    SSH_GATEWAY_CONTAINER?: unknown;
+  };
+  if (
+    host === undefined ||
+    host === "" ||
+    container === undefined ||
+    sshGatewayConfig(env) === null
+  )
     return {};
   return { sshUrl: `ssh://git@${host}/${repo.owner}/${repo.name}.git` };
 }
 
+// `forkedFrom` is the source's full name, given only to callers who can
+// read the source: a private source's name is not the fork's to tell.
 function repoView(
   repo: RepoRecord,
   env: Env,

@@ -282,16 +282,20 @@ describe("the SSH clone address", () => {
     return (await response.json()) as { cloneUrl: string; sshUrl?: string };
   }
 
-  it("is given only while the gateway is on and SSH_HOST is set", async () => {
+  it("is given only while the gateway can answer and SSH_HOST is set", async () => {
     const user = await createUser();
     const name = await createRepo(user);
     const host = { SSH_HOST: "ssh.ore.test" };
-    expect((await repoAs(user, name, { ...ON, ...host } as Env)).sshUrl).toBe(
+    // A stand-in binding: only its presence is read.
+    const bound = { SSH_GATEWAY_CONTAINER: {} };
+    const url = async (extra: object) =>
+      (await repoAs(user, name, { ...env, ...extra } as Env)).sshUrl;
+    expect(await url({ ...ON, ...host, ...bound })).toBe(
       `ssh://git@ssh.ore.test/${user.login}/${name}.git`,
     );
-    expect((await repoAs(user, name, ON)).sshUrl).toBeUndefined();
-    expect(
-      (await repoAs(user, name, { ...env, ...host } as Env)).sshUrl,
-    ).toBeUndefined();
+    expect(await url({ ...ON, ...bound })).toBeUndefined();
+    // No container: every connection would be closed, so no address.
+    expect(await url({ ...ON, ...host })).toBeUndefined();
+    expect(await url({ ...host, ...bound })).toBeUndefined();
   });
 });

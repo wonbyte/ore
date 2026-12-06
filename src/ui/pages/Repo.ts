@@ -198,7 +198,7 @@ function stars<Msg>(
 }
 
 // The clone address. With SSH on, two radio buttons switch between the
-// HTTPS and SSH addresses in CSS alone (.clone:has(...)), so the choice
+// HTTPS and SSH addresses in CSS alone (.clone-choice:has(...)), so the choice
 // needs no state and the address stays selectable with one click.
 function cloneBox<Msg>(h: Html.H<Msg>, https: string, ssh: string | undefined) {
   if (ssh === undefined)

@@ -16,10 +16,11 @@ ARG NODE_VERSION=26.14.0
 ARG NODE_SHA256=a7fa9204c3f21869de0e3e6658ad8fbd119ade99de373d5791c3b72a7f34341c
 # Node.js 26's Linux binaries link against libatomic.so.1, which the base
 # image (Ubuntu) does not ship; the first build failed without it. git-lfs
-# lets pipelines (ore's own e2e) use Git LFS.
+# lets pipelines (ore's own e2e) use Git LFS, and openssh-client lets them
+# use git over SSH (ore's own smoke test checks ssh.wonbyte.dev with it).
 RUN set -eux; \
     apt-get update; \
-    apt-get install -y --no-install-recommends libatomic1 git-lfs; \
+    apt-get install -y --no-install-recommends libatomic1 git-lfs openssh-client; \
     rm -rf /var/lib/apt/lists/*; \
     curl -fsSL --retry 3 -o /tmp/node.tar.gz \
       "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.gz"; \

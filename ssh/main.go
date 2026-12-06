@@ -139,6 +139,15 @@ func (s *server) checkKey(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permis
 	if err != nil {
 		// The fingerprint, as ssh-keygen prints it, and ore's reason.
 		log.Printf("ore-ssh: key refused fingerprint=%s reason=%q", ssh.FingerprintSHA256(key), err.Error())
+		if !keyAnswer(err) {
+			// ore did not answer about the key (unreachable, a rotated
+			// secret, a skewed clock): say so, rather than letting the
+			// client believe its key is unknown.
+			return nil, &ssh.BannerError{
+				Err:     errors.New("key lookup failed"),
+				Message: lookupFailedBanner,
+			}
+		}
 		return nil, errors.New("key not accepted")
 	}
 	return &ssh.Permissions{Extensions: map[string]string{"digest": digest, "login": login}}, nil
@@ -272,4 +281,23 @@ func (s *server) exec(ctx context.Context, perms *ssh.Permissions, protocol, com
 		return 128
 	}
 	return 0
+}
+
+// The banner a client sees when ore could not be asked about its key. The
+// deploy's smoke test looks for "could not check" to tell this apart from
+// an unknown key.
+const lookupFailedBanner = "ore: could not check your key right now; try again shortly.\r\n"
+
+// keyAnswer reports whether err is ore's answer about the key itself (an
+// unknown, revoked or orphaned key), as opposed to a failure to ask.
+func keyAnswer(err error) bool {
+	var r *refusal
+	if !errors.As(err, &r) || r.status != http.StatusUnauthorized {
+		return false
+	}
+	switch r.reason {
+	case "unknown SSH key", "SSH key belongs to a deleted user", "revoked SSH key":
+		return true
+	}
+	return false
 }

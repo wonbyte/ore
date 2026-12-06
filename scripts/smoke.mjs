@@ -159,25 +159,25 @@ const hasOpenSsh = ["ssh", "ssh-keyscan", "ssh-keygen"].every(
   (tool) => spawnSync(tool, ["-V"], { stdio: "ignore" }).error === undefined,
 );
 if (sshHost !== "" && !hasOpenSsh) {
-  console.log(
-    `::warning title=SSH not checked::WARNING: OpenSSH is not installed here, so git over SSH at ${sshHost} was not checked.`,
-  );
+  // Asked to check SSH and unable to: that is a failure, not a pass.
+  check("OpenSSH is installed to check SSH", false, sshHost);
 } else if (sshHost !== "") {
   // A cold container takes a few seconds to start, so the host key is
-  // asked for a few times before the check fails.
+  // asked for a few times before the check fails. The whole SSH check
+  // stays under two minutes, inside the smoke step's limit.
   let scanned = "";
-  for (let attempt = 1; attempt <= 6 && scanned === ""; attempt += 1) {
+  for (let attempt = 1; attempt <= 4 && scanned === ""; attempt += 1) {
     const scan = spawnSync(
       "ssh-keyscan",
-      ["-T", "20", "-t", "ed25519", sshHost],
-      { encoding: "utf8", timeout: 30_000 },
+      ["-T", "10", "-t", "ed25519", sshHost],
+      { encoding: "utf8", timeout: 15_000 },
     );
     scanned =
       (scan.stdout ?? "")
         .split("\n")
         .find((line) => line.startsWith(`${sshHost} ssh-ed25519 `)) ?? "";
-    if (scanned === "" && attempt < 6)
-      await new Promise((resolve) => setTimeout(resolve, 5_000));
+    if (scanned === "" && attempt < 4)
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
   }
   const hostKey = scanned.split(" ").slice(1, 3).join(" ");
   check("SSH host answers with a host key", hostKey !== "", sshHost);
@@ -192,9 +192,12 @@ if (sshHost !== "" && !hasOpenSsh) {
     const dir = mkdtempSync(join(tmpdir(), "smoke-ssh-"));
     try {
       const key = join(dir, "id");
-      spawnSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", key], {
-        stdio: "ignore",
-      });
+      const made = spawnSync(
+        "ssh-keygen",
+        ["-q", "-t", "ed25519", "-N", "", "-f", key],
+        { stdio: "ignore" },
+      );
+      check("a throwaway SSH key is made", made.status === 0, key);
       const attempt = spawnSync(
         "ssh",
         [
@@ -209,16 +212,25 @@ if (sshHost !== "" && !hasOpenSsh) {
           "-o",
           `UserKnownHostsFile=${join(dir, "known_hosts")}`,
           "-o",
-          "ConnectTimeout=20",
+          "ConnectTimeout=15",
           `git@${sshHost}`,
           "git-upload-pack 'nobody/nothing.git'",
         ],
-        { encoding: "utf8", timeout: 60_000 },
+        { encoding: "utf8", timeout: 30_000 },
+      );
+      // Refused as unknown, after ore was asked: the gateway sends a
+      // "could not check" banner instead when it could not ask ore (a
+      // rotated secret, ore unreachable), and that must fail here.
+      const said = attempt.stderr ?? "";
+      check(
+        "SSH asks ore about keys",
+        made.status === 0 && !/could not check/.test(said),
+        said.trim().split("\n")[0] ?? "",
       );
       check(
         "SSH refuses a key that belongs to no one",
-        /Permission denied \(publickey\)/.test(attempt.stderr ?? ""),
-        (attempt.stderr ?? "").trim().split("\n").pop() ?? "",
+        made.status === 0 && /Permission denied \(publickey\)/.test(said),
+        said.trim().split("\n").pop() ?? "",
       );
     } finally {
       rmSync(dir, { recursive: true, force: true });

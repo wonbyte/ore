@@ -7,12 +7,13 @@
 # longer runs on every push. It runs only:
 #
 #   - on a push to main that changes what ore-ci is built from (ci/ and
-#     the two files it imports from src/ci), or the pipeline file parser
-#     (src/ci/config.ts). ore-ci's container image needs Docker, which
-#     ore's CI steps do not have, so GitHub builds it; and a new parser
-#     must be live before ore reads a pipeline file that uses it. These
-#     paths must match DEPLOYED_BY_GITHUB in ore-on-ore.yml. After the
-#     deploy, the sync job pushes the commit to ore;
+#     the two files it imports from src/ci), the pipeline file parser
+#     (src/ci/config.ts), or ore-ssh's image (ssh/ and the script that
+#     names its tag). Container images need Docker, which ore's CI steps
+#     do not have, so GitHub builds them; and a new parser must be live
+#     before ore reads a pipeline file that uses it. These paths must
+#     match DEPLOYED_BY_GITHUB in ore-on-ore.yml. After the deploy, the
+#     sync job pushes the commit to ore;
 #   - by hand ("Run workflow"), to redeploy or deploy both Workers when
 #     ore's own pipeline cannot.
 #
@@ -45,6 +46,8 @@ on:
       - "src/ci/contract.ts"
       - "src/ci/sealed.ts"
       - "src/ci/config.ts"
+      - "ssh/**"
+      - "scripts/ssh-image-tag.mjs"
   # Adds a "Run workflow" button, for deploying by hand.
   workflow_dispatch:
 
@@ -81,6 +84,18 @@ jobs:
             ci/package-lock.json
       - run: npm ci
       - run: npm ci --prefix ci
+
+      # The SSH gateway's image, named by wrangler.jsonc as
+      # registry.cloudflare.com/ore-ssh:<tag>, must exist before the
+      # deploy references it. Its tag is a digest of its sources, so
+      # pushing again an unchanged tag pushes the same image.
+      - name: Build and push ore-ssh
+        run: |
+          tag="$(node scripts/ssh-image-tag.mjs)"
+          npx wrangler containers build ssh -t "ore-ssh:${tag}" -p
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
       - name: Deploy to production
         run: scripts/deploy.sh production

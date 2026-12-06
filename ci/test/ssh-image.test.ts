@@ -1,7 +1,7 @@
 // The production config names ore-ssh's image by a tag derived from what
-// the image is built from (scripts/ssh-image-tag.mjs). GitHub pushes that
-// tag (.github/workflows/ssh-image.yml); a change to ssh/ that left the
-// config on the old tag would deploy the old gateway.
+// the image is built from (scripts/ssh-image-tag.mjs). GitHub's Deploy
+// workflow pushes that tag; a change to ssh/ that left the config on the
+// old tag would deploy the old gateway.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";

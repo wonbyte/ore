@@ -1728,11 +1728,12 @@ refuses every `OreSSH` credential:
 2. The container and its Durable Object in the environment's
    configuration. Production names a prebuilt image,
    `registry.cloudflare.com/ore-ssh:<tag>`, so a deploy needs no Docker:
-   `.github/workflows/ssh-image.yml` builds and pushes it whenever ssh/
-   changes (on the pull request, before the merge deploys), the tag is
+   GitHub's Deploy workflow builds and pushes it before deploying, and
+   handles every commit that changes ssh/. The tag is
    `node scripts/ssh-image-tag.mjs` (a digest of the image's sources), and
    `ci/test/ssh-image.test.ts` fails while wrangler.jsonc names another
-   tag. Locally the image can be built from the Dockerfile:
+   tag, so a change to ssh/ (Dependabot's too) must also paste the new
+   tag there. Locally the image can be built from the Dockerfile:
 
    ```jsonc
    "containers": [
