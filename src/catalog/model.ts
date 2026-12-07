@@ -848,6 +848,27 @@ export const RESERVED_OWNER_NAMES: ReadonlySet<string> = new Set([
   "work",
 ]);
 
+// A user's email: a verified address and what ore sends to it
+// (src/api/email.ts). An address is set only once its code is entered.
+export type EmailNotify = "participating" | "all" | "off";
+
+export interface EmailSettings {
+  readonly address: string | null;
+  readonly verifiedAt: string | null;
+  // "participating": mentions, review requests and the threads the user
+  // takes part in; "all": also everything in the repositories they watch.
+  readonly notify: EmailNotify;
+  // An address waiting for its code: the code's HMAC, when it ends, how
+  // many wrong tries it has had, and when it was sent (for resending).
+  readonly pending?: {
+    readonly address: string;
+    readonly hash: string;
+    readonly expiresAt: string;
+    readonly sentAt: string;
+    readonly tries: number;
+  };
+}
+
 // One entry of a user's session index: enough to prune without reading
 // each session.
 export interface SessionEntry {
@@ -1231,6 +1252,7 @@ export const keys = {
   userPats: (login: string) => `{ore:user:${login}}:pats`,
   pat: (id: string) => `{ore:pat:${id}}`,
   userGithub: (login: string) => `{ore:user:${login}}:github`,
+  userEmail: (login: string) => `{ore:user:${login}}:email`,
   github: (id: string) => `{ore:github:${id}}`,
   userSshKeys: (login: string) => `{ore:user:${login}}:ssh-keys`,
   sshKey: (digest: string) => `{ore:ssh-key:${digest}}`,

@@ -42,6 +42,7 @@ import * as passkeys from "./passkeys";
 import * as totp from "./totp";
 import * as searchindex from "./searchindex";
 import * as invites from "./invites";
+import * as email from "./email";
 import { Router } from "./router";
 
 export function buildRouter(): Router<h.ApiHandler> {
@@ -59,6 +60,11 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("POST", "/join/github", invites.joinWithGithub)
     .add("POST", "/api/join/check", invites.checkInvite)
     .add("GET", "/api/invites", invites.listInvites)
+    .add("GET", "/api/user/email", email.getEmail)
+    .add("PUT", "/api/user/email", email.setEmail)
+    .add("PATCH", "/api/user/email", email.setEmailNotify)
+    .add("DELETE", "/api/user/email", email.deleteEmail)
+    .add("POST", "/api/user/email/verify", email.verifyEmail)
     .add("POST", "/api/invites", invites.createInvite)
     .add("DELETE", "/api/invites/:id", invites.revokeInvite)
     .add("GET", "/api/auth/passkey-options", passkeys.signinOptions)
@@ -564,6 +570,10 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/settings/notifications/read", forms.markNotificationsRead)
     .add("POST", "/settings/tokens/:token/revoke", forms.revokeToken)
     .add("POST", "/settings/invitations", forms.createInvite)
+    .add("POST", "/settings/email", forms.setEmail)
+    .add("POST", "/settings/email/verify", forms.verifyEmail)
+    .add("POST", "/settings/email/notify", forms.setEmailNotify)
+    .add("POST", "/settings/email/delete", forms.deleteEmail)
     .add("POST", "/settings/invitations/:token/revoke", forms.revokeInvite)
     .add("POST", "/settings/keys", forms.addSshKey)
     .add("POST", "/settings/keys/:key/delete", forms.deleteSshKey)

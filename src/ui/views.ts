@@ -393,6 +393,14 @@ const FORM_ERRORS: Record<string, string> = {
   "transfer-refused":
     "The issue cannot move there: name another repository of the same owner (a private repository's issues cannot move to a public one).",
   "too-many-pins": "As many issues are pinned as may be: unpin one first.",
+  "email-invalid": "That is not an email address.",
+  "email-code":
+    "That code is not right. Check the latest email from ore, or send a new code.",
+  "email-wait":
+    "A code was just sent, or too many wrong codes were tried: wait a minute, then send a new code.",
+  "email-failed": "The email could not be sent. Try again in a few minutes.",
+  "email-off": "Email is not set up on this server.",
+  "email-none": "No code is waiting, or it ended: send a new code.",
   "not-confirmed":
     "Type the repository's full name, owner/name, to confirm deleting it.",
   "ref-refused":

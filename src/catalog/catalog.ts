@@ -42,6 +42,7 @@ import {
   type CiSecretIndex,
   type GithubLink,
   type InviteRecord,
+  type EmailSettings,
   type SshKeyClaim,
   type SshKeyRecord,
   MAX_SSH_KEYS_PER_USER,
@@ -739,6 +740,36 @@ export class Catalog {
     if (login === null) return null;
     const link = await this.getGithubLink(login.value);
     return link?.id === githubId ? { login: login.value, link } : null;
+  }
+
+  // ---- email ---------------------------------------------------------------
+
+  async getEmailSettings(login: string): Promise<EmailSettings> {
+    return (
+      parse<EmailSettings>(await this.#db.get(keys.userEmail(login)))
+        ?.value ?? { address: null, verifiedAt: null, notify: "participating" }
+    );
+  }
+
+  // Applies `change` to the settings, retrying a conflicting write; the
+  // change may throw to refuse. Answers the settings written.
+  async updateEmailSettings(
+    login: string,
+    change: (current: EmailSettings) => EmailSettings,
+  ): Promise<EmailSettings> {
+    return withRetry(RETRIES, async () => {
+      const key = keys.userEmail(login);
+      const current = parse<EmailSettings>(await this.#db.get(key));
+      const next = change(
+        current?.value ?? {
+          address: null,
+          verifiedAt: null,
+          notify: "participating",
+        },
+      );
+      await this.#db.put(key, JSON.stringify(next), writeOptions(current));
+      return next;
+    });
   }
 
   async getGithubLink(login: string): Promise<GithubLink | null> {

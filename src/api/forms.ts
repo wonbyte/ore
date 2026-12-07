@@ -54,6 +54,7 @@ import * as sshkeys from "./sshkeys";
 import * as passkeys from "./passkeys";
 import * as totp from "./totp";
 import * as invites from "./invites";
+import * as email from "./email";
 import { readForm, redirect, sameOrigin } from "./session";
 
 // Room for an issue body (32 KiB) URL-encoded, with the other fields.
@@ -123,7 +124,13 @@ export type FormError =
   | "no-passkey"
   | "totp-invalid"
   | "totp-exists"
-  | "transfer-refused";
+  | "transfer-refused"
+  | "email-invalid"
+  | "email-code"
+  | "email-wait"
+  | "email-failed"
+  | "email-off"
+  | "email-none";
 
 function errorCode(status: number): FormError | null {
   switch (status) {
@@ -2000,6 +2007,57 @@ export const revokeInvite = formRoute({
   body: () => ({}),
   back: () => "/settings",
   done: () => "/settings?done=invite-revoked",
+});
+
+// Email (src/api/email.ts), on /settings.
+const emailRefusal = (
+  status: number,
+  message: string,
+): FormError | undefined =>
+  status === 429
+    ? "email-wait"
+    : status === 502
+      ? "email-failed"
+      : status === 409 && /not set up/.test(message)
+        ? "email-off"
+        : status === 409
+          ? "email-none"
+          : undefined;
+
+// POST /settings/email: send a code to an address.
+export const setEmail = formRoute({
+  handler: email.setEmail,
+  body: (form) => ({ address: (form.get("address") ?? "").trim() }),
+  back: () => "/settings",
+  done: () => "/settings?done=email-sent",
+  refusal: (status, message) =>
+    status === 422 ? "email-invalid" : emailRefusal(status, message),
+});
+
+// POST /settings/email/verify: enter the code.
+export const verifyEmail = formRoute({
+  handler: email.verifyEmail,
+  body: (form) => ({ code: (form.get("code") ?? "").replace(/\s/g, "") }),
+  back: () => "/settings",
+  done: () => "/settings?done=email-verified",
+  refusal: (status, message) =>
+    status === 422 ? "email-code" : emailRefusal(status, message),
+});
+
+// POST /settings/email/notify: what to send.
+export const setEmailNotify = formRoute({
+  handler: email.setEmailNotify,
+  body: (form) => ({ notify: form.get("notify") ?? "" }),
+  back: () => "/settings",
+  done: () => "/settings?done=email-notify",
+});
+
+// POST /settings/email/delete: forget the address.
+export const deleteEmail = formRoute({
+  handler: email.deleteEmail,
+  body: () => ({}),
+  back: () => "/settings",
+  done: () => "/settings?done=email-deleted",
 });
 
 // POST /settings/keys: add an SSH key.

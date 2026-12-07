@@ -10,6 +10,7 @@ import {
   ApiError,
   AuthProviders,
   Invites,
+  EmailSettings,
   Blame,
   SearchResults,
   Blob,
@@ -263,6 +264,20 @@ export class ListSavedReplies extends Query.Service<ListSavedReplies>()(
     Effect.gen(function* () {
       const ore = yield* Ore;
       return () => ore.get("/user/replies", SavedReplies);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// The viewer's email settings.
+export class GetEmail extends Query.Service<GetEmail>()("ore/GetEmail", {
+  success: EmailSettings,
+  error: ApiError,
+  staleTime: "0 millis",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return () => ore.get("/user/email", EmailSettings);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

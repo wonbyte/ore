@@ -15,6 +15,11 @@
 //   the messages that fed it; an entry already as new as the event is left
 //   alone, so a retry neither repeats nor re-marks a read entry unread.
 // - Events for a repository that is gone or re-created are dropped.
+// - Email (src/mail.ts): once an inbox is written, each entry that was new
+//   to it is emailed to the user's verified address, as their settings
+//   ask ("participating" skips what only watching brought). A retried
+//   message finds its entries already there and sends nothing again; a
+//   failed send is logged and not retried.
 
 import type { Catalog } from "../catalog/catalog";
 import {
@@ -26,6 +31,7 @@ import {
 import { roleAtLeast } from "../git/policy";
 import { MAX_MENTIONS } from "../mentions";
 import { log } from "../log";
+import { notificationMail, type Mailer } from "../mail";
 import type { IssueAction, IssueEvent } from "./issue";
 import type { PullRequestAction, PullRequestEvent } from "./pull";
 
@@ -107,17 +113,38 @@ export function threadId(
   return `${owner}/${name}/${kind}/${number}`;
 }
 
+// Where email goes from, when it is set up.
+export interface MailSetup {
+  readonly mailer: Mailer;
+  // PUBLIC_URL, for links, and its host, for thread ids.
+  readonly base: string;
+}
+
+// Emails sent at once.
+const MAIL_SENDERS = 4;
+
+interface Source {
+  readonly entry: NotificationEntry;
+  readonly repo: RepoRecord;
+  readonly commentId: string | undefined;
+}
+
 // Delivers a batch's issue and pull request events. Answers the messages
 // to retry: those whose inboxes could not all be written.
 export async function notifyThreads(
   catalog: Catalog,
   items: readonly ThreadMessage[],
+  mail: MailSetup | null = null,
 ): Promise<Set<Message<unknown>>> {
   const repos = new Map<string, Promise<RepoRecord | null>>();
   const access = new Map<string, Reader>();
   const inboxes = new Map<
     string,
-    { entries: NotificationEntry[]; messages: Set<Message<unknown>> }
+    {
+      entries: NotificationEntry[];
+      sources: Source[];
+      messages: Set<Message<unknown>>;
+    }
   >();
   const failed = new Set<Message<unknown>>();
   for (const { event, message } of items) {
@@ -300,10 +327,19 @@ export async function notifyThreads(
         };
         let inbox = inboxes.get(login);
         if (inbox === undefined) {
-          inbox = { entries: [], messages: new Set() };
+          inbox = { entries: [], sources: [], messages: new Set() };
           inboxes.set(login, inbox);
         }
         inbox.entries.push(entry);
+        inbox.sources.push({
+          entry,
+          repo,
+          // An issue's comment is quoted in the email.
+          commentId:
+            event.type === "issue" && typeof event.commentId === "string"
+              ? event.commentId
+              : undefined,
+        });
         inbox.messages.add(message);
       }
     } catch (error) {
@@ -318,13 +354,19 @@ export async function notifyThreads(
   }
   // A few inboxes at a time: each is its own key.
   const pending = [...inboxes];
+  const outbox: { login: string; sources: Source[] }[] = [];
   const write = async () => {
     for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
       const [login, inbox] = next;
       try {
-        await catalog.updateNotifications(login, (current) =>
-          merge(current, inbox.entries),
-        );
+        let added: ReadonlySet<NotificationEntry> = new Set();
+        await catalog.updateNotifications(login, (current) => {
+          added = fresh(current, inbox.entries);
+          return merge(current, inbox.entries);
+        });
+        const sources = inbox.sources.filter(({ entry }) => added.has(entry));
+        if (mail !== null && sources.length > 0)
+          outbox.push({ login, sources });
       } catch (error) {
         log("error", "events.inbox_failed", {
           login,
@@ -335,7 +377,89 @@ export async function notifyThreads(
     }
   };
   await Promise.all(Array.from({ length: INBOX_WRITERS }, write));
+  if (mail !== null && outbox.length > 0) await sendMail(catalog, mail, outbox);
   return failed;
+}
+
+// The entries `merge` would take from `incoming`: those new to the inbox.
+export function fresh(
+  current: readonly NotificationEntry[],
+  incoming: readonly NotificationEntry[],
+): Set<NotificationEntry> {
+  const thread = (entry: NotificationEntry) =>
+    `${entry.generation}/${entry.kind}/${entry.number}`;
+  const latest = new Map(current.map((entry) => [thread(entry), entry]));
+  const out = new Set<NotificationEntry>();
+  for (const entry of incoming) {
+    const known = latest.get(thread(entry));
+    if (
+      known !== undefined &&
+      (known.at > entry.at ||
+        (known.at === entry.at &&
+          known.action === entry.action &&
+          known.by === entry.by))
+    )
+      continue;
+    out.add(entry);
+    latest.set(thread(entry), entry);
+  }
+  return out;
+}
+
+// Emails the new entries to those who asked for them. Never throws: a
+// failure is logged, and the inboxes already hold everything.
+async function sendMail(
+  catalog: Catalog,
+  mail: MailSetup,
+  outbox: readonly { login: string; sources: Source[] }[],
+): Promise<void> {
+  const host = new URL(mail.base).host;
+  const jobs: { to: string; source: Source }[] = [];
+  await Promise.all(
+    outbox.map(async ({ login, sources }) => {
+      try {
+        const settings = await catalog.getEmailSettings(login);
+        if (settings.address === null || settings.notify === "off") return;
+        for (const source of sources)
+          if (settings.notify === "all" || source.entry.reason !== "watching")
+            jobs.push({ to: settings.address, source });
+      } catch (error) {
+        log("error", "email.settings_failed", {
+          login,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }),
+  );
+  const send = async () => {
+    for (let job = jobs.pop(); job !== undefined; job = jobs.pop()) {
+      const { entry, repo, commentId } = job.source;
+      try {
+        const comment =
+          commentId === undefined
+            ? null
+            : await catalog.getIssueComment(repo, entry.number, commentId);
+        await mail.mailer(
+          notificationMail(
+            job.to,
+            entry,
+            mail.base,
+            host,
+            comment?.body ?? null,
+          ),
+        );
+      } catch (error) {
+        log("error", "email.send_failed", {
+          kind: "notification",
+          owner: entry.owner,
+          repo: entry.name,
+          number: entry.number,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: MAIL_SENDERS }, send));
 }
 
 const RANK: Record<NotificationEntry["reason"], number> = {
