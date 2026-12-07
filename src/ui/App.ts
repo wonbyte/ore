@@ -713,7 +713,9 @@ function paletteDialog<Msg>(h: Html.H<Msg>) {
 }
 
 // The help dialog "?" opens (ui/shortcuts.ts): every shortcut, by group.
-// Closed until then; its form closes it without a request.
+// Closed until then. Its Close button is closed by that script too: a
+// `method="dialog"` form would not do, since Effect UI cancels the submit
+// of every form it renders that has no handler.
 function shortcutsDialog<Msg>(h: Html.H<Msg>) {
   return h.dialog
     .class("shortcuts")
@@ -724,15 +726,11 @@ function shortcutsDialog<Msg>(h: Html.H<Msg>) {
         .class("shortcuts-head")
         .children(
           h.h2.attr("id", "shortcuts-title").children("Keyboard shortcuts"),
-          h.form
-            .attr("method", "dialog")
-            .children(
-              h.button
-                .class("quiet")
-                .attr("type", "submit")
-                .attr("aria-label", "Close")
-                .children("Close"),
-            ),
+          h.button
+            .class("quiet")
+            .attr("type", "button")
+            .attr("data-close-dialog", "")
+            .children("Close"),
         ),
       h.div
         .class("shortcuts-groups")

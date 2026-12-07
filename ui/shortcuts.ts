@@ -67,8 +67,18 @@ export function installShortcuts(): void {
   document.documentElement.classList.add("js");
   addEventListener("click", (event) => {
     const target = event.target;
-    if (target instanceof Element && target.closest("[data-show-shortcuts]"))
-      showHelp();
+    if (!(target instanceof Element)) return;
+    if (target.closest("[data-show-shortcuts]")) showHelp();
+    // A dialog's Close button, or a click on its backdrop (which lands on
+    // the dialog element itself, outside its content), closes it.
+    const dialog = target.closest("dialog");
+    if (
+      dialog !== null &&
+      dialog.open &&
+      (target.closest("[data-close-dialog]") !== null ||
+        (target === dialog && outside(dialog, event)))
+    )
+      dialog.close();
   });
 }
 
@@ -79,6 +89,18 @@ function typing(target: EventTarget | null): boolean {
     (target instanceof HTMLInputElement && !NOT_TEXT.has(target.type)) ||
     target instanceof HTMLTextAreaElement ||
     target instanceof HTMLSelectElement
+  );
+}
+
+// Whether a click on a dialog element fell on its backdrop: outside the
+// box its content draws (padding counts as inside).
+function outside(dialog: HTMLDialogElement, event: MouseEvent): boolean {
+  const box = dialog.getBoundingClientRect();
+  return (
+    event.clientX < box.left ||
+    event.clientX > box.right ||
+    event.clientY < box.top ||
+    event.clientY > box.bottom
   );
 }
 
