@@ -436,6 +436,8 @@ export const downloadAsset: ApiHandler = async (context) => {
       "content-type": "application/octet-stream",
       "content-length": String(object.size),
       "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(name)}`,
+      // A download, never a page; rendered anyway, it is sandboxed.
+      "content-security-policy": "default-src 'none'; sandbox",
       // A file can be replaced under its name, and a draft's is for
       // writers only: shared caches keep only a published public one,
       // and briefly.

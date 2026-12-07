@@ -106,6 +106,7 @@ ore was built in numbered steps; each row is one shipped piece.
 | 6ca  | Template repositories: generate a new repository from a template's files                                          | done  |
 | 6cb  | Rate limits per client address: sign-in attempts, token requests and everything else                              | done  |
 | 6cc  | SSH capacity: a pool of gateways that start under load and stop when idle                                         | done  |
+| 6cd  | Security rules: semguard checks five of ore's security invariants in `npm run check`                              | done  |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; the CI

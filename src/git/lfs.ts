@@ -440,6 +440,9 @@ async function download(
       headers: {
         "content-type": "application/octet-stream",
         "content-length": String(object.size),
+        // Bytes for git-lfs; a browser that renders them anyway gets a
+        // sandbox.
+        "content-security-policy": "default-src 'none'; sandbox",
         "cache-control": "private, max-age=0",
         "x-content-type-options": "nosniff",
       },

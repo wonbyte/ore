@@ -1,0 +1,32 @@
+% A repository looked up by name is checked for access before use.
+%
+% `loadRepo` (src/api/handlers.ts) is how a route reaches a repository: it
+% hides a private or deleted one from those without a role and checks the
+% role the route needs. Code that looks one up itself with
+% `catalog.getRepo` decides access in the same function: it resolves the
+% caller's role (`resolveRole`, `effectiveRole`, `roleAtLeast`, a
+% search's `reader`), goes through `loadRepo` or `authorizeRepo`, or is
+% for an operator (`requireOperator`) or an owner the caller may create
+% under (`authoriseOwner`). A check in a closure counts for the function
+% it is written in, and a closure counts that function's check. A lookup
+% that needs no caller (a service binding's callback) says
+% why where it is made.
+
+decides(resolveRole). decides(effectiveRole). decides(roleAtLeast).
+decides(loadRepo). decides(authorizeRepo). decides(reader).
+decides(requireOperator). decides(authoriseOwner).
+
+% A function decides when it, or a closure written in it, makes a check.
+checks(W) :- ts:expr(_, W, call, Fn, _, _), decides(Fn).
+checks(P) :- ts:function(C, P, _, _, _), ts:function(P, _, _, _, _), checks(C).
+decided(W) :- checks(W).
+% A closure counts the checks of the functions it is written in.
+decided(W) :- ts:function(W, P, _, _, _), ts:function(P, _, _, _, _), decided(P).
+
+found(File, Line) :-
+  ts:expr(_, W, call, getRepo, File, Line),
+  startsWith(File, "src/"),
+  !startsWith(File, "src/catalog/"),
+  !decided(W).
+
+found(File, Line)

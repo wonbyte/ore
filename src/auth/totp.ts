@@ -3,6 +3,8 @@
 // secret the app and ore share. Also the single-use recovery codes that
 // stand in when no other factor is at hand.
 
+import { safeEqual } from "./compare";
+
 export const TOTP_PERIOD_SECONDS = 30;
 export const TOTP_DIGITS = 6;
 // Steps either side of now accepted, for clocks that drift a little.
@@ -99,7 +101,7 @@ export async function matchTotp(
   // Every step is computed, matched or not, so timing says nothing.
   for (let step = current - TOTP_WINDOW; step <= current + TOTP_WINDOW; step++)
     if (
-      (await hotp(key, step)) === digits &&
+      safeEqual(await hotp(key, step), digits) &&
       (after === undefined || step > after) &&
       matched === null
     )

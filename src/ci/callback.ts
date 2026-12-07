@@ -44,6 +44,8 @@ export async function reportRunFinished(
     logger.warn("ci.callback_refused", { reason: "malformed" });
     return false;
   }
+  // Called by ore-ci over its service binding, not by a user: no role.
+  // semguard: -repo-access-checked -- a service binding callback, no caller
   const repo = await catalog.getRepo(run.owner, run.name);
   // Renamed or deleted since the run started: the sweep covers it.
   if (repo === null || repo.artifactsName !== run.artifactsName) return false;

@@ -12,7 +12,7 @@ development.
 
 ```sh
 npm ci
-npm run check                    # types, formatting and the full test suite
+npm run check                    # types, formatting, tests and security rules
 cp .dev.vars.example .dev.vars   # local secrets, ignored by git
 npm run build:ui                 # the web UI's browser bundle
 npx wrangler dev -c wrangler.jsonc -c ../stratadb/wrangler.jsonc
@@ -44,6 +44,44 @@ re-create leaving nothing of the old repository, a Git LFS push and clone
 with the real git-lfs client (skipped where it is not installed), and a sign-in through
 the web UI's form followed by a server-rendered repository page. CI runs
 it after the gate.
+
+### Security rules
+
+The last step of `npm run check` is `npm run semguard`
+(`scripts/semguard.sh check`): [semguard](https://semguard.leostera.dev)
+checks the code against rules over its syntax and call graph, and a rule
+that denies fails the check. ore's own rules, one per security invariant,
+are in `.semguard/rules`:
+
+| Rule                           | Holds that                                                                                                                                     |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sandboxed-user-content`       | A Response whose body is stored content (a blob, an R2 object, a gist file, a log) sets `content-security-policy: default-src 'none'; sandbox` |
+| `no-logged-secrets`            | No `logger.*` or `console.*` call names a token, secret, password, pepper, cookie, CSRF value, authorization header or client address          |
+| `repo-access-checked`          | A function that looks a repository up with `catalog.getRepo` decides the caller's access too (or goes through `loadRepo`)                      |
+| `multipart-form-checks`        | A handler that calls `request.formData()` checks the origin, the session, the CSRF field (with `safeEqual`) and the declared length first      |
+| `constant-time-secret-compare` | CSRF values, signatures, MACs and computed secrets are compared with `safeEqual` (`src/auth/compare.ts`), never `===`                          |
+
+Each rule's comment says what it accepts. A justified exception is
+written where it is made, with its reason:
+`// semguard: -repo-access-checked -- <reason>` on the line before
+(`semguard-file:` for a whole file). `.semguard/fixture` holds a caught
+and an allowed example of each rule, and `scripts/semguard-fixture.mjs`
+(run by the same step) fails if what the rules find there changes; after
+changing a rule on purpose, `SEMGUARD=<binary> node
+scripts/semguard-fixture.mjs --update` rewrites `expected.txt`.
+
+The `typescript` and `structure` packs run too. Their errors deny (module
+cycles only warn: `src/api` modules import each other today), and their
+warnings are reported. `.semguard/baseline.json` accepts the warnings the
+code had when semguard came in, so a check shows only new ones; one
+fixed drops out with `scripts/semguard.sh baseline`.
+
+`scripts/semguard.sh` downloads semguard's release binary for the
+platform (pinned to a version and to each archive's SHA-256) into
+`node_modules/.cache/semguard`, or uses a `semguard` on `PATH` at that
+version. Other arguments go to semguard: `scripts/semguard.sh query
+'<datalog>'` tries a query, `scripts/semguard.sh facts --file <path>`
+shows what rules see.
 
 ## Deploying
 

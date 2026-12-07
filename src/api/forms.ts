@@ -13,6 +13,7 @@
 // API's. A refusal goes back to the page with a fixed error code; nothing
 // the API said is put in the URL.
 
+import { safeEqual } from "../auth/compare";
 import { sessionAndOwner } from "../auth/principal";
 import { RESERVED_OWNER_NAMES, TEAM_SLUG } from "../catalog/model";
 import { csrfToken, readCookie } from "../auth/session";
@@ -164,12 +165,6 @@ function errorCode(status: number): FormError | null {
     default:
       return null;
   }
-}
-
-function safeEqual(given: string, expected: string): boolean {
-  const a = new TextEncoder().encode(given);
-  const b = new TextEncoder().encode(expected);
-  return a.byteLength === b.byteLength && crypto.subtle.timingSafeEqual(a, b);
 }
 
 function withError(path: string, code: FormError): string {

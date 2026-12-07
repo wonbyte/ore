@@ -8,6 +8,8 @@
 // it) travels in a short-lived cookie signed with a key derived from
 // PAT_PEPPER, so nothing is stored for a flow that is never finished.
 
+import { safeEqual } from "./compare";
+
 export interface GithubOAuthConfig {
   readonly clientId: string;
   readonly clientSecret: string;
@@ -77,12 +79,6 @@ export async function pkceChallenge(verifier: string): Promise<string> {
     new TextEncoder().encode(verifier),
   );
   return base64url(new Uint8Array(digest));
-}
-
-function safeEqual(given: string, expected: string): boolean {
-  const a = new TextEncoder().encode(given);
-  const b = new TextEncoder().encode(expected);
-  return a.byteLength === b.byteLength && crypto.subtle.timingSafeEqual(a, b);
 }
 
 const keys = new Map<string, Promise<CryptoKey>>();
