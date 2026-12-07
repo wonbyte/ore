@@ -1553,6 +1553,29 @@ progress {
   margin: 0 0 0.5rem;
 }
 
+/* A branch's merge queue, above its open pull requests. */
+.merge-queue {
+  margin: 0.75rem 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: var(--radius);
+}
+.merge-queue h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+.merge-queue ol {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+.merge-queue li + li {
+  margin-top: 0.25rem;
+}
+.merge-queue p {
+  margin: 0;
+}
+
 /* Reactions under an issue, pull request or comment. */
 .reactions {
   display: flex;

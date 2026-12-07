@@ -12,6 +12,10 @@
 // when it is turned off, when the writer who asked can no longer write
 // (or revoked all their tokens since), and when a merge fails for a
 // reason waiting will not fix.
+//
+// On a branch with a merge queue, an attempt is a step of the queue
+// (src/api/queue.ts) instead of a merge: the pull request lands once its
+// test on top of the branch passes.
 
 import type { Principal } from "../auth/principal";
 import type { Catalog } from "../catalog/catalog";
@@ -31,6 +35,7 @@ import type { RequestLogger } from "../log";
 import { loadRepo, type ApiContext, type ApiHandler } from "./handlers";
 import { isValidOid } from "../git/refs";
 import { emit, listed, loadPull, login, mergePull, pullTips } from "./pulls";
+import { queues, queueMembers, queueStep, release } from "./queue";
 
 const METHODS: ReadonlySet<string> = new Set([
   "merge",
@@ -227,6 +232,10 @@ type Attempt =
 // files come as a body naming them.
 const TRANSIENT = /retry|try again/;
 
+// How many queued pull requests one attempt moves on to after its own
+// lands or leaves (each one with nothing to test lands at once).
+const ADVANCE_DEPTH = 3;
+
 // One attempt to merge a pull request with auto-merge on, as the writer
 // who asked. Blockers leave it waiting; a lost writer or a refusal that
 // waiting will not fix ends it.
@@ -237,6 +246,7 @@ export async function attempt(
   ctx: ExecutionContext,
   repo: RepoRecord,
   pull: PullRequestRecord,
+  depth = 0,
 ): Promise<Attempt> {
   const autoMerge = pull.autoMerge;
   if (pull.state !== "open" || autoMerge === undefined) {
@@ -255,8 +265,27 @@ export async function attempt(
       reason,
     });
     const updated = await stop(catalog, repo, pull.number);
+    // Out of a queue's line: said as such, with the reason, and the next
+    // in line goes ahead.
+    const inLine = autoMerge.queuedAt !== undefined;
     if (updated !== null)
-      await emit({ env, logger }, repo, updated, "auto_merge_disabled", "");
+      await emit(
+        { env, logger },
+        repo,
+        updated,
+        inLine ? "dequeued" : "auto_merge_disabled",
+        "",
+        inLine ? { reason } : {},
+      );
+    if (autoMerge.queue !== undefined)
+      await release(
+        { env, logger, ctx },
+        repo,
+        pull.number,
+        autoMerge.queue.commit,
+      );
+    if (inLine)
+      await advance(env, catalog, logger, ctx, repo, pull.base, depth);
     return { outcome: "stopped", status, reason };
   };
   const user = await catalog.getUser(autoMerge.by);
@@ -299,6 +328,35 @@ export async function attempt(
   const tips = await pullTips(context, repo, pull);
   if (tips.head !== null && tips.head !== autoMerge.head)
     return end("new commits were pushed to the head branch", 409);
+  if (await queues(catalog, repo, pull.base)) {
+    let step: Awaited<ReturnType<typeof queueStep>>;
+    try {
+      step = await queueStep(context, repo, pull);
+    } catch (error) {
+      if (!isHttpError(error)) throw error;
+      // A race, a busy service: the next attempt. Lost access, a gone
+      // branch, a fast-forward the branch moved past: out of the queue.
+      if (
+        (error.status === 409 && TRANSIENT.test(error.message)) ||
+        error.status === 429 ||
+        error.status >= 500
+      )
+        return { outcome: "waiting" };
+      return end(error.message, error.status);
+    }
+    if (step.outcome === "waiting") return { outcome: "waiting" };
+    if (step.outcome === "dropped") return end(step.reason, step.status);
+    await catalog.indexAutoMerge(entryOf(repo, pull.number), false);
+    logger.info("pulls.auto_merge.merged", {
+      owner: repo.owner,
+      repo: repo.name,
+      number: pull.number,
+      by: autoMerge.by,
+      queue: true,
+    });
+    await advance(env, catalog, logger, ctx, repo, pull.base, depth);
+    return { outcome: "merged" };
+  }
   let status: number;
   let reason = "";
   // An answered 409 names what blocks the merge or the files in conflict.
@@ -341,6 +399,33 @@ export async function attempt(
   // Lost access (403/404), a head that moved, nothing left to merge, a
   // fast-forward the base has moved past: waiting will not help.
   return end(reason, status);
+}
+
+// After a queue's first in line landed or left: an attempt for the next,
+// which starts its test (or lands it at once, when there is nothing to
+// run). The sweep catches any this misses.
+async function advance(
+  env: Env,
+  catalog: Catalog,
+  logger: RequestLogger,
+  ctx: ExecutionContext,
+  repo: RepoRecord,
+  branch: string,
+  depth: number,
+): Promise<void> {
+  if (depth >= ADVANCE_DEPTH) return;
+  try {
+    const [next] = await queueMembers(catalog, repo, branch);
+    if (next !== undefined)
+      await attempt(env, catalog, logger, ctx, repo, next, depth + 1);
+  } catch (error) {
+    logger.error("pulls.auto_merge.failed", {
+      owner: repo.owner,
+      repo: repo.name,
+      branch,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
 }
 
 // The scheduled sweep: an attempt for each waiting pull request, up to
@@ -453,11 +538,14 @@ async function retryRepo(
     for (const entry of waiting) {
       const key = `${entry.generation}#${entry.number}`;
       if (seen.has(key)) continue;
-      seen.add(key);
       const pull = await catalog.getPull(repo, entry.number);
       if (pull?.autoMerge === undefined || pull.state !== "open") continue;
-      // Only the pull requests whose head the check was on.
-      if (pull.autoMerge.head !== sha) continue;
+      // Only the pull requests whose head the check was on, or whose
+      // merge queue test it was. Marked seen only then: another check in
+      // the batch may be the one for it.
+      if (pull.autoMerge.head !== sha && pull.autoMerge.queue?.commit !== sha)
+        continue;
+      seen.add(key);
       await attempt(env, catalog, logger, ctx, repo, pull);
     }
   } catch (error) {

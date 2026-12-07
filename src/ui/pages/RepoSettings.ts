@@ -87,6 +87,7 @@ function ruleSummary(rule: BranchRule): string {
     rule.requireResolvedThreads === true ? "resolved threads" : null,
     rule.requireCodeOwnerReview === true ? "code owner approval" : null,
     rule.requireUpToDate === true ? "an up-to-date head" : null,
+    rule.mergeQueue === true ? "the merge queue" : null,
   ].filter((part) => part !== null);
   return [
     `${rule.requiredRole === "admin" ? "Admins" : "Writers"} push`,
@@ -685,6 +686,11 @@ export const RepoSettingsPage = Html.component({
                               "requireUpToDate",
                               "Require the head branch to be up to date with this branch",
                               rule?.requireUpToDate === true,
+                            ),
+                            box(
+                              "mergeQueue",
+                              "Merge through a merge queue (each pull request is tested by CI on top of this branch before it lands)",
+                              rule?.mergeQueue === true,
                             ),
                             box(
                               "keepStaleApprovals",

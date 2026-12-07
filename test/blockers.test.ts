@@ -51,6 +51,7 @@ describe("merge requirements", () => {
       dismissStale: true,
       codeOwners: false,
       upToDate: false,
+      queue: false,
     });
   });
 
@@ -69,6 +70,7 @@ describe("merge requirements", () => {
       dismissStale: true,
       codeOwners: false,
       upToDate: false,
+      queue: false,
     });
   });
 });
@@ -142,6 +144,7 @@ describe("blockers", () => {
     dismissStale: true,
     codeOwners: false,
     upToDate: false,
+    queue: false,
   };
 
   it("list everything missing", () => {
@@ -230,6 +233,7 @@ describe("required checks", () => {
     dismissStale: true,
     codeOwners: false,
     upToDate: false,
+    queue: false,
   };
   it("pass on success, neutral and skipped", () => {
     expect(

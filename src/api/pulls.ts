@@ -60,6 +60,7 @@ import {
   refusedCommands,
   roleAtLeast,
   type MergeRequirements,
+  type Role,
 } from "../git/policy";
 import { isValidBranchName, isValidOid } from "../git/refs";
 import type { PullRequestAction, PullRequestEvent } from "../events/pull";
@@ -84,6 +85,7 @@ import {
 } from "./refs";
 import { checkView, checksView, commitChecks, type CheckState } from "./checks";
 import { closeLinkedIssues } from "./issues";
+import { queueView } from "./queue";
 import {
   blockers,
   describeBlocker,
@@ -432,9 +434,14 @@ async function liveViewOf(
         : null;
     return { comparison, current, merge };
   });
-  const ci = (
-    await tipRuns(context, repo, [{ name: headRefOf(pull), oid: head }])
-  ).get(headRefOf(pull));
+  const [ci, mergeQueue] = await Promise.all([
+    tipRuns(context, repo, [{ name: headRefOf(pull), oid: head }]).then(
+      (runs) => runs.get(headRefOf(pull)),
+    ),
+    result.current.state === "open"
+      ? queueView(context.catalog, repo, result.current)
+      : null,
+  ]);
   const review =
     result.current.state === "open"
       ? await reviewSummary(
@@ -463,6 +470,7 @@ async function liveViewOf(
     behindBy: result.comparison.behindBy,
     ...(result.merge !== null ? { mergeable: result.merge } : {}),
     ...(ci !== undefined ? { ci } : {}),
+    ...(mergeQueue !== null ? { mergeQueue } : {}),
     ...review,
   };
 }
@@ -738,7 +746,13 @@ export async function emit(
   by: string,
   about: Pick<
     PullRequestEvent,
-    "reviewId" | "threadId" | "mentions" | "title" | "reviewers" | "teams"
+    | "reviewId"
+    | "threadId"
+    | "mentions"
+    | "title"
+    | "reviewers"
+    | "teams"
+    | "reason"
   > = {},
 ): Promise<void> {
   const event: PullRequestEvent = {
@@ -1888,61 +1902,140 @@ export const mergePull: ApiHandler = async (context) => {
   if (pull.state !== "open")
     throw new HttpError("unprocessable", `the pull request is ${pull.state}`);
 
-  const baseRef = `refs/heads/${pull.base}`;
-  const headRef = headRefOf(pull);
+  const tips = await openTips(context, repo, pull);
+  if (expected !== undefined && expected !== tips.head)
+    throw new HttpError(
+      "conflict",
+      `the head branch is at ${tips.head}, not ${expected}`,
+    );
+  // A branch with a merge queue takes pull requests only through it.
+  const rules = await context.catalog.getBranchRules(repo);
+  if (mergeRequirements(rules, `refs/heads/${pull.base}`).queue)
+    throw new HttpError(
+      "unprocessable",
+      `${pull.base} merges through its merge queue; turn on auto-merge to add the pull request to it`,
+    );
+  const planned = await planMerge(context, repo, role, pull, tips, {
+    method,
+    by,
+    ...(title !== undefined ? { title } : {}),
+    ...(message !== undefined ? { message } : {}),
+  });
+  if (planned.kind === "refused") return planned.response;
+  return landMerge(context, repo, role, by, pull, planned.plan, {
+    method,
+    ...(deleteHead === true ? { deleteHeadBranch: true } : {}),
+  });
+};
+
+// ---- merging, in steps the merge queue also takes --------------------------
+
+// Both tips of an open pull request, or 422 when a branch is gone.
+export async function openTips(
+  context: ApiContext,
+  repo: RepoRecord,
+  pull: PullRequestRecord,
+): Promise<{ readonly base: string; readonly head: string }> {
   const tips = await pullTips(context, repo, pull);
   if (tips.base === null || tips.head === null)
     throw new HttpError(
       "unprocessable",
       `branch ${tips.base === null ? pull.base : pull.head} no longer exists`,
     );
-  const baseOid = tips.base;
-  const headOid = tips.head;
-  if (expected !== undefined && expected !== headOid)
-    throw new HttpError(
-      "conflict",
-      `the head branch is at ${headOid}, not ${expected}`,
-    );
+  return { base: tips.base, head: tips.head };
+}
 
-  // The rules, checked before any work: may this caller write the base?
+// A merge commit ready to land: the base moves from baseOid to newOid,
+// whose objects not yet in the repository are `pack`.
+export interface PlannedMerge {
+  readonly baseOid: string;
+  readonly headOid: string;
+  readonly newOid: string;
+  readonly pack: Uint8Array | undefined;
+}
+
+export interface MergeInput {
+  readonly method: MergeMethod;
+  readonly by: string;
+  readonly title?: string;
+  readonly message?: string;
+}
+
+// Whether the pull request may merge into the base as it is: the branch
+// rules for this caller, then the reviews, checks and threads they demand.
+// Answers the comparison, or the 409 naming what blocks it. A pull
+// request already in its base (merged outside ore) is not refused for its
+// blockers: planMerge reconciles it.
+export async function mergeDecision(
+  context: ApiContext,
+  repo: RepoRecord,
+  role: Role,
+  pull: PullRequestRecord,
+  tips: { readonly base: string; readonly head: string },
+): Promise<
+  | { readonly kind: "ok"; readonly comparison: Compared }
+  | { readonly kind: "refused"; readonly response: Response }
+> {
+  const baseRef = `refs/heads/${pull.base}`;
+  const headRef = headRefOf(pull);
   const rules = await context.catalog.getBranchRules(repo);
   const refused = refusedCommands(
-    [{ ref: baseRef, oldOid: baseOid, newOid: headOid, kind: "update" }],
+    [{ ref: baseRef, oldOid: tips.base, newOid: tips.head, kind: "update" }],
     { role, defaultBranch: repo.defaultBranch, rules },
   ).get(baseRef);
   if (refused !== undefined) throw new HttpError("forbidden", refused);
-  // The merge decision: reviews, checks and threads the base branch's rules
-  // demand. Conflicts are found while planning, below.
   const run = (
-    await tipRuns(context, repo, [{ name: headRef, oid: headOid }])
+    await tipRuns(context, repo, [{ name: headRef, oid: tips.head }])
   ).get(headRef);
-  // Compared once, for the decision and the plan.
   const comparison = await withArtifacts(context, repo, (artifacts) =>
-    compare(artifacts, baseOid, headOid),
+    compare(artifacts, tips.base, tips.head),
   );
   const decision = await decide(
     context,
     repo,
     pull,
-    baseOid,
-    headOid,
+    tips.base,
+    tips.head,
     run?.status,
     { mergeBase: comparison.mergeBase, behindBy: comparison.behindBy },
   );
-  // A pull request already in its base (merged outside ore) is reconciled
-  // below rather than refused for its blockers.
-  const addsCommits =
-    decision.blockers.length > 0 && comparison.ahead.length > 0;
-  if (addsCommits)
-    return json(
-      {
-        error: "conflict",
-        reason: `the pull request cannot merge yet: ${decision.blockers.map(describeBlocker).join("; ")}`,
-        blockers: decision.blockers,
-        requestId: context.logger.requestId,
-      },
-      409,
-    );
+  if (decision.blockers.length > 0 && comparison.ahead.length > 0)
+    return {
+      kind: "refused",
+      response: json(
+        {
+          error: "conflict",
+          reason: `the pull request cannot merge yet: ${decision.blockers.map(describeBlocker).join("; ")}`,
+          blockers: decision.blockers,
+          requestId: context.logger.requestId,
+        },
+        409,
+      ),
+    };
+  return { kind: "ok", comparison };
+}
+
+// The merge commit `input.method` makes of the pull request on the base
+// as it is, once nothing blocks it. Refused (409) for blockers and for
+// files changed on both branches; a pull request with nothing left to add
+// is reconciled and refused with the reason.
+export async function planMerge(
+  context: ApiContext,
+  repo: RepoRecord,
+  role: Role,
+  pull: PullRequestRecord,
+  tips: { readonly base: string; readonly head: string },
+  input: MergeInput,
+): Promise<
+  | { readonly kind: "planned"; readonly plan: PlannedMerge }
+  | { readonly kind: "refused"; readonly response: Response }
+> {
+  const { method, by, title, message } = input;
+  const baseOid = tips.base;
+  const headOid = tips.head;
+  const decided = await mergeDecision(context, repo, role, pull, tips);
+  if (decided.kind === "refused") return decided;
+  const { comparison } = decided;
 
   const now = Math.floor(Date.now() / 1000);
   const planned = await withArtifacts(context, repo, async (artifacts) => {
@@ -2003,15 +2096,18 @@ export const mergePull: ApiHandler = async (context) => {
   });
 
   if (planned.kind === "conflict")
-    return json(
-      {
-        error: "conflict",
-        reason: `${planned.paths.length} file(s) changed on both branches; merge them locally`,
-        conflicts: planned.paths,
-        requestId: context.logger.requestId,
-      },
-      409,
-    );
+    return {
+      kind: "refused",
+      response: json(
+        {
+          error: "conflict",
+          reason: `${planned.paths.length} file(s) changed on both branches; merge them locally`,
+          conflicts: planned.paths,
+          requestId: context.logger.requestId,
+        },
+        409,
+      ),
+    };
   if (planned.kind === "already") {
     const current = await withArtifacts(context, repo, (artifacts) =>
       reconcile(context, repo, artifacts, pull, {
@@ -2031,7 +2127,27 @@ export const mergePull: ApiHandler = async (context) => {
         : `${pull.head} adds no commits to ${pull.base}; nothing to merge`,
     );
   }
+  return {
+    kind: "planned",
+    plan: { baseOid, headOid, newOid: planned.newOid, pack: planned.pack },
+  };
+}
 
+// Moves the base to the planned merge commit (refused, 409, if the base
+// moved since) and records the pull request as merged: its event, the
+// issues it closes, and the head branch deleted when asked.
+export async function landMerge(
+  context: ApiContext,
+  repo: RepoRecord,
+  role: Role,
+  by: string,
+  pull: PullRequestRecord,
+  plan: PlannedMerge,
+  options: { readonly method: MergeMethod; readonly deleteHeadBranch?: true },
+): Promise<Response> {
+  const baseRef = `refs/heads/${pull.base}`;
+  const headRef = headRefOf(pull);
+  const { baseOid, headOid } = plan;
   // Turned into a draft, or closed, while the merge was planned: the
   // record is read again just before the base moves.
   const fresh = await context.catalog.getPull(repo, pull.number);
@@ -2045,8 +2161,8 @@ export const mergePull: ApiHandler = async (context) => {
     repo,
     role,
     by,
-    { ref: baseRef, oldOid: baseOid, newOid: planned.newOid, kind: "update" },
-    planned.pack,
+    { ref: baseRef, oldOid: baseOid, newOid: plan.newOid, kind: "update" },
+    plan.pack,
   );
   const merged = await context.catalog.updatePull(
     repo,
@@ -2055,10 +2171,10 @@ export const mergePull: ApiHandler = async (context) => {
       ...withoutDraft(current),
       state: "merged",
       merge: {
-        at: new Date(now * 1000).toISOString(),
+        at: new Date().toISOString(),
         by,
-        method,
-        commit: planned.newOid,
+        method: options.method,
+        commit: plan.newOid,
         head: headOid,
         base: baseOid,
       },
@@ -2076,11 +2192,11 @@ export const mergePull: ApiHandler = async (context) => {
 
   let headBranchDeleted: boolean | undefined;
   let headBranchError: string | undefined;
-  if (deleteHead === true && pull.headRepo !== undefined) {
+  if (options.deleteHeadBranch === true && pull.headRepo !== undefined) {
     // The branch is the fork's to delete, not this repository's.
     headBranchDeleted = false;
     headBranchError = "the head branch is in a fork";
-  } else if (deleteHead === true) {
+  } else if (options.deleteHeadBranch === true) {
     try {
       await applyAsPush(context, repo, role, by, {
         ref: headRef,
@@ -2099,4 +2215,4 @@ export const mergePull: ApiHandler = async (context) => {
     ...(headBranchDeleted !== undefined ? { headBranchDeleted } : {}),
     ...(headBranchError !== undefined ? { headBranchError } : {}),
   });
-};
+}

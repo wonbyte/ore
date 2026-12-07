@@ -34,6 +34,7 @@ const PULL_ACTIONS: ReadonlySet<string> = new Set([
   "review_dismissed",
   "auto_merge_enabled",
   "auto_merge_disabled",
+  "dequeued",
   "review_requested",
   "edited",
   "locked",
@@ -61,6 +62,7 @@ export function timelineEntry(
     ...(issue?.pull !== undefined ? { pull: issue.pull } : {}),
     ...(pull?.reviewers !== undefined ? { reviewers: pull.reviewers } : {}),
     ...(pull?.teams !== undefined ? { teams: pull.teams } : {}),
+    ...(pull?.reason !== undefined ? { reason: pull.reason } : {}),
   };
 }
 

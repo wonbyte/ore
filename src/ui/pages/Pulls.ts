@@ -13,13 +13,14 @@ import {
   GetPull,
   GetRepo,
   ListBranches,
+  GetMergeQueue,
   ListPulls,
   PullReviews,
   PullThreads,
   ItemTimeline,
   RepoTemplates,
 } from "../api";
-import type { Thread } from "../domain";
+import type { MergeQueue, Thread } from "../domain";
 import { checkList } from "./Checks";
 import { AppRoute } from "../routes";
 import {
@@ -123,6 +124,23 @@ export const PullsPage = Html.component({
         base: props.base,
       }),
       dropPrevious: true,
+    },
+    // The open list's base branch (the default branch unless filtered):
+    // its merge queue, if it has one.
+    queue: {
+      query: GetMergeQueue,
+      args: ({ props, queries }) =>
+        props.state !== "open"
+          ? undefined
+          : props.base !== undefined
+            ? { owner: props.owner, name: props.name, branch: props.base }
+            : AsyncResult.isSuccess(queries.repo)
+              ? {
+                  owner: props.owner,
+                  name: props.name,
+                  branch: queries.repo.value.defaultBranch,
+                }
+              : undefined,
     },
   },
 })
@@ -289,6 +307,7 @@ export const PullsPage = Html.component({
                 ]
               : null,
           ),
+        queuePanel(h, owner, name, h.queries.queue),
         AsyncResult.match(h.queries.pulls, {
           onInitial: () => loading(h, "pull requests"),
           onFailure: (result) => failed(h, result, "repository", here(before)),
@@ -341,10 +360,87 @@ export const PullsPage = Html.component({
       CurrentSession.layer,
       GetRepo.layer,
       ListBranches.layer,
+      GetMergeQueue.layer,
       ListPulls.layer,
       RepoTemplates.layer,
     ]),
   );
+
+// Where a pull request with auto-merge on stands in its base's merge
+// queue, in words; `queue` links the branch's queue.
+function queueText<Node>(
+  branch: string,
+  state:
+    | {
+        readonly position?: number | undefined;
+        readonly testing?: boolean | undefined;
+      }
+    | undefined,
+  queue: () => Node,
+): (string | Node)[] {
+  if (state === undefined) return [];
+  if (state.position === undefined)
+    return [
+      `Waiting to join `,
+      queue(),
+      ` for ${branch}: it joins once nothing blocks it.`,
+    ];
+  if (state.testing === true)
+    return [
+      `First in `,
+      queue(),
+      ` for ${branch}: CI is testing it on top of the branch, and it lands once that passes.`,
+    ];
+  return [`Number ${state.position} in `, queue(), ` for ${branch}.`];
+}
+
+// A branch's merge queue above the open list: who is being tested and
+// who waits, in order. Nothing when the branch has no queue, or it could
+// not be read (the list below still shows every pull request).
+function queuePanel<Msg>(
+  h: Html.H<Msg>,
+  owner: string,
+  name: string,
+  result: AsyncResult.AsyncResult<typeof MergeQueue.Type, unknown>,
+) {
+  if (!AsyncResult.isSuccess(result) || !result.value.enabled) return null;
+  const queue = result.value;
+  return h.section
+    .class("merge-queue")
+    .attr("aria-label", `Merge queue for ${queue.branch}`)
+    .children(
+      h.h2(`Merge queue for ${queue.branch}`),
+      queue.entries.length === 0
+        ? h.p
+            .class("muted")
+            .children(
+              "Empty. Turn on auto-merge for a pull request into this branch to add it once nothing blocks it.",
+            )
+        : h.ol.children(
+            queue.entries.map((entry) =>
+              h.li.key(String(entry.number)).children(
+                h.a
+                  .attr(
+                    "href",
+                    AppRoute.Pull.href({
+                      params: { owner, name, number: entry.number },
+                    }),
+                  )
+                  .children(entry.title),
+                h.span
+                  .class("muted")
+                  .children(
+                    ` #${entry.number} · `,
+                    entry.state === "testing"
+                      ? "testing on top of the branch"
+                      : "waiting",
+                    ` · added by ${entry.by}`,
+                  ),
+              ),
+            ),
+          ),
+    );
+}
 
 const VERDICTS: Record<string, string> = {
   approve: "approved",
@@ -791,44 +887,80 @@ export const PullPage = Html.component({
                     ),
                   ]
                 : []),
-              h.button
-                .class("primary")
-                .attr("type", "submit")
-                .children("Merge"),
-              // While something blocks it: merge on its own once nothing
-              // does, with the method and branch choice above.
-              ...((pull.blockers ?? []).length === 0 ||
-              pull.autoMerge !== undefined
-                ? []
+              // A base with a merge queue takes pull requests only
+              // through it: auto-merge adds this one.
+              ...(pull.mergeQueue !== undefined
+                ? pull.autoMerge !== undefined
+                  ? []
+                  : [
+                      h.button
+                        .class("primary")
+                        .attrs({
+                          type: "submit",
+                          formaction: `${base}/auto-merge`,
+                        })
+                        .children("Add to merge queue"),
+                    ]
                 : [
                     h.button
-                      .attrs({
-                        type: "submit",
-                        formaction: `${base}/auto-merge`,
-                      })
-                      .children("Merge when ready"),
+                      .class("primary")
+                      .attr("type", "submit")
+                      .children("Merge"),
+                    // While something blocks it: merge on its own once
+                    // nothing does, with the method and branch choice
+                    // above.
+                    ...((pull.blockers ?? []).length === 0 ||
+                    pull.autoMerge !== undefined
+                      ? []
+                      : [
+                          h.button
+                            .attrs({
+                              type: "submit",
+                              formaction: `${base}/auto-merge`,
+                            })
+                            .children("Merge when ready"),
+                        ]),
                   ]),
             );
 
       const autoMergeView =
         pull === null || pull.state !== "open" || pull.autoMerge === undefined
           ? null
-          : h.div
-              .class("auto-merge")
-              .children(
-                h.p(
-                  h.strong("Auto-merge is on: "),
-                  `it merges (${METHOD_NAMES[pull.autoMerge.method] ?? pull.autoMerge.method}) once nothing blocks it, as ${pull.autoMerge.by}.`,
+          : h.div.class("auto-merge").children(
+              h.p(
+                ...queueText(pull.base, pull.mergeQueue, () =>
+                  h.a
+                    .attr(
+                      "href",
+                      AppRoute.Pulls.href({
+                        params: { owner, name },
+                        search: { base: pull.base },
+                      }),
+                    )
+                    .children("the merge queue"),
                 ),
-                csrf === null || !writer
-                  ? null
-                  : writeForm(
-                      h,
-                      `${base}/auto-merge/disable`,
-                      csrf,
-                      h.button.attr("type", "submit").children("Turn off"),
-                    ),
-              );
+                pull.mergeQueue === undefined
+                  ? [
+                      h.strong("Auto-merge is on: "),
+                      `it merges (${METHOD_NAMES[pull.autoMerge.method] ?? pull.autoMerge.method}) once nothing blocks it, as ${pull.autoMerge.by}.`,
+                    ]
+                  : ` It merges (${METHOD_NAMES[pull.autoMerge.method] ?? pull.autoMerge.method}) as ${pull.autoMerge.by}.`,
+              ),
+              csrf === null || !writer
+                ? null
+                : writeForm(
+                    h,
+                    `${base}/auto-merge/disable`,
+                    csrf,
+                    h.button
+                      .attr("type", "submit")
+                      .children(
+                        pull.mergeQueue === undefined
+                          ? "Turn off"
+                          : "Remove from the queue",
+                      ),
+                  ),
+            );
 
       const stateForm =
         !mayChangeState ||

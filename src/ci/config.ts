@@ -152,6 +152,24 @@ export function stepsFor(config: CiConfig, ref: string): CiStepSpec[] {
   );
 }
 
+// The steps a merge queue's run executes: the base branch's steps less
+// those that hold credentials (secrets, source control). The commit is not
+// on the branch yet, so nothing it runs may deploy, publish or push; those
+// steps run when the branch's own push does. Needs on a left-out step are
+// dropped, as stepsFor drops them.
+export function queueSteps(steps: readonly CiStepSpec[]): CiStepSpec[] {
+  const kept = steps.filter(
+    (step) => (step.secrets ?? []).length === 0 && step.sourceControl !== true,
+  );
+  const names = new Set(kept.map((step) => step.name));
+  return kept.map((step) => {
+    if (step.needs === undefined) return step;
+    const { needs, ...spec } = step;
+    const remaining = needs.filter((need) => names.has(need));
+    return remaining.length > 0 ? { ...spec, needs: remaining } : spec;
+  });
+}
+
 function withoutFilters({
   branches: _branches,
   tags: _tags,

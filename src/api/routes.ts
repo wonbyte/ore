@@ -2,6 +2,7 @@
 // src/index.ts) because they share the "/<owner>/<repo>" shape.
 
 import * as automerge from "./automerge";
+import * as queue from "./queue";
 import * as ci from "./ci";
 import * as h from "./handlers";
 import * as sitesearch from "./sitesearch";
@@ -481,6 +482,7 @@ export function buildRouter(): Router<h.ApiHandler> {
       "/api/repos/:owner/:name/pulls/:number/auto-merge",
       automerge.disableAutoMerge,
     )
+    .add("GET", "/api/repos/:owner/:name/merge-queue", queue.getMergeQueue)
     .add("GET", "/api/repos/:owner/:name/events", events.listEvents)
     .add("GET", "/api/repos/:owner/:name/commits/:sha", pulls.getCommit)
     .add("GET", "/api/repos/:owner/:name/compare", pulls.compareRefs)

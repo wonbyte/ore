@@ -272,6 +272,7 @@ export const BranchRule = Schema.Struct({
   dismissStaleApprovals: Schema.optional(Schema.Boolean),
   requireCodeOwnerReview: Schema.optional(Schema.Boolean),
   requireUpToDate: Schema.optional(Schema.Boolean),
+  mergeQueue: Schema.optional(Schema.Boolean),
 });
 export type BranchRule = typeof BranchRule.Type;
 
@@ -596,6 +597,7 @@ export const TimelineEntry = Schema.Struct({
   reviewers: Schema.optional(Schema.Array(Schema.String)),
   teams: Schema.optional(Schema.Array(Schema.String)),
   pull: Schema.optional(Schema.Number),
+  reason: Schema.optional(Schema.String),
 });
 export type TimelineEntry = typeof TimelineEntry.Type;
 
@@ -663,6 +665,14 @@ export const Pull = Schema.Struct({
   // Set to merge on its own once nothing blocks it.
   autoMerge: Schema.optional(
     Schema.Struct({ by: Schema.String, method: Schema.String }),
+  ),
+  // The base merges through a queue: the pull request's place in line
+  // (1 is first) once it joined, and whether its test is running.
+  mergeQueue: Schema.optional(
+    Schema.Struct({
+      position: Schema.optional(Schema.Number),
+      testing: Schema.optional(Schema.Boolean),
+    }),
   ),
   createdAt: Schema.String,
   commits: Schema.optional(Schema.Number),
@@ -1183,4 +1193,21 @@ export const Starred = Schema.Struct({
     }),
   ),
   next: Schema.NullOr(Schema.String),
+});
+
+// A branch's merge queue, in order (src/api/queue.ts).
+export const MergeQueue = Schema.Struct({
+  branch: Schema.String,
+  enabled: Schema.Boolean,
+  entries: Schema.Array(
+    Schema.Struct({
+      number: Schema.Number,
+      title: Schema.String,
+      by: Schema.String,
+      at: Schema.String,
+      method: Schema.String,
+      state: Schema.String,
+      commit: Schema.optional(Schema.String),
+    }),
+  ),
 });

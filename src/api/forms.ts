@@ -3097,6 +3097,7 @@ export const saveBranchRule = formRoute({
           ? { requireCodeOwnerReview: true }
           : {}),
         ...(checked("requireUpToDate") ? { requireUpToDate: true } : {}),
+        ...(checked("mergeQueue") ? { mergeQueue: true } : {}),
       },
     };
   },
