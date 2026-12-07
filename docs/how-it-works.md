@@ -227,7 +227,10 @@ passkeys, invitations, the GitHub callback) may happen 20 times;
 requests carrying a well-formed personal access token (git, LFS and the
 API with a token) 3,000 times; everything else (pages, browser sessions,
 anonymous reads and clones, and any other `Authorization` header) 600
-times. A token request refused with 401 also counts as a sign-in
+times. The SSH gateway's container replays git over HTTPS with signed
+requests on behalf of an SSH key; one whose signature checks out counts
+in the token tier against that key, not against the container's
+address, which every SSH user shares. A token request refused with 401 also counts as a sign-in
 attempt, and once those go over 20 the Worker instance that saw it
 refuses that client's token requests for a minute, so guessing tokens is
 held to the sign-in rate.

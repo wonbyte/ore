@@ -3,7 +3,9 @@
 // elsewhere) are not limited.
 
 import { describe, expect, it } from "vitest";
-import { clientOf, rateTier } from "../src/ratelimit";
+import { env } from "cloudflare:test";
+import { checkRateLimit, clientOf, rateTier } from "../src/ratelimit";
+import { gatewayAuthorization } from "../src/ssh/gateway";
 import { BASE, call, waitFor } from "./helpers/api";
 
 const FORM = "application/x-www-form-urlencoded";
@@ -131,6 +133,53 @@ describe("rate limits", () => {
       return response.status === 429 ? response : undefined;
     }, 5_000);
     expect(held.headers.get("retry-after")).toBe("60");
+  });
+
+  it("counts the SSH gateway's signed requests by key, not by address", async () => {
+    const secret = "s".repeat(40);
+    const keys: string[] = [];
+    const counting = (success: boolean) => ({
+      limit: async ({ key }: { key: string }) => {
+        keys.push(key);
+        return { success };
+      },
+    });
+    const gated = {
+      ...env,
+      SSH_GATEWAY: "on",
+      SSH_GATEWAY_SECRET: secret,
+      // The container's address is long over its limit.
+      RATE_ANON: counting(false),
+      RATE_TOKEN: counting(true),
+    } as unknown as Env;
+    const digest = "d".repeat(64);
+    const target = "/a/b.git/info/refs?service=git-upload-pack";
+    const signed = new Request(`${BASE}${target}`, {
+      headers: {
+        "cf-connecting-ip": "203.0.113.200",
+        authorization: await gatewayAuthorization(
+          secret,
+          digest,
+          "GET",
+          target,
+        ),
+      },
+    });
+    expect(await checkRateLimit(signed, new URL(signed.url), gated)).toEqual({
+      tier: "gateway",
+      client: `ssh:${digest}`,
+    });
+    expect(keys).toEqual([`token:ssh:${digest}`]);
+    // A forged signature is the container's address like anyone's.
+    const forged = new Request(`${BASE}${target}`, {
+      headers: {
+        "cf-connecting-ip": "203.0.113.200",
+        authorization: `OreSSH ${digest}.${Math.floor(Date.now() / 1000)}.${"0".repeat(64)}`,
+      },
+    });
+    await expect(
+      checkRateLimit(forged, new URL(forged.url), gated),
+    ).rejects.toMatchObject({ code: "rate_limited" });
   });
 
   it("holds back an address over the general limit, with a page for browsers", async () => {

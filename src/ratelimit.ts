@@ -14,13 +14,17 @@
 //
 // The client is its address (cf-connecting-ip, set by Cloudflare on every
 // request it delivers), or for IPv6 its /64, which one client usually
-// holds whole. A request with no client address (local development and
+// holds whole. A request from the SSH gateway (src/ssh/gateway.ts) whose
+// signature checks out comes from the gateway's container on behalf of an
+// SSH key: it counts in the token tier against that key, not against the
+// container's address, which every SSH user shares. A request with no client address (local development and
 // the tests have none) is not limited, and neither is one whose binding
 // is missing or fails. A refused request gets 429 with Retry-After.
 
 import { credentialFrom } from "./auth/credentials";
 import { parsePat } from "./auth/pat";
 import { HttpError } from "./errors";
+import { isGatewayRequest, verifyGatewayRequest } from "./ssh/gateway";
 
 export type RateTier = "signin" | "token" | "anonymous";
 
@@ -104,7 +108,8 @@ function refusal(tier: RateTier): HttpError {
 }
 
 export interface RateCheck {
-  readonly tier: RateTier;
+  // "gateway": a signed request from the SSH gateway, counted by key.
+  readonly tier: RateTier | "gateway";
   readonly client: string;
 }
 
@@ -118,6 +123,19 @@ export async function checkRateLimit(
 ): Promise<RateCheck | null> {
   const address = request.headers.get("cf-connecting-ip");
   if (address === null || address === "") return null;
+  if (isGatewayRequest(request)) {
+    let digest: string | null = null;
+    try {
+      digest = await verifyGatewayRequest(request, env, new Date(now));
+    } catch {
+      // Not the gateway: an address like any other, below.
+    }
+    if (digest !== null) {
+      const client = `ssh:${digest}`;
+      if (!(await allowed(env, "token", client))) throw refusal("token");
+      return { tier: "gateway", client };
+    }
+  }
   const client = clientOf(address);
   const tier = rateTier(request, url);
   if (tier === "token") {
