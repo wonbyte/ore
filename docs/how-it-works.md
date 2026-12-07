@@ -1753,8 +1753,10 @@ container's `max_instances` must be at least as many), each taking at
 most `SSH_GATEWAY_CONNECTIONS` connections at once (production 40). A
 connection goes to the first gateway with room, the first (`ssh`) before
 the rest, so the others start only under load and stop their containers
-after ten minutes with nothing open; a later connection to one waits
-for it to start, as after a deploy. Room is taken before the connection
+after ten minutes with nothing open (an alarm stored with the Durable
+Object, so a gateway restarted by a deploy mid-connection still stops);
+a later connection to one waits for it to start, or for a stop under way
+to finish, as after a deploy. Room is taken before the connection
 is passed on, and room taken by a connection that never arrives comes
 back after 30 seconds. With every gateway full the connection is closed
 and `ssh gateway: full` is logged.

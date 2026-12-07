@@ -305,6 +305,21 @@ describe("the gateway pool", () => {
     expect(room.open).toBe(0);
   });
 
+  it("lapses an admission on time even when later ones arrive", () => {
+    const room = new Admissions();
+    // One admission never connects; a later one does.
+    expect(room.admit(0, 2)).toBe(true);
+    expect(room.admit(ADMIT_TTL_MS - 1, 2)).toBe(true);
+    room.opened();
+    // The stale one is gone 30 s after it was taken, not 30 s after the
+    // arrival: room for one more.
+    expect(room.admit(ADMIT_TTL_MS + 1, 2)).toBe(true);
+    expect(room.admit(ADMIT_TTL_MS + 1, 2)).toBe(false);
+    // Room given back after a failed admit.
+    room.release();
+    expect(room.admit(ADMIT_TTL_MS + 1, 2)).toBe(true);
+  });
+
   it("sends a connection to the first gateway with room, and closes it when all are full", async () => {
     const asked: string[] = [];
     const connected: string[] = [];

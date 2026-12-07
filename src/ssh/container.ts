@@ -93,10 +93,17 @@ export class Admissions {
     return true;
   }
 
-  // A connection arrived: its admission becomes an open connection.
+  // A connection arrived: an admission becomes an open connection. The
+  // newest goes, so an admission whose connection never came lapses on
+  // time rather than being renewed by a later arrival.
   opened(): void {
-    this.#admitted.shift();
+    this.#admitted.pop();
     this.#open += 1;
+  }
+
+  // Gives back the room the last admit took.
+  release(): void {
+    this.#admitted.pop();
   }
 
   closed(): void {
@@ -221,13 +228,26 @@ export class SshGateway extends DurableObject<Env> {
   // container is cold start it once.
   #starting: Promise<void> | null = null;
   #connections = new Admissions();
+  // Whether this gateway stops its container when idle (all but the first).
+  #idleStop = false;
+  // A stop under way: connections that arrive meanwhile wait for it and
+  // then start the container afresh.
+  #stopping: Promise<void> | null = null;
 
   // Room for one more connection, which then comes through connect().
-  // The first gateway stays up; the others stop when idle.
+  // The first gateway stays up. The others keep an alarm IDLE_MS ahead
+  // while in use; it is stored, so it fires even if this object restarts
+  // (a deploy) with connections open whose ends it never sees.
   async admit(limit: number, first: boolean): Promise<boolean> {
     if (!this.#connections.admit(Date.now(), limit)) return false;
-    await this.ctx.storage.put("idleStop", !first);
-    await this.ctx.storage.deleteAlarm();
+    this.#idleStop = !first;
+    if (first) return true;
+    try {
+      await this.ctx.storage.setAlarm(Date.now() + IDLE_MS);
+    } catch (error) {
+      this.#connections.release();
+      throw error;
+    }
     return true;
   }
 
@@ -237,19 +257,32 @@ export class SshGateway extends DurableObject<Env> {
       await this.#serve(socket);
     } finally {
       this.#connections.closed();
-      if (
-        this.#connections.idle(Date.now()) &&
-        (await this.ctx.storage.get<boolean>("idleStop")) === true
-      )
+      if (this.#idleStop && this.#connections.idle(Date.now()))
         await this.ctx.storage.setAlarm(Date.now() + IDLE_MS);
     }
   }
 
-  // Stops the container of a gateway that stayed idle.
+  // Stops the container of a gateway that stayed idle; one still in use
+  // is looked at again later.
   override async alarm(): Promise<void> {
-    if (!this.#connections.idle(Date.now())) return;
+    if (!this.#connections.idle(Date.now())) {
+      await this.ctx.storage.setAlarm(Date.now() + IDLE_MS);
+      return;
+    }
     const container = this.ctx.container;
-    if (container?.running === true) await container.destroy();
+    if (container?.running !== true || this.#stopping !== null) return;
+    this.#stopping = container
+      .destroy()
+      .catch((error: unknown) =>
+        console.error(
+          JSON.stringify({
+            msg: "ssh gateway: stop failed",
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        ),
+      )
+      .finally(() => (this.#stopping = null));
+    await this.#stopping;
   }
 
   async #serve(socket: Socket): Promise<void> {
@@ -266,6 +299,7 @@ export class SshGateway extends DurableObject<Env> {
     );
     const upstream = await retryUntilReady(
       async (deadline) => {
+        await this.#stopping;
         try {
           this.#starting ??= this.#ensureStarted(container, config.secret);
           await this.#starting;
