@@ -105,8 +105,12 @@ export async function handle(
       if (!CI_STEP_NAME.test(step)) return error(404, "no such step");
       const log = await readStepLog(deps.bucket, id, step);
       if (log === null) return error(404, "no log for that step");
-      return new Response(log, {
-        headers: { "content-type": "text/plain; charset=utf-8" },
+      return new Response(log.text, {
+        headers: {
+          "content-type": "text/plain; charset=utf-8",
+          // The step is still running: this is its output so far.
+          ...(log.live ? { "x-ore-live": "true" } : {}),
+        },
       });
     }
     if (parts.length === 5 && parts[2] === "steps" && parts[4] === "output") {

@@ -8,7 +8,7 @@
 // which step failed, how long each took and what it printed.
 
 import type { CiStepRecord, CiStepStatus } from "../../src/ci/contract";
-import { outputKey, outputPinKey } from "./outputs";
+import { liveKey, outputKey, outputPinKey } from "./outputs";
 
 // The slice of R2Bucket this module uses, so tests can pass a fake.
 export interface RecordBucket {
@@ -206,21 +206,30 @@ export async function readStepOutput(
   return { body: object.body, bytes: object.size };
 }
 
-// A step's log, if the step belongs to the current attempt and finished.
+// A step's log, if the step belongs to the current attempt: once it
+// finished, what @cloudflare/ci reported; while it runs, the tail it last
+// uploaded (`live`), if one came during this run of it.
 export async function readStepLog(
   bucket: RecordBucket,
   runId: string,
   step: string,
-): Promise<string | null> {
+): Promise<{ text: string; live: boolean } | null> {
   const [record, since] = await Promise.all([
     bucket.get(stepKey(runId, step)),
     restartedAt(bucket, runId),
   ]);
   if (record === null) return null;
   const parsed = JSON.parse(await record.text()) as CiStepRecord;
-  if (parsed.startedAt < since || parsed.status === "running") return null;
+  if (parsed.startedAt < since) return null;
+  if (parsed.status === "running") {
+    const head = await bucket.head(liveKey(runId, step));
+    if (head === null || head.uploaded.toISOString() < parsed.startedAt)
+      return null;
+    const object = await bucket.get(liveKey(runId, step));
+    return object === null ? null : { text: await object.text(), live: true };
+  }
   const object = await bucket.get(logKey(runId, step));
-  return object === null ? null : object.text();
+  return object === null ? null : { text: await object.text(), live: false };
 }
 
 async function listKeys(

@@ -238,3 +238,35 @@ describe("a matrix step's values", () => {
     ).toBe(true);
   });
 });
+
+describe("live output", () => {
+  it("uploads the tail while the command runs, then stops", () => {
+    const options = runnerOptions(
+      { name: "test", run: "npm test", timeoutMinutes: 5 },
+      {},
+      undefined,
+      "https://example/live",
+    );
+    expect(options.env).toMatchObject({ ORE_LIVE_URL: "https://example/live" });
+    const command = options.command;
+    const loop = command.indexOf("while sleep");
+    expect(loop).toBeGreaterThan(-1);
+    expect(loop).toBeLessThan(command.indexOf("( npm test"));
+    // Its own output goes nowhere, so the step never waits on it.
+    expect(command).toContain("done ) >/dev/null 2>&1 &");
+    expect(command.indexOf("kill $ore_live")).toBeGreaterThan(
+      command.indexOf("ore_status=$?"),
+    );
+  });
+
+  it("is never on for a step with secrets", () => {
+    const options = runnerOptions(
+      { name: "deploy", run: "deploy", timeoutMinutes: 5, secrets: ["T"] },
+      { T: "hush" },
+      undefined,
+      "https://example/live",
+    );
+    expect(options.env?.["ORE_LIVE_URL"]).toBeUndefined();
+    expect(options.command).not.toContain("while sleep");
+  });
+});

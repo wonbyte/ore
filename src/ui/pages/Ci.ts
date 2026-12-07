@@ -312,8 +312,21 @@ export const CiRunPage = Html.component({
                             "href",
                             `/api/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/ci/runs/${encodeURIComponent(value.id)}/steps/${encodeURIComponent(step.name)}/log`,
                           )
-                          .attr("download", `${step.name}.log`)
-                          .children("Download log"),
+                          .attr(
+                            "download",
+                            step.status === "running"
+                              ? undefined
+                              : `${step.name}.log`,
+                          )
+                          .attr(
+                            "target",
+                            step.status === "running" ? "_blank" : undefined,
+                          )
+                          .children(
+                            step.status === "running"
+                              ? "Output so far"
+                              : "Download log",
+                          ),
                         step.output === undefined
                           ? null
                           : [

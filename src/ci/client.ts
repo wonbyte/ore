@@ -43,7 +43,11 @@ export class CiClient {
     return (await expectOk(response, "read a run")).json();
   }
 
-  async log(id: string, step: string): Promise<string | null> {
+  // `live` when the step is still running and this is its output so far.
+  async log(
+    id: string,
+    step: string,
+  ): Promise<{ text: string; live: boolean } | null> {
     const response = await this.#call(
       "GET",
       `/runs/${id}/steps/${encodeURIComponent(step)}/log`,
@@ -52,7 +56,11 @@ export class CiClient {
       await response.body?.cancel();
       return null;
     }
-    return (await expectOk(response, "read a step log")).text();
+    const ok = await expectOk(response, "read a step log");
+    return {
+      text: await ok.text(),
+      live: ok.headers.get("x-ore-live") === "true",
+    };
   }
 
   // A step's outputs, streamed through, or null when it kept none.

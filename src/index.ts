@@ -29,6 +29,7 @@ import type { MailSetup } from "./events/notify";
 
 export { RepoObject } from "./artifacts/repo-object";
 export { SshGateway } from "./ssh/container";
+export { CiCallback } from "./ci/callback";
 
 const router = buildRouter();
 const formRouter = buildFormRouter();

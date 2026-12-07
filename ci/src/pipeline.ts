@@ -17,10 +17,14 @@ import type {
 import type { CiBindings } from "@cloudflare/ci/worker";
 import type { SourceControlAdapter } from "@cloudflare/ci/worker/source-control";
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
-import type { CiStartRequest, CiStepSpec } from "../../src/ci/contract";
+import type {
+  CiRunFinished,
+  CiStartRequest,
+  CiStepSpec,
+} from "../../src/ci/contract";
 import { recordStepEnd, recordStepStart } from "./records";
 import { planSteps } from "../../src/ci/plan";
-import { OUTPUTS_ALLOWANCE_MS, outputsUrl } from "./outputs";
+import { liveUrl, OUTPUTS_ALLOWANCE_MS, outputsUrl } from "./outputs";
 import { openSecrets, runnerOptions, STEP_MARGIN_MS } from "./steps";
 
 // @cloudflare/ci's runtime contract plus this Worker's own bindings. Its
@@ -49,7 +53,36 @@ export class OreCI extends CIWorkflow<CloudflareArtifacts, Bindings> {
 
   protected async pipeline(
     event: WorkflowEvent<CiParams<CloudflareArtifacts>>,
-    _step: WorkflowStep,
+    step: WorkflowStep,
+    ci: CiContext,
+  ): Promise<void> {
+    const payload = event.payload as OreParams;
+    let failure: unknown;
+    try {
+      await this.#run(event, ci);
+    } catch (error) {
+      failure = error;
+    }
+    // Once, durably: a replay does not report twice. A report that fails
+    // is logged and never fails the run; ore's sweep still notices it.
+    await step.do(
+      "report to ore",
+      { retries: { limit: 2, delay: 5_000 } },
+      () =>
+        report(this.env, {
+          id: event.instanceId,
+          artifactsName: payload.repo,
+          owner: payload.ore.owner,
+          name: payload.ore.name,
+          sha: payload.sha,
+          status: failure === undefined ? "passed" : "failed",
+        }),
+    );
+    if (failure !== undefined) throw failure;
+  }
+
+  async #run(
+    event: WorkflowEvent<CiParams<CloudflareArtifacts>>,
     ci: CiContext,
   ): Promise<void> {
     const payload = event.payload as OreParams;
@@ -81,23 +114,24 @@ export class OreCI extends CIWorkflow<CloudflareArtifacts, Bindings> {
         // Made afresh on each replay, like the secrets: a URL is never
         // part of a step's persisted output. It outlives the step and its
         // one retry.
+        const expires =
+          Math.ceil(
+            (2 *
+              (spec.timeoutMinutes * 60_000 +
+                OUTPUTS_ALLOWANCE_MS +
+                STEP_MARGIN_MS)) /
+              1000,
+          ) +
+          15 * 60;
         const url =
           spec.outputs === undefined
             ? undefined
-            : await outputsUrl(
-                this.env,
-                event.instanceId,
-                spec.name,
-                Math.ceil(
-                  (2 *
-                    (spec.timeoutMinutes * 60_000 +
-                      OUTPUTS_ALLOWANCE_MS +
-                      STEP_MARGIN_MS)) /
-                    1000,
-                ) +
-                  15 * 60,
-              );
-        const options = runnerOptions(spec, secrets, url);
+            : await outputsUrl(this.env, event.instanceId, spec.name, expires);
+        const live =
+          spec.secrets === undefined
+            ? await liveUrl(this.env, event.instanceId, spec.name, expires)
+            : undefined;
+        const options = runnerOptions(spec, secrets, url, live);
         if (stepPlan.workspaceFrom === null) return ci.runner(options);
         const parent = waited[stepPlan.waitFor.indexOf(stepPlan.workspaceFrom)];
         return (parent as CiRunnerResult).runner(options);
@@ -148,4 +182,27 @@ function recordingArtifacts(): SourceControlAdapter<CloudflareArtifacts> {
       return provider;
     },
   };
+}
+
+// Tells ore a run ended. Never throws: a missed report only means ore
+// notices at its next sweep.
+async function report(env: Bindings, run: CiRunFinished): Promise<boolean> {
+  try {
+    // ore's CiCallback (src/ci/callback.ts); generated types know only
+    // that the binding names an entrypoint.
+    const ore = env.ORE as unknown as {
+      runFinished(run: CiRunFinished): Promise<boolean>;
+    };
+    return await ore.runFinished(run);
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        level: "error",
+        event: "ci.report_failed",
+        run: run.id,
+        message: error instanceof Error ? error.message : String(error),
+      }),
+    );
+    return false;
+  }
 }

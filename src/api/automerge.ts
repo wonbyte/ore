@@ -393,7 +393,17 @@ export async function autoMergeAfterEvents(
   events: readonly OreEvent[],
 ): Promise<void> {
   const seen = new Set<string>();
+  // A check that finished (ore/ci from ore-ci's callback, or a posted
+  // one) may unblock any of the repository's waiting pull requests.
+  const checked = new Set<string>();
   for (const event of events) {
+    if (event.type === "check" && event.status === "completed") {
+      const key = `${event.owner}/${event.repo}#${event.generation}`;
+      if (checked.has(key)) continue;
+      checked.add(key);
+      await retryRepo(env, catalog, logger, ctx, event, seen);
+      continue;
+    }
     if (event.type !== "pull_request" || !RETRY_ACTIONS.has(event.action))
       continue;
     const key = `${event.generation}#${event.number}`;
@@ -417,5 +427,41 @@ export async function autoMergeAfterEvents(
         error: error instanceof Error ? error.message : String(error),
       });
     }
+  }
+}
+
+// Every waiting pull request of one repository, up to SWEEP_BATCH.
+async function retryRepo(
+  env: Env,
+  catalog: Catalog,
+  logger: RequestLogger,
+  ctx: ExecutionContext,
+  event: { owner: string; repo: string; generation: string },
+  seen: Set<string>,
+): Promise<void> {
+  try {
+    const repo = await catalog.findRepo(
+      event.owner,
+      event.repo,
+      event.generation,
+    );
+    if (repo === null || repo.generation !== event.generation) return;
+    const waiting = (await catalog.listAutoMerges())
+      .filter((entry) => entry.generation === event.generation)
+      .slice(0, SWEEP_BATCH);
+    for (const entry of waiting) {
+      const key = `${entry.generation}#${entry.number}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const pull = await catalog.getPull(repo, entry.number);
+      if (pull?.autoMerge === undefined || pull.state !== "open") continue;
+      await attempt(env, catalog, logger, ctx, repo, pull);
+    }
+  } catch (error) {
+    logger.error("pulls.auto_merge.failed", {
+      owner: event.owner,
+      repo: event.repo,
+      error: error instanceof Error ? error.message : String(error),
+    });
   }
 }

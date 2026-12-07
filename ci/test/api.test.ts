@@ -434,6 +434,45 @@ describe("restarting runs", () => {
     );
   });
 
+  it("serves a running step's output so far, from this run of it", async () => {
+    const { bucket, call, instances } = setup();
+    instances.set(ID, new FakeInstance("running"));
+    await recordStepStart(bucket, ID, "test", new Date("2026-12-02T00:00:00Z"));
+    // Nothing uploaded yet.
+    expect((await call("GET", `/runs/${ID}/steps/test/log`)).status).toBe(404);
+    // A tail left by an earlier run of the step: not this one's.
+    bucket.objects.set(`runs/${ID}/live/test`, "old");
+    bucket.uploaded.set(
+      `runs/${ID}/live/test`,
+      new Date("2026-12-01T00:00:00Z"),
+    );
+    expect((await call("GET", `/runs/${ID}/steps/test/log`)).status).toBe(404);
+    bucket.objects.set(`runs/${ID}/live/test`, "3 passing so far");
+    bucket.uploaded.set(
+      `runs/${ID}/live/test`,
+      new Date("2026-12-02T00:00:10Z"),
+    );
+    const live = await call("GET", `/runs/${ID}/steps/test/log`);
+    expect(live.headers.get("x-ore-live")).toBe("true");
+    expect(await live.text()).toBe("3 passing so far");
+    // Once it ends, the reported log, unmarked.
+    await recordStepEnd(
+      bucket,
+      ID,
+      "test",
+      "passed",
+      {
+        cacheHit: false,
+        durationMs: 20_000,
+        logs: { stdout: "done", stderr: "" },
+      },
+      new Date("2026-12-02T00:00:20Z"),
+    );
+    const done = await call("GET", `/runs/${ID}/steps/test/log`);
+    expect(done.headers.get("x-ore-live")).toBeNull();
+    expect(await done.text()).toContain("done");
+  });
+
   it("refuses outputs with a cache, secrets or unsafe paths", async () => {
     const { call } = setup();
     const step = { name: "build", run: "make", timeoutMinutes: 5 };

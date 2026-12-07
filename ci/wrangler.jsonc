@@ -53,6 +53,11 @@
   // Workspace snapshots between steps, and ore-ci's step records and logs
   // (runs/<id>/...).
   "r2_buckets": [{ "binding": "BACKUP_BUCKET", "bucket_name": "ore-ci-dev" }],
+  // ore's CiCallback entrypoint (src/ci/callback.ts): a run that ends says
+  // so at once. Not a route: only this binding reaches it.
+  "services": [
+    { "binding": "ORE", "service": "ore", "entrypoint": "CiCallback" },
+  ],
   "vars": {
     "ARTIFACTS_NAMESPACE": "ore-dev",
     "BACKUP_BUCKET_NAME": "ore-ci-dev",
@@ -94,6 +99,13 @@
       },
       "r2_buckets": [
         { "binding": "BACKUP_BUCKET", "bucket_name": "ore-ci-production" },
+      ],
+      "services": [
+        {
+          "binding": "ORE",
+          "service": "ore-production",
+          "entrypoint": "CiCallback",
+        },
       ],
       "vars": {
         "ARTIFACTS_NAMESPACE": "ore",
