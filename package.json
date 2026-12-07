@@ -26,7 +26,7 @@
     "wrangler": "4.169.1"
   },
   "dependencies": {
-    "@wonbyte/stratadb-client": "file:vendor/wonbyte-stratadb-client-0.2.0.tgz",
+    "@wonbyte/stratadb-client": "file:vendor/wonbyte-stratadb-client-0.3.0.tgz",
     "effect": "4.2.0"
   }
 }

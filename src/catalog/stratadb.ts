@@ -259,6 +259,16 @@ function translate(error: unknown, operation: string, key?: string): Error {
       `catalog ${operation}: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
+  if (error.status === 0)
+    // The client's own failure: no answer after every attempt (network,
+    // timeout). The outcome of a write is unknown; the caller retries it
+    // with the same idempotency key.
+    return new HttpError(
+      "unavailable",
+      "catalog unavailable",
+      { "retry-after": "1" },
+      `catalog ${operation}: ${error.code}: ${error.reason}`,
+    );
   const detail = `catalog ${operation} answered ${error.status} ${error.code}: ${error.reason}`;
   if (error.status === 412 && key !== undefined)
     return new StrataConflict(`version conflict on ${key}`);
