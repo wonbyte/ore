@@ -29,4 +29,16 @@ describe("ore-ssh's image tag", () => {
         `wrangler.jsonc names ore-ssh:${each}; run node scripts/ssh-image-tag.mjs and use its tag`,
       ).toBe(tag);
   });
+
+  it("has a container for every gateway in the pool", () => {
+    const config = readFileSync(join(root, "wrangler.jsonc"), "utf8");
+    const pool = /"SSH_GATEWAY_INSTANCES":\s*"(\d+)"/.exec(config);
+    const max =
+      /"class_name":\s*"SshGateway",[^}]*?"max_instances":\s*(\d+)/s.exec(
+        config,
+      );
+    expect(pool).not.toBeNull();
+    expect(max).not.toBeNull();
+    expect(Number(max![1])).toBeGreaterThanOrEqual(Number(pool![1]));
+  });
 });

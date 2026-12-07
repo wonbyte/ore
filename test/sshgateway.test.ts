@@ -11,7 +11,14 @@ import {
 import { describe, expect, it } from "vitest";
 import worker from "../src/index";
 import { parseSshPublicKey } from "../src/auth/sshkey";
-import { handleConnect, retryUntilReady } from "../src/ssh/container";
+import {
+  ADMIT_TTL_MS,
+  Admissions,
+  gatewayName,
+  gatewayPool,
+  handleConnect,
+  retryUntilReady,
+} from "../src/ssh/container";
 import { gatewayAuthorization, sshGatewayConfig } from "../src/ssh/gateway";
 import {
   BASE,
@@ -264,6 +271,105 @@ describe("SSH gateway", () => {
       await handleConnect(socket, config);
       expect(closed).toBe(true);
     }
+  });
+});
+
+describe("the gateway pool", () => {
+  it("reads its size and limit from the vars, within bounds", () => {
+    const pool = (vars: object) => gatewayPool({ ...env, ...vars } as Env);
+    expect(pool({})).toEqual({ instances: 1, connections: 40 });
+    expect(
+      pool({ SSH_GATEWAY_INSTANCES: "4", SSH_GATEWAY_CONNECTIONS: "25" }),
+    ).toEqual({ instances: 4, connections: 25 });
+    expect(
+      pool({ SSH_GATEWAY_INSTANCES: "99", SSH_GATEWAY_CONNECTIONS: "0" }),
+    ).toEqual({ instances: 8, connections: 40 });
+    expect(pool({ SSH_GATEWAY_INSTANCES: "two" }).instances).toBe(1);
+    expect([0, 1, 3].map(gatewayName)).toEqual(["ssh", "ssh-1", "ssh-3"]);
+  });
+
+  it("admits up to the limit, and lapses admissions that never connect", () => {
+    const room = new Admissions();
+    expect(room.idle(0)).toBe(true);
+    expect(room.admit(0, 2)).toBe(true);
+    expect(room.admit(0, 2)).toBe(true);
+    expect(room.admit(0, 2)).toBe(false);
+    room.opened();
+    expect(room.open).toBe(1);
+    expect(room.idle(0)).toBe(false);
+    // The second admission never connected: its room comes back.
+    expect(room.admit(ADMIT_TTL_MS + 1, 2)).toBe(true);
+    room.closed();
+    expect(room.idle(ADMIT_TTL_MS * 3)).toBe(true);
+    room.closed();
+    expect(room.open).toBe(0);
+  });
+
+  it("lapses an admission on time even when later ones arrive", () => {
+    const room = new Admissions();
+    // One admission never connects; a later one does.
+    expect(room.admit(0, 2)).toBe(true);
+    expect(room.admit(ADMIT_TTL_MS - 1, 2)).toBe(true);
+    room.opened();
+    // The stale one is gone 30 s after it was taken, not 30 s after the
+    // arrival: room for one more.
+    expect(room.admit(ADMIT_TTL_MS + 1, 2)).toBe(true);
+    expect(room.admit(ADMIT_TTL_MS + 1, 2)).toBe(false);
+    // Room given back after a failed admit.
+    room.release();
+    expect(room.admit(ADMIT_TTL_MS + 1, 2)).toBe(true);
+  });
+
+  it("sends a connection to the first gateway with room, and closes it when all are full", async () => {
+    const asked: string[] = [];
+    const connected: string[] = [];
+    const full = new Set(["ssh"]);
+    const binding = {
+      getByName: (name: string) => ({
+        admit: async (limit: number, first: boolean) => {
+          asked.push(`${name}:${limit}:${first}`);
+          return !full.has(name);
+        },
+        connect: () => {
+          connected.push(name);
+          return {
+            readable: new ReadableStream({ start: (c) => c.close() }),
+            writable: new WritableStream(),
+            close: async () => {},
+          };
+        },
+      }),
+    };
+    const pooled = {
+      ...ON,
+      SSH_GATEWAY_CONTAINER: binding,
+      SSH_GATEWAY_INSTANCES: "3",
+      SSH_GATEWAY_CONNECTIONS: "10",
+    } as unknown as Env;
+    const socket = () => {
+      let closed = false;
+      return {
+        readable: new ReadableStream({ start: (c) => c.close() }),
+        writable: new WritableStream(),
+        close: async () => {
+          closed = true;
+        },
+        get wasClosed() {
+          return closed;
+        },
+      };
+    };
+    await handleConnect(socket() as unknown as Socket, pooled);
+    expect(asked).toEqual(["ssh:10:true", "ssh-1:10:false"]);
+    expect(connected).toEqual(["ssh-1"]);
+
+    full.add("ssh-1").add("ssh-2");
+    asked.length = 0;
+    const last = socket();
+    await handleConnect(last as unknown as Socket, pooled);
+    expect(asked).toEqual(["ssh:10:true", "ssh-1:10:false", "ssh-2:10:false"]);
+    expect(connected).toEqual(["ssh-1"]);
+    expect(last.wasClosed).toBe(true);
   });
 });
 

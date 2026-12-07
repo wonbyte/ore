@@ -1747,6 +1747,20 @@ client sees a slow first connection rather than a closed one; past that
 it is closed, and `ssh gateway: no container` in the Worker's logs gives
 the last error.
 
+Capacity comes from a pool of gateways, each its own Durable Object and
+container: `SSH_GATEWAY_INSTANCES` of them (production 4, at most 8; the
+container's `max_instances` must be at least as many), each taking at
+most `SSH_GATEWAY_CONNECTIONS` connections at once (production 40). A
+connection goes to the first gateway with room, the first (`ssh`) before
+the rest, so the others start only under load and stop their containers
+after ten minutes with nothing open (an alarm stored with the Durable
+Object, so a gateway restarted by a deploy mid-connection still stops);
+a later connection to one waits for it to start, or for a stop under way
+to finish, as after a deploy. Room is taken before the connection
+is passed on, and room taken by a connection that never arrives comes
+back after 30 seconds. With every gateway full the connection is closed
+and `ssh gateway: full` is logged.
+
 Clone with `git clone ssh://git@<host>:<port>/<owner>/<name>.git`.
 `scripts/e2e.sh` runs `ore-ssh` beside `wrangler dev` and clones, pushes
 and deletes over real SSH whenever Go and OpenSSH are installed;

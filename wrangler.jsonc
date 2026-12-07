@@ -157,7 +157,9 @@
         {
           "class_name": "SshGateway",
           "image": "registry.cloudflare.com/ore-ssh:100117b31e50",
-          "max_instances": 1,
+          // One per gateway in the pool: at least SSH_GATEWAY_INSTANCES
+          // (ci/test/ssh-image.test.ts checks).
+          "max_instances": 4,
           "instance_type": "basic",
         },
       ],
@@ -215,6 +217,10 @@
         "SSH_GATEWAY": "on",
         // The host clone addresses name for SSH: Spectrum's port 22.
         "SSH_HOST": "ssh.wonbyte.dev",
+        // The pool of gateways (src/ssh/container.ts): how many, and the
+        // connections each takes at once.
+        "SSH_GATEWAY_INSTANCES": "4",
+        "SSH_GATEWAY_CONNECTIONS": "40",
       },
       "secrets": {
         "required": [
