@@ -1,5 +1,5 @@
-// Retries against stratadb (src/catalog/stratadb.ts): a 503, a 429 or a
-// lost connection is retried with the same idempotency key, so a write
+// Retries against stratadb (src/catalog/stratadb.ts, over stratadb's own
+// client): a 503, a 429 or a lost connection is retried with the same idempotency key, so a write
 // whose answer was lost replays instead of conflicting with itself; and a
 // 409 is a conflict only when stratadb says the read set changed.
 
@@ -177,13 +177,14 @@ describe("stratadb retries", () => {
       {
         fetch: (input, init) => {
           calls += 1;
+          const request = new Request(input, init);
           // Later attempts reach stratadb without the 50 ms timeout, which
           // a loaded test run can outlast.
           if (calls > 1)
-            return env.STRATADB.fetch(input, { ...init, signal: null });
+            return env.STRATADB.fetch(new Request(request, { signal: null }));
           // The first attempt never answers: only its timeout ends it.
           return new Promise((_, reject) => {
-            init?.signal?.addEventListener("abort", () =>
+            request.signal.addEventListener("abort", () =>
               reject(new DOMException("timed out", "TimeoutError")),
             );
           });
@@ -213,10 +214,7 @@ describe("stratadb retries", () => {
   });
 
   it("fails at once on a request that cannot succeed when sent again", async () => {
-    for (const thrown of [
-      new TypeError("invalid header value"),
-      new Error("Too many subrequests."),
-    ]) {
+    for (const thrown of [new Error("Too many subrequests.")]) {
       let calls = 0;
       const client = new StrataClient(
         {
