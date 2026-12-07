@@ -333,6 +333,22 @@ export const OrgMembers = Schema.Struct({
   ),
 });
 
+// A page of an organisation's audit log (src/api/audit.ts), newest
+// first.
+export const AuditEntry = Schema.Struct({
+  id: Schema.String,
+  at: Schema.String,
+  actor: Schema.String,
+  action: Schema.String,
+  subject: Schema.String,
+  detail: Schema.optional(Schema.String),
+});
+export type AuditEntry = typeof AuditEntry.Type;
+export const AuditLog = Schema.Struct({
+  entries: Schema.Array(AuditEntry),
+  next: Schema.NullOr(Schema.String),
+});
+
 // An organisation's team (src/api/teams.ts).
 export const Team = Schema.Struct({
   slug: Schema.String,

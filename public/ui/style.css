@@ -4290,3 +4290,32 @@ p.signature {
   gap: 0.25rem 0.5rem;
   font-size: 0.8125rem;
 }
+
+/* ---- organization audit log (src/ui/pages/Org.ts) ------------------------- */
+
+form.audit-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin-bottom: 1.25rem;
+}
+form.audit-filter input {
+  width: 12rem;
+  max-width: 100%;
+}
+ol.audit {
+  font-size: 0.875rem;
+}
+ol.audit > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.125rem 1rem;
+}
+ol.audit time {
+  white-space: nowrap;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}

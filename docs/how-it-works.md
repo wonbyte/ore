@@ -160,6 +160,17 @@ the rule allows it.
   organisation member; an outside repository admin sees only the teams
   it grants, and can remove them. A team's handle (`@org/slug`, from its
   name when created) never changes, so CODEOWNERS files keep naming it.
+- An organisation keeps an audit log: who changed its members (added,
+  joined through an invitation, role changed, removed), its teams (created, changed, deleted, members
+  added or removed) and its repositories (created, imported, forked into
+  it, deleted, renamed, transferred in or out, made public or private,
+  archived or unarchived, and access granted or removed for a
+  collaborator or a team), and when. Only its admins and site admins read
+  it (Settings, the organisation, Audit log; or
+  `GET /api/orgs/:org/audit`), newest first, filtered by who did it and
+  by kind. An entry is written once its change is made, so a change is
+  never refused for want of one; a failed write is logged as
+  `audit.write_failed`. A user's own repositories have no log.
 - Artifacts tokens are internal. Users never see an Artifacts remote or
   token, and the proxy mints the narrowest scope the request needs.
 - The web UI signs in with a token once: a form posts it to `/login`

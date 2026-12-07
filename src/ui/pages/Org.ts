@@ -2,15 +2,22 @@
 // teams; its admins, with a session from an admin-scoped token, add
 // people, change their role and remove them, and create teams (form
 // posts, src/api/forms.ts). The API decides who may, and keeps at least
-// one admin.
+// one admin. Its admins also read its audit log (OrgAuditPage).
 
 import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { CurrentSession, GetOrg, ListOrgMembers, ListOrgTeams } from "../api";
+import {
+  CurrentSession,
+  GetOrg,
+  ListOrgMembers,
+  ListOrgTeams,
+  OrgAuditQuery,
+} from "../api";
+import type { AuditEntry } from "../domain";
 import { AppRoute } from "../routes";
-import { failed, formError, loading, writeForm } from "../views";
+import { failed, formError, loading, pager, writeForm } from "../views";
 
 const DONE: Record<string, string> = {
   created: "Organization created. You are its admin.",
@@ -89,6 +96,23 @@ export const OrgMembersPage = Html.component({
         ),
         formError(h, h.props.error),
         done === undefined ? null : h.p.attr("role", "status").children(done),
+        AsyncResult.isSuccess(h.queries.org) && h.queries.org.value.mayManage
+          ? h.p
+              .class("crumbs")
+              .children(
+                h.a
+                  .attr(
+                    "href",
+                    AppRoute.OrgAudit.href({ params: { org }, search: {} }),
+                  )
+                  .children("Audit log"),
+                h.span
+                  .class("muted")
+                  .children(
+                    " · who changed its members, teams and repositories, and when",
+                  ),
+              )
+          : null,
         session === null
           ? h.p(
               h.a
@@ -269,3 +293,245 @@ export const OrgMembersPage = Html.component({
       ListOrgTeams.layer,
     ]),
   );
+
+// What an audit entry says was done, after who did it.
+export function auditText(org: string, entry: AuditEntry): string {
+  const repo = `${org}/${entry.subject}`;
+  const detail = entry.detail ?? "";
+  // "login: role" or "team: role".
+  const [who = "", role = ""] = detail.split(": ");
+  switch (entry.action) {
+    case "org.created":
+      return "created the organization";
+    case "member.added":
+      return `added ${entry.subject} as ${detail === "admin" ? "an admin" : "a member"}`;
+    case "member.joined": {
+      const as = who === "admin" ? "an admin" : "a member";
+      return role === ""
+        ? `joined as ${as} through an invitation`
+        : `joined as ${as} through an invitation from ${role}`;
+    }
+    case "member.role_changed":
+      return `made ${entry.subject} ${detail === "admin" ? "an admin" : "a member"}`;
+    case "member.removed":
+      return `removed ${entry.subject}`;
+    case "team.created":
+      return `created the team ${entry.subject}`;
+    case "team.updated":
+      return detail === ""
+        ? `changed the team ${entry.subject}`
+        : `changed the team ${entry.subject} (${detail})`;
+    case "team.deleted":
+      return `deleted the team ${entry.subject}`;
+    case "team.member_added":
+      return `added ${detail} to the team ${entry.subject}`;
+    case "team.member_removed":
+      return `removed ${detail} from the team ${entry.subject}`;
+    case "repo.created":
+      return detail === "" ? `created ${repo}` : `created ${repo} (${detail})`;
+    case "repo.imported":
+      return `imported ${repo} from ${detail}`;
+    case "repo.forked":
+      return `forked ${detail} as ${repo}`;
+    case "repo.deleted":
+      return `deleted ${repo}`;
+    case "repo.renamed":
+      return `renamed ${org}/${detail} to ${repo}`;
+    case "repo.transferred_in":
+      return `transferred ${detail} here as ${repo}`;
+    case "repo.transferred_out":
+      return `transferred ${repo} to ${detail}`;
+    case "repo.visibility_changed":
+      return `made ${repo} ${detail}`;
+    case "repo.archived":
+      return `archived ${repo}`;
+    case "repo.unarchived":
+      return `unarchived ${repo}`;
+    case "repo.collaborator_set":
+      return `gave ${who} ${role} access to ${repo}`;
+    case "repo.collaborator_removed":
+      return `removed ${detail}'s access to ${repo}`;
+    case "repo.team_set":
+      return `gave the team ${who} ${role} access to ${repo}`;
+    case "repo.team_removed":
+      return `removed the team ${detail}'s access to ${repo}`;
+    default:
+      return `${entry.action} ${entry.subject}`;
+  }
+}
+
+const AUDIT_FILTERS: readonly (readonly [string, string])[] = [
+  ["", "Everything"],
+  ["member", "Members"],
+  ["team", "Teams"],
+  ["repo", "Repositories"],
+  ["org", "The organization"],
+];
+
+// An organisation's audit log, newest first, filtered by who did it and
+// what was done; its admins only (the API decides).
+export const OrgAuditPage = Html.component({
+  name: "OrgAuditPage",
+  props: Schema.Struct({
+    org: Schema.String,
+    before: Schema.optional(Schema.String),
+    actor: Schema.optional(Schema.String),
+    action: Schema.optional(Schema.String),
+  }),
+  model: Schema.Null,
+  message: Schema.Never,
+  queries: {
+    session: { query: CurrentSession, args: () => ({}) },
+    // Asked once someone is signed in.
+    log: {
+      query: OrgAuditQuery,
+      args: ({ props, queries }) =>
+        AsyncResult.isSuccess(queries.session) && queries.session.value !== null
+          ? {
+              org: props.org,
+              ...(props.before ? { before: props.before } : {}),
+              ...(props.actor ? { actor: props.actor } : {}),
+              ...(props.action ? { action: props.action } : {}),
+            }
+          : undefined,
+    },
+  },
+})
+  .make({
+    init: () => null,
+    update: () => null,
+    head: ({ props }) => [Head.title(`Audit log · ${props.org}`)],
+    view: (h) => {
+      const { org } = h.props;
+      const actor = h.props.actor?.trim() || undefined;
+      const action = h.props.action || undefined;
+      const href = (before: string | undefined) =>
+        AppRoute.OrgAudit.href({
+          params: { org },
+          search: { before, actor, action },
+        });
+      const here = href(h.props.before);
+      const filtered = actor !== undefined || action !== undefined;
+      // Signed out is a session of null, not a failure.
+      const session = AsyncResult.isSuccess(h.queries.session)
+        ? h.queries.session.value
+        : null;
+      return h.section(
+        h.h1(
+          h.a
+            .attr("href", AppRoute.Owner.href({ params: { owner: org } }))
+            .children(org),
+          " · audit log",
+        ),
+        h.p
+          .class("crumbs")
+          .children(
+            h.a
+              .attr(
+                "href",
+                AppRoute.OrgMembers.href({ params: { org }, search: {} }),
+              )
+              .children("Members and teams"),
+          ),
+        session === null
+          ? h.p(
+              h.a
+                .attr("href", AppRoute.Login.href({ search: { next: here } }))
+                .children("Sign in"),
+              " to see this organization's audit log.",
+            )
+          : h.div(
+              h.form
+                .class("audit-filter")
+                .attrs({
+                  method: "get",
+                  action: AppRoute.OrgAudit.href({
+                    params: { org },
+                    search: {},
+                  }),
+                  role: "search",
+                })
+                .children(
+                  h.label.attr("for", "audit-actor").children("By"),
+                  h.input.attrs({
+                    id: "audit-actor",
+                    type: "text",
+                    name: "actor",
+                    autocomplete: "off",
+                    placeholder: "anyone",
+                    value: actor ?? "",
+                  }),
+                  h.label.attr("for", "audit-action").children("Showing"),
+                  h.select
+                    .attrs({ id: "audit-action", name: "action" })
+                    .children(
+                      ...AUDIT_FILTERS.map(([value, label]) =>
+                        h.option
+                          .key(value)
+                          .attrs({
+                            value,
+                            ...(value === (action ?? "")
+                              ? { selected: "" }
+                              : {}),
+                          })
+                          .children(label),
+                      ),
+                    ),
+                  h.button.attr("type", "submit").children("Filter"),
+                  filtered
+                    ? h.a
+                        .attr(
+                          "href",
+                          AppRoute.OrgAudit.href({
+                            params: { org },
+                            search: {},
+                          }),
+                        )
+                        .children("Clear")
+                    : null,
+                ),
+              AsyncResult.match(h.queries.log, {
+                onInitial: () => loading(h, "the audit log"),
+                onFailure: (result) => failed(h, result, "audit log", here),
+                onSuccess: ({ value }) => [
+                  value.entries.length === 0
+                    ? h.p
+                        .class("muted")
+                        .children(
+                          filtered
+                            ? "Nothing matches these filters in this range."
+                            : h.props.before === undefined
+                              ? "Nothing recorded yet. Changes to members, teams and repositories appear here."
+                              : "Nothing older.",
+                        )
+                    : h.ol.class("list audit").children(
+                        ...value.entries.map((entry) =>
+                          h.li.key(entry.id).children(
+                            h.span(
+                              h.a
+                                .attr(
+                                  "href",
+                                  AppRoute.Owner.href({
+                                    params: { owner: entry.actor },
+                                  }),
+                                )
+                                .children(h.strong(entry.actor)),
+                              ` ${auditText(org, entry)}`,
+                            ),
+                            h.time
+                              .class("muted")
+                              .attrs({ datetime: entry.at, title: entry.at })
+                              .children(
+                                `${entry.at.slice(0, 16).replace("T", " ")} UTC`,
+                              ),
+                          ),
+                        ),
+                      ),
+                  pager(h, h.props.before, value.next, href),
+                ],
+              }),
+            ),
+      );
+    },
+  })
+  .pipe(Component.provide([CurrentSession.layer, OrgAuditQuery.layer]));

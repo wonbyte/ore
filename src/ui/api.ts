@@ -85,6 +85,7 @@ import {
   Tree,
   Org,
   OrgMembers,
+  AuditLog,
   Discussions,
   Discussion,
   DiscussionComments,
@@ -1200,6 +1201,33 @@ export class ListOrgMembers extends Query.Service<ListOrgMembers>()(
     Effect.gen(function* () {
       const ore = yield* Ore;
       return ({ org }) => ore.get(`/orgs/${segment(org)}/members`, OrgMembers);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A page of an organisation's audit log (its admins only).
+export class OrgAuditQuery extends Query.Service<OrgAuditQuery>()(
+  "ore/OrgAudit",
+  {
+    args: {
+      org: Schema.String,
+      before: Schema.optional(Schema.String),
+      actor: Schema.optional(Schema.String),
+      action: Schema.optional(Schema.String),
+    },
+    success: AuditLog,
+    error: ApiError,
+    staleTime: "0 millis",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ org, before, actor, action }) =>
+        ore.get(
+          `/orgs/${segment(org)}/audit${query({ before, actor, action })}`,
+          AuditLog,
+        );
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

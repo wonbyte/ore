@@ -82,6 +82,16 @@ export const AppRoute = Route.union({
       done: Schema.optional(Schema.String),
     },
   }),
+  // An organisation's audit log (its admins only).
+  OrgAudit: Route.make("/settings/orgs/:org/audit", {
+    params: { org: Schema.String },
+    search: {
+      // An opaque cursor: the previous page's `next`.
+      before: Schema.optional(Schema.String),
+      actor: Schema.optional(Schema.String),
+      action: Schema.optional(Schema.String),
+    },
+  }),
   OrgTeam: Route.make("/settings/orgs/:org/teams/:team", {
     params: { org: Schema.String, team: Schema.String },
     search: {

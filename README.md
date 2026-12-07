@@ -37,7 +37,7 @@ pipeline tests and deploys every change.
 | **Issues**        | Labels, milestones, project boards, assignees, templates, pinned issues, @mentions, reactions, locked conversations, issue transfer and a full timeline.                                                                |
 | **Community**     | Discussions, a wiki per repository, gists, stars, watching with an inbox of notifications, Explore with topics, and releases with downloadable assets.                                                                  |
 | **Automation**    | CI pipelines from a file in your repository, checks on every commit, encrypted CI secrets, webhooks, and a JSON API for everything the web UI does.                                                                     |
-| **Teams**         | Organizations with members and teams, per-repository access for people and teams, and a "Your work" page of everything waiting on you.                                                                                  |
+| **Teams**         | Organizations with members and teams, per-repository access for people and teams, an audit log for their admins, and a "Your work" page of everything waiting on you.                                                   |
 | **Sign-in**       | Personal access tokens with scopes, passkeys, authenticator-app two-factor codes with recovery codes, and sign-in with GitHub.                                                                                          |
 | **Fast to use**   | Keyboard shortcuts on every page (press `?`), a command palette (`Ctrl+K`, or `Cmd+K` on a Mac), saved replies, and search across every repository you can read.                                                        |
 

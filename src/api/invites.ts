@@ -49,6 +49,7 @@ import {
 import { newTokenFlash, NEW_TOKEN_PATH } from "./forms";
 import { currentSession, readForm, redirect, sameOrigin } from "./session";
 import { leaveForGithub } from "./oauth";
+import { recordAudit } from "./audit";
 
 const DAY_MS = 86_400_000;
 const MAX_INVITE_DAYS = 30;
@@ -288,9 +289,19 @@ export async function createAccount(
     try {
       // The same organisation: not a later one that took its name.
       const found = await context.catalog.getOrg(org.name);
-      if (found !== null && found.createdAt === org.createdAt)
+      if (found !== null && found.createdAt === org.createdAt) {
         await context.catalog.setMembership(org.name, login, org.role);
-      else
+        await recordAudit(
+          context,
+          org.name,
+          login,
+          "member.joined",
+          login,
+          invite?.value.createdBy === null || invite === null
+            ? org.role
+            : `${org.role}: ${invite.value.createdBy}`,
+        );
+      } else
         context.logger.warn("invite.org_failed", {
           login,
           org: org.name,

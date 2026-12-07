@@ -24,6 +24,7 @@ import {
   type ApiHandler,
   type RepoAccess,
 } from "./handlers";
+import { recordAudit, recordRepoAudit } from "./audit";
 
 // The organisation, when the caller may see its teams (a member or a
 // site admin); a 404 otherwise, as for its members list.
@@ -100,6 +101,7 @@ export const createTeam: ApiHandler = async (context) => {
     members: 0,
   };
   await context.catalog.createTeam(org, team);
+  await recordAudit(context, org, principal.user.login, "team.created", slug);
   return json(teamView(team), 201);
 };
 
@@ -120,7 +122,7 @@ export const getTeam: ApiHandler = async (context) => {
 
 export const updateTeam: ApiHandler = async (context) => {
   const org = param(context, "org");
-  await requireOrgAdmin(context, org);
+  const principal = await requireOrgAdmin(context, org);
   const body = await readJson<{ name?: unknown; description?: unknown }>(
     context.request,
   );
@@ -132,42 +134,74 @@ export const updateTeam: ApiHandler = async (context) => {
     MAX_TEAM_DESCRIPTION,
   );
   if (description !== undefined) change.description = description;
-  const team = await context.catalog.updateTeam(
-    org,
-    teamParam(context),
-    change,
-  );
+  const slug = teamParam(context);
+  const before = (await context.catalog.getTeam(org, slug))?.team;
+  const team = await context.catalog.updateTeam(org, slug, change);
+  // What changed, for the log: a team keeps its handle, so a new name is
+  // worth naming.
+  const changed = [
+    ...(before !== undefined && team.name !== before.name
+      ? [`renamed from "${before.name}" to "${team.name}"`]
+      : []),
+    ...(before !== undefined && team.description !== before.description
+      ? ["description changed"]
+      : []),
+  ];
+  if (changed.length > 0)
+    await recordAudit(
+      context,
+      org,
+      principal.user.login,
+      "team.updated",
+      team.slug,
+      changed.join("; "),
+    );
   return json(teamView(team));
 };
 
 export const deleteTeam: ApiHandler = async (context) => {
   const org = param(context, "org");
-  await requireOrgAdmin(context, org);
-  await context.catalog.deleteTeam(org, teamParam(context));
+  const principal = await requireOrgAdmin(context, org);
+  const slug = teamParam(context);
+  await context.catalog.deleteTeam(org, slug);
+  await recordAudit(context, org, principal.user.login, "team.deleted", slug);
   return noContent();
 };
 
 // Only a member of the organisation can join one of its teams.
 export const addTeamMember: ApiHandler = async (context) => {
   const org = param(context, "org");
-  await requireOrgAdmin(context, org);
+  const principal = await requireOrgAdmin(context, org);
   const slug = teamParam(context);
   const login = loginParam(context);
   if ((await context.catalog.getMembership(org, login)) === null)
     throw new HttpError("unprocessable", `${login} is not a member of ${org}`);
-  await context.catalog.setTeamMember(org, slug, login, true);
+  if (await context.catalog.setTeamMember(org, slug, login, true))
+    await recordAudit(
+      context,
+      org,
+      principal.user.login,
+      "team.member_added",
+      slug,
+      login,
+    );
   return json({ login });
 };
 
 export const removeTeamMember: ApiHandler = async (context) => {
   const org = param(context, "org");
-  await requireOrgAdmin(context, org);
-  await context.catalog.setTeamMember(
-    org,
-    teamParam(context),
-    loginParam(context),
-    false,
-  );
+  const principal = await requireOrgAdmin(context, org);
+  const slug = teamParam(context);
+  const login = loginParam(context);
+  if (await context.catalog.setTeamMember(org, slug, login, false))
+    await recordAudit(
+      context,
+      org,
+      principal.user.login,
+      "team.member_removed",
+      slug,
+      login,
+    );
   return noContent();
 };
 
@@ -242,7 +276,20 @@ export const setRepoTeam: ApiHandler = async (context) => {
     teamParam(context),
   );
   if (found === null) throw new HttpError("not_found", "team not found");
-  await context.catalog.setRepoTeam(access.repo, found.team.id, role);
+  const changed = await context.catalog.setRepoTeam(
+    access.repo,
+    found.team.id,
+    role,
+  );
+  if (changed && access.principal !== null)
+    await recordRepoAudit(
+      context,
+      access.repo.owner,
+      access.principal.user.login,
+      "repo.team_set",
+      access.repo.name,
+      `${found.team.slug}: ${role}`,
+    );
   return json({ ...teamView(found.team), role });
 };
 
@@ -253,6 +300,19 @@ export const removeRepoTeam: ApiHandler = async (context) => {
     teamParam(context),
   );
   if (found === null) throw new HttpError("not_found", "team not found");
-  await context.catalog.setRepoTeam(access.repo, found.team.id, null);
+  const changed = await context.catalog.setRepoTeam(
+    access.repo,
+    found.team.id,
+    null,
+  );
+  if (changed && access.principal !== null)
+    await recordRepoAudit(
+      context,
+      access.repo.owner,
+      access.principal.user.login,
+      "repo.team_removed",
+      access.repo.name,
+      found.team.slug,
+    );
   return noContent();
 };
