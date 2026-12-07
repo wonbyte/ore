@@ -197,3 +197,226 @@ export const putContents: ApiHandler = (context) =>
 // (a directory left empty goes with it). `sha` answers `null`.
 export const deleteContents: ApiHandler = (context) =>
   commitChange(context, () => null);
+
+// ---- uploads ---------------------------------------------------------------
+//
+// Several files at once, of any kind (text or binary), into one directory
+// of a branch, as one commit: the web page's upload form and
+// POST /api/repos/:owner/:name/upload. A file that exists is replaced
+// (keeping its mode), as an upload means to; anything else in the way (a
+// directory, a link, a submodule) refuses the whole upload.
+
+export const MAX_UPLOAD_FILES = 100;
+// The most bytes one upload carries, all its files together: the bytes
+// are held several times over while they are read, hashed, compressed
+// and packed, all within a Worker's memory.
+export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+// The API's body: the files in base64 (four bytes for every three), with
+// room for JSON escaping (an encoder may write "/" as "\/") and for the
+// paths and other fields.
+export const MAX_UPLOAD_BODY_BYTES =
+  Math.ceil((Math.ceil(MAX_UPLOAD_BYTES / 3) * 4 * 103) / 100) + 256 * 1024;
+
+export interface UploadedFile {
+  // Its name, or a path below the directory ("img/logo.png").
+  readonly name: string;
+  readonly bytes: Uint8Array;
+}
+
+export interface Upload {
+  readonly branch?: string;
+  readonly dir?: string;
+  readonly message?: string;
+  readonly files: readonly UploadedFile[];
+}
+
+// Commits the files to the branch (the default branch when none) under
+// `dir`, and answers with the commit and the paths written.
+export async function commitUpload(
+  context: ApiContext,
+  upload: Upload,
+): Promise<Response> {
+  const { repo, role, principal } = await loadRepo(context, "write");
+  if (principal === null)
+    throw new HttpError("unauthorized", "sign in to upload files");
+  const by = principal.user.login;
+  const branch = upload.branch ?? repo.defaultBranch;
+  if (!isValidBranchName(branch))
+    throw new HttpError("unprocessable", "branch must be a branch name");
+  const dir = parsePath(upload.dir ?? "");
+  const message = upload.message?.trim();
+  if (
+    message !== undefined &&
+    message !== "" &&
+    new TextEncoder().encode(message).byteLength > MAX_PULL_BODY_BYTES
+  )
+    throw new HttpError(
+      "unprocessable",
+      `message must be at most ${MAX_PULL_BODY_BYTES} bytes`,
+    );
+  if (upload.files.length === 0)
+    throw new HttpError("unprocessable", "choose at least one file");
+  if (upload.files.length > MAX_UPLOAD_FILES)
+    throw new HttpError(
+      "unprocessable",
+      `upload at most ${MAX_UPLOAD_FILES} files at once`,
+    );
+  let total = 0;
+  const paths = new Map<string, Uint8Array>();
+  for (const file of upload.files) {
+    total += file.bytes.byteLength;
+    if (total > MAX_UPLOAD_BYTES)
+      throw new HttpError(
+        "unprocessable",
+        `an upload may carry at most ${MAX_UPLOAD_BYTES / 1024 / 1024} MB; push larger files with git`,
+      );
+    const name = parsePath(file.name);
+    if (name === "") throw new HttpError("unprocessable", "a file has no name");
+    const path = dir === "" ? name : `${dir}/${name}`;
+    // Within the longest path, and never into git's own directory.
+    if (parsePath(path) !== path || path.split("/").some(isDotGit))
+      throw new HttpError("unprocessable", `invalid path: ${name}`);
+    if (paths.has(path))
+      throw new HttpError("unprocessable", `${path} is chosen twice`);
+    paths.set(path, file.bytes);
+  }
+  // A file cannot also be a directory of another one ("x" and "x/y"):
+  // the tree would name "x" twice.
+  for (const path of paths.keys()) {
+    const parts = path.split("/");
+    for (let depth = 1; depth < parts.length; depth++) {
+      const above = parts.slice(0, depth).join("/");
+      if (paths.has(above))
+        throw new HttpError(
+          "unprocessable",
+          `${above} is chosen as a file and as a directory`,
+        );
+    }
+  }
+
+  const tip = (await branchTips(context, repo, branch, branch)).head;
+  if (tip === null)
+    throw new HttpError("not_found", `branch ${branch} does not exist`);
+  const now = Math.floor(Date.now() / 1000);
+  const planned = await withArtifacts(context, repo, async (artifacts) => {
+    const head = await readCommitOrFail(artifacts, tip);
+    const blobs = new Map<string, Awaited<ReturnType<typeof gitObject>>>();
+    for (const [path, bytes] of paths)
+      blobs.set(path, await gitObject("blob", bytes));
+    let rewritten;
+    try {
+      rewritten = await replaceFiles(
+        artifacts,
+        head.treeHash,
+        new Map([...blobs].map(([path, blob]) => [path, blob.oid])),
+        true,
+      );
+    } catch (error) {
+      // A directory in the way, or a file where a directory would go;
+      // anything else (a tree storage cannot read) is ore's failure.
+      const reason = error instanceof Error ? error.message : String(error);
+      if (/ is not a (regular file|directory)$/.test(reason))
+        throw new HttpError("unprocessable", reason);
+      throw error;
+    }
+    if (rewritten.tree === head.treeHash)
+      throw new HttpError(
+        "unprocessable",
+        paths.size === 1
+          ? "the file is unchanged"
+          : "the files are all unchanged",
+      );
+    const identity = await identityOf(context, by, now);
+    const [only] = paths.keys();
+    const commit = await commitObject({
+      tree: rewritten.tree,
+      parents: [tip],
+      author: identity,
+      committer: identity,
+      message:
+        message !== undefined && message !== ""
+          ? message
+          : paths.size === 1
+            ? `Upload ${only}`
+            : `Upload ${paths.size} files${dir === "" ? "" : ` to ${dir}`}`,
+    });
+    // One blob for files with the same bytes.
+    const unique = new Map(
+      [...blobs.values()].map((blob) => [blob.oid, blob] as const),
+    );
+    return {
+      commit: commit.oid,
+      pack: await packfile([...unique.values(), ...rewritten.objects, commit]),
+    };
+  });
+  await applyAsPush(
+    context,
+    repo,
+    role,
+    by,
+    {
+      ref: `refs/heads/${branch}`,
+      oldOid: tip,
+      newOid: planned.commit,
+      kind: "update",
+    },
+    planned.pack,
+  );
+  return json(
+    { commit: planned.commit, branch, dir, paths: [...paths.keys()] },
+    201,
+  );
+}
+
+function fromBase64(text: string): Uint8Array | null {
+  try {
+    const binary = atob(text);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index++)
+      bytes[index] = binary.charCodeAt(index);
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+// POST /api/repos/:owner/:name/upload
+// { files: [{ path, content }], branch?, dir?, message? }: `content` is
+// the file's bytes in base64; `path` its name, or a path below `dir`.
+export const uploadFiles: ApiHandler = async (context) => {
+  const body = await readJson<Record<string, unknown>>(
+    context.request,
+    MAX_UPLOAD_BODY_BYTES,
+  );
+  const { files, branch, dir, message } = body;
+  if (!Array.isArray(files))
+    throw new HttpError("unprocessable", "files must be a list");
+  for (const [field, value] of [
+    ["branch", branch],
+    ["dir", dir],
+    ["message", message],
+  ] as const)
+    if (value !== undefined && typeof value !== "string")
+      throw new HttpError("unprocessable", `${field} must be text`);
+  if (files.length > MAX_UPLOAD_FILES)
+    throw new HttpError(
+      "unprocessable",
+      `upload at most ${MAX_UPLOAD_FILES} files at once`,
+    );
+  const read = files.map((file: unknown) => {
+    const { path, content } = (file ?? {}) as Record<string, unknown>;
+    const bytes = typeof content === "string" ? fromBase64(content) : null;
+    if (typeof path !== "string" || bytes === null)
+      throw new HttpError(
+        "unprocessable",
+        "each file needs a path and its content in base64",
+      );
+    return { name: path, bytes };
+  });
+  return commitUpload(context, {
+    files: read,
+    ...(typeof branch === "string" ? { branch } : {}),
+    ...(typeof dir === "string" ? { dir } : {}),
+    ...(typeof message === "string" ? { message } : {}),
+  });
+};

@@ -606,6 +606,7 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("GET", "/api/repos/:owner/:name/commits", h.listCommits)
     .add("GET", "/api/repos/:owner/:name/contents/*path", h.getContents)
     .add("PUT", "/api/repos/:owner/:name/contents/*path", contents.putContents)
+    .add("POST", "/api/repos/:owner/:name/upload", contents.uploadFiles)
     .add(
       "DELETE",
       "/api/repos/:owner/:name/contents/*path",
@@ -676,6 +677,7 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     )
     .add("POST", "/:owner/:name/branch-rules", forms.setBranchRules)
     .add("POST", "/:owner/:name/files", forms.writeFile)
+    .add("POST", "/:owner/:name/upload", forms.uploadFiles)
     .add("POST", "/:owner/:name/files/delete", forms.deleteFile)
     .add("POST", "/:owner/:name/fork", forms.forkRepo)
     .add("POST", "/:owner/:name/discussions", forms.createDiscussion)

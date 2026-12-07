@@ -426,6 +426,16 @@ const FORM_ERRORS: Record<string, string> = {
   "email-failed": "The email could not be sent. Try again in a few minutes.",
   "email-off": "Email is not set up on this server.",
   "email-none": "No code is waiting, or it ended: send a new code.",
+  "upload-unchanged":
+    "Nothing to commit: the branch already has these files, byte for byte.",
+  "upload-blocked":
+    "Something on the branch is in the way: a directory or link where a file would go, or a file where a directory would.",
+  "upload-twice":
+    "Two of the files would land on the same path, or one inside the other: rename one, or upload them separately.",
+  "upload-path":
+    "A file name or the directory is not a path ore can write: no empty parts, '.', '..', or .git.",
+  "upload-too-many":
+    "That is more than one upload takes (100 files, 10 MB in all). Push larger changes with git.",
   "not-confirmed":
     "Type the repository's full name, owner/name, to confirm deleting it.",
   "ref-refused":

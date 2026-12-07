@@ -99,6 +99,7 @@ ore was built in numbered steps; each row is one shipped piece.
 | 6bt  | Project boards: issues, pull requests and notes in columns                                                        | done  |
 | 6bu  | Verified commits: SSH-signed commits checked against users' keys and verified addresses                           | done  |
 | 6bv  | Organisation audit log: member, team and repository changes for its admins                                        | done  |
+| 6bw  | Browser file upload: many files of any kind into a directory as one commit                                        | done  |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; the CI

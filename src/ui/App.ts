@@ -19,6 +19,7 @@ import { JoinPage } from "./pages/Join";
 import { AdminPage } from "./pages/Admin";
 import { LoginPage, LoginVerifyPage } from "./pages/Login";
 import { OrgAuditPage, OrgMembersPage } from "./pages/Org";
+import { UploadPage } from "./pages/Upload";
 import { OrgTeamPage } from "./pages/Team";
 import { OwnerPage } from "./pages/Owner";
 import { PullPage, PullsPage } from "./pages/Pulls";
@@ -614,6 +615,11 @@ export const App = Html.component({
                   editing: false,
                   error: r.search.error,
                 },
+              }),
+            FileUpload: (r) =>
+              UploadPage(h, {
+                key: AppRoute.print(r),
+                props: { ...r.params, ...r.search },
               }),
             Commit: (r) =>
               CommitPage(h, { key: AppRoute.printPath(r), props: r.params }),
