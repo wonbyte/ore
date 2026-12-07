@@ -31,6 +31,7 @@ const AUDIT_SCAN = 500;
 const ACTIONS: readonly AuditAction[] = [
   "org.created",
   "member.added",
+  "member.joined",
   "member.role_changed",
   "member.removed",
   "team.created",
@@ -165,7 +166,9 @@ export const listAudit: ApiHandler = async (context) => {
       cursor,
       Math.min(AUDIT_PAGE, AUDIT_SCAN - scanned),
     );
-    scanned += page.entries.length;
+    // Every key read counts, an unreadable one too, so the scan always
+    // moves on.
+    scanned += Math.max(page.entries.length, page.last === null ? 0 : 1);
     let read = 0;
     for (const { cursor: at, ...entry } of page.entries) {
       read++;
@@ -174,8 +177,15 @@ export const listAudit: ApiHandler = async (context) => {
       entries.push(entry);
       if (entries.length === AUDIT_PAGE) break;
     }
+    // A page read to its end resumes after its last key, whatever it held.
+    if (read === page.entries.length && page.last !== null) cursor = page.last;
     const more = read < page.entries.length || page.next !== null;
-    if (!more || entries.length === AUDIT_PAGE || scanned >= AUDIT_SCAN) {
+    if (
+      !more ||
+      entries.length === AUDIT_PAGE ||
+      scanned >= AUDIT_SCAN ||
+      page.last === null
+    ) {
       next = more ? cursor : null;
       break;
     }

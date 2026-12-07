@@ -156,6 +156,7 @@ export type OrgRole = "member" | "admin";
 export type AuditAction =
   | "org.created"
   | "member.added"
+  | "member.joined"
   | "member.role_changed"
   | "member.removed"
   | "team.created"

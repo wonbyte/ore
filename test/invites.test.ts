@@ -227,6 +227,18 @@ describe("invitations", () => {
       token: owner.token,
     });
     expect(JSON.stringify(await members.json())).toContain(login);
+    // The organisation's audit log says how they joined.
+    const log = await call("GET", `/api/orgs/${org}/audit`, {
+      token: owner.token,
+    });
+    expect(
+      ((await log.json()) as { entries: unknown[] }).entries[0],
+    ).toMatchObject({
+      actor: login,
+      action: "member.joined",
+      subject: login,
+      detail: `member: ${owner.login}`,
+    });
   });
 
   it("refuse a revoke of one already used", async () => {

@@ -1175,7 +1175,8 @@ export class Catalog {
   }
 
   // Up to `scan` entries of an organisation's audit log, newest first,
-  // after the `before` cursor of the previous page. `next` is the cursor
+  // after the `before` cursor of the previous page. `last` is the cursor
+  // of the last key read (an unreadable one included), `next` the cursor
   // for the page after, null at the end.
   async listAudit(
     org: string,
@@ -1183,6 +1184,7 @@ export class Catalog {
     scan: number,
   ): Promise<{
     entries: (AuditEntry & { cursor: string })[];
+    last: string | null;
     next: string | null;
   }> {
     const prefix = keys.orgAudit(org);
@@ -1201,6 +1203,7 @@ export class Catalog {
               },
             ],
       ),
+      last: page.items.at(-1)?.key.slice(prefix.length) ?? null,
       next: page.next === null ? null : page.next.slice(prefix.length),
     };
   }
@@ -1315,8 +1318,9 @@ export class Catalog {
     slug: string,
     login: string,
     add: boolean,
-  ): Promise<void> {
-    await withRetry(RETRIES, async () => {
+  ): Promise<boolean> {
+    // Whether it changed anything.
+    return withRetry(RETRIES, async () => {
       const index = parse<OrgTeam[]>(await this.#db.get(keys.orgTeams(org)));
       const teams = index?.value ?? [];
       const team = teams.find((each) => each.slug === slug);
@@ -1326,7 +1330,7 @@ export class Catalog {
         await this.#db.get(keys.orgTeam(org, team.id)),
       );
       const current = record?.value.members ?? [];
-      if (current.includes(login) === add) return;
+      if (current.includes(login) === add) return false;
       const members = add
         ? [...current, login]
         : current.filter((each) => each !== login);
@@ -1360,6 +1364,7 @@ export class Catalog {
           },
         ],
       );
+      return true;
     });
   }
 
@@ -1431,8 +1436,9 @@ export class Catalog {
     repo: RepoRef,
     teamId: string,
     role: CollaboratorRole | null,
-  ): Promise<void> {
-    await withRetry(RETRIES, async () => {
+  ): Promise<boolean> {
+    // Whether it changed anything.
+    return withRetry(RETRIES, async () => {
       const current = parse<RepoTeams>(
         await this.#db.get(keys.repoTeams(repo)),
       );
@@ -1447,9 +1453,12 @@ export class Catalog {
         ).filter(([id]) => live.has(id)),
       );
       if (role === null) {
-        if (!(teamId in next)) return;
+        if (!(teamId in next)) return false;
         delete next[teamId];
-      } else next[teamId] = role;
+      } else {
+        if (next[teamId] === role) return false;
+        next[teamId] = role;
+      }
       if (Object.keys(next).length > MAX_REPO_TEAMS)
         throw new HttpError(
           "unprocessable",
@@ -1460,6 +1469,7 @@ export class Catalog {
         JSON.stringify({ org: repo.owner, grants: next } satisfies RepoTeams),
         writeOptions(current),
       );
+      return true;
     });
   }
 
@@ -1892,8 +1902,9 @@ export class Catalog {
     repo: RepoRef,
     login: string,
     role: CollaboratorRole | null,
-  ): Promise<void> {
-    await withRetry(RETRIES, async () => {
+  ): Promise<boolean> {
+    // Whether it changed anything.
+    return withRetry(RETRIES, async () => {
       const current = parse<Collaborators>(
         await this.#db.get(keys.repoCollaborators(repo)),
       );
@@ -1901,9 +1912,10 @@ export class Catalog {
         ...(current?.value ?? {}),
       };
       if (role === null) {
-        if (!(login in next)) return;
+        if (!(login in next)) return false;
         delete next[login];
       } else {
+        if (next[login] === role) return false;
         next[login] = role;
       }
       if (Object.keys(next).length > MAX_COLLABORATORS) {
@@ -1917,6 +1929,7 @@ export class Catalog {
         JSON.stringify(next),
         writeOptions(current),
       );
+      return true;
     });
   }
 

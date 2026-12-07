@@ -161,7 +161,7 @@ the rule allows it.
   it grants, and can remove them. A team's handle (`@org/slug`, from its
   name when created) never changes, so CODEOWNERS files keep naming it.
 - An organisation keeps an audit log: who changed its members (added,
-  role changed, removed), its teams (created, changed, deleted, members
+  joined through an invitation, role changed, removed), its teams (created, changed, deleted, members
   added or removed) and its repositories (created, imported, forked into
   it, deleted, renamed, transferred in or out, made public or private,
   archived or unarchived, and access granted or removed for a

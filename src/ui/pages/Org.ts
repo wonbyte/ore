@@ -305,6 +305,12 @@ export function auditText(org: string, entry: AuditEntry): string {
       return "created the organization";
     case "member.added":
       return `added ${entry.subject} as ${detail === "admin" ? "an admin" : "a member"}`;
+    case "member.joined": {
+      const as = who === "admin" ? "an admin" : "a member";
+      return role === ""
+        ? `joined as ${as} through an invitation`
+        : `joined as ${as} through an invitation from ${role}`;
+    }
     case "member.role_changed":
       return `made ${entry.subject} ${detail === "admin" ? "an admin" : "a member"}`;
     case "member.removed":
@@ -376,14 +382,18 @@ export const OrgAuditPage = Html.component({
   message: Schema.Never,
   queries: {
     session: { query: CurrentSession, args: () => ({}) },
+    // Asked once someone is signed in.
     log: {
       query: OrgAuditQuery,
-      args: ({ props }) => ({
-        org: props.org,
-        ...(props.before ? { before: props.before } : {}),
-        ...(props.actor ? { actor: props.actor } : {}),
-        ...(props.action ? { action: props.action } : {}),
-      }),
+      args: ({ props, queries }) =>
+        AsyncResult.isSuccess(queries.session) && queries.session.value !== null
+          ? {
+              org: props.org,
+              ...(props.before ? { before: props.before } : {}),
+              ...(props.actor ? { actor: props.actor } : {}),
+              ...(props.action ? { action: props.action } : {}),
+            }
+          : undefined,
     },
   },
 })
@@ -402,6 +412,10 @@ export const OrgAuditPage = Html.component({
         });
       const here = href(h.props.before);
       const filtered = actor !== undefined || action !== undefined;
+      // Signed out is a session of null, not a failure.
+      const session = AsyncResult.isSuccess(h.queries.session)
+        ? h.queries.session.value
+        : null;
       return h.section(
         h.h1(
           h.a
@@ -419,7 +433,7 @@ export const OrgAuditPage = Html.component({
               )
               .children("Members and teams"),
           ),
-        !AsyncResult.isSuccess(h.queries.session)
+        session === null
           ? h.p(
               h.a
                 .attr("href", AppRoute.Login.href({ search: { next: here } }))

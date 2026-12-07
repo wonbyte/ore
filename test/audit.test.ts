@@ -100,6 +100,33 @@ describe("organisation audit log", () => {
         },
       ),
     );
+    // Changes that change nothing record nothing.
+    await ok(
+      await call(
+        "PUT",
+        `/api/repos/${org}/app/collaborators/${outsider.login}`,
+        {
+          token: as,
+          body: { role: "read" },
+        },
+      ),
+    );
+    await ok(
+      await call(
+        "DELETE",
+        `/api/repos/${org}/app/collaborators/${member.login}`,
+        {
+          token: as,
+        },
+      ),
+      204,
+    );
+    await ok(
+      await call("PATCH", `/api/repos/${org}/app`, {
+        token: as,
+        body: { visibility: "public" },
+      }),
+    );
     await ok(
       await call("POST", `/api/repos/${org}/app/rename`, {
         token: as,
@@ -107,6 +134,26 @@ describe("organisation audit log", () => {
       }),
     );
     await ok(await call("PUT", `/api/repos/${org}/web/archive`, { token: as }));
+    // Changes that change nothing record nothing.
+    await ok(await call("PUT", `/api/repos/${org}/web/archive`, { token: as }));
+    await ok(
+      await call("PUT", `/api/orgs/${org}/teams/core/members/${member.login}`, {
+        token: as,
+      }),
+    );
+    await ok(
+      await call("PATCH", `/api/orgs/${org}/teams/core`, {
+        token: as,
+        body: { name: "Core" },
+      }),
+    );
+    // A new name is named.
+    await ok(
+      await call("PATCH", `/api/orgs/${org}/teams/core`, {
+        token: as,
+        body: { name: "Platform" },
+      }),
+    );
     await ok(
       await call("DELETE", `/api/orgs/${org}/members/${member.login}`, {
         token: as,
@@ -120,6 +167,12 @@ describe("organisation audit log", () => {
       entries.map((e) => [e.actor, e.action, e.subject, e.detail ?? ""]),
     ).toEqual([
       [admin.login, "member.removed", member.login, "admin"],
+      [
+        admin.login,
+        "team.updated",
+        "core",
+        'renamed from "Core" to "Platform"',
+      ],
       [admin.login, "repo.archived", "web", ""],
       [admin.login, "repo.renamed", "web", "app"],
       [admin.login, "repo.collaborator_set", "app", `${outsider.login}: read`],
@@ -169,6 +222,11 @@ describe("organisation audit log", () => {
         .status,
     ).toBe(404);
     expect((await call("GET", `/api/orgs/${org}/audit`)).status).toBe(401);
+    // Signed out, the page asks to sign in.
+    const signedOut = await (
+      await call("GET", `/settings/orgs/${org}/audit`)
+    ).text();
+    expect(signedOut).toContain("to see this organization's audit log");
 
     // The page shows it.
     const cookie = await cookieOf(admin.token);

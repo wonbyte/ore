@@ -1399,12 +1399,15 @@ async function setArchived(
   const login = (access.principal as Principal).user.login;
   if (access.repo.state !== "active")
     throw new HttpError("conflict", "the repository is not ready");
+  // Whether this request changed it, as the write saw it.
+  let changed = false;
   const updated = await context.catalog.updateRepo(access.repo, (current) => {
     if (
       current.state !== "active" ||
       current.generation !== access.repo.generation
     )
       throw new HttpError("not_found", "repository not found");
+    changed = (current.archived !== undefined) !== archived;
     if (archived)
       return current.archived !== undefined
         ? current
@@ -1417,7 +1420,7 @@ async function setArchived(
     repo: updated.name,
     by: login,
   });
-  if ((access.repo.archived !== undefined) !== archived)
+  if (changed)
     await recordRepoAudit(
       context,
       updated.owner,
@@ -1468,7 +1471,10 @@ export const updateRepo: ApiHandler = async (context) => {
     throw new HttpError("unprocessable", "invalid default branch name");
   }
   const topics = parseTopics(body.topics);
+  // Whether this request changed its visibility, as the write saw it.
+  let madeVisible: Visibility | null = null;
   const updated = await context.catalog.updateRepo(access.repo, (current) => {
+    madeVisible = null;
     if (
       current.state === "deleting" ||
       current.generation !== access.repo.generation
@@ -1481,6 +1487,8 @@ export const updateRepo: ApiHandler = async (context) => {
         "unprocessable",
         "a fork of a private repository must be private",
       );
+    if (body.visibility !== undefined && body.visibility !== current.visibility)
+      madeVisible = body.visibility as Visibility;
     return {
       ...current,
       ...(description !== undefined ? { description } : {}),
@@ -1493,17 +1501,14 @@ export const updateRepo: ApiHandler = async (context) => {
       ...(topics !== undefined ? { topics } : {}),
     };
   });
-  if (
-    access.principal !== null &&
-    updated.visibility !== access.repo.visibility
-  )
+  if (access.principal !== null && madeVisible !== null)
     await recordRepoAudit(
       context,
       updated.owner,
       access.principal.user.login,
       "repo.visibility_changed",
       updated.name,
-      updated.visibility,
+      madeVisible,
     );
   return json(
     repoView(
@@ -1953,8 +1958,12 @@ export const setCollaborator: ApiHandler = async (context) => {
   if ((await context.catalog.getUser(login)) === null)
     throw new HttpError("not_found", "user not found");
   const role: CollaboratorRole = body.role;
-  await context.catalog.setCollaborator(access.repo, login, role);
-  if (access.principal !== null)
+  const changed = await context.catalog.setCollaborator(
+    access.repo,
+    login,
+    role,
+  );
+  if (changed && access.principal !== null)
     await recordRepoAudit(
       context,
       access.repo.owner,
@@ -1969,8 +1978,12 @@ export const setCollaborator: ApiHandler = async (context) => {
 export const removeCollaborator: ApiHandler = async (context) => {
   const access = await loadRepo(context, "admin");
   const login = loginParam(context);
-  await context.catalog.setCollaborator(access.repo, login, null);
-  if (access.principal !== null)
+  const changed = await context.catalog.setCollaborator(
+    access.repo,
+    login,
+    null,
+  );
+  if (changed && access.principal !== null)
     await recordRepoAudit(
       context,
       access.repo.owner,
