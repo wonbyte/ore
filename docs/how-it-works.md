@@ -1261,16 +1261,22 @@ names files a step keeps once it passes (see "CI outputs" below), and
    R2, which the API serves. While a step runs, it uploads the last 64 KB of
    its output every 10 seconds (from the Sandbox, through a presigned URL
    for that one object, as outputs do), and the run's page links it as
-   "Output so far". A step that names secrets has none: @cloudflare/ci
-   redacts secrets only from what it reports when a step ends.
+   "Output so far". A step that names secrets, or holds source-control
+   credentials, has none: @cloudflare/ci redacts secrets only from what it
+   reports when a step ends. The upload URLs are taken out of the step's
+   environment before its command runs, and any signature that still
+   reaches its output is cut when the log is served. A run that could not
+   start (an invalid file, `ore-ci` unreachable) is still recorded, with
+   the reason.
 6. When a run ends, `ore-ci` tells ore at once through ore's `CiCallback`
-   entrypoint, a service binding that is not a route. ore checks the run
-   is one the repository recorded, then puts an `ore/ci` check event on
+   entrypoint, a service binding that is not a route. Just before, it
+   records the result with the run, so ore-ci answers it as the run's
+   status while the Workflow is still finishing. ore checks the run is
+   one the repository recorded, then puts an `ore/ci` check event on
    the repository's outbox: webhooks hear of it, and the queue consumer
-   retries the repository's waiting auto-merges (as it does for any
-   finished check) instead of leaving them to the next minute's sweep,
-   which still catches a report that was lost. A run that could not start (an invalid
-   file, `ore-ci` unreachable) is still recorded, with the reason.
+   retries the waiting auto-merges whose head the check was on (as it
+   does for any finished check) instead of leaving them to the next
+   minute's sweep, which still catches a report that was lost.
 
 ### CI matrix
 

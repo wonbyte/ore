@@ -70,19 +70,30 @@ export const LIVE_BYTES = 64 * 1024;
 // With live output, a loop in the background uploads the file's tail
 // every LIVE_SECONDS while the command runs; its own output goes nowhere,
 // so the step does not wait on it.
+//
+// The upload URLs are moved out of the environment before the command
+// runs (`env` or `printenv` in a step does not show them; they stay in
+// unexported shell variables for ore's own lines), and the live loop
+// stops at the command's deadline even if the shell is killed without
+// reaching the end, so a hung attempt cannot write over its retry's.
 export function boundedCommand(
   run: string,
   outputs: readonly string[] = [],
   env: Readonly<Record<string, string>> = {},
   live = false,
+  deadlineSeconds = 3600,
 ): string {
   return [
     ...Object.entries(env).map(([name, value]) => `export ${name}='${value}'`),
+    `ore_outputs_url="\${ORE_OUTPUTS_URL:-}"; unset ORE_OUTPUTS_URL`,
+    `ore_live_url="\${ORE_LIVE_URL:-}"; unset ORE_LIVE_URL`,
     ...(live
       ? [
           `: > /tmp/ore-step-output`,
-          `( while sleep ${LIVE_SECONDS}; do tail -c ${LIVE_BYTES} /tmp/ore-step-output | curl -fsS -m 20 -X PUT -H "content-type: text/plain; charset=utf-8" --data-binary @- "$ORE_LIVE_URL"; done ) >/dev/null 2>&1 &`,
+          `ore_live_end=$(( $(date +%s) + ${deadlineSeconds} ))`,
+          `( while [ "$(date +%s)" -lt "$ore_live_end" ] && sleep ${LIVE_SECONDS}; do tail -c ${LIVE_BYTES} /tmp/ore-step-output | curl -fsS -m 20 -X PUT -H "content-type: text/plain; charset=utf-8" --data-binary @- "$ore_live_url"; done ) >/dev/null 2>&1 &`,
           `ore_live=$!`,
+          `trap 'kill $ore_live 2>/dev/null' EXIT TERM INT`,
         ]
       : []),
     `( ${run}`,
@@ -120,7 +131,11 @@ export function runnerOptions(
       throw new Error(`step ${spec.name}: no place for its outputs`);
     env["ORE_OUTPUTS_URL"] = outputsUrl;
   }
-  const live = liveUrl !== undefined && (spec.secrets ?? []).length === 0;
+  // Nor one with source-control credentials (ARTIFACTS_TOKEN).
+  const live =
+    liveUrl !== undefined &&
+    (spec.secrets ?? []).length === 0 &&
+    spec.sourceControl !== true;
   if (live) env["ORE_LIVE_URL"] = liveUrl;
   for (const name of spec.secrets ?? []) {
     const value = secrets[name];
@@ -130,7 +145,13 @@ export function runnerOptions(
   }
   return {
     name: spec.name,
-    command: boundedCommand(spec.run, outputs, spec.env, live),
+    command: boundedCommand(
+      spec.run,
+      outputs,
+      spec.env,
+      live,
+      Math.ceil(timeoutMs / 1000),
+    ),
     ...(spec.sourceControl === true ? { sourceControlCredentials: true } : {}),
     env,
     ...(spec.cache !== undefined ? { cache: { inputs: [...spec.cache] } } : {}),

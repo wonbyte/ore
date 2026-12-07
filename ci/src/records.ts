@@ -45,6 +45,51 @@ const MAX_ERROR_CHARS = 2_000;
 const stepKey = (runId: string, step: string) => `runs/${runId}/steps/${step}`;
 const logKey = (runId: string, step: string) => `runs/${runId}/logs/${step}`;
 const restartedKey = (runId: string) => `runs/${runId}/restarted-at`;
+const resultKey = (runId: string) => `runs/${runId}/result`;
+
+// The largest live object served: the loop uploads LIVE_BYTES; anything
+// much larger was written by the step itself, through its URL.
+const MAX_LIVE_BYTES = 128 * 1024;
+
+// The run's result as the pipeline reported it, written just before it
+// tells ore. Until Workflows marks the instance done, this is its status.
+export async function markResult(
+  bucket: RecordBucket,
+  runId: string,
+  status: "passed" | "failed",
+  at = new Date(),
+): Promise<void> {
+  await bucket.put(
+    resultKey(runId),
+    JSON.stringify({ status, at: at.toISOString() }),
+  );
+}
+
+// The current attempt's reported result, if it has one.
+export async function readResult(
+  bucket: RecordBucket,
+  runId: string,
+): Promise<"passed" | "failed" | null> {
+  const [object, since] = await Promise.all([
+    bucket.get(resultKey(runId)),
+    restartedAt(bucket, runId),
+  ]);
+  if (object === null) return null;
+  const { status, at } = JSON.parse(await object.text()) as {
+    status: "passed" | "failed";
+    at: string;
+  };
+  return at >= since ? status : null;
+}
+
+// What a step printed may include presigned URLs (its own upload URLs, if
+// it echoes them): their signatures are cut before anyone reads them.
+export function redactSignatures(text: string): string {
+  return text.replace(
+    /X-Amz-(Signature|Credential)=[^&\s"']+/g,
+    "X-Amz-$1=[REDACTED]",
+  );
+}
 
 // When a run is restarted, records from earlier attempts stay in the
 // bucket (the lifecycle rule removes them) and are hidden: only steps that
@@ -153,9 +198,28 @@ export async function listStepsWithOutputs(
   const steps = await listSteps(bucket, runId);
   return Promise.all(
     steps.map(async (step) => {
+      if (step.status === "running")
+        return (await liveFresh(bucket, runId, step))
+          ? { ...step, live: true }
+          : step;
       const output = await currentOutput(bucket, runId, step);
       return output === null ? step : { ...step, output: { bytes: output } };
     }),
+  );
+}
+
+// Whether a running step has output so far from this run of it, of a
+// size the loop writes.
+async function liveFresh(
+  bucket: RecordBucket,
+  runId: string,
+  step: CiStepRecord,
+): Promise<boolean> {
+  const head = await bucket.head(liveKey(runId, step.name));
+  return (
+    head !== null &&
+    head.uploaded.toISOString() >= step.startedAt &&
+    head.size <= MAX_LIVE_BYTES
   );
 }
 
@@ -222,14 +286,19 @@ export async function readStepLog(
   const parsed = JSON.parse(await record.text()) as CiStepRecord;
   if (parsed.startedAt < since) return null;
   if (parsed.status === "running") {
-    const head = await bucket.head(liveKey(runId, step));
-    if (head === null || head.uploaded.toISOString() < parsed.startedAt)
-      return null;
+    if (!(await liveFresh(bucket, runId, parsed))) return null;
     const object = await bucket.get(liveKey(runId, step));
-    return object === null ? null : { text: await object.text(), live: true };
+    if (object === null) return null;
+    if (object.size > MAX_LIVE_BYTES) {
+      await object.body.cancel();
+      return null;
+    }
+    return { text: redactSignatures(await object.text()), live: true };
   }
   const object = await bucket.get(logKey(runId, step));
-  return object === null ? null : { text: await object.text(), live: false };
+  return object === null
+    ? null
+    : { text: redactSignatures(await object.text()), live: false };
 }
 
 async function listKeys(

@@ -50,4 +50,29 @@ describe("the CI callback", () => {
       await report({ ...run, status: "running" as CiRunFinished["status"] }),
     ).toBe(false);
   });
+
+  it("refuses a push mirror's run, which has no ore/ci check", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const repo = (await catalog.getRepo(owner.login, name))!;
+    const mirror = `ci-ore-${"9".repeat(48)}`;
+    await catalog.recordCiRun(repo, {
+      id: mirror,
+      at: new Date().toISOString(),
+      by: owner.login,
+      ref: "refs/heads/main",
+      sha: SHA,
+      trigger: "mirror",
+    });
+    expect(
+      await reportRunFinished(env, catalog, requestLogger("test"), {
+        id: mirror,
+        artifactsName: repo.artifactsName,
+        owner: owner.login,
+        name,
+        sha: SHA,
+        status: "passed",
+      }),
+    ).toBe(false);
+  });
 });

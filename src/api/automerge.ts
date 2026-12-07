@@ -398,10 +398,10 @@ export async function autoMergeAfterEvents(
   const checked = new Set<string>();
   for (const event of events) {
     if (event.type === "check" && event.status === "completed") {
-      const key = `${event.owner}/${event.repo}#${event.generation}`;
+      const key = `${event.generation}@${event.sha}`;
       if (checked.has(key)) continue;
       checked.add(key);
-      await retryRepo(env, catalog, logger, ctx, event, seen);
+      await retryRepo(env, catalog, logger, ctx, event, event.sha, seen);
       continue;
     }
     if (event.type !== "pull_request" || !RETRY_ACTIONS.has(event.action))
@@ -437,6 +437,7 @@ async function retryRepo(
   logger: RequestLogger,
   ctx: ExecutionContext,
   event: { owner: string; repo: string; generation: string },
+  sha: string,
   seen: Set<string>,
 ): Promise<void> {
   try {
@@ -455,6 +456,8 @@ async function retryRepo(
       seen.add(key);
       const pull = await catalog.getPull(repo, entry.number);
       if (pull?.autoMerge === undefined || pull.state !== "open") continue;
+      // Only the pull requests whose head the check was on.
+      if (pull.autoMerge.head !== sha) continue;
       await attempt(env, catalog, logger, ctx, repo, pull);
     }
   } catch (error) {

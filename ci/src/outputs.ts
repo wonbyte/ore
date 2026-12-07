@@ -43,7 +43,7 @@ export function outputsCommand(paths: readonly string[]): string {
     `  echo "ore: the step's outputs are $ore_bytes bytes packed, over the limit of ${MAX_CI_OUTPUT_BYTES}"`,
     `  exit 1`,
     `fi`,
-    `if ! curl -fsS --retry 3 -X PUT -H "content-type: application/gzip" --upload-file ${archive} "$ORE_OUTPUTS_URL"; then`,
+    `if ! curl -fsS --retry 3 -X PUT -H "content-type: application/gzip" --upload-file ${archive} "$ore_outputs_url"; then`,
     `  echo "ore: the step's outputs could not be uploaded"`,
     `  exit 1`,
     `fi`,

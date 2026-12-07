@@ -30,6 +30,7 @@ import {
   listStepsWithOutputs,
   markRestart,
   readStepLog,
+  readResult,
   readStepOutput,
   type RecordBucket,
 } from "./records";
@@ -269,7 +270,13 @@ async function summarize(
   const instance = await deps.instance(id);
   if (instance === null) return null;
   const state = await instance.status();
-  const status = runStatus(state.status);
+  let status = runStatus(state.status);
+  // The pipeline has reported its result and is finishing: that is the
+  // status (ore asks the moment the report reaches it).
+  if (status === "running") {
+    const result = await readResult(deps.bucket, id);
+    if (result !== null) status = result;
+  }
   return status === "failed" && state.error !== undefined
     ? { id, status, error: state.error.message }
     : { id, status };

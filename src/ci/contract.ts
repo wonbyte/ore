@@ -115,6 +115,8 @@ export interface CiStepRecord {
   readonly error?: string;
   // The step's outputs, when it passed with some kept.
   readonly output?: { readonly bytes: number };
+  // A running step with output so far (the log route serves it).
+  readonly live?: boolean;
 }
 
 export interface CiRunView extends CiRunSummary {
