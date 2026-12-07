@@ -389,7 +389,7 @@ const FORM_ERRORS: Record<string, string> = {
     "A repository generated from a private template must be private.",
   "template-empty": "The template has no files yet.",
   "template-too-large":
-    "The template is too large to generate from: at most 1,000 files and 20 MB.",
+    "The template is too large to generate from: at most 1,000 files, 500 directories and 20 MB.",
   "milestone-exists": "A milestone with that title already exists.",
   "on-board": "That is already on this board.",
   "no-card-target":

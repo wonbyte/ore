@@ -347,7 +347,7 @@ export function optionalString(
 // Runs `task` over `items` with at most `limit` in flight. A Worker may
 // have only six connections waiting for headers at once, so unbounded
 // fan-out would only queue inside the runtime.
-async function mapLimited<T, R>(
+export async function mapLimited<T, R>(
   items: readonly T[],
   limit: number,
   task: (item: T) => Promise<R>,
@@ -970,7 +970,7 @@ async function authoriseOwner(
   }
 }
 
-async function authoriseCreate(
+export async function authoriseCreate(
   context: ApiContext,
   principal: Principal,
   owner: string,
@@ -1370,11 +1370,21 @@ export const getRepo: ApiHandler = async (context) => {
       access.repo,
       context.env,
       access.role,
-      await readableSource(context, access),
-      await readableSource(context, access, access.repo.generatedFrom),
+      ...(await sources(context, access)),
     ),
   );
 };
+
+// What a repository view names as its fork source and its template.
+async function sources(
+  context: ApiContext,
+  access: RepoAccess,
+): Promise<[string | null, string | null]> {
+  return [
+    await readableSource(context, access, access.repo.forkedFrom),
+    await readableSource(context, access, access.repo.generatedFrom),
+  ];
+}
 
 // A fork's source (or a generated repository's template) as
 // "owner/name", when the caller can read it as it stands now (it may
@@ -1383,8 +1393,7 @@ export const getRepo: ApiHandler = async (context) => {
 async function readableSource(
   context: ApiContext,
   access: RepoAccess,
-  from: { readonly owner: string; readonly name: string } | undefined = access
-    .repo.forkedFrom,
+  from: { readonly owner: string; readonly name: string } | undefined,
 ): Promise<string | null> {
   if (from === undefined) return null;
   const source = await context.catalog.getRepo(from.owner, from.name);
@@ -1471,7 +1480,7 @@ async function setArchived(
       updated,
       context.env,
       access.role,
-      await readableSource(context, access),
+      ...(await sources(context, access)),
     ),
   );
 }
@@ -1567,7 +1576,7 @@ export const updateRepo: ApiHandler = async (context) => {
       updated,
       context.env,
       access.role,
-      await readableSource(context, access),
+      ...(await sources(context, access)),
     ),
   );
 };

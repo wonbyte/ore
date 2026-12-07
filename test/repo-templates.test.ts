@@ -53,6 +53,9 @@ async function template(owner: TestUser, visibility = "public") {
         files: [
           { path: "src/app.ts", content: btoa("export {};\n") },
           { path: "src/lib/util.ts", content: btoa("export const x = 1;\n") },
+          // Two directories with the same tree.
+          { path: "a/same.txt", content: btoa("same\n") },
+          { path: "b/same.txt", content: btoa("same\n") },
         ],
       },
     },
@@ -145,6 +148,21 @@ describe("template repositories", () => {
     expect(
       ((await shown.json()) as { generatedFrom?: string }).generatedFrom,
     ).toBe(source);
+
+    // A fork names its source, and no template.
+    const fork = await call("POST", `/api/repos/${source}/forks`, {
+      token: other.token,
+      body: { name: unique("fork") },
+    });
+    expect([201, 202]).toContain(fork.status);
+    const forked = (await fork.json()) as { owner: string; name: string };
+    const forkView = (await (
+      await call("GET", `/api/repos/${forked.owner}/${forked.name}`, {
+        token: other.token,
+      })
+    ).json()) as Record<string, unknown>;
+    expect(forkView["forkedFrom"]).toBe(source);
+    expect(forkView["generatedFrom"]).toBeUndefined();
 
     // The name is taken now.
     const again = await generate(other, source, { name: fresh });

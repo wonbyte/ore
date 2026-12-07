@@ -492,7 +492,7 @@ generated from, to those who can still read that template.
 Only the objects of that tree are read from the template's storage and
 packed into the new repository's first push (not a storage fork), so
 nothing else the template holds reaches the copy. The tree is read and
-checked first (at most 1,000 files and 20 MB, else 422), then the
+checked first (at most 1,000 files, 500 directories and 20 MB, else 422), then the
 repository is created and pushed; if the push fails, the new repository
 is removed again. A repository generated from a private template must
 stay private, as a fork of one does. An archived template still
