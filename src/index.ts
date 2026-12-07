@@ -18,18 +18,25 @@ import { recordWork } from "./events/work";
 import { recordSearch } from "./events/search";
 import { recordContributions } from "./stats/contributions";
 import {
+  checkRateLimit,
+  countRefusedToken,
+  rateLimitedPage,
+  wantsPage,
+  type RateCheck,
+} from "./ratelimit";
+import {
   isCodeIndexMessage,
   recordCodeIndex,
   requestCodeIndex,
   runCodeIndex,
 } from "./events/codeindex";
-import { HttpError } from "./errors";
+import { HttpError, isHttpError } from "./errors";
 import { startRunsForPushes } from "./ci/trigger";
 import { handleLfs, matchLfsRoute } from "./git/lfs";
 import { handleGit, matchGitRoute } from "./git/proxy";
 import { errorResponse, requestIdFrom, withHeader } from "./http";
 import { requestLogger, type RequestLogger } from "./log";
-import { isPagePath, renderPage } from "./ui/render";
+import { isPagePath, pageHeaders, renderPage } from "./ui/render";
 import { handleConnect } from "./ssh/container";
 import { mailerFor } from "./mail";
 import type { MailSetup } from "./events/notify";
@@ -119,7 +126,15 @@ export default {
     const catalog = catalogFor(env, "web");
     let response: Response;
     let route = "none";
+    let limited: RateCheck | null = null;
+    let refusedForRate = false;
     try {
+      try {
+        limited = await checkRateLimit(request, url, env);
+      } catch (error) {
+        refusedForRate = true;
+        throw error;
+      }
       const git = matchGitRoute(url.pathname);
       const lfs = git === null ? matchLfsRoute(url.pathname) : null;
       if (lfs !== null) {
@@ -145,8 +160,22 @@ export default {
         }));
       }
     } catch (error) {
-      response = errorResponse(error, logger);
+      if (
+        refusedForRate &&
+        isHttpError(error) &&
+        wantsPage(request, url, isPagePath(request.method, url.pathname))
+      ) {
+        logger.warn("request.refused", {
+          code: error.code,
+          reason: error.message,
+          detail: error.detail,
+        });
+        response = rateLimitedPage(pageHeaders());
+      } else response = errorResponse(error, logger);
     }
+    // A token refused: a sign-in attempt, for the limits.
+    if (limited !== null && response.status === 401)
+      ctx.waitUntil(countRefusedToken(env, limited));
     // The access line: the route pattern, status and duration; never the
     // concrete path, which names repositories and files.
     logger.info("request", {
