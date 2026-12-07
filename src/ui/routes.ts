@@ -495,6 +495,15 @@ export const AppRoute = Route.union({
     "/:owner/:name/issues/:number/comments/:comment/edit",
     { params: { ...numbered, comment: Schema.String }, search: formResult },
   ),
+  // Secret scanning: `allow` is the fingerprint a refused push linked.
+  Security: Route.make("/:owner/:name/security", {
+    params: repo,
+    search: {
+      allow: Schema.optional(Schema.String),
+      error: Schema.optional(Schema.String),
+      done: Schema.optional(Schema.String),
+    },
+  }),
   RepoSettings: Route.make("/:owner/:name/settings", {
     params: repo,
     search: {

@@ -19,6 +19,8 @@ import {
   withArtifacts,
 } from "./pulls";
 import { applyAsPush } from "./refs";
+import { refuseSecrets } from "./secretscanning";
+import type { FileEdit } from "../git/secretscan";
 
 // A body with the largest content: every character escaped in JSON (a
 // control character is six bytes), plus room for the other fields.
@@ -104,6 +106,10 @@ async function commitChange(
     const blob = bytes === null ? null : await gitObject("blob", bytes);
     if (blob !== null && blob.oid === entry?.hash)
       throw new HttpError("unprocessable", "the content is unchanged");
+    if (bytes !== null)
+      await refuseSecrets(context, repo, artifacts, [
+        { path, oldOid: entry?.hash ?? null, bytes },
+      ]);
     let rewritten;
     try {
       rewritten = await replaceFiles(
@@ -303,6 +309,18 @@ export async function commitUpload(
     const blobs = new Map<string, Awaited<ReturnType<typeof gitObject>>>();
     for (const [path, bytes] of paths)
       blobs.set(path, await gitObject("blob", bytes));
+    const edits: FileEdit[] = [];
+    for (const [path, bytes] of paths) {
+      const old = await lookup(artifacts, head.treeHash, path).catch(
+        () => null,
+      );
+      edits.push({
+        path,
+        oldOid: old !== null && FILE_MODES.has(old.mode) ? old.hash : null,
+        bytes,
+      });
+    }
+    await refuseSecrets(context, repo, artifacts, edits);
     let rewritten;
     try {
       rewritten = await replaceFiles(

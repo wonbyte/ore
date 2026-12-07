@@ -49,6 +49,7 @@ import {
   type PushRequest,
   type RefCommand,
 } from "./receive";
+import { scanPushedSecrets } from "./pushsecrets";
 import { prepend, skipBytes } from "./streams";
 import {
   acquirePushLock,
@@ -380,6 +381,16 @@ async function receivePack(
   }
 
   const checks = fastForwardChecks(forwarded, rules);
+  // Every ref the push creates or updates is scanned for secrets once
+  // applied, unless an admin turned scanning off. If the setting cannot
+  // be read, the push is scanned.
+  const scanned = forwarded.filter((command) => command.kind !== "delete");
+  const scanning =
+    scanned.length > 0 &&
+    (await deps.env.REPO_OBJECT.getByName(repo.artifactsName)
+      .secretScanning([])
+      .then((state) => state.enabled)
+      .catch(() => true));
   const token = await upstreamToken(repo, "write", deps).catch(
     async (error: unknown) => {
       await body.cancel();
@@ -388,10 +399,11 @@ async function receivePack(
   );
 
   // Updates to protected branches are verified after Artifacts applies
-  // them, under the repository's push lock, and a push with refused refs
-  // needs its report completed; both hold the report back until the
-  // verdict is known. Everything else streams straight through.
-  if (checks.length > 0 || refused.size > 0) {
+  // them, under the repository's push lock; scanned refs are checked for
+  // secrets; and a push with refused refs needs its report completed. All
+  // three hold the report back until the verdict is known. Everything else
+  // (deletes, or any push with scanning off) streams straight through.
+  if (checks.length > 0 || refused.size > 0 || scanning) {
     return guardedReceivePack(
       request,
       repo,
@@ -399,6 +411,7 @@ async function receivePack(
       push,
       forwarded,
       checks,
+      scanning ? scanned : [],
       refused,
       sideband,
       token,
@@ -488,6 +501,7 @@ async function guardedReceivePack(
   push: PushRequest,
   forwarded: readonly RefCommand[],
   checks: readonly FastForwardCheck[],
+  scanned: readonly RefCommand[],
   refused: ReadonlyMap<string, string>,
   sideband: SidebandMode,
   token: string,
@@ -563,6 +577,29 @@ async function guardedReceivePack(
       accepted,
       deps.logger,
     );
+    // Refs that brought a secret no writer allowed go back with the
+    // others. The report is unread when it was too large: nothing is
+    // known to have landed, so nothing is scanned.
+    const secrets =
+      reportBytes === null
+        ? { violations: new Map<string, string>(), messages: [] }
+        : await scanPushedSecrets(
+            () => deps.env.ARTIFACTS.get(repo.artifactsName),
+            {
+              allowed: async (fingerprints) =>
+                new Set((await object.secretScanning(fingerprints)).allowed),
+            },
+            repo,
+            scanned.filter(
+              (command) =>
+                accepted.has(command.ref) && !violations.has(command.ref),
+            ),
+            push.commands,
+            new URL(request.url).origin,
+            deps.logger,
+            principal.user.login,
+          );
+    for (const [ref, reason] of secrets.violations) violations.set(ref, reason);
     if (reportBytes !== null && violations.size === 0 && refused.size === 0) {
       deps.ctx.waitUntil(
         recordPush(parsed, push, repo, principal, deps).catch(
@@ -595,12 +632,14 @@ async function guardedReceivePack(
     for (const command of toRevert) {
       restored.set(command.ref, await revertRef(repo, token, command, deps));
     }
-    if (violations.size > 0)
+    if ([...violations.keys()].some((ref) => !secrets.violations.has(ref)))
       deps.logger.info("git.force_push_reverted", {
         owner: repo.owner,
         repo: repo.name,
         by: principal.user.login,
-        refs: [...violations.keys()],
+        refs: [...violations.keys()].filter(
+          (ref) => !secrets.violations.has(ref),
+        ),
         reverted: [...restored.entries()]
           .filter(([, ok]) => ok)
           .map(([ref]) => ref),
@@ -631,6 +670,7 @@ async function guardedReceivePack(
     return reportResponse(
       concatBytes([
         sidebandMessages(reportBytes, sideband),
+        progressFrames(secrets.messages, sideband),
         frameReport(lines, sideband),
       ]),
     );
@@ -829,6 +869,21 @@ export function sidebandMessages(
 
 // Frames status-report lines for the client: plain pkt-lines, or band-1
 // side-band packets of the negotiated size when the client asked for them.
+// Lines the client prints as "remote: ..." (band 2), before the report.
+function progressFrames(
+  lines: readonly string[],
+  sideband: SidebandMode,
+): Uint8Array {
+  if (lines.length === 0 || sideband === "none") return new Uint8Array(0);
+  const maxPayload =
+    sideband === "64k" ? SIDEBAND_64K_MAX_PAYLOAD : SIDEBAND_MAX_PAYLOAD;
+  return sidebandFrames(
+    2,
+    new TextEncoder().encode(lines.map((line) => `${line}\n`).join("")),
+    maxPayload,
+  );
+}
+
 function frameReport(
   lines: readonly string[],
   sideband: SidebandMode,

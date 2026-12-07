@@ -15,6 +15,7 @@ import { BlobPage } from "./pages/Blob";
 import { HomePage } from "./pages/Home";
 import { IssuePage, IssuesPage } from "./pages/Issues";
 import { LabelsPage } from "./pages/Labels";
+import { SecurityPage } from "./pages/Security";
 import { JoinPage } from "./pages/Join";
 import { AdminPage } from "./pages/Admin";
 import { LoginPage, LoginVerifyPage } from "./pages/Login";
@@ -651,6 +652,11 @@ export const App = Html.component({
               }),
             Labels: (r) =>
               LabelsPage(h, {
+                key: AppRoute.printPath(r),
+                props: { ...r.params, ...r.search },
+              }),
+            Security: (r) =>
+              SecurityPage(h, {
                 key: AppRoute.printPath(r),
                 props: { ...r.params, ...r.search },
               }),

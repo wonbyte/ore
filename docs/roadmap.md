@@ -108,6 +108,7 @@ ore was built in numbered steps; each row is one shipped piece.
 | 6cc  | SSH capacity: a pool of gateways that start under load and stop when idle                                         | done  |
 | 6cd  | Security rules: semguard checks five of ore's security invariants in `npm run check`                              | done  |
 | 6ce  | Code index spec: spock checks the sync and the searches; fenced lease, in-place changes clear the commit          | done  |
+| 6cf  | Secret scanning: pushes and browser edits that add a credential are refused; writers allow findings with a reason | done  |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; the CI

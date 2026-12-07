@@ -65,6 +65,7 @@ import {
   TeamDetail,
   Teams,
   Labels,
+  SecretScanning,
   Templates,
   Timeline,
   Explored,
@@ -1287,6 +1288,24 @@ export class GetTeam extends Query.Service<GetTeam>()("ore/GetTeam", {
 }
 
 // A repository's labels.
+export class RepoSecretScanning extends Query.Service<RepoSecretScanning>()(
+  "ore/RepoSecretScanning",
+  {
+    args: RepoArgs,
+    success: SecretScanning,
+    error: ApiError,
+    staleTime: "15 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name }) =>
+        ore.get(`${repoPath(owner, name)}/secret-scanning`, SecretScanning);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
 export class RepoLabels extends Query.Service<RepoLabels>()("ore/RepoLabels", {
   args: RepoArgs,
   success: Labels,

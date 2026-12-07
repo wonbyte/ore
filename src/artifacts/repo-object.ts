@@ -77,6 +77,25 @@ export const QUEUE_BATCH_MAX_BYTES = 200 * 1024;
 const OUTBOX_PREFIX = "outbox:";
 const FEED_PREFIX = "feed:";
 const FEED_SEQ = "feed-seq";
+// A finding a writer allowed: pushes carrying it are let through.
+export interface AllowedSecret {
+  readonly fingerprint: string;
+  readonly kind: string;
+  readonly path: string;
+  readonly by: string;
+  readonly at: string;
+  readonly reason: string;
+}
+
+export interface SecretScanningOff {
+  readonly by: string;
+  readonly at: string;
+}
+
+const SECRET_SCANNING_OFF = "secret-scanning-off";
+const ALLOWED_SECRET_PREFIX = "secret-allowed:";
+export const MAX_ALLOWED_SECRETS = 500;
+
 // Events the feed keeps per repository; older ones are pruned.
 export const FEED_RETAIN = 10_000;
 export const MAX_FEED_PAGE = 100;
@@ -360,6 +379,84 @@ export class RepoObject extends DurableObject<Env> {
     if (firsts.size > 0) await this.ctx.storage.delete([...firsts.keys()]);
     // The sequence number is kept, so numbers only grow across a delete
     // and re-create: an old cursor never lands inside the new feed.
+  }
+
+  // ---- secret scanning --------------------------------------------------
+  //
+  // Whether pushes are scanned (on unless an admin turned it off), and the
+  // findings writers allowed, by fingerprint (src/git/secrets.ts). Kept
+  // here, beside the push lock, so the proxy asks one object per push.
+
+  async secretScanning(
+    fingerprints: readonly string[],
+  ): Promise<{ enabled: boolean; allowed: string[] }> {
+    const off =
+      await this.ctx.storage.get<SecretScanningOff>(SECRET_SCANNING_OFF);
+    if (fingerprints.length === 0)
+      return { enabled: off === undefined, allowed: [] };
+    const found = await this.ctx.storage.get<AllowedSecret>(
+      fingerprints.map(
+        (fingerprint) => `${ALLOWED_SECRET_PREFIX}${fingerprint}`,
+      ),
+    );
+    return {
+      enabled: off === undefined,
+      allowed: [...found.values()].map((entry) => entry.fingerprint),
+    };
+  }
+
+  async secretScanningSettings(): Promise<{
+    off: SecretScanningOff | null;
+    allowed: AllowedSecret[];
+  }> {
+    const off =
+      (await this.ctx.storage.get<SecretScanningOff>(SECRET_SCANNING_OFF)) ??
+      null;
+    const allowed = await this.ctx.storage.list<AllowedSecret>({
+      prefix: ALLOWED_SECRET_PREFIX,
+      limit: MAX_ALLOWED_SECRETS,
+    });
+    return {
+      off,
+      allowed: [...allowed.values()].sort((a, b) => b.at.localeCompare(a.at)),
+    };
+  }
+
+  // False when the list is full.
+  async allowSecret(entry: AllowedSecret): Promise<boolean> {
+    const key = `${ALLOWED_SECRET_PREFIX}${entry.fingerprint}`;
+    if ((await this.ctx.storage.get(key)) !== undefined) return true;
+    const count = (
+      await this.ctx.storage.list({
+        prefix: ALLOWED_SECRET_PREFIX,
+        limit: MAX_ALLOWED_SECRETS,
+      })
+    ).size;
+    if (count >= MAX_ALLOWED_SECRETS) return false;
+    await this.ctx.storage.put(key, entry);
+    return true;
+  }
+
+  async revokeSecret(fingerprint: string): Promise<boolean> {
+    return this.ctx.storage.delete(`${ALLOWED_SECRET_PREFIX}${fingerprint}`);
+  }
+
+  async setSecretScanning(off: SecretScanningOff | null): Promise<void> {
+    if (off === null) await this.ctx.storage.delete(SECRET_SCANNING_OFF);
+    else await this.ctx.storage.put(SECRET_SCANNING_OFF, off);
+  }
+
+  // Forgets both, when the repository is deleted.
+  async clearSecretScanning(): Promise<void> {
+    await this.ctx.storage.delete(SECRET_SCANNING_OFF);
+    for (;;) {
+      const page = await this.ctx.storage.list({
+        prefix: ALLOWED_SECRET_PREFIX,
+        limit: 128,
+      });
+      if (page.size === 0) break;
+      await this.ctx.storage.delete([...page.keys()]);
+    }
   }
 
   // Number of events not yet accepted by the queue (for tests and ops).

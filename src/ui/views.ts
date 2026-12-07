@@ -28,6 +28,7 @@ export type Tab =
   | "activity"
   | "wiki"
   | "insights"
+  | "security"
   | "settings";
 
 // Hydration adopts the server's textarea, finds its controlled value
@@ -81,6 +82,12 @@ export function repoHeader<Msg>(
   repo: RepoQuery | null = null,
 ): View.Content<Msg> {
   const admin = repo !== null && administers(repo);
+  // Secret scanning's page is for those who can push.
+  const writer =
+    admin ||
+    (repo !== null &&
+      AsyncResult.isSuccess(repo) &&
+      repo.value.yourRole === "write");
   const archived =
     repo !== null && AsyncResult.isSuccess(repo)
       ? repo.value.archived
@@ -180,6 +187,16 @@ export function repoHeader<Msg>(
               "Insights",
               AppRoute.Insights.href({ params: { owner, name }, search: {} }),
             ),
+            writer
+              ? tab(
+                  "security",
+                  "Security",
+                  AppRoute.Security.href({
+                    params: { owner, name },
+                    search: {},
+                  }),
+                )
+              : null,
             admin
               ? tab(
                   "settings",
@@ -451,6 +468,10 @@ const FORM_ERRORS: Record<string, string> = {
     "Type the repository's full name, owner/name, to confirm deleting it.",
   "ref-refused":
     "A branch or tag rule keeps you from that, or it is the default branch.",
+  "secret-found":
+    "That adds what looks like a secret (a token or a private key), so it was not saved. Remove it; if it is not a secret, a writer can allow it on the repository's Security page.",
+  "too-many-allowed":
+    "Too many findings are allowed already: an admin can revoke some first.",
   "secret-in-use":
     "The mirror pushes with that secret: change or remove the mirror first.",
   "ci-secrets":

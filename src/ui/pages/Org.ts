@@ -355,6 +355,14 @@ export function auditText(org: string, entry: AuditEntry): string {
       return `gave the team ${who} ${role} access to ${repo}`;
     case "repo.team_removed":
       return `removed the team ${detail}'s access to ${repo}`;
+    case "repo.secret_allowed":
+      return `allowed a secret scanning finding in ${repo} (${detail})`;
+    case "repo.secret_revoked":
+      return `revoked the allowed finding ${detail} in ${repo}`;
+    case "repo.secret_scanning_disabled":
+      return `turned off secret scanning for ${repo}`;
+    case "repo.secret_scanning_enabled":
+      return `turned on secret scanning for ${repo}`;
     default:
       return `${entry.action} ${entry.subject}`;
   }

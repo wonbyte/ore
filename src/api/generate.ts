@@ -157,6 +157,7 @@ async function discard(
     const object = context.env.REPO_OBJECT.getByName(repo.artifactsName);
     await object.clearTokens();
     await object.clearFeed();
+    await object.clearSecretScanning();
     try {
       await context.env.ARTIFACTS.delete(repo.artifactsName);
     } catch (error) {

@@ -4012,4 +4012,56 @@ describe("web UI forms", () => {
     expect(page).toContain('History of <span class="badge">');
     expect(page).toContain("Older");
   });
+  it("allows, revokes and turns off secret scanning from the Security page", async () => {
+    const { owner, repo } = await fixture();
+    const browser = await signIn(owner);
+    const fingerprint = "0123456789abcdef0123";
+    const page = `/${repo}/security`;
+    const html = await (
+      await call("GET", `${page}?allow=${fingerprint}`, {
+        headers: { cookie: browser.cookie },
+      })
+    ).text();
+    expect(html).toContain(`<code>${fingerprint}</code>`);
+    expect(html).toContain(`action="/${repo}/security/allow"`);
+    expect(html).toContain(`href="${page}"`);
+    const location = async (path: string, fields: Record<string, string>) =>
+      (
+        await post(browser, path, { csrf: browser.csrf, ...fields })
+      ).headers.get("location");
+    // A reason is required: back to the same finding.
+    expect(
+      await location(`/${repo}/security/allow`, { fingerprint, reason: "" }),
+    ).toBe(`${page}?allow=${fingerprint}&error=invalid`);
+    expect(
+      await location(`/${repo}/security/allow`, {
+        fingerprint,
+        reason: "a fixture",
+        kind: "aws_access_key",
+        path: "",
+      }),
+    ).toBe(`${page}?done=allowed`);
+    const listed = await (
+      await call("GET", page, { headers: { cookie: browser.cookie } })
+    ).text();
+    expect(listed).toContain("a fixture");
+    expect(listed).toContain("AWS access key");
+    expect(await location(`/${repo}/security/revoke`, { fingerprint })).toBe(
+      `${page}?done=revoked`,
+    );
+    // Gone already is what was asked.
+    expect(await location(`/${repo}/security/revoke`, { fingerprint })).toBe(
+      `${page}?done=revoked`,
+    );
+    expect(
+      await location(`/${repo}/security/scanning`, { enabled: "false" }),
+    ).toBe(`${page}?done=off`);
+    expect(
+      await (
+        await call("GET", `/api/repos/${repo}/secret-scanning`, {
+          token: owner.token,
+        })
+      ).json(),
+    ).toMatchObject({ enabled: false, allowed: [] });
+  });
 });

@@ -177,7 +177,11 @@ export type AuditAction =
   | "repo.collaborator_set"
   | "repo.collaborator_removed"
   | "repo.team_set"
-  | "repo.team_removed";
+  | "repo.team_removed"
+  | "repo.secret_allowed"
+  | "repo.secret_revoked"
+  | "repo.secret_scanning_disabled"
+  | "repo.secret_scanning_enabled";
 
 export interface AuditEntry {
   readonly id: string;
