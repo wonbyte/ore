@@ -4346,8 +4346,19 @@ form.upload .dropzone {
   cursor: pointer;
 }
 form.upload .dropzone:hover,
-form.upload .dropzone:focus-within {
+form.upload .dropzone:focus-within,
+form.upload .dropzone.dragging {
   border-color: var(--accent);
+}
+form.upload .dropzone.dragging {
+  background: var(--hunk-bg);
+}
+form.upload .dropzone .chosen:empty {
+  display: none;
+}
+form.upload .dropzone .chosen {
+  font-size: 0.8125rem;
+  font-weight: 600;
 }
 form.upload .dropzone .muted {
   font-size: 0.8125rem;

@@ -138,7 +138,9 @@ export type FormError =
   | "email-none"
   | "upload-unchanged"
   | "upload-blocked"
-  | "upload-too-many";
+  | "upload-too-many"
+  | "upload-twice"
+  | "upload-path";
 
 function errorCode(status: number): FormError | null {
   switch (status) {
@@ -3185,6 +3187,9 @@ function uploadRefusal(status: number, message: string): FormError | null {
     return "upload-blocked";
   if (/at most \d+ files|at most \d+ MB/.test(message))
     return "upload-too-many";
+  if (/chosen twice|as a file and as a directory/.test(message))
+    return "upload-twice";
+  if (/invalid path|has no name/.test(message)) return "upload-path";
   return "invalid";
 }
 
@@ -3203,13 +3208,6 @@ export const uploadFiles: ApiHandler = async (context) => {
     const query = search.toString();
     return `${repoPath(context.params)}/upload${query === "" ? "" : `?${query}`}`;
   };
-  const found = await sessionAndOwner(
-    context.request,
-    context.catalog,
-    context.env.PAT_PEPPER,
-  );
-  if (found === null)
-    return redirect(`/login?next=${encodeURIComponent(page())}`);
   // A length up front, so an oversized upload is refused before it is
   // read.
   const declared = Number(
@@ -3236,6 +3234,14 @@ export const uploadFiles: ApiHandler = async (context) => {
   const branch = text("branch");
   const dir = text("dir").replace(/^\/+|\/+$/g, "");
   const back = page(branch, dir);
+  // Signed in again, they come back to the same branch and directory.
+  const found = await sessionAndOwner(
+    context.request,
+    context.catalog,
+    context.env.PAT_PEPPER,
+  );
+  if (found === null)
+    return redirect(`/login?next=${encodeURIComponent(back)}`);
   const csrf = form.get("csrf");
   const expected = await csrfToken(context.env.PAT_PEPPER, found.sessionId);
   if (typeof csrf !== "string" || !safeEqual(csrf, expected))

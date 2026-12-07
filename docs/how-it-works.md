@@ -1196,7 +1196,7 @@ finished one. Writers also create and delete branches and tags from the
 branches page, and edit a text file (Edit on its page), write a new one
 (New file in the tree) or delete a file (on its page) as a commit to a
 branch, through its rules. Upload files in the tree
-(`/<owner>/<name>/upload`) commits up to 100 files of any kind, 25 MB in
+(`/<owner>/<name>/upload`) commits up to 100 files of any kind, 10 MB in
 all, into a directory of a branch as one commit through its rules: a
 file that is there already is replaced (keeping its mode); a directory,
 link or submodule in the way refuses the upload, and so does one that

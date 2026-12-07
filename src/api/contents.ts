@@ -207,12 +207,15 @@ export const deleteContents: ApiHandler = (context) =>
 // directory, a link, a submodule) refuses the whole upload.
 
 export const MAX_UPLOAD_FILES = 100;
-// The most bytes one upload carries, all its files together.
-export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
-// The API's body: the files in base64 (four bytes for every three), and
-// room for their paths and the other fields.
+// The most bytes one upload carries, all its files together: the bytes
+// are held several times over while they are read, hashed, compressed
+// and packed, all within a Worker's memory.
+export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+// The API's body: the files in base64 (four bytes for every three), with
+// room for JSON escaping (an encoder may write "/" as "\/") and for the
+// paths and other fields.
 export const MAX_UPLOAD_BODY_BYTES =
-  Math.ceil(MAX_UPLOAD_BYTES / 3) * 4 + 256 * 1024;
+  Math.ceil((Math.ceil(MAX_UPLOAD_BYTES / 3) * 4 * 103) / 100) + 256 * 1024;
 
 export interface UploadedFile {
   // Its name, or a path below the directory ("img/logo.png").
@@ -277,6 +280,19 @@ export async function commitUpload(
       throw new HttpError("unprocessable", `${path} is chosen twice`);
     paths.set(path, file.bytes);
   }
+  // A file cannot also be a directory of another one ("x" and "x/y"):
+  // the tree would name "x" twice.
+  for (const path of paths.keys()) {
+    const parts = path.split("/");
+    for (let depth = 1; depth < parts.length; depth++) {
+      const above = parts.slice(0, depth).join("/");
+      if (paths.has(above))
+        throw new HttpError(
+          "unprocessable",
+          `${above} is chosen as a file and as a directory`,
+        );
+    }
+  }
 
   const tip = (await branchTips(context, repo, branch, branch)).head;
   if (tip === null)
@@ -296,11 +312,12 @@ export async function commitUpload(
         true,
       );
     } catch (error) {
-      // A directory in the way, or a file where a directory would go.
-      throw new HttpError(
-        "unprocessable",
-        error instanceof Error ? error.message : String(error),
-      );
+      // A directory in the way, or a file where a directory would go;
+      // anything else (a tree storage cannot read) is ore's failure.
+      const reason = error instanceof Error ? error.message : String(error);
+      if (/ is not a (regular file|directory)$/.test(reason))
+        throw new HttpError("unprocessable", reason);
+      throw error;
     }
     if (rewritten.tree === head.treeHash)
       throw new HttpError(

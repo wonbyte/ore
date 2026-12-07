@@ -14,6 +14,7 @@ import { installPalette } from "./palette";
 import { installPasskeys } from "./passkeys";
 import { installSavedReplies } from "./replies";
 import { installShortcuts } from "./shortcuts";
+import { installUpload } from "./upload";
 
 const root = document.getElementById("app");
 const stateNode = document.getElementById("state");
@@ -40,6 +41,7 @@ if (root !== null && stateNode?.textContent) {
   installPasskeys();
   installJoin();
   installBoard();
+  installUpload();
 }
 
 // On a narrow screen a row of tabs scrolls sideways, and the page's own

@@ -93,8 +93,12 @@ export const UploadPage = Html.component({
                 h.span
                   .class("muted")
                   .children(
-                    "Up to 100 files and 25 MB in all. A file with the same name is replaced.",
+                    "Up to 100 files and 10 MB in all. A file with the same name is replaced.",
                   ),
+                // What is chosen, filled in by ui/upload.ts.
+                h.span
+                  .class("chosen")
+                  .attrs({ "data-chosen": "", "aria-live": "polite" }),
                 h.input.attrs({
                   id: "upload-files",
                   name: "files",

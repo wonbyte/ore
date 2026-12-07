@@ -115,6 +115,12 @@ describe("file uploads", () => {
           { path: "a", content: "" },
         ],
       },
+      {
+        files: [
+          { path: "x", content: "" },
+          { path: "x/y", content: "" },
+        ],
+      },
       { files: [] },
       { files: [{ path: "a", content: "%%%" }] },
       { dir: "../up", files: [{ path: "a", content: "" }] },
@@ -163,13 +169,13 @@ describe("file uploads", () => {
     form.set("message", "");
     form.append("files", new File(["# Guide\n"], "guide.md"));
     form.append("files", new File([new Uint8Array([1, 2, 0])], "data.bin"));
-    const post = async () => {
+    const post = async (signedIn = true) => {
       // As a browser sends it: multipart, with its length.
       const body = new Response(form);
       const bytes = new Uint8Array(await body.arrayBuffer());
       return call("POST", `/${repo}/upload`, {
         headers: {
-          cookie,
+          ...(signedIn ? { cookie } : {}),
           origin: BASE,
           "content-type": body.headers.get("content-type") ?? "",
           "content-length": String(bytes.byteLength),
@@ -195,6 +201,10 @@ describe("file uploads", () => {
     const refused = await post();
     expect(refused.headers.get("location")).toBe(
       `/${repo}/upload?ref=main&dir=docs&error=upload-unchanged`,
+    );
+    // Signed out, a sign-in comes back to the same branch and directory.
+    expect((await post(false)).headers.get("location")).toBe(
+      `/login?next=${encodeURIComponent(`/${repo}/upload?ref=main&dir=docs`)}`,
     );
   });
 });
