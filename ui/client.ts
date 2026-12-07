@@ -8,6 +8,7 @@ import { BrowserRouter, HtmlHydrate } from "effect/ui/html";
 import { ApiFetch } from "../src/ui/api";
 import { App } from "../src/ui/App";
 import { AppRoute } from "../src/ui/routes";
+import { installJoin } from "./join";
 import { installPalette } from "./palette";
 import { installPasskeys } from "./passkeys";
 import { installSavedReplies } from "./replies";
@@ -36,6 +37,7 @@ if (root !== null && stateNode?.textContent) {
   installSavedReplies();
   installPalette();
   installPasskeys();
+  installJoin();
 }
 
 // On a narrow screen a row of tabs scrolls sideways, and the page's own

@@ -21,7 +21,10 @@ export const SessionInfo = Schema.Struct({
   csrf: Schema.String,
 });
 
-export const AuthProviders = Schema.Struct({ github: Schema.Boolean });
+export const AuthProviders = Schema.Struct({
+  github: Schema.Boolean,
+  signup: Schema.Boolean,
+});
 
 export const Branch = Schema.Struct({
   name: Schema.String,
@@ -98,6 +101,22 @@ export const SshKey = Schema.Struct({
   createdAt: Schema.String,
 });
 export const SshKeys = Schema.Struct({ keys: Schema.Array(SshKey) });
+
+// Invitations to join ore (src/api/invites.ts), for site administrators.
+export const Invite = Schema.Struct({
+  id: Schema.String,
+  createdBy: Schema.NullOr(Schema.String),
+  createdAt: Schema.String,
+  expiresAt: Schema.String,
+  note: Schema.NullOr(Schema.String),
+  org: Schema.NullOr(
+    Schema.Struct({ name: Schema.String, role: Schema.String }),
+  ),
+  state: Schema.Literals(["pending", "used", "expired"]),
+  usedBy: Schema.NullOr(Schema.String),
+  usedAt: Schema.NullOr(Schema.String),
+});
+export const Invites = Schema.Struct({ invites: Schema.Array(Invite) });
 
 export const Passkey = Schema.Struct({
   id: Schema.String,

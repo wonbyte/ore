@@ -2,6 +2,12 @@
 // their own so the browser bundle needs nothing else from the catalog.
 
 export const MAX_LABEL_NAME = 50;
+// Invitations not yet used or expired, across the whole site.
+export const MAX_PENDING_INVITES = 200;
+export const INVITE_DAYS = 7;
+export const MAX_INVITE_NOTE = 200;
+// How long a used or expired invitation is kept, to show who joined.
+export const INVITE_KEEP_MS = 30 * 86_400_000;
 export const MAX_LABEL_DESCRIPTION = 100;
 export const MAX_SUGGESTIONS_PER_COMMIT = 50;
 export const MAX_MILESTONE_TITLE = 100;

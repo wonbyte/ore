@@ -34,6 +34,7 @@ import {
   type ApiContext,
   type ApiHandler,
 } from "./handlers";
+import { finishGithubJoin, signupOpen } from "./invites";
 import { needsSecondFactor, pendingCookie, verifyPage } from "./passkeys";
 import { currentSession, safeNext, sameOrigin } from "./session";
 
@@ -51,7 +52,7 @@ function loginError(code: string, next = "/"): string {
   return `/login?${search.toString()}`;
 }
 
-async function leaveForGithub(
+export async function leaveForGithub(
   context: ApiContext,
   status: 302 | 303,
   flow: Omit<OAuthFlow, "state" | "verifier" | "expiresAt">,
@@ -62,7 +63,9 @@ async function leaveForGithub(
       status,
       flow.mode === "link"
         ? `${SETTINGS}?error=github-off`
-        : loginError("github-off"),
+        : flow.mode === "join"
+          ? "/join?error=github-off"
+          : loginError("github-off"),
     );
   const full: OAuthFlow = {
     ...flow,
@@ -145,7 +148,9 @@ export const githubCallback: ApiHandler = async (context) => {
       302,
       flow.mode === "link"
         ? `${SETTINGS}?error=${code}`
-        : loginError(code, flow.next),
+        : flow.mode === "join"
+          ? `/join?error=${code}`
+          : loginError(code, flow.next),
       [cleared],
     );
   const config = githubOAuthConfig(context.env);
@@ -165,6 +170,9 @@ export const githubCallback: ApiHandler = async (context) => {
     });
     return failed("github-failed");
   }
+
+  if (flow.mode === "join")
+    return finishGithubJoin(context, flow, account, cleared);
 
   if (flow.mode === "link") {
     // Still signed in, with an admin-scoped token, as the user who
@@ -230,7 +238,11 @@ export const githubCallback: ApiHandler = async (context) => {
 // GET /api/auth/providers: which ways of signing in are on, for the
 // sign-in page.
 export const authProviders: ApiHandler = async (context) =>
-  json({ github: githubOAuthConfig(context.env) !== null });
+  json({
+    github: githubOAuthConfig(context.env) !== null,
+    // Whether anyone with a GitHub account may join (src/api/invites.ts).
+    signup: githubOAuthConfig(context.env) !== null && signupOpen(context.env),
+  });
 
 // GET /api/user/github: the caller's linked GitHub account, or null.
 export const getGithubLink: ApiHandler = async (context) => {

@@ -95,7 +95,7 @@ function account() {
 describe("signing in with GitHub", () => {
   it("says it is on, and leaves for GitHub with state and PKCE", async () => {
     const providers = await call("GET", "/api/auth/providers");
-    expect(await providers.json()).toEqual({ github: true });
+    expect(await providers.json()).toEqual({ github: true, signup: false });
     const flow = await started(
       await call("GET", "/login/oauth/github?next=%2Fsomewhere"),
     );

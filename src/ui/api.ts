@@ -9,6 +9,7 @@ import { Query } from "effect/ui";
 import {
   ApiError,
   AuthProviders,
+  Invites,
   Blame,
   SearchResults,
   Blob,
@@ -262,6 +263,20 @@ export class ListSavedReplies extends Query.Service<ListSavedReplies>()(
     Effect.gen(function* () {
       const ore = yield* Ore;
       return () => ore.get("/user/replies", SavedReplies);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// Every invitation, for a site administrator; refused (403) for anyone
+// else, and Settings then shows no Invitations section.
+export class ListInvites extends Query.Service<ListInvites>()(
+  "ore/ListInvites",
+  { success: Invites, error: ApiError, staleTime: "0 millis" },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return () => ore.get("/invites", Invites);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

@@ -11,11 +11,17 @@ import {
   CurrentSession,
   GetTwoFactor,
   LinkedGithub,
+  ListInvites,
   ListPasskeys,
   ListSshKeys,
   ListTokens,
 } from "../api";
-import { MAX_PASSKEY_NAME } from "../../catalog/limits";
+import {
+  INVITE_DAYS,
+  MAX_INVITE_NOTE,
+  MAX_PASSKEY_NAME,
+} from "../../catalog/limits";
+import type { Invites } from "../domain";
 import { AppRoute } from "../routes";
 import { date, failed, formError, loading, writeForm } from "../views";
 import { TotpSetup } from "./TotpSetup";
@@ -46,7 +52,109 @@ const DONE: Record<string, string> = {
   "totp-added":
     "Authenticator app set up. Its codes now answer two-factor sign-in.",
   "totp-deleted": "Authenticator app removed.",
+  "invite-revoked": "Invitation revoked.",
 };
+
+type InviteRow = (typeof Invites.Type)["invites"][number];
+
+// Making invitations, and the ones made: a new one's link shows once, on
+// the page that answers the form, as a new token does.
+function invitations<Msg>(
+  h: Html.H<Msg>,
+  invites: ReadonlyArray<InviteRow>,
+  csrf: string,
+) {
+  const pending = invites.filter((invite) => invite.state === "pending");
+  const settled = invites.filter((invite) => invite.state !== "pending");
+  const row = (invite: InviteRow) =>
+    h.li
+      .key(invite.id)
+      .children(
+        h.strong(invite.note ?? "(no note)"),
+        invite.org === null
+          ? ""
+          : ` · joins ${invite.org.name} as ${invite.org.role}`,
+        h.p
+          .class("muted")
+          .children(
+            `${invite.createdBy === null ? "by the operator" : `by ${invite.createdBy}`} on ${date(invite.createdAt)} · ${
+              invite.state === "used"
+                ? `used by ${invite.usedBy ?? "?"} on ${date(invite.usedAt ?? invite.createdAt)}`
+                : invite.state === "expired"
+                  ? `expired ${date(invite.expiresAt)}`
+                  : `expires ${date(invite.expiresAt)}`
+            }`,
+          ),
+        invite.state === "pending"
+          ? writeForm(
+              h,
+              `/settings/invitations/${invite.id}/revoke`,
+              csrf,
+              h.button.attr("type", "submit").children("Revoke"),
+            )
+          : null,
+      );
+  return h.div.class("invitations").children(
+    h.h2("Invitations"),
+    h.p
+      .class("muted")
+      .children(
+        "An invitation is a link that makes one account. Send it to the person you are inviting; it works once.",
+      ),
+    pending.length === 0
+      ? h.p.class("muted").children("No open invitations.")
+      : h.ul.class("list").children(pending.map(row)),
+    h.details.class("new").children(
+      h.summary("New invitation"),
+      writeForm(
+        h,
+        "/settings/invitations",
+        csrf,
+        h.label.attr("for", "invite-note").children("Note (who it is for)"),
+        h.input.attrs({
+          id: "invite-note",
+          name: "note",
+          maxlength: String(MAX_INVITE_NOTE),
+          placeholder: "Ada, from the conference",
+        }),
+        h.label
+          .attr("for", "invite-org")
+          .children("Organization to join (optional)"),
+        h.input.attrs({
+          id: "invite-org",
+          name: "org",
+          maxlength: "63",
+          autocomplete: "off",
+          spellcheck: "false",
+        }),
+        h.select
+          .attrs({ name: "role", "aria-label": "Role in the organization" })
+          .children(
+            h.option.attr("value", "member").children("member"),
+            h.option.attr("value", "admin").children("admin"),
+          ),
+        h.input.attrs({
+          type: "number",
+          name: "expiresInDays",
+          min: "1",
+          max: "30",
+          placeholder: `Days to live (${INVITE_DAYS})`,
+          "aria-label": `Days to live (empty: ${INVITE_DAYS})`,
+        }),
+        h.button
+          .class("primary")
+          .attr("type", "submit")
+          .children("Create invitation link"),
+      ),
+    ),
+    settled.length === 0
+      ? null
+      : h.details.children(
+          h.summary(`Used and expired (${settled.length})`),
+          h.ul.class("list").children(settled.map(row)),
+        ),
+  );
+}
 
 function known(table: Record<string, string>, code: string | undefined) {
   return code !== undefined && Object.hasOwn(table, code)
@@ -69,6 +177,7 @@ export const SettingsPage = Html.component({
     passkeys: { query: ListPasskeys, args: () => ({}) },
     twoFactor: { query: GetTwoFactor, args: () => ({}) },
     github: { query: LinkedGithub, args: () => ({}) },
+    invites: { query: ListInvites, args: () => ({}) },
   },
 })
   .make({
@@ -508,6 +617,11 @@ export const SettingsPage = Html.component({
                       "Signing in with GitHub is not set up on this server.",
                     ),
         }),
+        // Site administrators only: anyone else's list is refused, and
+        // the section does not show.
+        AsyncResult.isSuccess(h.queries.invites) && admin !== null
+          ? invitations(h, h.queries.invites.value.invites, admin)
+          : null,
       );
     },
   })
@@ -519,5 +633,6 @@ export const SettingsPage = Html.component({
       ListPasskeys.layer,
       GetTwoFactor.layer,
       LinkedGithub.layer,
+      ListInvites.layer,
     ]),
   );

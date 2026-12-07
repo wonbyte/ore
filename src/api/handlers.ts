@@ -295,7 +295,7 @@ function userView(user: UserRecord): Record<string, unknown> {
 // Creates and stores a token. `lineageAt` is the parent token's lineage
 // time for a token minted through the API; omitted, the token starts a new
 // chain at its own creation time (see PatRecord.lineageAt).
-async function newPat(
+export async function newPat(
   context: ApiContext,
   login: string,
   label: string,

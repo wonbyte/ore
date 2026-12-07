@@ -181,8 +181,8 @@ the rule allows it.
   session ends that one; a user keeps at most 20 sessions (the oldest
   ends) and expired ones are pruned at each sign-in.
 - The web UI can also sign in with GitHub, when the server has a GitHub
-  OAuth app (`OAUTH_CLIENT_ID` and `OAUTH_CLIENT_SECRET`). GitHub never
-  creates an ore account: a user signed in with an admin-scoped token
+  OAuth app (`OAUTH_CLIENT_ID` and `OAUTH_CLIENT_SECRET`). Signing in
+  never creates an ore account (joining does: see [Joining](#joining)): a user signed in with an admin-scoped token
   links a GitHub account on `/settings` (a link is a way in, as a token
   is), and from then on that account signs in as them. The flow
   is the authorization code flow with PKCE and a state value; both, with
@@ -201,9 +201,37 @@ the rule allows it.
 - The web UI can sign in with a passkey (WebAuthn), and two-factor
   sign-in can ask for one after a token or GitHub sign-in: see
   [Passkeys and two-factor sign-in](#passkeys-and-two-factor-sign-in). Owner names the UI
-  uses for its own paths (`login`, `logout`, `api`, `admin`, `assets`,
-  `health`, `new`, `settings`, `ui`, `favicon.ico`, `robots.txt`,
-  `.well-known`) cannot be taken by new users or organisations.
+  uses for its own paths (`login`, `logout`, `join`, `api`, `admin`,
+  `assets`, `health`, `new`, `settings`, `ui`, `favicon.ico`,
+  `robots.txt`, `.well-known`) cannot be taken by new users or
+  organisations.
+
+## Joining
+
+ore is invitation only by default. A site administrator (or the
+operator, with `ADMIN_TOKEN`) makes an invitation in Settings or with
+`POST /api/invites`: a link `/join#inv_<id>_<secret>` that makes one
+account, for 7 days unless it says otherwise (1 to 30), optionally into
+an organisation as a member or admin. The secret sits after `#`, which
+browsers never send, so it reaches no request log; the join page's
+script moves it into the form and out of the address bar, and asks
+`POST /api/join/check` who sent it. ore keeps only an HMAC of the
+secret under `PAT_PEPPER`, and shows the link once.
+
+On `/join` the person picks a username (and optionally a name) and
+either creates the account there or finishes with GitHub, which also
+links that GitHub account to the new one. The invitation is claimed with
+a conditional write before the user is created, so two people racing
+with one link make one account; if creating the user then fails (the
+name was taken meanwhile), the claim is released. A new account starts
+signed in, with an admin-scoped first token shown once on
+`/settings/new-token?welcome=1`; from there the person can add a passkey
+or an SSH key. Used and expired invitations are pruned 30 days on, and
+at most 200 may be pending at once.
+
+With the variable `SIGNUP` set to `github` (and GitHub sign-in set up),
+anyone with a GitHub account may join without an invitation, through
+GitHub only. It is off unless set.
 
 ## Passkeys and two-factor sign-in
 
