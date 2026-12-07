@@ -1272,8 +1272,14 @@ step per combination when ore reads the file, so ore-ci runs ordinary
 steps. Each is named for its values (`test-20`, `test-22`; a character a
 step name cannot hold becomes `_`, so `3.12` names `test-3_12`) and gets
 each value as `MATRIX_<KEY>` in its environment (`MATRIX_NODE=20`).
-Variants start from the same workspace and run two at a time, the run's
-limit: from the third on, each also waits for the variant two before it.
+Variants start from the same workspace (the step's `needs`, the step
+before it, or a clean checkout when there is neither) and run two at a
+time, the run's limit: from the third on, each also waits for the
+variant two before it. So a matrix takes both of a run's parallel steps,
+and a step that would run beside it is refused, saying so. The matrix is
+expanded for each run after the ref's `on` filters chose its steps. The
+values are exported at the start of the command rather than set as the
+runner's environment, whose values are redacted from logs.
 A step that `needs` the matrix step, or comes right after it without
 `needs`, waits for every variant and starts from the first one's
 workspace. Variants keep the step's `on`, `secrets`, `outputs` and

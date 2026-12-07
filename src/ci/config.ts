@@ -68,9 +68,12 @@ export const DEFAULT_CI_TIMEOUT_MINUTES = 15;
 
 // A step as written: the spec ore-ci runs, plus the step's own filters.
 // Absent filters mean the step runs wherever the pipeline does.
+// A matrix step stays one step here; stepsFor expands it once the ref's
+// filters have chosen the steps (matrix.ts).
 export interface CiConfigStep extends CiStepSpec {
   readonly branches?: readonly string[];
   readonly tags?: readonly string[];
+  readonly matrix?: Matrix;
 }
 
 export interface CiConfig {
@@ -104,10 +107,16 @@ export function parseCiConfig(text: string): CiConfigResult {
         ? ["*"]
         : patterns(on["branches"], "branches");
     const tags = on["tags"] === undefined ? [] : patterns(on["tags"], "tags");
-    const matrices = new Map<number, Matrix>();
-    const steps = expandMatrices(parseSteps(root["steps"], matrices), matrices);
-    const plan = planSteps(steps);
-    if (!plan.ok) throw new Invalid(plan.error);
+    const steps = parseSteps(root["steps"]);
+    // Checked with every step and every variant: what any ref runs is a
+    // part of it.
+    const plan = planSteps(expandMatrices(steps.map(withoutFilters)));
+    if (!plan.ok)
+      throw new Invalid(
+        steps.some((step) => step.matrix !== undefined)
+          ? `${plan.error} (a matrix runs two variants at once, which is all the run's parallel steps)`
+          : plan.error,
+      );
     return { ok: true, config: { branches, tags, steps } };
   } catch (error) {
     if (error instanceof Invalid || error instanceof MatrixError)
@@ -125,6 +134,7 @@ export function ciRunsOn(config: CiConfig, ref: string): boolean {
 // own filters exclude the ref are left out.
 // A step that needs a left-out step no longer waits for it; one left with
 // no needs waits for the step before it, as any step without needs does.
+// Matrix steps are expanded last, from the steps the ref keeps.
 export function stepsFor(config: CiConfig, ref: string): CiStepSpec[] {
   const kept = config.steps.filter(
     (step) =>
@@ -132,15 +142,22 @@ export function stepsFor(config: CiConfig, ref: string): CiStepSpec[] {
       refMatches(step.branches ?? [], step.tags ?? [], ref),
   );
   const names = new Set(kept.map((step) => step.name));
-  return kept.map(({ branches: _branches, tags: _tags, needs, ...spec }) => {
-    if (needs === undefined) return spec;
-    const remaining = needs.filter((need) => names.has(need));
-    // An empty list on purpose (a matrix's second variant runs beside
-    // the first) stays empty; one emptied by filtering falls back.
-    return remaining.length > 0 || needs.length === 0
-      ? { ...spec, needs: remaining }
-      : spec;
-  });
+  return expandMatrices(
+    kept.map((step) => {
+      const { needs, ...spec } = withoutFilters(step);
+      if (needs === undefined) return spec;
+      const remaining = needs.filter((need) => names.has(need));
+      return remaining.length > 0 ? { ...spec, needs: remaining } : spec;
+    }),
+  );
+}
+
+function withoutFilters({
+  branches: _branches,
+  tags: _tags,
+  ...step
+}: CiConfigStep): CiStepSpec & { readonly matrix?: Matrix } {
+  return step;
 }
 
 function refMatches(
@@ -188,10 +205,7 @@ function patterns(value: unknown, what: string): string[] {
   });
 }
 
-function parseSteps(
-  value: unknown,
-  matrices: Map<number, Matrix>,
-): CiConfigStep[] {
+function parseSteps(value: unknown): CiConfigStep[] {
   if (
     !Array.isArray(value) ||
     value.length === 0 ||
@@ -285,7 +299,7 @@ function parseSteps(
           throw new Invalid(
             `${what}: the secret MATRIX_${key.toUpperCase()} has the name of a matrix value`,
           );
-      matrices.set(index, matrix);
+      spec = { ...spec, matrix };
     }
     if (step["on"] !== undefined) {
       const on = object(step["on"], `${what}: "on"`);

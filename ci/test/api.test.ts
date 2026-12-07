@@ -448,6 +448,11 @@ describe("restarting runs", () => {
       { ...step, env: { PATH: "/evil" } },
       { ...step, env: { MATRIX_V: 1 } },
       { ...step, env: ["MATRIX_V"] },
+      { ...step, env: { MATRIX_V: "a'; rm -rf /" } },
+      {
+        ...step,
+        env: { MATRIX_A: "1", MATRIX_B: "1", MATRIX_C: "1", MATRIX_D: "1" },
+      },
     ])
       expect(
         (

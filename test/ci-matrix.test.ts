@@ -55,26 +55,68 @@ describe("matrix steps", () => {
     expect(plan.ok).toBe(true);
   });
 
-  it("runs a leading matrix two at a time from clean checkouts", () => {
+  it("runs a leading matrix two at a time, each from a clean checkout", () => {
     const out = steps({
       steps: [
         { name: "lint", run: "x", matrix: { v: ["a", "b", "c"] } },
         { name: "pack", run: "y", needs: ["lint"] },
       ],
     });
-    expect(out.map((step) => [step.name, step.needs])).toEqual([
-      ["lint-a", undefined],
-      ["lint-b", []],
-      ["lint-c", ["lint-a"]],
-      ["pack", ["lint-a", "lint-b", "lint-c"]],
+    expect(out.map((step) => [step.name, step.needs, step.fresh])).toEqual([
+      ["lint-a", [], true],
+      ["lint-b", [], true],
+      ["lint-c", ["lint-a"], true],
+      ["pack", ["lint-a", "lint-b", "lint-c"], undefined],
     ]);
     const plan = planSteps(out);
-    expect(plan.ok && plan.plans.map((each) => each.waitFor)).toEqual([
-      [],
-      [],
-      [0],
-      [0, 1, 2],
+    expect(plan.ok && plan.plans).toEqual([
+      { waitFor: [], workspaceFrom: null },
+      { waitFor: [], workspaceFrom: null },
+      { waitFor: [0], workspaceFrom: null },
+      { waitFor: [0, 1, 2], workspaceFrom: 0 },
     ]);
+  });
+
+  it("expands after the ref's filters, from what is left", () => {
+    const result = parseCiConfig(
+      JSON.stringify({
+        steps: [
+          { name: "a", run: "x", on: { branches: ["main"] } },
+          { name: "t", run: "y", matrix: { v: ["1", "2", "3"] } },
+        ],
+      }),
+    );
+    if (!result.ok) throw new Error(result.error);
+    // On main, every variant starts from a's workspace.
+    expect(
+      planSteps(stepsFor(result.config, "refs/heads/main")).ok &&
+        stepsFor(result.config, "refs/heads/main").map((s) => s.needs),
+    ).toEqual([undefined, ["a"], ["a"], ["a", "t-1"]]);
+    // Elsewhere a is left out: clean checkouts, still two at a time.
+    const topic = stepsFor(result.config, "refs/heads/topic");
+    const plan = planSteps(topic);
+    expect(plan.ok && plan.plans.map((each) => each.workspaceFrom)).toEqual([
+      null,
+      null,
+      null,
+    ]);
+  });
+
+  it("says when a matrix leaves no room for a step beside it", () => {
+    expect(
+      error({
+        steps: [
+          { name: "install", run: "i" },
+          {
+            name: "test",
+            run: "t",
+            needs: ["install"],
+            matrix: { node: ["20", "22"] },
+          },
+          { name: "lint", run: "l", needs: ["install"] },
+        ],
+      }),
+    ).toContain("a matrix runs two variants at once");
   });
 
   it("names values as step names allow", () => {

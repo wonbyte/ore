@@ -225,13 +225,16 @@ describe("presigned URLs", () => {
 });
 
 describe("a matrix step's values", () => {
-  it("are in its environment, beside PATH", () => {
+  it("are exported by the command, not redacted runner env", () => {
     const options = runnerOptions({
       name: "t-20",
       run: "npm test",
       timeoutMinutes: 5,
       env: { MATRIX_NODE: "20" },
     });
-    expect(options.env).toEqual({ MATRIX_NODE: "20", PATH: STEP_PATH });
+    expect(options.env).toEqual({ PATH: STEP_PATH });
+    expect(
+      options.command.startsWith("export MATRIX_NODE='20'\n( npm test"),
+    ).toBe(true);
   });
 });
