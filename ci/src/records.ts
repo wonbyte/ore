@@ -51,17 +51,31 @@ const resultKey = (runId: string) => `runs/${runId}/result`;
 // much larger was written by the step itself, through its URL.
 const MAX_LIVE_BYTES = 128 * 1024;
 
+export interface RunResult {
+  readonly status: "passed" | "failed";
+  // Why it failed: the error that ended the pipeline.
+  readonly error?: string;
+}
+
 // The run's result as the pipeline reported it, written just before it
-// tells ore. Until Workflows marks the instance done, this is its status.
+// tells ore. Until Workflows marks the instance done, this is its status;
+// a failure keeps its reason, so it can be read even when the instance
+// never records one (the Workflow was cut short while reporting).
 export async function markResult(
   bucket: RecordBucket,
   runId: string,
-  status: "passed" | "failed",
+  result: RunResult,
   at = new Date(),
 ): Promise<void> {
   await bucket.put(
     resultKey(runId),
-    JSON.stringify({ status, at: at.toISOString() }),
+    JSON.stringify({
+      status: result.status,
+      ...(result.error === undefined || result.error === ""
+        ? {}
+        : { error: failureText(result.error) }),
+      at: at.toISOString(),
+    }),
   );
 }
 
@@ -69,17 +83,25 @@ export async function markResult(
 export async function readResult(
   bucket: RecordBucket,
   runId: string,
-): Promise<"passed" | "failed" | null> {
+): Promise<RunResult | null> {
   const [object, since] = await Promise.all([
     bucket.get(resultKey(runId)),
     restartedAt(bucket, runId),
   ]);
   if (object === null) return null;
-  const { status, at } = JSON.parse(await object.text()) as {
+  const { status, error, at } = JSON.parse(await object.text()) as {
     status: "passed" | "failed";
+    error?: string;
     at: string;
   };
-  return at >= since ? status : null;
+  if (at < since) return null;
+  return error === undefined ? { status } : { status, error };
+}
+
+// A failure as it is kept and logged: signatures cut, at most
+// MAX_ERROR_CHARS.
+export function failureText(error: string): string {
+  return redactSignatures(error).slice(0, MAX_ERROR_CHARS);
 }
 
 // What a step printed may include presigned URLs (its own upload URLs, if

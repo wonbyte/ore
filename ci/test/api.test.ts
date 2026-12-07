@@ -503,13 +503,68 @@ describe("restarting runs", () => {
       ((await (await call("GET", `/runs/${ID}`)).json()) as { status: string })
         .status;
     expect(await status()).toBe("running");
-    await markResult(bucket, ID, "passed", new Date("2026-12-02T00:01:00Z"));
+    await markResult(
+      bucket,
+      ID,
+      { status: "passed" },
+      new Date("2026-12-02T00:01:00Z"),
+    );
     expect(await status()).toBe("passed");
     // A restart after it: the new attempt has no result yet.
     await markRestart(bucket, ID, new Date("2026-12-02T00:02:00Z"));
     expect(await status()).toBe("running");
-    await markResult(bucket, ID, "failed", new Date("2026-12-02T00:03:00Z"));
+    await markResult(
+      bucket,
+      ID,
+      { status: "failed", error: "check: exit 1" },
+      new Date("2026-12-02T00:03:00Z"),
+    );
     expect(await status()).toBe("failed");
+  });
+
+  it("gives a failed run the reason its pipeline reported", async () => {
+    const { bucket, call, instances } = setup();
+    const view = async () =>
+      (await (await call("GET", `/runs/${ID}`)).json()) as {
+        status: string;
+        error?: string;
+      };
+    instances.set(ID, new FakeInstance("running"));
+    await markResult(bucket, ID, {
+      status: "failed",
+      error: `hung at https://x/?X-Amz-Signature=abc ${"x".repeat(3_000)}`,
+    });
+    const reported = await view();
+    expect(reported.status).toBe("failed");
+    expect(reported.error).toContain("X-Amz-Signature=[REDACTED]");
+    expect(reported.error).not.toContain("abc");
+    expect(reported.error?.length).toBe(2_000);
+    // Errored with no reason of its own: the pipeline's stands in.
+    instances.set(ID, new FakeInstance("errored"));
+    expect((await view()).error).toContain("hung at");
+    // The instance's own reason is redacted and cut the same way.
+    instances.set(
+      ID,
+      new FakeInstance(
+        "errored",
+        `upload https://x/?X-Amz-Signature=abc ${"y".repeat(3_000)}`,
+      ),
+    );
+    const own = await view();
+    expect(own.error).toContain("X-Amz-Signature=[REDACTED]");
+    expect(own.error?.length).toBe(2_000);
+  });
+
+  it("gives no reason for an empty one", async () => {
+    const { bucket, call, instances } = setup();
+    instances.set(ID, new FakeInstance("running"));
+    await markResult(bucket, ID, { status: "failed", error: "" });
+    const view = (await (await call("GET", `/runs/${ID}`)).json()) as {
+      status: string;
+      error?: string;
+    };
+    expect(view.status).toBe("failed");
+    expect(view).not.toHaveProperty("error");
   });
 
   it("refuses outputs with a cache, secrets or unsafe paths", async () => {

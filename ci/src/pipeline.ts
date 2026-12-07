@@ -22,7 +22,12 @@ import type {
   CiStartRequest,
   CiStepSpec,
 } from "../../src/ci/contract";
-import { markResult, recordStepEnd, recordStepStart } from "./records";
+import {
+  failureText,
+  markResult,
+  recordStepEnd,
+  recordStepStart,
+} from "./records";
 import { planSteps } from "../../src/ci/plan";
 import { liveUrl, OUTPUTS_ALLOWANCE_MS, outputsUrl } from "./outputs";
 import { openSecrets, runnerOptions, STEP_MARGIN_MS } from "./steps";
@@ -58,10 +63,32 @@ export class OreCI extends CIWorkflow<CloudflareArtifacts, Bindings> {
   ): Promise<void> {
     const payload = event.payload as OreParams;
     let failure: unknown;
+    let reason: string | undefined;
     try {
       await this.#run(event, ci);
     } catch (error) {
       failure = error;
+      const message = error instanceof Error ? error.message : String(error);
+      reason = message === "" ? undefined : message;
+    }
+    // Logged with the run, so a failure outside any step (the Workflow cut
+    // short, a step that never started) has a reason somewhere other than
+    // the instance's own record. In a step of its own, so a replay does not
+    // log it again; a log that cannot be written never fails the run.
+    if (failure !== undefined) {
+      const message = reason === undefined ? "" : failureText(reason);
+      await step
+        .do("log failure", async () => {
+          console.error(
+            JSON.stringify({
+              level: "error",
+              event: "ci.run_failed",
+              run: event.instanceId,
+              message,
+            }),
+          );
+        })
+        .catch(() => {});
     }
     const result: CiRunFinished = {
       id: event.instanceId,
@@ -81,7 +108,10 @@ export class OreCI extends CIWorkflow<CloudflareArtifacts, Bindings> {
         "report to ore",
         { retries: { limit: 2, delay: 5_000, backoff: "constant" } },
         async () => {
-          await markResult(this.env.BACKUP_BUCKET, result.id, result.status);
+          await markResult(this.env.BACKUP_BUCKET, result.id, {
+            status: result.status,
+            ...(reason === undefined ? {} : { error: reason }),
+          });
           return report(this.env, result);
         },
       );
