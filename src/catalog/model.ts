@@ -104,6 +104,30 @@ export interface UserRecord {
   readonly tokensValidFrom?: string;
 }
 
+// An invitation to join ore (src/api/invites.ts). Every invitation is a
+// key under one hash tag, listed with a prefix listing. A used one stays,
+// naming who joined with it, until it is pruned with the expired ones.
+export interface InviteRecord {
+  readonly id: string;
+  // HMAC of the secret (src/auth/invite.ts); never the secret.
+  readonly hash: string;
+  // The inviting site administrator's login, or null for the operator.
+  readonly createdBy: string | null;
+  readonly createdAt: string;
+  readonly expiresAt: string;
+  // Who it is for, in the inviter's words; shown to administrators only.
+  readonly note?: string;
+  // Joining also makes the new user a member of this organisation.
+  // The organisation to join, and when it was made: a later
+  // organisation of the same name is a different one.
+  readonly org?: {
+    readonly name: string;
+    readonly role: OrgRole;
+    readonly createdAt: string;
+  };
+  readonly used?: { readonly login: string; readonly at: string };
+}
+
 export interface OwnerRecord {
   readonly name: string;
   readonly kind: "user" | "org";
@@ -813,6 +837,7 @@ export const RESERVED_OWNER_NAMES: ReadonlySet<string> = new Set([
   "favicon.ico",
   "gists",
   "health",
+  "join",
   "login",
   "logout",
   "new",
@@ -1214,6 +1239,11 @@ export const keys = {
   session: (id: string) => `{ore:session:${id}}`,
   userSessions: (login: string) => `{ore:user:${login}}:sessions`,
   owner: (name: string) => `{ore:owner:${name}}`,
+  invite: (id: string) => `{ore:invites}:invite:${id}`,
+  invitePrefix: () => "{ore:invites}:invite:",
+  // A GitHub account that has joined ore (its numeric id), kept when it
+  // is unlinked: open sign-up makes one account per GitHub account.
+  githubJoined: (id: string) => `{ore:invites}:github:${id}`,
   ownerRepos: (name: string) => `{ore:owner:${name}}:repos`,
   orgProfile: (name: string) => `{ore:org:${name}}:profile`,
   orgMembers: (name: string) => `{ore:org:${name}}:members`,

@@ -41,6 +41,7 @@ import {
   type CiRunRecord,
   type CiSecretIndex,
   type GithubLink,
+  type InviteRecord,
   type SshKeyClaim,
   type SshKeyRecord,
   MAX_SSH_KEYS_PER_USER,
@@ -118,6 +119,8 @@ import {
   type WikiRevision,
 } from "./model";
 import {
+  INVITE_KEEP_MS,
+  MAX_PENDING_INVITES,
   MAX_DISCUSSION_COMMENTS,
   MAX_DISCUSSION_REPLIES,
   MAX_DISCUSSION_UPVOTES,
@@ -242,6 +245,142 @@ export class Catalog {
       }
       // Same kind: a previous attempt reserved it; carry on and let the
       // profile's create-only write decide.
+    }
+  }
+
+  // ---- invitations ------------------------------------------------------
+  //
+  // One key per invitation under {ore:invites}, read back with a prefix
+  // listing. Using one is a conditional write of its record (claim), made
+  // before the account is created and undone (release) if that fails, so
+  // two people racing with one link cannot both join.
+
+  async listInvites(): Promise<Versioned<InviteRecord>[]> {
+    const prefix = keys.invitePrefix();
+    const out: Versioned<InviteRecord>[] = [];
+    let after: string | undefined;
+    for (;;) {
+      const page = await this.#db.list(prefix, {
+        limit: 1000,
+        ...(after === undefined ? {} : { after }),
+      });
+      for (const item of page.items)
+        if (item.value !== null)
+          out.push({
+            value: JSON.parse(item.value) as InviteRecord,
+            version: item.version,
+          });
+      if (page.next === null) return out;
+      after = page.next;
+    }
+  }
+
+  async getInvite(id: string): Promise<Versioned<InviteRecord> | null> {
+    return parse<InviteRecord>(await this.#db.get(keys.invite(id)));
+  }
+
+  // Refused past MAX_PENDING_INVITES pending ones. Used and expired ones
+  // older than INVITE_KEEP_MS are deleted on the way.
+  async createInvite(invite: InviteRecord, now = new Date()): Promise<void> {
+    const all = await this.listInvites();
+    const stale = all.filter(
+      ({ value }) =>
+        Date.parse(value.used?.at ?? value.expiresAt) <
+        now.getTime() - INVITE_KEEP_MS,
+    );
+    await this.#deleteKeys(stale.map(({ value }) => keys.invite(value.id)));
+    const pending = all.filter(
+      ({ value }) =>
+        value.used === undefined && Date.parse(value.expiresAt) > now.getTime(),
+    ).length;
+    if (pending >= MAX_PENDING_INVITES)
+      throw new HttpError(
+        "unprocessable",
+        `at most ${MAX_PENDING_INVITES} invitations may wait at once; revoke some first`,
+      );
+    await this.#db.put(keys.invite(invite.id), JSON.stringify(invite), {
+      create: true,
+    });
+  }
+
+  // Marks the invitation used by `login`, if it is still at `version`.
+  async claimInvite(
+    invite: Versioned<InviteRecord>,
+    login: string,
+    now = new Date(),
+  ): Promise<boolean> {
+    try {
+      await this.#db.put(
+        keys.invite(invite.value.id),
+        JSON.stringify({
+          ...invite.value,
+          used: { login, at: now.toISOString() },
+        } satisfies InviteRecord),
+        { ifMatch: invite.version },
+      );
+      return true;
+    } catch (error) {
+      if (error instanceof StrataConflict) return false;
+      throw error;
+    }
+  }
+
+  // Undoes a claim by `login` whose account could not be made.
+  async releaseInvite(id: string, login: string): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const current = await this.getInvite(id);
+      if (current === null || current.value.used?.login !== login) return;
+      const { used: _used, ...rest } = current.value;
+      await this.#db.put(keys.invite(id), JSON.stringify(rest), {
+        ifMatch: current.version,
+      });
+    });
+  }
+
+  // Deletes an invitation still at `version`; false if it changed (it
+  // was used meanwhile) or is gone.
+  async deleteInvite(id: string, version: number): Promise<boolean> {
+    try {
+      await this.#db.delete(keys.invite(id), { ifMatch: version });
+      return true;
+    } catch (error) {
+      if (error instanceof StrataConflict) return false;
+      throw error;
+    }
+  }
+
+  // Records that GitHub account `githubId` joined as `login`; false if it
+  // already had.
+  async markGithubJoined(githubId: string, login: string): Promise<boolean> {
+    try {
+      await this.#db.put(
+        keys.githubJoined(githubId),
+        JSON.stringify({ login, at: new Date().toISOString() }),
+        { create: true },
+      );
+      return true;
+    } catch (error) {
+      if (error instanceof StrataConflict) return false;
+      throw error;
+    }
+  }
+
+  async githubJoined(githubId: string): Promise<boolean> {
+    return (await this.#db.get(keys.githubJoined(githubId))) !== null;
+  }
+
+  // Undoes markGithubJoined for an account that could not be made.
+  async unmarkGithubJoined(githubId: string, login: string): Promise<void> {
+    const current = parse<{ login: string }>(
+      await this.#db.get(keys.githubJoined(githubId)),
+    );
+    if (current === null || current.value.login !== login) return;
+    try {
+      await this.#db.delete(keys.githubJoined(githubId), {
+        ifMatch: current.version,
+      });
+    } catch (error) {
+      if (!(error instanceof StrataConflict)) throw error;
     }
   }
 

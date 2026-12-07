@@ -34,9 +34,13 @@ export interface OAuthFlow {
   readonly verifier: string;
   readonly next: string;
   // "login" signs in; "link" links the account to `login`, the user who
-  // started it from a live session.
-  readonly mode: "login" | "link";
+  // started it from a live session; "join" creates the account `login`
+  // (named `name`) with the invitation `invite`, or with open sign-up
+  // (src/api/invites.ts).
+  readonly mode: "login" | "link" | "join";
   readonly login?: string;
+  readonly name?: string;
+  readonly invite?: string;
   readonly expiresAt: number;
 }
 

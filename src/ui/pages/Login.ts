@@ -187,6 +187,17 @@ export const LoginPage = Html.component({
             h.code("POST /api/user/tokens"),
             " or ask an administrator. This browser keeps only a session cookie, never the token.",
           ),
+        h.p
+          .class("sign-in-help")
+          .children(
+            "New here? ",
+            h.a.attr("href", "/join").children("Join ore"),
+            " with an invitation",
+            AsyncResult.isSuccess(h.queries.providers) &&
+              h.queries.providers.value.signup
+              ? " or your GitHub account."
+              : ".",
+          ),
       );
     },
   })

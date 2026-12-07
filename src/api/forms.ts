@@ -53,6 +53,7 @@ import * as replies from "./replies";
 import * as sshkeys from "./sshkeys";
 import * as passkeys from "./passkeys";
 import * as totp from "./totp";
+import * as invites from "./invites";
 import { readForm, redirect, sameOrigin } from "./session";
 
 // Room for an issue body (32 KiB) URL-encoded, with the other fields.
@@ -1770,6 +1771,9 @@ function flashCookie(url: URL, value: string, maxAge: number): string {
   return `${NEW_TOKEN_COOKIE}=${value}; Path=${NEW_TOKEN_PATH}; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
 }
 
+// A sealed "minted" secret that is an invitation link, not a token.
+const INVITE_SCOPE = "invitation";
+
 interface Minted {
   readonly token: string;
   readonly scope: string;
@@ -1843,7 +1847,23 @@ ${body}
   return new Response(html, { status: 200, headers });
 }
 
-// GET /settings/new-token: the new token, once.
+// The cookie that carries a new token to /settings/new-token, sealed to
+// the session `sessionId` (used by joining, src/api/invites.ts).
+export async function newTokenFlash(
+  url: URL,
+  pepper: string,
+  sessionId: string,
+  minted: Minted,
+): Promise<string> {
+  return flashCookie(
+    url,
+    await sealMinted(pepper, sessionId, minted),
+    NEW_TOKEN_SECONDS,
+  );
+}
+
+// GET /settings/new-token: the new token, once. After joining
+// (?welcome=1) it greets the new user and says what the token is for.
 export const showNewToken: ApiHandler = async (context) => {
   const cleared = flashCookie(context.url, "", 0);
   const found = await sessionAndOwner(
@@ -1866,15 +1886,33 @@ export const showNewToken: ApiHandler = async (context) => {
       `<p>This token was already shown, and ore does not show it again. If you did not copy it, revoke it in settings and create another.</p>`,
       cleared,
     );
+  if (minted.scope === INVITE_SCOPE)
+    return tokenPage(
+      `<p>Send this link to the person you are inviting. It makes one account${
+        minted.expiresAt === null
+          ? ""
+          : `, until ${escapeHtml(minted.expiresAt.slice(0, 10))}`
+      }. ore shows it only this once: copy it now.</p>
+<p><input class="token" readonly aria-label="Invitation link" value="${escapeHtml(minted.token)}"></p>
+<p class="muted">The code after # never reaches a server log. Revoke the invitation in settings if it goes astray.</p>`,
+      cleared,
+      "Invitation link",
+    );
   const expires =
     minted.expiresAt === null
       ? "does not expire"
       : `expires ${minted.expiresAt.slice(0, 10)}`;
+  const welcome = context.url.searchParams.get("welcome") === "1";
   return tokenPage(
-    `<p>Copy it now: ore shows it only this once.</p>
+    `${
+      welcome
+        ? `<p>Your account is ready. This is your first token: git uses it as the password over HTTPS, and the API takes it as a bearer token. In settings you can add a passkey to sign in without it, and an SSH key for git over SSH.</p>\n`
+        : ""
+    }<p>Copy it now: ore shows it only this once.</p>
 <p><input class="token" readonly aria-label="Token" value="${escapeHtml(minted.token)}"></p>
 <p class="muted">Scope ${escapeHtml(minted.scope)}; ${escapeHtml(expires)}.</p>`,
     cleared,
+    welcome ? "Welcome to ore" : "New token",
   );
 };
 
@@ -1912,6 +1950,56 @@ export const createToken = formRoute({
       flashCookie(context.url, sealed, NEW_TOKEN_SECONDS),
     );
   },
+});
+
+// POST /settings/invitations: a site administrator makes an invitation,
+// whose link shows once at /settings/new-token, as a new token does.
+export const createInvite = formRoute({
+  // Called late: src/api/invites.ts imports this module too.
+  handler: (context) => invites.createInvite(context),
+  body: (form) => {
+    const org = (form.get("org") ?? "").trim().toLowerCase();
+    const days = form.get("expiresInDays") ?? "";
+    return {
+      note: (form.get("note") ?? "").trim(),
+      ...(org === "" ? {} : { org, role: form.get("role") ?? "member" }),
+      ...(days === ""
+        ? {}
+        : { expiresInDays: /^[0-9]{1,6}$/.test(days) ? Number(days) : days }),
+    };
+  },
+  back: () => "/settings",
+  done: () => NEW_TOKEN_PATH,
+  respond: async (answer, context, sessionId) => {
+    const made = answer as {
+      url?: unknown;
+      invite?: { expiresAt?: unknown };
+    } | null;
+    const sealed = await sealMinted(context.env.PAT_PEPPER, sessionId, {
+      token: typeof made?.url === "string" ? made.url : "",
+      scope: INVITE_SCOPE,
+      expiresAt:
+        typeof made?.invite?.expiresAt === "string"
+          ? made.invite.expiresAt
+          : null,
+    });
+    return redirect(
+      NEW_TOKEN_PATH,
+      flashCookie(context.url, sealed, NEW_TOKEN_SECONDS),
+    );
+  },
+});
+
+// POST /settings/invitations/:token/revoke (the invitation's id).
+export const revokeInvite = formRoute({
+  handler: (context) =>
+    invites.revokeInvite({
+      ...context,
+      params: { ...context.params, id: context.params["token"] ?? "" },
+    }),
+  body: () => ({}),
+  back: () => "/settings",
+  done: () => "/settings?done=invite-revoked",
 });
 
 // POST /settings/keys: add an SSH key.

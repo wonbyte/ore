@@ -58,6 +58,10 @@ export const AppRoute = Route.union({
       next: Schema.optional(Schema.String),
     },
   }),
+  // Joining with an invitation, or with GitHub when sign-up is open.
+  Join: Route.make("/join", {
+    search: { error: Schema.optional(Schema.String) },
+  }),
   // The second factor of a sign-in, when two-factor is on.
   LoginVerify: Route.make("/login/verify", {
     search: {

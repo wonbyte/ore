@@ -87,6 +87,9 @@
     "PUBLIC_URL": "http://localhost:8787",
     // How long an Artifacts token minted for the proxy lives, in seconds.
     "ARTIFACTS_TOKEN_TTL_SECONDS": "3600",
+    // Optional: "github" lets anyone with a GitHub account join without
+    // an invitation (docs/how-it-works.md, "Joining"). Unset: invitation
+    // only.
   },
   // Secrets the Worker cannot run without. Values are never stored here:
   // locally they come from .dev.vars, in deployments from Wrangler secrets.
