@@ -22,12 +22,9 @@ npx wrangler dev -c wrangler.jsonc -c ../stratadb/wrangler.jsonc
 changing `wrangler.jsonc`, run `npm run types` to regenerate
 `worker-configuration.d.ts` (never edit that file by hand).
 
-stratadb's own client, `@wonbyte/stratadb-client`, is vendored as the
-tarball it is published as (`vendor/`), so installing ore needs no token
-for GitHub Packages. To take a new version: build and pack it in
-stratadb (`cd client && npx tsc -p . && npm pack`), put the tarball in
-`vendor/` in place of the old one, and `npm install
-./vendor/<tarball>`.
+stratadb's own client, `@wonbyte/stratadb-client`, comes from npm like
+any other dependency; to take a new version, `npm install
+@wonbyte/stratadb-client@latest`.
 
 The test suite runs inside `workerd` through `@cloudflare/vitest-plugin`.
 The Artifacts binding is the local simulator, the Durable Object and the
