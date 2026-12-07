@@ -2,8 +2,10 @@
 // for the header's search box and the /search page.
 //
 // Query: q (words, all of which must match, and qualifiers), type
-// (repositories, the default, or issues), before (a cursor, for issues
-// within one repository).
+// (repositories, the default, issues, or code), before (a cursor, for
+// issues within one repository). Code is searched in the code index
+// (src/search/code.ts): the words as one literal, across the default
+// branches the caller may read.
 //
 // Qualifiers:
 //   repo:<owner>/<name>   issues: search that repository's
@@ -41,6 +43,8 @@ import { HttpError } from "../errors";
 import { roleAtLeast } from "../git/policy";
 import { json } from "../http";
 import { deleteDocs, indexable, searchDocs } from "../search/fts";
+import { dropCodeRepo, MIN_INDEXED_QUERY, searchCode } from "../search/code";
+import { matchingLines } from "./search";
 import { log } from "../log";
 import { callerOf, type ApiContext, type ApiHandler } from "./handlers";
 
@@ -500,6 +504,137 @@ async function searchIndex(
   };
 }
 
+// Code results per page.
+const CODE_RESULTS = 20;
+
+// Files of default branches across ore holding the query's words as one
+// literal (case ignored), from the code index, best match first; each
+// repository checked against what the caller may read now.
+async function searchCodeIndex(
+  context: ApiContext,
+  db: D1Database | undefined,
+  query: Query,
+  offset: number,
+) {
+  const text = query.terms.join(" ");
+  if ([...text].length < MIN_INDEXED_QUERY)
+    throw new HttpError(
+      "unprocessable",
+      `code search needs at least ${MIN_INDEXED_QUERY} characters`,
+    );
+  if (db === undefined)
+    return {
+      type: "code",
+      scope: "none",
+      items: [],
+      complete: false,
+      next: null,
+    };
+  const canRead = reader(context);
+  const repos = new Map<string, Promise<RepoRecord | null>>();
+  let generation: string | undefined;
+  if (query.repo !== null) {
+    const repo = await context.catalog.getRepo(
+      query.repo.owner,
+      query.repo.name,
+    );
+    if (repo === null || !(await canRead(repo)))
+      throw new HttpError("not_found", "repository not found");
+    generation = repo.generation;
+    repos.set(repo.generation, Promise.resolve(repo));
+  }
+  const resolve = (row: {
+    generation: string;
+    owner: string;
+    name: string;
+  }): Promise<RepoRecord | null> | null => {
+    let found = repos.get(row.generation);
+    if (found === undefined) {
+      if (repos.size >= REPO_CHECKS) return null;
+      found = context.catalog
+        .findRepo(row.owner, row.name, row.generation)
+        .then(async (repo) => {
+          if (repo === null || repo.generation !== row.generation) {
+            // Gone: its files go too.
+            context.ctx.waitUntil(
+              dropCodeRepo(db, row.generation).catch(() => {}),
+            );
+            return null;
+          }
+          return (await canRead(repo)) ? repo : null;
+        });
+      repos.set(row.generation, found);
+    }
+    return found;
+  };
+  const filter = {
+    ...(generation === undefined ? {} : { generation }),
+    ...(query.owner === null || generation !== undefined
+      ? {}
+      : { owner: query.owner }),
+  };
+  const fold = (line: string) => line.toLowerCase();
+  const needle = fold(text);
+  const files: {
+    owner: string;
+    name: string;
+    path: string;
+    pathMatch: boolean;
+    lines: { line: number; text: string }[];
+    count: number;
+  }[] = [];
+  let at = offset;
+  let next: number | null = null;
+  let complete = true;
+  scan: while (at - offset < INDEX_ROWS) {
+    const rows = await searchCode(db, text, filter, at, INDEX_BATCH);
+    for (const row of rows) {
+      const found = resolve(row);
+      if (found === null) {
+        next = at;
+        complete = false;
+        break scan;
+      }
+      const repo = await found;
+      at++;
+      if (repo === null) continue;
+      const pathMatch = fold(row.path).includes(needle);
+      const { lines, count } =
+        row.content === ""
+          ? { lines: [], count: 0 }
+          : matchingLines(row.content.split("\n"), fold, needle);
+      // The index matches what folding case differently would not.
+      if (!pathMatch && count === 0) continue;
+      files.push({
+        owner: repo.owner,
+        name: repo.name,
+        path: row.path,
+        pathMatch,
+        lines,
+        count,
+      });
+      if (files.length >= CODE_RESULTS) {
+        next = at;
+        break scan;
+      }
+    }
+    if (rows.length < INDEX_BATCH) break;
+    if (at - offset >= INDEX_ROWS) next = at;
+  }
+  if (
+    next !== null &&
+    (await searchCode(db, text, filter, next, 1)).length === 0
+  )
+    next = null;
+  return {
+    type: "code",
+    scope: query.repo !== null ? "repository-index" : "index",
+    files,
+    complete,
+    next: next !== null && next <= MAX_OFFSET ? next : null,
+  };
+}
+
 async function searchYourWork(context: ApiContext, query: Query) {
   const principal = await callerOf(context);
   if (principal === null)
@@ -555,9 +690,31 @@ export const search: ApiHandler = async (context) => {
   const params = context.url.searchParams;
   const query = parseQuery(params.get("q") ?? "");
   const type = params.get("type") ?? "repositories";
-  if (type !== "repositories" && type !== "issues")
-    throw new HttpError("unprocessable", "type must be repositories or issues");
+  if (type !== "repositories" && type !== "issues" && type !== "code")
+    throw new HttpError(
+      "unprocessable",
+      "type must be repositories, issues or code",
+    );
   if (type === "repositories") return json(await searchRepos(context, query));
+  if (type === "code") {
+    const rawOffset = params.get("offset") ?? "0";
+    if (
+      !/^(0|[1-9][0-9]{0,4})$/.test(rawOffset) ||
+      Number(rawOffset) > MAX_OFFSET
+    )
+      throw new HttpError(
+        "unprocessable",
+        `offset must be a number up to ${MAX_OFFSET}`,
+      );
+    return json(
+      await searchCodeIndex(
+        context,
+        context.env.SEARCH,
+        query,
+        Number(rawOffset),
+      ),
+    );
+  }
   const rawBefore = params.get("before");
   if (rawBefore !== null && !/^[1-9][0-9]{0,8}$/.test(rawBefore))
     throw new HttpError("unprocessable", "before must be a number");

@@ -1068,12 +1068,52 @@ order, with up to 5 matching lines each (`count` says how many there
 were, `lineCount` how long the file is). A path matches by its part below `path`. When a bound stops it
 before the end of the tree, or more files matched than are listed,
 `truncated` is true. A repository with nothing pushed answers no results
-(`commit` null). Code search covers one repository.
+(`commit` null).
+
+### The code index
+
+The default branch of each repository is also kept in a code index, in
+D1 (the `SEARCH` binding) under SQLite FTS5's trigram tokenizer
+(`src/search/code.ts`), so any literal of three characters or more is
+found as a substring, punctuation and all, case ignored. A search of the
+default branch with such a text answers from the index (`indexed:
+true`) once the index has the branch's head: every indexed file, not
+only what a scan reaches, in path order. Other refs, shorter texts, and
+an index that is behind or out of reach are searched by reading files as
+above.
+
+- A push to the default branch asks for a sync on the PUSH_EVENTS queue
+  (a `code-index` message; `src/events/codeindex.ts`). A sync takes the
+  repository's lease (one writer at a time; a lost one runs out after
+  five minutes), reads the branch's head and plans toward it: from the
+  commit it last wrote toward, the changed files (a tree diff of at most
+  300 files and 1,000 trees), else every file of the head, as a new
+  build that serves only once complete. It then reads and writes at most
+  300 files (16 MiB) and, while files remain, sends itself another
+  message; finding the lease taken, it asks again a minute later.
+- A repository's index takes at most 20,000 files and 3,000 trees
+  (`truncated` past that); a binary file, or one over 256 KiB, is
+  indexed by its path alone. Symbolic links and submodules are not.
+- A search that finds the index missing, or behind for a minute with no
+  writer at work, asks for a sync, so a repository from before the index
+  catches up on its own; the operator's `POST /admin/search/reindex`
+  asks for one too.
+- A repository that is gone, or has no default branch, loses its index at
+  its next sync, and its rows are dropped when a search meets them.
+
+`GET /api/search?type=code&q=` searches the index across ore: the words
+of `q` (qualifiers aside) as one text, best match first (a path match
+weighs five times one in a file), 20 files a page (`offset` pages on),
+each with its first five matching lines, each repository checked against
+what the caller may read now (40 a page). `repo:<owner>/<name>` and
+`owner:<name>` narrow it. The `/search` page's Code tab shows it, the
+match marked in each line.
 
 ## Search across ore
 
 The header's search box (`s` focuses it) opens `/search`, which finds
-repositories, or issues and pull requests (`GET /api/search?q=&type=&before=`).
+repositories, issues and pull requests, or code (above)
+(`GET /api/search?q=&type=&before=`).
 All the words of `q` must match, ignoring case; qualifiers narrow it:
 `owner:<name>` (or `user:`, `org:`) searches all of one owner's
 repositories, `repo:<owner>/<name>` one repository's issues and pull

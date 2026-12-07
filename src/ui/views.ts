@@ -1069,7 +1069,7 @@ export function codeTokens<Msg>(
 // Tokens with the characters from start to end (of their joined text)
 // marked: each token cut where the range begins and ends, and each run of
 // marked pieces drawn in one <mark>.
-function markedTokens<Msg>(
+export function markedTokens<Msg>(
   h: Html.H<Msg>,
   tokens: readonly Token[],
   [start, end]: readonly [number, number],

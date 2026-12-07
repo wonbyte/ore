@@ -3,7 +3,9 @@
 // before the index existed or while it was failing. One page per call:
 // up to PAGE numbers of the repository's issues and pull requests, newest
 // first, each document written again (or removed). Answers { indexed,
-// next }: call again with before=next until next is null.
+// next }: call again with before=next until next is null. The first call
+// also asks the code index (src/events/codeindex.ts) to catch up with the
+// repository's default branch.
 //
 // GET /admin/owners/:owner/repos lists an owner's repositories, private
 // ones too, so scripts/reindex-search.mjs can walk every repository of
@@ -11,6 +13,7 @@
 
 import { isValidName } from "../catalog/model";
 import { reindexRecord } from "../events/search";
+import { requestCodeIndex } from "../events/codeindex";
 import { HttpError } from "../errors";
 import { json, readJson } from "../http";
 import { param, requireOperator, type ApiHandler } from "./handlers";
@@ -51,6 +54,8 @@ export const reindexRepo: ApiHandler = async (context) => {
     throw new HttpError("unprocessable", "before must be a positive integer");
   const repo = await context.catalog.getRepo(body.owner, body.name);
   if (repo === null) throw new HttpError("not_found", "repository not found");
+  // The code index catches up on its own, from the queue.
+  if (before === null) await requestCodeIndex(context.env, repo);
   // Issues and pull requests share numbers: one scan of each over the
   // same PAGE numbers, every record kept.
   const [issues, pulls] = await Promise.all([

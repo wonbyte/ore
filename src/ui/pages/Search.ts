@@ -9,7 +9,103 @@ import { GetRepo, SearchCode } from "../api";
 import { AppRoute } from "../routes";
 import { MAX_NUMBERED_LINES } from "./Blob";
 import { highlightLines } from "../highlight";
-import { codeTokens, failed, loading, repoHeader } from "../views";
+import {
+  codeTokens,
+  failed,
+  loading,
+  markedTokens,
+  repoHeader,
+} from "../views";
+
+// One file a search found: its path and its matching lines, each linked
+// to the file at `ref` (the commit searched, so the lines are where they
+// matched, whatever the branch holds now; undefined for the default
+// branch).
+export function fileResult<Msg>(
+  h: Html.H<Msg>,
+  repo: { readonly owner: string; readonly name: string },
+  ref: string | undefined,
+  result: {
+    readonly path: string;
+    readonly lines: ReadonlyArray<{
+      readonly line: number;
+      readonly text: string;
+    }>;
+    readonly count: number;
+    readonly lineCount?: number | undefined;
+  },
+  // Across repositories: the repository's name before the path.
+  showRepo = false,
+  // What was searched for, marked in each line.
+  match?: { readonly query: string; readonly caseSensitive: boolean },
+) {
+  // Where the query is in a line (null when folding case changed the
+  // line's length, so a place in one is not a place in the other).
+  const place = (text: string): readonly [number, number] | null => {
+    if (match === undefined || match.query === "") return null;
+    const line = match.caseSensitive ? text : text.toLowerCase();
+    if (line.length !== text.length) return null;
+    const at = line.indexOf(
+      match.caseSensitive ? match.query : match.query.toLowerCase(),
+    );
+    return at === -1 ? null : [at, at + match.query.length];
+  };
+  const blob = AppRoute.Blob.href({
+    params: repo,
+    search: { ref, path: result.path },
+  });
+  return h.li.key(`${repo.owner}/${repo.name}/${result.path}`).children(
+    h.p.children(
+      showRepo
+        ? h.a
+            .class("search-repo")
+            .attr("href", AppRoute.Repo.href({ params: repo }))
+            .children(`${repo.owner}/${repo.name}`)
+        : null,
+      h.a.attr("href", blob).children(h.code(result.path)),
+      result.count > result.lines.length
+        ? h.span.class("muted").children(` · ${result.count} lines`)
+        : null,
+    ),
+    result.lines.length === 0
+      ? null
+      : h.div
+          .class("diff")
+          .attr(
+            "style",
+            `--ln-digits: ${String(Math.max(...result.lines.map((line) => line.line))).length}`,
+          )
+          .children(
+            result.lines.map((line) =>
+              h.div
+                .key(String(line.line))
+                .class("line")
+                .children(
+                  h.a
+                    .class("ln")
+                    .attr(
+                      "href",
+                      // Only where the file page has line anchors.
+                      (result.lineCount ?? Infinity) <= MAX_NUMBERED_LINES
+                        ? `${blob}#L${line.line}`
+                        : blob,
+                    )
+                    .children(String(line.line)),
+                  h.span.class("code").children(
+                    ...(() => {
+                      const tokens =
+                        highlightLines(result.path, [line.text])[0] ?? [];
+                      const range = place(line.text);
+                      return range === null
+                        ? codeTokens(h, tokens)
+                        : markedTokens(h, tokens, range);
+                    })(),
+                  ),
+                ),
+            ),
+          ),
+  );
+}
 
 export const SearchPage = Html.component({
   name: "SearchPage",
@@ -144,84 +240,25 @@ export const SearchPage = Html.component({
                     value.truncated
                       ? "; the search stopped before the end of the tree."
                       : ".",
+                    value.indexed === true
+                      ? " Every file of the default branch was searched, through the code index."
+                      : null,
                     value.skipped > 0
                       ? ` ${value.skipped} file${value.skipped === 1 ? " was" : "s were"} matched by path only (too large, or past what one search reads).`
                       : null,
                   ),
-                h.ol.class("search-results").children(
-                  value.results.map((result) =>
-                    h.li(
-                      h.p.children(
-                        h.a
-                          .attr(
-                            "href",
-                            AppRoute.Blob.href({
-                              params: { owner, name },
-                              // The commit searched: the lines matched
-                              // there, whatever the branch holds now.
-                              search: {
-                                ref: value.commit ?? value.ref,
-                                path: result.path,
-                              },
-                            }),
-                          )
-                          .children(h.code(result.path)),
-                        result.count > result.lines.length
-                          ? h.span
-                              .class("muted")
-                              .children(` · ${result.count} lines`)
-                          : null,
+                h.ol
+                  .class("search-results")
+                  .children(
+                    value.results.map((result) =>
+                      fileResult(
+                        h,
+                        { owner, name },
+                        value.commit ?? value.ref,
+                        result,
                       ),
-                      result.lines.length === 0
-                        ? null
-                        : h.div
-                            .class("diff")
-                            .attr(
-                              "style",
-                              `--ln-digits: ${String(Math.max(...result.lines.map((line) => line.line))).length}`,
-                            )
-                            .children(
-                              result.lines.map((line) =>
-                                h.div
-                                  .key(String(line.line))
-                                  .class("line")
-                                  .children(
-                                    h.a
-                                      .class("ln")
-                                      .attr(
-                                        "href",
-                                        `${AppRoute.Blob.href({
-                                          params: { owner, name },
-                                          search: {
-                                            ref: value.commit ?? value.ref,
-                                            path: result.path,
-                                          },
-                                        })}${
-                                          // Only where the file page has
-                                          // line anchors.
-                                          (result.lineCount ?? Infinity) <=
-                                          MAX_NUMBERED_LINES
-                                            ? `#L${line.line}`
-                                            : ""
-                                        }`,
-                                      )
-                                      .children(String(line.line)),
-                                    h.span
-                                      .class("code")
-                                      .children(
-                                        ...codeTokens(
-                                          h,
-                                          highlightLines(result.path, [
-                                            line.text,
-                                          ])[0] ?? [],
-                                        ),
-                                      ),
-                                  ),
-                              ),
-                            ),
                     ),
                   ),
-                ),
               ],
             }),
       );

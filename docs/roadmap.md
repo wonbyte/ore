@@ -101,6 +101,7 @@ ore was built in numbered steps; each row is one shipped piece.
 | 6bv  | Organisation audit log: member, team and repository changes for its admins                                        | done  |
 | 6bw  | Browser file upload: many files of any kind into a directory as one commit                                        | done  |
 | 6bx  | Rich diffs: changed words marked within lines, images before and after                                            | done  |
+| 6by  | Indexed code search: every default branch in a trigram index, searched per repository and across ore              | done  |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; the CI

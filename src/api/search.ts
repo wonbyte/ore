@@ -1,7 +1,9 @@
 // Searching a repository's files at a ref: a literal text, matched in
-// file paths and in the lines of text files, read on demand from
-// Artifacts (ore keeps no search index). Regular expressions are not
-// taken, so a query costs no more than reading the files.
+// file paths and in the lines of text files. The default branch is
+// answered from the code index (src/search/code.ts) once it has the
+// branch's head and the text is long enough; otherwise the files are
+// read on demand from Artifacts. Regular expressions are not taken, so a
+// query costs no more than reading the files.
 //
 // One answer reads at most MAX_SEARCH_TREES trees and MAX_SEARCH_FILES
 // files (MAX_SEARCH_BYTES in all, each at most MAX_SEARCH_FILE_BYTES);
@@ -14,6 +16,14 @@ import { json } from "../http";
 import { entryType, parsePath, resolve, walk, type Resolved } from "./browse";
 import { loadRepo, type ApiHandler } from "./handlers";
 import { withArtifacts } from "./pulls";
+import { requestCodeIndex } from "../events/codeindex";
+import { log } from "../log";
+import {
+  getCodeState,
+  MIN_INDEXED_QUERY,
+  searchCode,
+  type CodeState,
+} from "../search/code";
 
 export const MIN_QUERY = 2;
 export const MAX_QUERY = 200;
@@ -67,6 +77,47 @@ function excerpt(line: string, at: number): string {
   }`;
 }
 
+// The lines of a text that hold the needle: the first MAX_LINES_PER_FILE,
+// and how many in all.
+export function matchingLines(
+  text: readonly string[],
+  fold: (line: string) => string,
+  needle: string,
+): { lines: LineMatch[]; count: number } {
+  const lines: LineMatch[] = [];
+  let count = 0;
+  for (const [n, line] of text.entries()) {
+    const folded = fold(line);
+    const where = folded.indexOf(needle);
+    if (where === -1) continue;
+    count += 1;
+    if (lines.length < MAX_LINES_PER_FILE)
+      lines.push({
+        line: n + 1,
+        text: excerpt(line, folded.length === line.length ? where : 0),
+      });
+  }
+  return { lines, count };
+}
+
+// Index rows read per answer at most, and per query.
+const INDEX_ROWS = 1000;
+const INDEX_BATCH = 100;
+// A sync is asked for when the index has been behind this long with no
+// writer at work.
+const STALE_MS = 60_000;
+
+// Whether the index is worth asking to catch up with `commit`.
+export function indexBehind(
+  state: CodeState | null,
+  commit: string,
+  now: number,
+): boolean {
+  if (state === null) return true;
+  if (state.commit === commit && state.build !== null) return false;
+  return state.leaseUntil <= now && now - state.updatedAt >= STALE_MS;
+}
+
 // GET /api/repos/:owner/:name/search?q=&ref=&path=&case=: files under
 // `path` (the whole tree by default) at `ref` (the default branch by
 // default) whose path or lines hold `q`, ignoring case unless `case` is
@@ -105,6 +156,7 @@ export const search: ApiHandler = async (context) => {
     at: { ref: string; commit: string | null },
     results: readonly FileResult[],
     counts: { truncated: boolean; skipped: number; read: number },
+    indexed = false,
   ) =>
     json({
       ref: at.ref,
@@ -114,7 +166,36 @@ export const search: ApiHandler = async (context) => {
       caseSensitive: sensitive,
       results,
       ...counts,
+      // Answered from the code index (src/search/code.ts), which reflects
+      // this commit, rather than by reading files.
+      indexed,
     });
+
+  // A file's result from its path and lines, or null when neither holds
+  // the query.
+  const resultOf = (
+    path: string,
+    text: readonly string[] | null,
+  ): FileResult | null => {
+    // Below the directory searched: the part the caller chose says
+    // nothing about one file.
+    const relative =
+      under === "" || path === under ? path : path.slice(under.length + 1);
+    const pathMatch = fold(relative).includes(needle);
+    const { lines, count } =
+      text === null
+        ? { lines: [], count: 0 }
+        : matchingLines(text, fold, needle);
+    return pathMatch || count > 0
+      ? {
+          path,
+          pathMatch,
+          lines,
+          count,
+          ...(text !== null ? { lineCount: text.length } : {}),
+        }
+      : null;
+  };
 
   return withArtifacts(context, repo, async (artifacts) => {
     let at: Resolved;
@@ -135,6 +216,67 @@ export const search: ApiHandler = async (context) => {
         });
       throw error;
     }
+    // The default branch, when the index has its head: every indexed
+    // file, not only those a scan reaches. Else the index is asked to
+    // catch up, and the files are read.
+    const db = context.env.SEARCH;
+    if (
+      db !== undefined &&
+      at.branch &&
+      at.ref === repo.defaultBranch &&
+      [...query].length >= MIN_INDEXED_QUERY
+    ) {
+      try {
+        const state = await getCodeState(db, repo.generation);
+        if (state?.build != null && state.commit === at.commit) {
+          const results: FileResult[] = [];
+          let rowsRead = 0;
+          let truncated = state.truncated;
+          for (;;) {
+            const rows = await searchCode(
+              db,
+              query,
+              { generation: repo.generation, under },
+              rowsRead,
+              INDEX_BATCH,
+            );
+            rowsRead += rows.length;
+            for (const row of rows) {
+              const result = resultOf(
+                row.path,
+                row.content === "" ? null : row.content.split("\n"),
+              );
+              if (result !== null) results.push(result);
+            }
+            if (results.length > MAX_RESULTS) {
+              truncated = true;
+              break;
+            }
+            if (rows.length < INDEX_BATCH) break;
+            if (rowsRead >= INDEX_ROWS) {
+              truncated = true;
+              break;
+            }
+          }
+          return answer(
+            at,
+            results.slice(0, MAX_RESULTS),
+            { truncated, skipped: 0, read: rowsRead },
+            true,
+          );
+        }
+        if (indexBehind(state, at.commit, Date.now()))
+          context.ctx.waitUntil(
+            requestCodeIndex(context.env, repo).catch(() => {}),
+          );
+      } catch (error) {
+        // The index is out of reach: the files are read instead.
+        log("error", "code_index.unavailable", {
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+
     const start = await walk(artifacts, at.tree, under);
     if (start === null)
       throw new HttpError("not_found", `no ${under} at ${at.ref}`);
@@ -184,16 +326,7 @@ export const search: ApiHandler = async (context) => {
     // Lines of one file that hold the query.
     const scan = async (index: number): Promise<void> => {
       const file = files[index]!;
-      // Below the directory searched: the part the caller chose says
-      // nothing about one file.
-      const relative =
-        under === "" || file.path === under
-          ? file.path
-          : file.path.slice(under.length + 1);
-      const pathMatch = fold(relative).includes(needle);
-      const lines: LineMatch[] = [];
-      let count = 0;
-      let lineCount: number | undefined;
+      let text: readonly string[] | null = null;
       if (bytes >= MAX_SEARCH_BYTES) {
         // The answer's reading budget is spent: paths only from here.
         skipped += 1;
@@ -219,32 +352,14 @@ export const search: ApiHandler = async (context) => {
         if (blob !== null && blob.size <= MAX_SEARCH_FILE_BYTES) {
           bytes += blob.size;
           read += 1;
-          const text = textLines(new Uint8Array(await blob.arrayBuffer()));
-          lineCount = text?.lines.length;
-          for (const [n, line] of (text?.lines ?? []).entries()) {
-            const folded = fold(line);
-            const where = folded.indexOf(needle);
-            if (where === -1) continue;
-            count += 1;
-            if (lines.length < MAX_LINES_PER_FILE)
-              lines.push({
-                line: n + 1,
-                text: excerpt(line, folded.length === line.length ? where : 0),
-              });
-          }
+          text =
+            textLines(new Uint8Array(await blob.arrayBuffer()))?.lines ?? null;
         } else if (blob !== null) {
           // Too large to search on its own: its path still counts.
           skipped += 1;
         }
       }
-      if (pathMatch || count > 0)
-        found[index] = {
-          path: file.path,
-          pathMatch,
-          lines,
-          count,
-          ...(lineCount !== undefined ? { lineCount } : {}),
-        };
+      found[index] = resultOf(file.path, text);
     };
     // In order, a few at a time, until enough files have matched.
     let matched = 0;
