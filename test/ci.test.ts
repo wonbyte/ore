@@ -194,6 +194,14 @@ describe("the pipeline file", () => {
         '"outputs" must be a list of 1 to 10 relative paths',
       ],
       [
+        '{"steps":[{"name":"t","run":"x","outputs":["d"],"secrets":["K"]}]}',
+        'a step with "outputs" cannot have "secrets"',
+      ],
+      [
+        '{"steps":[{"name":"t","run":"x","outputs":[".*"]}]}',
+        '"outputs" must be a list',
+      ],
+      [
         '{"steps":[{"name":"t","run":"x","outputs":["../up"]}]}',
         '"outputs" must be a list',
       ],

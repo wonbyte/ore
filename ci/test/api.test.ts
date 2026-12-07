@@ -26,6 +26,8 @@ class FakeBucket implements RecordBucket {
       : {
           text: async () => value,
           body: new Response(value).body as ReadableStream,
+          size: new TextEncoder().encode(value).length,
+          etag: `"${value}"`,
         };
   }
   readonly uploaded = new Map<string, Date>();
@@ -36,6 +38,7 @@ class FakeBucket implements RecordBucket {
       : {
           size: new TextEncoder().encode(value).length,
           uploaded: this.uploaded.get(key) ?? new Date(),
+          etag: `"${value}"`,
         };
   }
   // Pages of two, to exercise the cursor.
@@ -390,19 +393,21 @@ describe("restarting runs", () => {
         new Date(new Date(at).getTime() + 1000),
       );
     };
+    const upload = (step: string, value: string, at: string) => {
+      bucket.objects.set(`runs/${ID}/outputs/${step}.tar.gz`, value);
+      bucket.uploaded.set(`runs/${ID}/outputs/${step}.tar.gz`, new Date(at));
+    };
+    // Uploaded during the pass: kept.
+    upload("build", "packed", "2026-12-02T00:00:00.500Z");
     await pass("build", "2026-12-02T00:00:00Z");
-    await pass("test", "2026-12-02T00:00:00Z");
-    bucket.objects.set(`runs/${ID}/outputs/build.tar.gz`, "packed");
-    bucket.uploaded.set(
-      `runs/${ID}/outputs/build.tar.gz`,
-      new Date("2026-12-02T00:00:00.500Z"),
-    );
     // Left by an attempt before this step started: not this attempt's.
-    bucket.objects.set(`runs/${ID}/outputs/test.tar.gz`, "stale");
-    bucket.uploaded.set(
-      `runs/${ID}/outputs/test.tar.gz`,
-      new Date("2026-12-01T00:00:00Z"),
-    );
+    upload("test", "stale", "2026-12-01T00:00:00Z");
+    await pass("test", "2026-12-02T00:00:00Z");
+    // Written after its pass, through a URL that outlived the step: not
+    // what the step built.
+    upload("lint", "built", "2026-12-02T00:00:00.500Z");
+    await pass("lint", "2026-12-02T00:00:00Z");
+    upload("lint", "swapped", "2026-12-02T00:30:00Z");
     const view = (await (await call("GET", `/runs/${ID}`)).json()) as {
       steps: { name: string; output?: { bytes: number } }[];
     };
@@ -418,12 +423,18 @@ describe("restarting runs", () => {
     expect((await call("GET", `/runs/${ID}/steps/test/output`)).status).toBe(
       404,
     );
+    expect((await call("GET", `/runs/${ID}/steps/lint/output`)).status).toBe(
+      404,
+    );
+    expect(
+      view.steps.find((step) => step.name === "lint")?.output,
+    ).toBeUndefined();
     expect((await call("GET", `/runs/${ID}/steps/nope/output`)).status).toBe(
       404,
     );
   });
 
-  it("refuses outputs with a cache or with unsafe paths", async () => {
+  it("refuses outputs with a cache, secrets or unsafe paths", async () => {
     const { call } = setup();
     const step = { name: "build", run: "make", timeoutMinutes: 5 };
     for (const bad of [
@@ -431,9 +442,18 @@ describe("restarting runs", () => {
       { ...step, outputs: ["../etc"] },
       { ...step, outputs: ["dist; rm -rf /"] },
       { ...step, outputs: [] },
+      { ...step, outputs: [".*"] },
+      { ...step, outputs: ["a/..*"] },
+      { ...step, outputs: ["dist"], secrets: ["TOKEN"] },
     ])
       expect(
-        (await call("POST", "/runs", { ...request, steps: [bad] })).status,
+        (
+          await call("POST", "/runs", {
+            ...request,
+            secrets: { iv: "iv", data: "data" },
+            steps: [bad],
+          })
+        ).status,
       ).toBe(400);
     expect(
       (

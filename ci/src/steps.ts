@@ -5,7 +5,7 @@
 import type { RunnerOptions } from "@cloudflare/ci/worker";
 import type { CiStartRequest, CiStepSpec } from "../../src/ci/contract";
 import { open, runSecretsContext } from "../../src/ci/sealed";
-import { outputsCommand } from "./outputs";
+import { OUTPUTS_ALLOWANCE_MS, outputsCommand } from "./outputs";
 
 // How long a step's workspace snapshot stays restorable: long enough to
 // restart a run the next day, short enough not to pile up in R2.
@@ -82,9 +82,11 @@ export function runnerOptions(
   secrets: Readonly<Record<string, string>> = {},
   outputsUrl?: string,
 ): RunnerOptions {
-  const timeoutMs = spec.timeoutMinutes * 60_000;
-  const env: Record<string, string> = { PATH: STEP_PATH };
   const outputs = spec.outputs ?? [];
+  const timeoutMs =
+    spec.timeoutMinutes * 60_000 +
+    (outputs.length > 0 ? OUTPUTS_ALLOWANCE_MS : 0);
+  const env: Record<string, string> = { PATH: STEP_PATH };
   if (outputs.length > 0) {
     if (outputsUrl === undefined)
       throw new Error(`step ${spec.name}: no place for its outputs`);

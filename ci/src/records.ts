@@ -8,7 +8,7 @@
 // which step failed, how long each took and what it printed.
 
 import type { CiStepRecord, CiStepStatus } from "../../src/ci/contract";
-import { outputKey } from "./outputs";
+import { outputKey, outputPinKey } from "./outputs";
 
 // The slice of R2Bucket this module uses, so tests can pass a fake.
 export interface RecordBucket {
@@ -16,8 +16,12 @@ export interface RecordBucket {
   get(key: string): Promise<{
     text(): Promise<string>;
     readonly body: ReadableStream;
+    readonly size: number;
+    readonly etag: string;
   } | null>;
-  head(key: string): Promise<{ size: number; uploaded: Date } | null>;
+  head(
+    key: string,
+  ): Promise<{ size: number; uploaded: Date; etag: string } | null>;
   list(options: { prefix: string; cursor?: string }): Promise<{
     objects: { key: string }[];
     truncated: boolean;
@@ -95,6 +99,18 @@ export async function recordStepEnd(
       : {}),
   };
   const log = `=== stdout ===\n${outcome.logs.stdout}\n=== stderr ===\n${outcome.logs.stderr}\n`;
+  // The outputs this pass uploaded, pinned by etag: whatever is written to
+  // the key afterwards (the upload URL outlives the step) is not served.
+  // Written before the record says "passed", so no reader sees a passed
+  // step without its pin.
+  if (status === "passed") {
+    const head = await bucket.head(outputKey(runId, step));
+    if (head !== null && head.uploaded.toISOString() >= record.startedAt)
+      await bucket.put(
+        outputPinKey(runId, step),
+        JSON.stringify({ etag: head.etag, startedAt: record.startedAt }),
+      );
+  }
   await Promise.all([
     bucket.put(logKey(runId, step), log),
     bucket.put(stepKey(runId, step), JSON.stringify(record)),
@@ -127,8 +143,9 @@ export async function listSteps(
 }
 
 // The current attempt's step records, each passed step with the outputs
-// it kept: an outputs object counts only if it was uploaded during this
-// attempt's run of the step (an earlier attempt's stays until replaced).
+// it kept: an outputs object counts only if this attempt's pass of the
+// step pinned it (an earlier attempt's stays until replaced, and a later
+// write through a leaked URL does not match the pin).
 export async function listStepsWithOutputs(
   bucket: RecordBucket,
   runId: string,
@@ -142,16 +159,30 @@ export async function listStepsWithOutputs(
   );
 }
 
+async function pinnedEtag(
+  bucket: RecordBucket,
+  runId: string,
+  step: CiStepRecord,
+): Promise<string | null> {
+  if (step.status !== "passed") return null;
+  const pin = await bucket.get(outputPinKey(runId, step.name));
+  if (pin === null) return null;
+  const { etag, startedAt } = JSON.parse(await pin.text()) as {
+    etag: string;
+    startedAt: string;
+  };
+  return startedAt === step.startedAt ? etag : null;
+}
+
 async function currentOutput(
   bucket: RecordBucket,
   runId: string,
   step: CiStepRecord,
 ): Promise<number | null> {
-  if (step.status !== "passed") return null;
+  const etag = await pinnedEtag(bucket, runId, step);
+  if (etag === null) return null;
   const head = await bucket.head(outputKey(runId, step.name));
-  if (head === null || head.uploaded.toISOString() < step.startedAt)
-    return null;
-  return head.size;
+  return head !== null && head.etag === etag ? head.size : null;
 }
 
 // A step's outputs, if it passed in the current attempt and kept some.
@@ -164,10 +195,15 @@ export async function readStepOutput(
     (each) => each.name === step,
   );
   if (record === undefined) return null;
-  const bytes = await currentOutput(bucket, runId, record);
-  if (bytes === null) return null;
+  const etag = await pinnedEtag(bucket, runId, record);
+  if (etag === null) return null;
   const object = await bucket.get(outputKey(runId, step));
-  return object === null ? null : { body: object.body, bytes };
+  if (object === null) return null;
+  if (object.etag !== etag) {
+    await object.body.cancel();
+    return null;
+  }
+  return { body: object.body, bytes: object.size };
 }
 
 // A step's log, if the step belongs to the current attempt and finished.

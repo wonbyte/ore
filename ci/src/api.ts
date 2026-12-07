@@ -197,6 +197,7 @@ function parseStart(value: unknown): CiStartRequest {
           step.outputs.length === 0 ||
           step.outputs.length > MAX_CI_OUTPUT_PATHS ||
           step.cache !== undefined ||
+          step.secrets !== undefined ||
           !step.outputs.every(
             (path: unknown) =>
               typeof path === "string" && isValidOutputPath(path),

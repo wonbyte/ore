@@ -254,6 +254,10 @@ function parseSteps(value: unknown): CiConfigStep[] {
         throw new Invalid(
           `${what}: a step with "outputs" cannot have "cache" (a cache hit runs nothing, so it would keep nothing)`,
         );
+      if (spec.secrets !== undefined)
+        throw new Invalid(
+          `${what}: a step with "outputs" cannot have "secrets" (anyone who can read the repository downloads its outputs, and nothing in them is redacted)`,
+        );
       spec = { ...spec, outputs: outputPaths(step["outputs"], what) };
     }
     if (step["on"] !== undefined) {

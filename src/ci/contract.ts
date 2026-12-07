@@ -42,7 +42,8 @@ export interface CiStepSpec {
   readonly needs?: readonly string[];
   // Paths (shell globs with "*") packed into one .tar.gz once the step
   // passes, kept with the run's records and downloadable from ore
-  // (ci/src/outputs.ts). Never with `cache`: a cache hit runs nothing.
+  // (ci/src/outputs.ts). Never with `cache` (a cache hit runs nothing) or
+  // `secrets` (readers of the repository download outputs, unredacted).
   readonly outputs?: readonly string[];
 }
 
@@ -133,9 +134,17 @@ export function isValidOutputPath(path: string): boolean {
     /^[A-Za-z0-9._*/-]{1,200}$/.test(path) &&
     !path.startsWith("/") &&
     !path.startsWith("-") &&
+    // A segment that starts with "." may not glob: ".*" and "..*" would
+    // match "." and "..".
     path
       .split("/")
-      .every((part) => part !== "" && part !== "." && part !== "..")
+      .every(
+        (part) =>
+          part !== "" &&
+          part !== "." &&
+          part !== ".." &&
+          !(part.startsWith(".") && part.includes("*")),
+      )
   );
 }
 

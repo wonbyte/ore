@@ -176,6 +176,11 @@ describe("a step's outputs", () => {
       { ORE_OUTPUTS_URL: "https://example/upload" },
     );
     expect(() => runnerOptions(spec, {})).toThrow(/no place for its outputs/);
+    // The build keeps its whole limit; packing and uploading get their own.
+    expect(
+      runnerOptions(spec, {}, "https://example/upload").config
+        ?.commandTimeoutMs,
+    ).toBe(15 * 60_000);
   });
 });
 

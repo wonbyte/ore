@@ -1,9 +1,10 @@
 // A step's outputs (docs/how-it-works.md, "CI outputs"): the paths a step
 // names in "outputs" are packed into one .tar.gz once its command passes
 // and uploaded from the Sandbox straight to the run's bucket, through a
-// presigned URL that names that one object and lasts as long as the step.
-// No credential reaches the container: the URL can write one key, for a
-// few hours, and nothing else.
+// presigned URL that names that one object and lasts as long as the step
+// and its retry. No credential reaches the container: the URL can write
+// one key and nothing else, and only the upload the step's pass saw is
+// ever served (records.ts pins it by etag).
 //
 // They live under runs/<run id>/outputs/, so the bucket's lifecycle rule
 // removes them with the rest of the run's records (14 days).
@@ -12,6 +13,13 @@ import { MAX_CI_OUTPUT_BYTES } from "../../src/ci/contract";
 
 export const outputKey = (runId: string, step: string) =>
   `runs/${runId}/outputs/${step}.tar.gz`;
+// Which upload the step's pass kept (records.ts).
+export const outputPinKey = (runId: string, step: string) =>
+  `runs/${runId}/outputs/${step}.json`;
+
+// Extra time a step with outputs gets, beyond its timeoutMinutes, to pack
+// and upload them: timeoutMinutes is the build's own limit.
+export const OUTPUTS_ALLOWANCE_MS = 10 * 60_000;
 
 // The shell that follows a passing command whose step has outputs: pack
 // the paths (globs expanded by the shell; config.ts allowed only safe

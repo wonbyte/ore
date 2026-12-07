@@ -1268,7 +1268,10 @@ and `*`, which globs). Once the step's command passes, the Sandbox packs
 them into one `.tar.gz` and uploads it straight to `ore-ci`'s R2
 bucket, through a presigned URL (`ORE_OUTPUTS_URL`) that can write that
 one object, for the step's life and its retry, and nothing else: no R2
-credential reaches the container. A path that matches nothing, an
+credential reaches the container. When the step's pass is recorded,
+ore-ci pins the object it uploaded by its etag, so anything written to
+the key later is never served. Packing and uploading get ten minutes of
+their own beyond `timeoutMinutes`. A path that matches nothing, an
 archive over 250 MB packed or a failed upload fails the step, saying why
 at the end of its log.
 
@@ -1278,7 +1281,9 @@ They are kept with the run's other records, 14 days, under
 `runs/<run id>/outputs/`. Only the current attempt's count: an output
 from before a restart shows again only once that step passes again.
 A step with `outputs` cannot have `cache`, since a cache hit runs
-nothing and would keep nothing.
+nothing and would keep nothing, nor `secrets`: anyone who can read the
+repository downloads its outputs, and nothing in them is redacted. A
+path segment that starts with `.` cannot glob (`.*` would match `..`).
 
 ## Mirroring
 
