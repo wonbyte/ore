@@ -542,6 +542,29 @@ describe("restarting runs", () => {
     // Errored with no reason of its own: the pipeline's stands in.
     instances.set(ID, new FakeInstance("errored"));
     expect((await view()).error).toContain("hung at");
+    // The instance's own reason is redacted and cut the same way.
+    instances.set(
+      ID,
+      new FakeInstance(
+        "errored",
+        `upload https://x/?X-Amz-Signature=abc ${"y".repeat(3_000)}`,
+      ),
+    );
+    const own = await view();
+    expect(own.error).toContain("X-Amz-Signature=[REDACTED]");
+    expect(own.error?.length).toBe(2_000);
+  });
+
+  it("gives no reason for an empty one", async () => {
+    const { bucket, call, instances } = setup();
+    instances.set(ID, new FakeInstance("running"));
+    await markResult(bucket, ID, { status: "failed", error: "" });
+    const view = (await (await call("GET", `/runs/${ID}`)).json()) as {
+      status: string;
+      error?: string;
+    };
+    expect(view.status).toBe("failed");
+    expect(view).not.toHaveProperty("error");
   });
 
   it("refuses outputs with a cache, secrets or unsafe paths", async () => {

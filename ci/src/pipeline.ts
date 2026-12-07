@@ -68,20 +68,27 @@ export class OreCI extends CIWorkflow<CloudflareArtifacts, Bindings> {
       await this.#run(event, ci);
     } catch (error) {
       failure = error;
-      // Logged once here, with the run, so a failure outside any step
-      // (the Workflow cut short, a step that never started) has a reason
-      // somewhere other than the instance's own record.
-      reason = failureText(
-        error instanceof Error ? error.message : String(error),
-      );
-      console.error(
-        JSON.stringify({
-          level: "error",
-          event: "ci.run_failed",
-          run: event.instanceId,
-          message: reason,
-        }),
-      );
+      const message = error instanceof Error ? error.message : String(error);
+      reason = message === "" ? undefined : message;
+    }
+    // Logged with the run, so a failure outside any step (the Workflow cut
+    // short, a step that never started) has a reason somewhere other than
+    // the instance's own record. In a step of its own, so a replay does not
+    // log it again; a log that cannot be written never fails the run.
+    if (failure !== undefined) {
+      const message = reason === undefined ? "" : failureText(reason);
+      await step
+        .do("log failure", async () => {
+          console.error(
+            JSON.stringify({
+              level: "error",
+              event: "ci.run_failed",
+              run: event.instanceId,
+              message,
+            }),
+          );
+        })
+        .catch(() => {});
     }
     const result: CiRunFinished = {
       id: event.instanceId,

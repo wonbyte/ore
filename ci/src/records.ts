@@ -71,7 +71,7 @@ export async function markResult(
     resultKey(runId),
     JSON.stringify({
       status: result.status,
-      ...(result.error === undefined
+      ...(result.error === undefined || result.error === ""
         ? {}
         : { error: failureText(result.error) }),
       at: at.toISOString(),
