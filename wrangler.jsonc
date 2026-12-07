@@ -55,6 +55,26 @@
   "durable_objects": {
     "bindings": [{ "name": "REPO_OBJECT", "class_name": "RepoObject" }],
   },
+  // Rate limits per client address (src/ratelimit.ts): sign-in attempts,
+  // requests with a token, and everything else, each over a minute. A
+  // namespace id is unique within the account.
+  "ratelimits": [
+    {
+      "name": "RATE_SIGNIN",
+      "namespace_id": "1001",
+      "simple": { "limit": 20, "period": 60 },
+    },
+    {
+      "name": "RATE_TOKEN",
+      "namespace_id": "1002",
+      "simple": { "limit": 3000, "period": 60 },
+    },
+    {
+      "name": "RATE_ANON",
+      "namespace_id": "1003",
+      "simple": { "limit": 600, "period": 60 },
+    },
+  ],
   // Every accepted ref update is published here by the repository's
   // Durable Object outbox. The consumer (same Worker) records it in the
   // catalog and starts CI runs for pushes the repository's pipeline asks for.
@@ -147,6 +167,23 @@
           { "name": "SSH_GATEWAY_CONTAINER", "class_name": "SshGateway" },
         ],
       },
+      "ratelimits": [
+        {
+          "name": "RATE_SIGNIN",
+          "namespace_id": "2001",
+          "simple": { "limit": 20, "period": 60 },
+        },
+        {
+          "name": "RATE_TOKEN",
+          "namespace_id": "2002",
+          "simple": { "limit": 3000, "period": 60 },
+        },
+        {
+          "name": "RATE_ANON",
+          "namespace_id": "2003",
+          "simple": { "limit": 600, "period": 60 },
+        },
+      ],
       "exports": {
         "RepoObject": { "type": "durable-object", "storage": "sqlite" },
         "SshGateway": { "type": "durable-object", "storage": "sqlite" },

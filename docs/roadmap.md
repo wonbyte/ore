@@ -104,6 +104,7 @@ ore was built in numbered steps; each row is one shipped piece.
 | 6by  | Indexed code search: every default branch in a trigram index, searched per repository and across ore              | done  |
 | 6bz  | Contribution graph on user profiles                                                                               | done  |
 | 6ca  | Template repositories: generate a new repository from a template's files                                          | done  |
+| 6cb  | Rate limits per client address: sign-in attempts, token requests and everything else                              | done  |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; the CI

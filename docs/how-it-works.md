@@ -217,6 +217,22 @@ the rule allows it.
   `robots.txt`, `.well-known`) cannot be taken by new users or
   organisations.
 
+### Rate limits
+
+Before a request is handled, the Worker counts it against its client
+address (`cf-connecting-ip`) with Workers rate limiting bindings, over a
+minute: sign-in and joining (a token typed into `/login`, passkeys,
+invitations, the GitHub callback) 20 times, requests carrying an
+`Authorization` header (git, LFS and the API with a token) 3,000 times,
+and everything else (pages, browser sessions, anonymous reads and
+clones) 600 times. Over the limit the answer is 429 with
+`Retry-After: 60`: JSON for the API and git, a short page for a browser.
+The counters are Cloudflare's, kept per location, so a limit is
+approximate rather than exact. Pages rendered by the Worker read the API
+in process, which does not count again. A request with no client address
+(local development and the tests) is not limited, and a limiter that
+fails lets the request through.
+
 ## Joining
 
 ore is invitation only by default. A site administrator (or the

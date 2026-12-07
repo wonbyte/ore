@@ -17,19 +17,20 @@ import { recordTimelines } from "./events/timeline";
 import { recordWork } from "./events/work";
 import { recordSearch } from "./events/search";
 import { recordContributions } from "./stats/contributions";
+import { checkRateLimit, rateLimitedPage } from "./ratelimit";
 import {
   isCodeIndexMessage,
   recordCodeIndex,
   requestCodeIndex,
   runCodeIndex,
 } from "./events/codeindex";
-import { HttpError } from "./errors";
+import { HttpError, isHttpError } from "./errors";
 import { startRunsForPushes } from "./ci/trigger";
 import { handleLfs, matchLfsRoute } from "./git/lfs";
 import { handleGit, matchGitRoute } from "./git/proxy";
 import { errorResponse, requestIdFrom, withHeader } from "./http";
 import { requestLogger, type RequestLogger } from "./log";
-import { isPagePath, renderPage } from "./ui/render";
+import { isPagePath, pageHeaders, renderPage } from "./ui/render";
 import { handleConnect } from "./ssh/container";
 import { mailerFor } from "./mail";
 import type { MailSetup } from "./events/notify";
@@ -120,6 +121,7 @@ export default {
     let response: Response;
     let route = "none";
     try {
+      await checkRateLimit(request, url, env);
       const git = matchGitRoute(url.pathname);
       const lfs = git === null ? matchLfsRoute(url.pathname) : null;
       if (lfs !== null) {
@@ -145,7 +147,12 @@ export default {
         }));
       }
     } catch (error) {
-      response = errorResponse(error, logger);
+      response =
+        isHttpError(error) &&
+        error.code === "rate_limited" &&
+        isPagePath(request.method, url.pathname)
+          ? rateLimitedPage(pageHeaders())
+          : errorResponse(error, logger);
     }
     // The access line: the route pattern, status and duration; never the
     // concrete path, which names repositories and files.
