@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import { inflateZlib } from "../src/git/inflate";
-import { firstCommit } from "../src/git/rawcommit";
+import { findCommit } from "../src/git/rawcommit";
 
 async function deflate(bytes: Uint8Array): Promise<Uint8Array> {
   const stream = new Blob([bytes])
@@ -35,7 +35,7 @@ describe("inflate", () => {
     expect(inflateZlib(new Uint8Array([1, 2, 3]), 10)).toBeNull();
   });
 
-  it("finds a pack's first commit and checks its id", async () => {
+  it("finds a pack's commit, past other objects, and checks its id", async () => {
     const body = new TextEncoder().encode(
       "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor a <a@b> 1 +0000\ncommitter a <a@b> 1 +0000\n\nmessage\n",
     );
@@ -46,23 +46,28 @@ describe("inflate", () => {
       .join("");
     const size = body.length;
     const entry = [0x80 | (1 << 4) | (size & 15), size >> 4];
+    const blob = new TextEncoder().encode("a file before the commit\n");
+    const blobEntry = [0x80 | (3 << 4) | (blob.length & 15), blob.length >> 4];
+    const head = [...new TextEncoder().encode("PACK"), 0, 0, 0, 2, 0, 0, 0, 2];
     const pack = new Uint8Array([
-      ...new TextEncoder().encode("PACK"),
-      0,
-      0,
-      0,
-      2,
-      0,
-      0,
-      0,
-      2,
+      ...head.slice(0, 11),
+      1,
       ...entry,
       ...(await deflate(body)),
       0x33,
       0x00,
     ]);
-    expect(await firstCommit(pack, sha)).toEqual(body);
-    expect(await firstCommit(pack, "0".repeat(40))).toBeNull();
-    expect(await firstCommit(pack.subarray(0, 20), sha)).toBe("more");
+    expect(await findCommit(pack, sha)).toEqual(body);
+    expect(await findCommit(pack, "0".repeat(40))).toBe("unreadable");
+    expect(await findCommit(pack.subarray(0, 20), sha)).toBe("more");
+    // A blob sent first is skipped.
+    const later = new Uint8Array([
+      ...head,
+      ...blobEntry,
+      ...(await deflate(blob)),
+      ...entry,
+      ...(await deflate(body)),
+    ]);
+    expect(await findCommit(later, sha)).toEqual(body);
   });
 });

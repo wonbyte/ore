@@ -773,7 +773,9 @@ export function verificationText(verification: Verification): string {
     case "valid":
       return `Signed by ${verification.signer ?? "its committer"} with ${key}; the committer email is their verified address.`;
     case "email_mismatch":
-      return `Signed with ${verification.signer ?? "someone"}'s ${key.replace(/^an /, "")}, but the committer email is not their verified address.`;
+      return `Signed with ${key} on ore, but the committer email is not the verified address of the key's owner.`;
+    case "inactive_key":
+      return `Signed with ${key} that is no longer active on ore.`;
     case "unknown_key":
       return `Signed with ${key} that no one on ore has added.`;
     case "unsupported":

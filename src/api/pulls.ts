@@ -1557,6 +1557,8 @@ export const getCommit: ApiHandler = async (context) => {
   ]);
   if (commit === null) throw new HttpError("not_found", "commit not found");
   const ci = runs.get(sha);
+  // The signature is read alongside the changes (it waits a bounded time).
+  const verifying = verifyCommit(context, repo, commit);
   const answer = await withArtifacts(context, repo, async (artifacts) => {
     const first = commit.parents[0];
     // A shallow history's oldest commit names a parent it does not hold:
@@ -1575,7 +1577,7 @@ export const getCommit: ApiHandler = async (context) => {
       )),
     };
   });
-  const verification = await verifyCommit(context, repo, commit);
+  const verification = await verifying;
   return json({
     commit,
     ...(verification !== null ? { verification } : {}),

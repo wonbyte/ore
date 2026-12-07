@@ -55,6 +55,11 @@ class Bits {
   #bit = 0;
   constructor(readonly data: Uint8Array) {}
 
+  // Bytes read so far, a partly read byte counted whole.
+  get consumed(): number {
+    return this.#at + (this.#bit === 0 ? 0 : 1);
+  }
+
   bit(): number {
     if (this.#at >= this.data.length) throw new End();
     const value = ((this.data[this.#at] as number) >> this.#bit) & 1;
@@ -111,6 +116,15 @@ export function inflateZlib(
   data: Uint8Array,
   limit: number,
 ): Uint8Array | null {
+  return inflateStream(data, limit)?.output ?? null;
+}
+
+// The output, and how many bytes of `data` the zlib stream took (its
+// checksum included): where the pack's next object starts.
+export function inflateStream(
+  data: Uint8Array,
+  limit: number,
+): { output: Uint8Array; consumed: number } | null {
   try {
     if (data.length < 2) return null;
     const cmf = data[0] as number;
@@ -118,10 +132,16 @@ export function inflateZlib(
     if ((cmf & 0x0f) !== 8 || ((cmf << 8) | flg) % 31 !== 0 || flg & 0x20)
       return null;
     const bits = new Bits(data.subarray(2));
-    const out = new Uint8Array(limit);
+    // Grown as needed: a declared size is not trusted with memory.
+    let out = new Uint8Array(Math.min(limit, 4096));
     let size = 0;
     const put = (byte: number) => {
       if (size >= limit) throw new Error("too long");
+      if (size === out.length) {
+        const grown = new Uint8Array(Math.min(limit, out.length * 2));
+        grown.set(out);
+        out = grown;
+      }
       out[size++] = byte;
     };
     let last = 0;
@@ -183,7 +203,9 @@ export function inflateZlib(
         }
       }
     }
-    return out.subarray(0, size);
+    const consumed = 2 + bits.consumed + 4;
+    if (consumed > data.length) return null;
+    return { output: out.subarray(0, size), consumed };
   } catch {
     return null;
   }

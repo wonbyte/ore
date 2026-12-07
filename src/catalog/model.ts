@@ -540,7 +540,9 @@ export const MAX_MILESTONES_PER_REPO = 100;
 // to, and whether the committer's address is theirs, are looked up each
 // time it is shown (src/api/signatures.ts).
 export interface CommitSignatureRecord {
-  readonly format: "none" | "ssh" | "gpg" | "x509";
+  // "unreadable": the object could not be read from the pack (too large,
+  // or not sent), kept so it is not read again.
+  readonly format: "none" | "unreadable" | "ssh" | "gpg" | "x509";
   readonly valid?: boolean;
   readonly keyType?: string;
   readonly digest?: string;

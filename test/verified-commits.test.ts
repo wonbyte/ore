@@ -59,7 +59,7 @@ async function made(
 describe("verified commits", () => {
   it("verifies SSH-signed commits by their signer and address", async () => {
     const owner = await createUser();
-    const name = await createRepo(owner);
+    const name = await createRepo(owner, undefined, { visibility: "public" });
     const repo = `${owner.login}/${name}`;
     const signer = await sshSigner();
     const stranger = await sshSigner();
@@ -142,8 +142,8 @@ describe("verified commits", () => {
     expect(await page(two.oid)).toMatchObject({
       verified: false,
       reason: "email_mismatch",
-      signer: owner.login,
     });
+    expect(await page(two.oid)).not.toHaveProperty("signer");
     expect(await page(three.oid)).toMatchObject({
       verified: false,
       reason: "unknown_key",
@@ -190,6 +190,22 @@ describe("verified commits", () => {
     ).text();
     expect(history).toContain('class="badge verified"');
     expect(history).toContain('class="badge unverified"');
+
+    // A suspended owner's key is no longer active.
+    await catalog.updateUser(owner.login, (current) => ({
+      ...current,
+      suspended: { at: new Date().toISOString(), by: "test" },
+    }));
+    const anonymous = await (
+      await call("GET", `/api/repos/${repo}/commits/${one.oid}?patch=false`)
+    ).json();
+    expect(
+      (anonymous as { verification?: Verification }).verification,
+    ).toMatchObject({ verified: false, reason: "inactive_key" });
+    await catalog.updateUser(owner.login, (current) => {
+      const { suspended: _, ...rest } = current;
+      return rest;
+    });
 
     // A removed key verifies nothing more.
     const keys = (await (
