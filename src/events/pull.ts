@@ -3,7 +3,7 @@
 // comment_edited when an edit adds mentions,
 // thread_resolved, thread_reopened) and auto-merge being turned on or off
 // (auto_merge_enabled, auto_merge_disabled; `by` is empty when ore ended
-// it). They
+// it), and a merge queue taking one out (dequeued, with the reason). They
 // travel through the repository's Durable Object outbox to the same queue
 // as push events, so later consumers (notifications, webhooks, the web
 // UI's activity) read one ordered stream per repository. The consumer
@@ -26,6 +26,7 @@ export type PullRequestAction =
   | "thread_reopened"
   | "auto_merge_enabled"
   | "auto_merge_disabled"
+  | "dequeued"
   | "locked"
   | "unlocked"
   | "review_requested";
@@ -58,6 +59,9 @@ export interface PullRequestEvent {
   // For "review_requested": the repository owner's teams (slugs) newly
   // asked to review.
   readonly teams?: readonly string[];
+  // For "dequeued": why the merge queue took the pull request out (its
+  // auto-merge ends with it).
+  readonly reason?: string;
   // For "edited": a renamed title.
   readonly title?: { readonly from: string; readonly to: string };
 }

@@ -26,6 +26,7 @@ const ACTIONS: Record<string, string> = {
   edited: "edited",
   comment_edited: "edited a comment on",
   review_requested: "asked for your review on",
+  dequeued: "took out of the merge queue",
 };
 
 const REASONS: Record<string, string> = {
@@ -110,7 +111,8 @@ export const NotificationsPage = Html.component({
                         h.p.class("muted").children(
                           // No actor: a push merged it (or closed it, by merging a
                           // pull request that fixes it).
-                          `${entry.by === "" ? "A push" : entry.by} ${ACTIONS[entry.action] ?? entry.action} it · `,
+                          // ore itself took it out of a merge queue.
+                          `${entry.by === "" ? (entry.action === "dequeued" ? "ore" : "A push") : entry.by} ${ACTIONS[entry.action] ?? entry.action} it · `,
                           h.time
                             .attr("datetime", entry.at)
                             .children(date(entry.at)),

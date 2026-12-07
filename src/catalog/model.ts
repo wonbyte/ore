@@ -277,7 +277,10 @@ export interface CiRunRecord {
   readonly by: string;
   readonly ref: string;
   readonly sha: string;
-  readonly trigger: "push" | "api" | "mirror";
+  // "queue": a merge queue's test of a pull request on top of its base
+  // (src/api/queue.ts); `ref` is the base branch, `sha` a commit no branch
+  // holds yet.
+  readonly trigger: "push" | "api" | "mirror" | "queue";
   readonly error?: string;
 }
 
@@ -330,6 +333,30 @@ export interface AutoMerge {
   // (merge into a branch only admins may push to).
   readonly scope?: "admin";
   readonly deleteHeadBranch?: true;
+  // On a branch with a merge queue (src/api/queue.ts): when it joined the
+  // line, once nothing blocked it, and, first in line, the merge commit
+  // being tested.
+  readonly queuedAt?: string;
+  readonly queue?: QueueBuild;
+  // While one attempt makes its test: when it started (a lease, so two
+  // attempts at once do not make two), and how many in a row failed to
+  // start one.
+  readonly building?: string;
+  readonly queueRetries?: number;
+}
+
+// A merge queue's test of one pull request: the merge commit it would
+// land, made of `head` on `base` (the branch's tip then) and held by a
+// hidden ref;
+// `ci` when a CI run tests it (none when the pipeline runs nothing for
+// it, and the commit lands as soon as it is made).
+export interface QueueBuild {
+  readonly commit: string;
+  readonly base: string;
+  // The head it merged: a test of another head is no test of this one.
+  readonly head: string;
+  readonly at: string;
+  readonly ci: boolean;
 }
 
 // One pull request waiting to merge on its own, in the site-wide list the
@@ -665,6 +692,8 @@ export interface TimelineEntry {
   readonly teams?: readonly string[];
   // Closed by this pull request's merge.
   readonly pull?: number;
+  // Why a merge queue took the pull request out.
+  readonly reason?: string;
 }
 
 export interface BaseMerge {

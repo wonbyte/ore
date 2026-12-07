@@ -55,6 +55,7 @@ const PULL_VERBS: Record<string, string> = {
   thread_reopened: "reopened a thread on",
   auto_merge_enabled: "turned on auto-merge for",
   auto_merge_disabled: "turned off auto-merge for",
+  dequeued: "took out of the merge queue",
   review_requested: "asked for reviews on",
   locked: "locked",
   unlocked: "unlocked",

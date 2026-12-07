@@ -597,6 +597,8 @@ of every rule matching the base:
 - `dismissStaleApprovals` (default true): an approval stops counting once
   the head moves past the commit it approved. A request for changes stands
   until its author reviews again or it is dismissed.
+- `mergeQueue`: pull requests merge through the branch's merge queue (see
+  Merge queue); the merge route refuses them.
 
 Reading an open pull request returns `reviewDecision` (`approved`,
 `changes_requested`, `review_required` or `none`), the `approvals`
@@ -696,6 +698,52 @@ Turning it on or off is an `auto_merge_enabled` or `auto_merge_disabled`
 event (`by` is empty when ore ended it), shown in the activity feed and
 sent to webhooks but not notified. At most 500 pull requests wait
 site-wide; each sweep tries 25, oldest first.
+
+## Merge queue
+
+On a branch whose rule sets `mergeQueue`, a pull request that passes on
+its own can still break the branch once another lands first. The queue
+stops that: pull requests land one at a time, and each is tested by CI
+as it will land, on top of the branch as it is.
+
+The way in is auto-merge ("Add to merge queue" in place of the merge
+button; the merge route answers 422). A pull request joins the line once
+nothing blocks it (reviews, required checks on its head, threads, code
+owners), and leaves it, back to waiting, if something does again. For
+the first in line ore:
+
+1. makes the merge commit its method makes on the branch's tip, as the
+   writer who asked, and keeps it on a hidden ref,
+   `refs/ore/queue/<number>` (written by ore itself; pushes to `refs/ore`
+   are refused);
+2. starts a CI run of that commit for the branch, recorded with the
+   trigger `queue`. The run leaves out the steps that name secrets or hold
+   source-control credentials: nothing a commit not yet on the branch
+   runs may deploy, publish or push. Those steps run when the branch's
+   own push does. A pipeline that runs nothing for it lands it at once;
+3. when the run passes (ore-ci's callback says so within seconds; the
+   sweep catches a lost report), moves the branch to exactly that commit,
+   provided the branch has not moved since. If it has (a direct push), the
+   commit is made again on the new tip and tested again.
+
+One attempt makes a test at a time (a two-minute lease on the pull
+request), and a test is reused only while both the branch and the head
+are where it was made. A failed or cancelled run, files changed on both
+branches, a fast-forward the branch has moved past, a run that never
+reports (six hours) and ten attempts in a row that could not start a test
+(CI unreachable) take the pull request out of the queue, and so do the
+reasons that end any auto-merge (new commits, lost access, closing).
+Asking for auto-merge again keeps its place; "Remove from the queue"
+turns it off. Its auto-merge ends with
+it, in a `dequeued` event with the reason: on its timeline, in the
+activity feed, to webhooks, and notified (with email) like a merge. The
+next in line then starts at once.
+
+A pull request's page shows its place in line; the open pull request list
+filtered by that base (`?base=main`; the default branch unfiltered) shows
+the queue in order, as does `GET /api/repos/:owner/:name/merge-queue`.
+One pull request is tested at a time, which keeps within CI's two
+parallel steps.
 
 ## Checks
 

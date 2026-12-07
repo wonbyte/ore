@@ -74,6 +74,11 @@ export interface BranchRule {
   // Whether the head branch must have every commit of the base branch
   // (be up to date) before a pull request merges.
   readonly requireUpToDate?: boolean;
+  // Whether pull requests into a matching branch merge through its merge
+  // queue (src/api/queue.ts): one at a time, each tested by CI as it will
+  // land, on top of the branch as it is. The merge route then refuses;
+  // auto-merge puts a pull request in the queue.
+  readonly mergeQueue?: boolean;
 }
 
 // What the rules matching one branch demand of a pull request into it,
@@ -88,6 +93,7 @@ export interface MergeRequirements {
   readonly dismissStale: boolean;
   readonly codeOwners: boolean;
   readonly upToDate: boolean;
+  readonly queue: boolean;
 }
 
 export function mergeRequirements(
@@ -103,6 +109,7 @@ export function mergeRequirements(
   let resolvedThreads = false;
   let codeOwners = false;
   let upToDate = false;
+  let queue = false;
   let keepStale = matching.length > 0;
   for (const rule of matching) {
     if (rule.requireCiPass === true) checks.add("ore/ci");
@@ -112,6 +119,7 @@ export function mergeRequirements(
     if (rule.requireResolvedThreads === true) resolvedThreads = true;
     if (rule.requireCodeOwnerReview === true) codeOwners = true;
     if (rule.requireUpToDate === true) upToDate = true;
+    if (rule.mergeQueue === true) queue = true;
     if (rule.dismissStaleApprovals !== false) keepStale = false;
   }
   return {
@@ -122,6 +130,7 @@ export function mergeRequirements(
     dismissStale: !keepStale,
     codeOwners,
     upToDate,
+    queue,
   };
 }
 

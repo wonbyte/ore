@@ -567,6 +567,8 @@ export function describeTimeline(entry: TimelineEntry): string {
       return "turned on auto-merge";
     case "auto_merge_disabled":
       return "turned off auto-merge";
+    case "dequeued":
+      return `took this out of the merge queue: ${entry.reason ?? "it could not merge"}`;
     default:
       return entry.action.replaceAll("_", " ");
   }

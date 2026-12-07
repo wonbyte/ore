@@ -97,6 +97,7 @@ const VERBS: Record<string, string> = {
   closed: "closed",
   reopened: "reopened",
   merged: "merged",
+  dequeued: "took out of the merge queue",
   assigned: "assigned",
   commented: "commented on",
   reviewed: "reviewed",

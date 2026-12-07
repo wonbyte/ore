@@ -27,6 +27,7 @@ import {
   Pull,
   PullCommits,
   PullFiles,
+  MergeQueue,
   Pulls,
   BranchRules,
   Branches,
@@ -641,6 +642,28 @@ export class GetHistory extends Query.Service<GetHistory>()("ore/GetHistory", {
         ore.get(
           `${repoPath(owner, name)}/commits${query({ ref, path, limit: String(limit) })}`,
           History,
+        );
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A branch's merge queue.
+export class GetMergeQueue extends Query.Service<GetMergeQueue>()(
+  "ore/GetMergeQueue",
+  {
+    args: { ...RepoArgs, branch: Schema.String },
+    success: MergeQueue,
+    error: ApiError,
+    staleTime: "15 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, branch }) =>
+        ore.get(
+          `${repoPath(owner, name)}/merge-queue${query({ branch })}`,
+          MergeQueue,
         );
     }),
   ).pipe(Layer.provide(Ore.layer));

@@ -16,6 +16,7 @@ import {
   ciRunsOn,
   MAX_CI_CONFIG_BYTES,
   parseCiConfig,
+  queueSteps,
   stepsFor,
 } from "./config";
 import { startMirror } from "./mirror";
@@ -83,8 +84,10 @@ export async function startRun(
   if (respectFilters && !ciRunsOn(parsed.config, run.ref))
     return { kind: "filtered" };
   // Steps with their own "on" that excludes this ref are left out; a
-  // pipeline with none left has nothing to run here.
-  const steps = stepsFor(parsed.config, run.ref);
+  // pipeline with none left has nothing to run here. A merge queue's run
+  // also leaves out the steps that hold credentials.
+  const forRef = stepsFor(parsed.config, run.ref);
+  const steps = run.trigger === "queue" ? queueSteps(forRef) : forRef;
   if (steps.length === 0) return { kind: "no_steps" };
   // Leaving steps out can change who waits for whom; the plan for this ref
   // must still fit.

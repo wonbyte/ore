@@ -51,6 +51,7 @@ const PULL_ACTIONS: ReadonlySet<PullRequestAction> = new Set([
   "closed",
   "reopened",
   "merged",
+  "dequeued",
   "ready_for_review",
   "reviewed",
   "review_dismissed",
@@ -127,6 +128,9 @@ interface Source {
   readonly entry: NotificationEntry;
   readonly repo: RepoRecord;
   readonly commentId: string | undefined;
+  // Text the email quotes instead of a comment: why a merge queue took
+  // the pull request out.
+  readonly text?: string;
 }
 
 // Delivers a batch's issue and pull request events. Answers the messages
@@ -339,6 +343,9 @@ export async function notifyThreads(
             event.type === "issue" && typeof event.commentId === "string"
               ? event.commentId
               : undefined,
+          ...(event.type === "pull_request" && event.reason !== undefined
+            ? { text: event.reason }
+            : {}),
         });
         inbox.messages.add(message);
       }
@@ -435,7 +442,7 @@ async function sendMail(
   const comments = new Map<string, Promise<string | null>>();
   const commentText = (source: Source): Promise<string | null> => {
     const { entry, repo, commentId } = source;
-    if (commentId === undefined) return Promise.resolve(null);
+    if (commentId === undefined) return Promise.resolve(source.text ?? null);
     const key = `${repo.generation}/${entry.number}/${commentId}`;
     let text = comments.get(key);
     if (text === undefined) {
