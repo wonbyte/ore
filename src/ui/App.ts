@@ -29,6 +29,7 @@ import { FileEditPage } from "./pages/FileEdit";
 import { ComparePage } from "./pages/Compare";
 import { ForkPage, ForksPage } from "./pages/Fork";
 import { MilestonesPage } from "./pages/Milestones";
+import { ProjectPage, ProjectsPage } from "./pages/Projects";
 import { SavedRepliesPage } from "./pages/SavedReplies";
 import { InsightsPage } from "./pages/Insights";
 import {
@@ -291,6 +292,25 @@ export const App = Html.component({
               }),
             Release: (r) =>
               ReleasePage(h, {
+                key: AppRoute.print(r),
+                props: {
+                  ...r.params,
+                  error: r.search.error,
+                  done: r.search.done,
+                },
+              }),
+            Projects: (r) =>
+              ProjectsPage(h, {
+                key: AppRoute.print(r),
+                props: {
+                  ...r.params,
+                  state: r.search.state ?? "open",
+                  error: r.search.error,
+                  done: r.search.done,
+                },
+              }),
+            Project: (r) =>
+              ProjectPage(h, {
                 key: AppRoute.print(r),
                 props: {
                   ...r.params,

@@ -18,6 +18,7 @@ import * as browse from "./browse";
 import * as search from "./search";
 import * as contents from "./contents";
 import * as milestones from "./milestones";
+import * as projects from "./projects";
 import * as wiki from "./wiki";
 import * as gists from "./gists";
 import * as discussions from "./discussions";
@@ -296,6 +297,45 @@ export function buildRouter(): Router<h.ApiHandler> {
       "PATCH",
       "/api/repos/:owner/:name/issues/:number/comments/:comment",
       issues.updateComment,
+    )
+    .add("GET", "/api/repos/:owner/:name/projects", projects.listProjects)
+    .add("POST", "/api/repos/:owner/:name/projects", projects.createProject)
+    .add("GET", "/api/repos/:owner/:name/projects/:id", projects.getProject)
+    .add(
+      "PATCH",
+      "/api/repos/:owner/:name/projects/:id",
+      projects.updateProject,
+    )
+    .add(
+      "DELETE",
+      "/api/repos/:owner/:name/projects/:id",
+      projects.deleteProject,
+    )
+    .add(
+      "POST",
+      "/api/repos/:owner/:name/projects/:id/columns",
+      projects.addColumn,
+    )
+    .add(
+      "PATCH",
+      "/api/repos/:owner/:name/projects/:id/columns/:column",
+      projects.updateColumn,
+    )
+    .add(
+      "DELETE",
+      "/api/repos/:owner/:name/projects/:id/columns/:column",
+      projects.deleteColumn,
+    )
+    .add("POST", "/api/repos/:owner/:name/projects/:id/cards", projects.addCard)
+    .add(
+      "PATCH",
+      "/api/repos/:owner/:name/projects/:id/cards/:card",
+      projects.updateCard,
+    )
+    .add(
+      "DELETE",
+      "/api/repos/:owner/:name/projects/:id/cards/:card",
+      projects.deleteCard,
     )
     .add("GET", "/api/repos/:owner/:name/milestones", milestones.listMilestones)
     .add(
@@ -672,6 +712,41 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/:owner/:name/wiki", forms.createWikiPage)
     .add("POST", "/:owner/:name/wiki/:page", forms.saveWikiPage)
     .add("POST", "/:owner/:name/wiki/:page/delete", forms.deleteWikiPage)
+    .add("POST", "/:owner/:name/projects", forms.createProject)
+    .add("POST", "/:owner/:name/projects/:project/edit", forms.updateProject)
+    .add("POST", "/:owner/:name/projects/:project/state", forms.setProjectState)
+    .add("POST", "/:owner/:name/projects/:project/delete", forms.deleteProject)
+    .add(
+      "POST",
+      "/:owner/:name/projects/:project/columns",
+      forms.addProjectColumn,
+    )
+    .add(
+      "POST",
+      "/:owner/:name/projects/:project/columns/edit",
+      forms.updateProjectColumn,
+    )
+    .add(
+      "POST",
+      "/:owner/:name/projects/:project/columns/delete",
+      forms.deleteProjectColumn,
+    )
+    .add("POST", "/:owner/:name/projects/:project/cards", forms.addProjectCard)
+    .add(
+      "POST",
+      "/:owner/:name/projects/:project/cards/move",
+      forms.moveProjectCard,
+    )
+    .add(
+      "POST",
+      "/:owner/:name/projects/:project/cards/edit",
+      forms.editProjectCard,
+    )
+    .add(
+      "POST",
+      "/:owner/:name/projects/:project/cards/delete",
+      forms.deleteProjectCard,
+    )
     .add("POST", "/:owner/:name/milestones", forms.createMilestone)
     .add("POST", "/:owner/:name/milestones/edit", forms.updateMilestone)
     .add("POST", "/:owner/:name/milestones/state", forms.setMilestoneState)

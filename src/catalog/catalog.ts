@@ -77,6 +77,8 @@ import {
   type IssueTransfer,
   type MilestoneIssue,
   type MilestoneRecord,
+  type ProjectBoard,
+  type ProjectSummary,
   type StarEntry,
   type AutoMergeEntry,
   type ExploreEntry,
@@ -4518,6 +4520,60 @@ export class Catalog {
       await this.#db.put(key, JSON.stringify(next), writeOptions(current));
       return next;
     });
+  }
+
+  // ---- projects --------------------------------------------------------------
+
+  async getProjects(repo: RepoRef): Promise<ProjectSummary[]> {
+    return (
+      parse<ProjectSummary[]>(await this.#db.get(keys.repoProjects(repo)))
+        ?.value ?? []
+    );
+  }
+
+  // Changes the index of projects under its version; `change` may throw
+  // an HttpError to refuse and sees the current index on every retry.
+  async updateProjects(
+    repo: RepoRef,
+    change: (current: readonly ProjectSummary[]) => ProjectSummary[],
+  ): Promise<ProjectSummary[]> {
+    return withRetry(RETRIES, async () => {
+      const key = keys.repoProjects(repo);
+      const current = parse<ProjectSummary[]>(await this.#db.get(key));
+      const next = change(current?.value ?? []);
+      await this.#db.put(key, JSON.stringify(next), writeOptions(current));
+      return next;
+    });
+  }
+
+  async getProjectBoard(
+    repo: RepoRef,
+    id: string,
+  ): Promise<ProjectBoard | null> {
+    return (
+      parse<ProjectBoard>(await this.#db.get(keys.project(repo, id)))?.value ??
+      null
+    );
+  }
+
+  // Changes a board under its version. `change` sees the board as it is
+  // (null for none yet) on every retry and may throw an HttpError.
+  async updateProjectBoard(
+    repo: RepoRef,
+    id: string,
+    change: (current: ProjectBoard | null) => ProjectBoard,
+  ): Promise<ProjectBoard> {
+    return withRetry(RETRIES, async () => {
+      const key = keys.project(repo, id);
+      const current = parse<ProjectBoard>(await this.#db.get(key));
+      const next = change(current?.value ?? null);
+      await this.#db.put(key, JSON.stringify(next), writeOptions(current));
+      return next;
+    });
+  }
+
+  async deleteProjectBoard(repo: RepoRef, id: string): Promise<void> {
+    await this.#db.delete(keys.project(repo, id));
   }
 
   async getMilestoneIssues(

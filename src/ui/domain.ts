@@ -566,6 +566,58 @@ export const Milestones = Schema.Struct({
   milestones: Schema.Array(Milestone),
 });
 
+// A repository's project boards: each with its count of columns and
+// cards on the list, and its columns of cards on its own page.
+const ProjectSummary = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  description: Schema.String,
+  state: Schema.String,
+  createdAt: Schema.String,
+  createdBy: Schema.String,
+  closedAt: Schema.optional(Schema.String),
+});
+
+export const Projects = Schema.Struct({
+  projects: Schema.Array(
+    Schema.Struct({
+      ...ProjectSummary.fields,
+      columns: Schema.Number,
+      cards: Schema.Number,
+    }),
+  ),
+});
+export type ProjectListing = (typeof Projects.Type)["projects"][number];
+
+// A card: an issue or pull request by number, with its title and state
+// now (or `missing` once it is gone), or a note.
+export const ProjectCard = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literals(["issue", "pull", "note"]),
+  number: Schema.optional(Schema.Number),
+  note: Schema.optional(Schema.String),
+  addedBy: Schema.String,
+  addedAt: Schema.String,
+  title: Schema.optional(Schema.String),
+  state: Schema.optional(Schema.String),
+  draft: Schema.optional(Schema.Boolean),
+  missing: Schema.optional(Schema.Boolean),
+});
+export type ProjectCard = typeof ProjectCard.Type;
+
+export const ProjectColumn = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  cards: Schema.Array(ProjectCard),
+});
+export type ProjectColumn = typeof ProjectColumn.Type;
+
+export const Project = Schema.Struct({
+  ...ProjectSummary.fields,
+  columns: Schema.Array(ProjectColumn),
+});
+export type Project = typeof Project.Type;
+
 export const Issues = Schema.Struct({
   issues: Schema.Array(Issue),
   next: Schema.NullOr(Schema.Number),

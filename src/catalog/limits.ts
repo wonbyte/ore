@@ -12,6 +12,15 @@ export const MAX_LABEL_DESCRIPTION = 100;
 export const MAX_SUGGESTIONS_PER_COMMIT = 50;
 export const MAX_MILESTONE_TITLE = 100;
 export const MAX_MILESTONE_DESCRIPTION = 250;
+// Project boards: a repository's projects, each a few columns of cards.
+// A board is one catalog value, so its notes are kept short.
+export const MAX_PROJECTS_PER_REPO = 50;
+export const MAX_PROJECT_TITLE = 100;
+export const MAX_PROJECT_DESCRIPTION = 250;
+export const MAX_PROJECT_COLUMNS = 10;
+export const MAX_PROJECT_COLUMN_NAME = 50;
+export const MAX_PROJECT_CARDS = 200;
+export const MAX_PROJECT_NOTE = 280;
 // Issues pinned above a repository's issues list.
 export const MAX_PINNED_ISSUES = 3;
 // The largest file blamed (bytes).

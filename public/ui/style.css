@@ -4020,3 +4020,252 @@ table.admin-users td.actions form {
     border: 0;
   }
 }
+
+/* ---- project boards (src/ui/pages/Projects.ts, ui/board.ts) ---------------- */
+
+.board-head h2 {
+  margin-bottom: 0.25rem;
+}
+.board-head p {
+  margin-top: 0;
+}
+/* Columns side by side, the row scrolling sideways when they do not fit. */
+.board {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  margin: 1rem 0;
+  padding-bottom: 0.5rem;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+}
+.board-column {
+  flex: 0 0 17.5rem;
+  max-width: calc(100vw - 3rem);
+  scroll-snap-align: start;
+  padding: 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.board-column-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 0.5rem;
+  padding: 0.125rem 0.125rem 0.5rem 0.375rem;
+}
+.board-column-head h3 {
+  margin: 0;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+.board-column-head .count {
+  display: inline-block;
+  min-width: 1.25rem;
+  margin-left: 0.125rem;
+  padding: 0 0.375rem;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+  text-align: center;
+}
+.board-empty {
+  margin: 0.125rem 0.375rem 0.5rem;
+  font-size: 0.8125rem;
+}
+ol.cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+li.card {
+  padding: 0.5rem 0.625rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  box-shadow: var(--shadow-sm);
+  overflow-wrap: anywhere;
+}
+li.card[draggable="true"] {
+  cursor: grab;
+}
+li.card.dragging {
+  opacity: 0.45;
+}
+li.card-drop {
+  height: 0.25rem;
+  border-radius: 999px;
+  background: var(--accent);
+}
+li.card p {
+  margin: 0;
+}
+.card-title {
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.card-title a {
+  color: var(--fg);
+}
+.card-title a:hover {
+  color: var(--accent);
+}
+li.card .card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+  margin-top: 0.375rem;
+  font-size: 0.75rem;
+}
+.card-note {
+  font-size: 0.875rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+/* Quiet until the card is hovered or a control in it has focus. */
+.card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.125rem;
+  margin: 0.375rem -0.25rem -0.125rem;
+  opacity: 0.55;
+  transition: opacity 0.12s;
+}
+li.card:hover .card-actions,
+.card-actions:focus-within,
+.card-actions:has(details[open]) {
+  opacity: 1;
+}
+@media (hover: none) {
+  .card-actions {
+    opacity: 1;
+  }
+}
+.card-actions form.write {
+  margin: 0;
+}
+.card-actions button.quiet {
+  min-height: 1.5rem;
+  padding: 0 0.4rem;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+.card-actions button.quiet:hover {
+  color: var(--fg);
+}
+main details.card-more,
+main details.column-menu {
+  margin: 0;
+}
+main details.card-more > summary,
+main details.column-menu > summary {
+  min-height: 1.5rem;
+  padding: 0 0.4rem;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+main details.card-more > summary::before,
+main details.column-menu > summary::before {
+  display: none;
+}
+main details.card-more > summary:hover,
+main details.column-menu > summary:hover,
+main details.card-more[open] > summary,
+main details.column-menu[open] > summary {
+  background: var(--hover);
+  color: var(--fg);
+}
+main details.card-more[open],
+main details.column-menu[open] {
+  flex-basis: 100%;
+}
+main details.column-menu[open] > summary,
+main details.card-more[open] > summary {
+  float: right;
+}
+.card-more[open] > form,
+.card-more[open] > p,
+.column-menu[open] > form,
+.column-menu[open] > div,
+.column-menu[open] > details {
+  clear: both;
+  margin-top: 0.5rem;
+}
+.card-more[open] > p {
+  font-size: 0.75rem;
+}
+.board-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+.board-row form.write {
+  margin: 0;
+}
+form.write .board-row input,
+form.write .board-row select {
+  width: auto;
+  margin: 0;
+}
+main details.add-card {
+  margin: 0.5rem 0 0;
+}
+main details.add-card > summary {
+  display: flex;
+  width: 100%;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  padding: 0 0.375rem;
+}
+main details.add-card > summary::before {
+  content: "+";
+  width: auto;
+  height: auto;
+  border: 0;
+  transform: none;
+  font-size: 1rem;
+  line-height: 1;
+}
+main details.add-card[open] > summary::before {
+  content: "\2212";
+  transform: none;
+}
+main details.add-card > summary:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+.add-card > form {
+  margin: 0.5rem 0.25rem 0;
+}
+.add-card > form + form {
+  margin-top: 0.75rem;
+}
+.board-new-column {
+  background: transparent;
+  border-style: dashed;
+}
+.board-new-column form.write {
+  margin: 0.25rem;
+}
+.board-settings > form,
+.board-settings > details {
+  margin-top: 0.75rem;
+}

@@ -17,6 +17,7 @@ export type Tab =
   | "pulls"
   | "issues"
   | "discussions"
+  | "projects"
   | "ci"
   | "activity"
   | "wiki"
@@ -134,6 +135,11 @@ export function repoHeader<Msg>(
                 params: { owner, name },
                 search: {},
               }),
+            ),
+            tab(
+              "projects",
+              "Projects",
+              AppRoute.Projects.href({ params: { owner, name }, search: {} }),
             ),
             tab(
               "ci",
@@ -368,6 +374,10 @@ const FORM_ERRORS: Record<string, string> = {
   "same-name": "The repository already has that name.",
   "fork-private": "A fork of a private repository must be private.",
   "milestone-exists": "A milestone with that title already exists.",
+  "on-board": "That is already on this board.",
+  "no-card-target":
+    "There is no issue or pull request with that number in this repository.",
+  "last-column": "A board keeps at least one column.",
   "wiki-exists":
     "A page with that title (or one that names it the same way) already exists.",
   "wiki-stale":

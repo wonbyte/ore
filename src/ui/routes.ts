@@ -423,6 +423,23 @@ export const AppRoute = Route.union({
     params: { ...repo, id: Schema.String },
     search: { ...formResult, done: Schema.optional(Schema.String) },
   }),
+  // Project boards, open or closed, and one board; `error` and `done`
+  // are from their forms.
+  Projects: Route.make("/:owner/:name/projects", {
+    params: repo,
+    search: {
+      state: Schema.optional(Schema.Literals(["open", "closed"])),
+      error: Schema.optional(Schema.String),
+      done: Schema.optional(Schema.String),
+    },
+  }),
+  Project: Route.make("/:owner/:name/projects/:id", {
+    params: { ...repo, id: Schema.String },
+    search: {
+      error: Schema.optional(Schema.String),
+      done: Schema.optional(Schema.String),
+    },
+  }),
   // Milestones, open or closed; `error` and `done` are from its forms.
   Milestones: Route.make("/:owner/:name/milestones", {
     params: repo,
