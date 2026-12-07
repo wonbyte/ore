@@ -223,3 +223,15 @@ describe("presigned URLs", () => {
     expect(url.searchParams.get("X-Amz-Expires")).toBe(String(7 * 24 * 3600));
   });
 });
+
+describe("a matrix step's values", () => {
+  it("are in its environment, beside PATH", () => {
+    const options = runnerOptions({
+      name: "t-20",
+      run: "npm test",
+      timeoutMinutes: 5,
+      env: { MATRIX_NODE: "20" },
+    });
+    expect(options.env).toEqual({ MATRIX_NODE: "20", PATH: STEP_PATH });
+  });
+});

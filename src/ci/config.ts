@@ -24,7 +24,8 @@
 // clean checkout instead of the previous step's workspace, and "needs"
 // lists earlier steps it waits for (plan.ts): steps whose needs are done
 // run at the same time. "outputs" names paths kept after the step passes,
-// downloadable from the run's page (ci/src/outputs.ts). Unknown fields
+// downloadable from the run's page (ci/src/outputs.ts), and "matrix" runs
+// a step once per combination of values (matrix.ts). Unknown fields
 // are refused, so
 // a typo ("step", "timeout") is an error rather than silently ignored.
 
@@ -42,6 +43,12 @@ import {
   MAX_CI_TIMEOUT_MINUTES,
   type CiStepSpec,
 } from "./contract";
+import {
+  expandMatrices,
+  MatrixError,
+  parseMatrix,
+  type Matrix,
+} from "./matrix";
 import { planSteps } from "./plan";
 
 export {
@@ -97,12 +104,14 @@ export function parseCiConfig(text: string): CiConfigResult {
         ? ["*"]
         : patterns(on["branches"], "branches");
     const tags = on["tags"] === undefined ? [] : patterns(on["tags"], "tags");
-    const steps = parseSteps(root["steps"]);
+    const matrices = new Map<number, Matrix>();
+    const steps = expandMatrices(parseSteps(root["steps"], matrices), matrices);
     const plan = planSteps(steps);
     if (!plan.ok) throw new Invalid(plan.error);
     return { ok: true, config: { branches, tags, steps } };
   } catch (error) {
-    if (error instanceof Invalid) return invalid(error.message);
+    if (error instanceof Invalid || error instanceof MatrixError)
+      return invalid(error.message);
     throw error;
   }
 }
@@ -124,8 +133,13 @@ export function stepsFor(config: CiConfig, ref: string): CiStepSpec[] {
   );
   const names = new Set(kept.map((step) => step.name));
   return kept.map(({ branches: _branches, tags: _tags, needs, ...spec }) => {
-    const remaining = needs?.filter((need) => names.has(need)) ?? [];
-    return remaining.length > 0 ? { ...spec, needs: remaining } : spec;
+    if (needs === undefined) return spec;
+    const remaining = needs.filter((need) => names.has(need));
+    // An empty list on purpose (a matrix's second variant runs beside
+    // the first) stays empty; one emptied by filtering falls back.
+    return remaining.length > 0 || needs.length === 0
+      ? { ...spec, needs: remaining }
+      : spec;
   });
 }
 
@@ -174,7 +188,10 @@ function patterns(value: unknown, what: string): string[] {
   });
 }
 
-function parseSteps(value: unknown): CiConfigStep[] {
+function parseSteps(
+  value: unknown,
+  matrices: Map<number, Matrix>,
+): CiConfigStep[] {
   if (
     !Array.isArray(value) ||
     value.length === 0 ||
@@ -197,6 +214,7 @@ function parseSteps(value: unknown): CiConfigStep[] {
         "fresh",
         "needs",
         "outputs",
+        "matrix",
       ],
       what,
     );
@@ -259,6 +277,15 @@ function parseSteps(value: unknown): CiConfigStep[] {
           `${what}: a step with "outputs" cannot have "secrets" (anyone who can read the repository downloads its outputs, and nothing in them is redacted)`,
         );
       spec = { ...spec, outputs: outputPaths(step["outputs"], what) };
+    }
+    if (step["matrix"] !== undefined) {
+      const matrix = parseMatrix(step["matrix"], what);
+      for (const [key] of matrix)
+        if (spec.secrets?.includes(`MATRIX_${key.toUpperCase()}`))
+          throw new Invalid(
+            `${what}: the secret MATRIX_${key.toUpperCase()} has the name of a matrix value`,
+          );
+      matrices.set(index, matrix);
     }
     if (step["on"] !== undefined) {
       const on = object(step["on"], `${what}: "on"`);

@@ -86,7 +86,7 @@ export function runnerOptions(
   const timeoutMs =
     spec.timeoutMinutes * 60_000 +
     (outputs.length > 0 ? OUTPUTS_ALLOWANCE_MS : 0);
-  const env: Record<string, string> = { PATH: STEP_PATH };
+  const env: Record<string, string> = { ...spec.env, PATH: STEP_PATH };
   if (outputs.length > 0) {
     if (outputsUrl === undefined)
       throw new Error(`step ${spec.name}: no place for its outputs`);

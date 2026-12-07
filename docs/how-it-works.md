@@ -1220,7 +1220,8 @@ waits for, and it starts from the first one's workspace; steps whose needs
 are done run at the same time (at most two per run). Without `needs`, a
 step waits for the step before it. ore's own pipeline runs `check` and
 `e2e` side by side after `install`, then `deploy` after both. `outputs`
-names files a step keeps once it passes (see "CI outputs" below).
+names files a step keeps once it passes (see "CI outputs" below), and
+`matrix` runs a step once per combination of values ("CI matrix").
 
 1. The push queue's consumer records a push, then reads `.ore/ci.json` at
    each commit a branch or tag now points at. The file at that commit
@@ -1259,6 +1260,24 @@ names files a step keeps once it passes (see "CI outputs" below).
    (stdout and stderr together; a step prints at most its last 250 KB) in
    R2, which the API serves. A run that could not start (an invalid
    file, `ore-ci` unreachable) is still recorded, with the reason.
+
+### CI matrix
+
+```json
+{ "name": "test", "run": "npm test", "matrix": { "node": ["20", "22"] } }
+```
+
+A step with `matrix` (up to three keys, eight combinations) becomes one
+step per combination when ore reads the file, so ore-ci runs ordinary
+steps. Each is named for its values (`test-20`, `test-22`; a character a
+step name cannot hold becomes `_`, so `3.12` names `test-3_12`) and gets
+each value as `MATRIX_<KEY>` in its environment (`MATRIX_NODE=20`).
+Variants start from the same workspace and run two at a time, the run's
+limit: from the third on, each also waits for the variant two before it.
+A step that `needs` the matrix step, or comes right after it without
+`needs`, waits for every variant and starts from the first one's
+workspace. Variants keep the step's `on`, `secrets`, `outputs` and
+timeout, and the expanded pipeline still has at most 20 steps.
 
 ### CI outputs
 

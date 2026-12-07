@@ -4,11 +4,13 @@
 // containers; src/index.ts supplies the real bindings.
 
 import {
+  CI_ENV_NAME,
   CI_RUN_ID,
   CI_RUN_KEY,
   CI_STEP_NAME,
   isValidOutputPath,
   isValidSecretName,
+  MAX_CI_ENV_VALUE_CHARS,
   MAX_CI_OUTPUT_PATHS,
   MAX_CI_STEP_SECRETS,
   MAX_CI_CACHE_PATHS,
@@ -192,6 +194,16 @@ function parseStart(value: unknown): CiStartRequest {
       (step.needs !== undefined &&
         (!Array.isArray(step.needs) ||
           !step.needs.every((need: unknown) => typeof need === "string"))) ||
+      (step.env !== undefined &&
+        (typeof step.env !== "object" ||
+          step.env === null ||
+          Array.isArray(step.env) ||
+          !Object.entries(step.env).every(
+            ([name, value]) =>
+              CI_ENV_NAME.test(name) &&
+              typeof value === "string" &&
+              value.length <= MAX_CI_ENV_VALUE_CHARS,
+          ))) ||
       (step.outputs !== undefined &&
         (!Array.isArray(step.outputs) ||
           step.outputs.length === 0 ||

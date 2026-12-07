@@ -37,8 +37,12 @@ export async function runId(
     step.sourceControl === true,
     step.fresh === true,
     step.needs ?? null,
-    // Appended only when present, so runs without outputs keep their ids.
+    // Appended only when present, so runs without them keep their ids. A
+    // step with env but no outputs is told apart by the value's shape.
     ...(step.outputs === undefined ? [] : [step.outputs]),
+    ...(step.env === undefined
+      ? []
+      : [Object.entries(step.env).sort(([a], [b]) => (a < b ? -1 : 1))]),
   ]);
   const digest = await crypto.subtle.digest(
     "SHA-256",
