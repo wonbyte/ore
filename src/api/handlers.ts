@@ -233,11 +233,12 @@ function sshCloneUrl(env: Env, repo: RepoRecord): { sshUrl?: string } {
 
 // `forkedFrom` is the source's full name, given only to callers who can
 // read the source: a private source's name is not the fork's to tell.
-function repoView(
+export function repoView(
   repo: RepoRecord,
   env: Env,
   role: Role,
   forkedFrom: string | null = null,
+  generatedFrom: string | null = null,
 ): Record<string, unknown> {
   return {
     owner: repo.owner,
@@ -265,6 +266,8 @@ function repoView(
         }
       : {}),
     ...(forkedFrom !== null ? { forkedFrom } : {}),
+    ...(repo.template === true ? { template: true } : {}),
+    ...(generatedFrom !== null ? { generatedFrom } : {}),
     ...(repo.archived !== undefined ? { archived: repo.archived } : {}),
     topics: repo.topics ?? [],
     pinnedIssues: repo.pinnedIssues ?? [],
@@ -322,7 +325,7 @@ export async function newPat(
 }
 
 const MAX_LABEL = 100;
-const MAX_DESCRIPTION = 1000;
+export const MAX_DESCRIPTION = 1000;
 const DAY_MS = 86_400_000;
 export const MAX_TOKEN_DAYS = 365;
 
@@ -834,7 +837,32 @@ export const createRepo: ApiHandler = async (context) => {
     body.defaultBranch === undefined ? "main" : body.defaultBranch;
   if (typeof defaultBranch !== "string" || !isValidBranchName(defaultBranch))
     throw new HttpError("unprocessable", "invalid default branch name");
+  const repo = await createEmptyRepo(context, principal, {
+    owner,
+    name,
+    description,
+    visibility,
+    defaultBranch,
+  });
+  return json(repoView(repo, context.env, "admin"), 201);
+};
 
+// Creates an empty repository (storage and record) under an owner the
+// principal may create under, watched by them; createRepo, and generating
+// from a template, which then pushes its first commit.
+export async function createEmptyRepo(
+  context: ApiContext,
+  principal: Principal,
+  fields: {
+    readonly owner: string;
+    readonly name: string;
+    readonly description: string;
+    readonly visibility: Visibility;
+    readonly defaultBranch: string;
+  },
+  extra: Partial<Pick<RepoRecord, "generatedFrom">> = {},
+): Promise<RepoRecord> {
+  const { owner, name, description, visibility, defaultBranch } = fields;
   await authoriseCreate(context, principal, owner, name);
   await context.catalog.reserveRepoName(owner, name);
   const artifactsName = artifactsRepoName(owner, name);
@@ -890,6 +918,7 @@ export const createRepo: ApiHandler = async (context) => {
     createdAt: now,
     updatedAt: now,
     lastPushAt: null,
+    ...extra,
   };
   await context.catalog.createRepoRecord(repo);
   await watchByCreator(context, repo, principal.user.login);
@@ -898,6 +927,11 @@ export const createRepo: ApiHandler = async (context) => {
     repo: name,
     visibility,
     by: principal.user.login,
+    ...(extra.generatedFrom !== undefined
+      ? {
+          template: `${extra.generatedFrom.owner}/${extra.generatedFrom.name}`,
+        }
+      : {}),
   });
   await recordRepoAudit(
     context,
@@ -907,8 +941,8 @@ export const createRepo: ApiHandler = async (context) => {
     name,
     visibility,
   );
-  return json(repoView(repo, context.env, "admin"), 201);
-};
+  return repo;
+}
 
 // Shared by createRepo and importRepo: who may create under an owner, and
 // the name checks.
@@ -1337,18 +1371,21 @@ export const getRepo: ApiHandler = async (context) => {
       context.env,
       access.role,
       await readableSource(context, access),
+      await readableSource(context, access, access.repo.generatedFrom),
     ),
   );
 };
 
-// A fork's source as "owner/name", when the caller can read it as it
-// stands now (it may since be private, deleted, or another repository
-// under that name: then the fork names nothing).
+// A fork's source (or a generated repository's template) as
+// "owner/name", when the caller can read it as it stands now (it may
+// since be private, deleted, or another repository under that name: then
+// it names nothing).
 async function readableSource(
   context: ApiContext,
   access: RepoAccess,
+  from: { readonly owner: string; readonly name: string } | undefined = access
+    .repo.forkedFrom,
 ): Promise<string | null> {
-  const from = access.repo.forkedFrom;
   if (from === undefined) return null;
   const source = await context.catalog.getRepo(from.owner, from.name);
   if (source === null || source.state !== "active") return null;
@@ -1364,6 +1401,7 @@ interface UpdateRepoBody {
   visibility?: unknown;
   defaultBranch?: unknown;
   topics?: unknown;
+  template?: unknown;
 }
 
 // Topics as given: lower-cased, each once, in order.
@@ -1471,6 +1509,8 @@ export const updateRepo: ApiHandler = async (context) => {
     throw new HttpError("unprocessable", "invalid default branch name");
   }
   const topics = parseTopics(body.topics);
+  if (body.template !== undefined && typeof body.template !== "boolean")
+    throw new HttpError("unprocessable", "template must be a boolean");
   // Whether this request changed its visibility, as the write saw it.
   let madeVisible: Visibility | null = null;
   const updated = await context.catalog.updateRepo(access.repo, (current) => {
@@ -1487,9 +1527,15 @@ export const updateRepo: ApiHandler = async (context) => {
         "unprocessable",
         "a fork of a private repository must be private",
       );
+    // Likewise a repository generated from a private template.
+    if (body.visibility === "public" && current.generatedFrom?.private === true)
+      throw new HttpError(
+        "unprocessable",
+        "a repository generated from a private template must be private",
+      );
     if (body.visibility !== undefined && body.visibility !== current.visibility)
       madeVisible = body.visibility as Visibility;
-    return {
+    const next: RepoRecord = {
       ...current,
       ...(description !== undefined ? { description } : {}),
       ...(body.visibility !== undefined
@@ -1500,6 +1546,12 @@ export const updateRepo: ApiHandler = async (context) => {
         : {}),
       ...(topics !== undefined ? { topics } : {}),
     };
+    if (body.template === true) return { ...next, template: true as const };
+    if (body.template === false) {
+      const { template: _template, ...rest } = next;
+      return rest;
+    }
+    return next;
   });
   if (access.principal !== null && madeVisible !== null)
     await recordRepoAudit(

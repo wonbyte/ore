@@ -343,6 +343,20 @@ export const RepoSettingsPage = Html.component({
                               .children(v),
                           ),
                         ),
+                      h.input.attrs({
+                        type: "hidden",
+                        name: "template",
+                        value: "0",
+                      }),
+                      h.label.children(
+                        h.input.attrs({
+                          type: "checkbox",
+                          name: "template",
+                          value: "1",
+                          ...(repo.template === true ? { checked: "" } : {}),
+                        }),
+                        " Template repository: anyone who can read it may create a new repository from its files",
+                      ),
                       h.div
                         .class("form-actions")
                         .children(

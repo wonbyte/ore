@@ -25,6 +25,7 @@ import * as gists from "./gists";
 import * as contributions from "./contributions";
 import * as discussions from "./discussions";
 import * as forks from "./forks";
+import * as generate from "./generate";
 import * as stars from "./stars";
 import * as insights from "./insights";
 import * as notifications from "./notifications";
@@ -163,6 +164,7 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("POST", "/api/repos/:owner/:name/rename", h.renameRepo)
     .add("POST", "/api/repos/:owner/:name/transfer", h.transferRepo)
     .add("POST", "/api/repos/:owner/:name/forks", h.forkRepo)
+    .add("POST", "/api/repos/:owner/:name/generate", generate.generateRepo)
     .add("PUT", "/api/repos/:owner/:name/star", stars.starRepo)
     .add("DELETE", "/api/repos/:owner/:name/star", stars.unstarRepo)
     .add("GET", "/api/repos/:owner/:name/stargazers", stars.listStargazers)
@@ -687,6 +689,7 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/:owner/:name/upload", forms.uploadFiles)
     .add("POST", "/:owner/:name/files/delete", forms.deleteFile)
     .add("POST", "/:owner/:name/fork", forms.forkRepo)
+    .add("POST", "/:owner/:name/generate", forms.generateRepo)
     .add("POST", "/:owner/:name/discussions", forms.createDiscussion)
     .add("POST", "/:owner/:name/discussions/:number/edit", forms.editDiscussion)
     .add(

@@ -240,6 +240,15 @@ export interface RepoRecord {
     readonly name: string;
     readonly private?: true;
   };
+  // A template repository: others may generate new repositories from its
+  // default branch (POST /api/repos/:owner/:name/generate).
+  readonly template?: true;
+  // Generated from a template ("<owner>/<name>" it had then).
+  readonly generatedFrom?: {
+    readonly owner: string;
+    readonly name: string;
+    readonly private?: true;
+  };
   // Present once renamed or transferred: "<owner>/<name>" it was created
   // under, whose slot still holds its records (repoHome).
   readonly home?: string;

@@ -28,7 +28,7 @@ import { CheckPage } from "./pages/Checks";
 import { CommitPage } from "./pages/Commit";
 import { FileEditPage } from "./pages/FileEdit";
 import { ComparePage } from "./pages/Compare";
-import { ForkPage, ForksPage } from "./pages/Fork";
+import { ForkPage, ForksPage, GeneratePage } from "./pages/Fork";
 import { MilestonesPage } from "./pages/Milestones";
 import { ProjectPage, ProjectsPage } from "./pages/Projects";
 import { SavedRepliesPage } from "./pages/SavedReplies";
@@ -591,6 +591,11 @@ export const App = Html.component({
               }),
             RepoFork: (r) =>
               ForkPage(h, {
+                key: AppRoute.print(r),
+                props: { ...r.params, error: r.search.error },
+              }),
+            RepoGenerate: (r) =>
+              GeneratePage(h, {
                 key: AppRoute.print(r),
                 props: { ...r.params, error: r.search.error },
               }),

@@ -25,6 +25,7 @@ import { isValidBranchName, isValidTagName } from "../git/refs";
 import * as ci from "./ci";
 import { MAX_BLOB_TEXT_BYTES } from "./browse";
 import * as contents from "./contents";
+import * as generate from "./generate";
 import * as handlers from "./handlers";
 import type { ApiContext, ApiHandler } from "./handlers";
 import * as locks from "./locks";
@@ -107,6 +108,9 @@ export type FormError =
   | "ref-refused"
   | "repo-exists"
   | "fork-private"
+  | "template-private"
+  | "template-empty"
+  | "template-too-large"
   | "fork-busy"
   | "milestone-exists"
   | "on-board"
@@ -1926,6 +1930,39 @@ export const forkRepo = formRoute({
           : undefined,
 });
 
+// POST /:owner/:name/generate: a new repository from a template, then
+// its page.
+export const generateRepo = formRoute({
+  handler: generate.generateRepo,
+  body: (form) => {
+    const owner = (form.get("owner") ?? "").trim().toLowerCase();
+    return {
+      ...(owner !== "" ? { owner } : {}),
+      name: (form.get("name") ?? "").trim(),
+      description: field(form, "description"),
+      visibility: form.get("visibility") ?? "private",
+    };
+  },
+  back: (params) => `${repoPath(params)}/generate`,
+  done: (_params, answer) => {
+    const created = answer as { owner?: unknown; name?: unknown } | null;
+    return typeof created?.owner === "string" &&
+      typeof created.name === "string"
+      ? `/${encodeURIComponent(created.owner)}/${encodeURIComponent(created.name)}`
+      : "/";
+  },
+  refusal: (status, message) =>
+    status === 409 && / already exists$/.test(message)
+      ? "repo-exists"
+      : status === 422 && message.startsWith("the template is too large")
+        ? "template-too-large"
+        : status === 422 && message.startsWith("the template has no files")
+          ? "template-empty"
+          : status === 422 && message.startsWith("a repository generated")
+            ? "template-private"
+            : undefined,
+});
+
 // POST /:owner/:name/star and /unstar: from the repository's page, back
 // to it.
 function starForm(handler: ApiHandler) {
@@ -2648,6 +2685,9 @@ export const updateRepo = formRoute({
     const topics = form.get("topics");
     if (topics !== null)
       out["topics"] = topics.split(/[\s,]+/).filter((t) => t !== "");
+    // A hidden "0" before the checkbox's "1": present means the form had it.
+    const template = form.getAll("template");
+    if (template.length > 0) out["template"] = template.includes("1");
     return out;
   },
   back: settingsPath,
@@ -2655,7 +2695,9 @@ export const updateRepo = formRoute({
   refusal: (status, message) =>
     status === 422 && message.startsWith("a fork of a private")
       ? "fork-private"
-      : undefined,
+      : status === 422 && message.startsWith("a repository generated")
+        ? "template-private"
+        : undefined,
 });
 
 // POST /<owner>/<name>/settings/archive and .../unarchive (admins).

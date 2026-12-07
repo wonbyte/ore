@@ -50,6 +50,7 @@ type RepoQuery = AsyncResult.AsyncResult<
     readonly archivedRole?: string | undefined;
     readonly archived?:
       { readonly at: string; readonly by: string } | undefined;
+    readonly template?: boolean | undefined;
   },
   unknown
 >;
@@ -111,6 +112,11 @@ export function repoHeader<Msg>(
           h.a
             .attr("href", AppRoute.Repo.href({ params: { owner, name } }))
             .children(h.strong(name)),
+          repo !== null &&
+            AsyncResult.isSuccess(repo) &&
+            repo.value.template === true
+            ? h.span.class("badge repo-template").children("Template")
+            : null,
         ),
         h.nav
           .class("tabs")
@@ -379,6 +385,11 @@ const FORM_ERRORS: Record<string, string> = {
   "name-taken": "That name is taken by another repository.",
   "same-name": "The repository already has that name.",
   "fork-private": "A fork of a private repository must be private.",
+  "template-private":
+    "A repository generated from a private template must be private.",
+  "template-empty": "The template has no files yet.",
+  "template-too-large":
+    "The template is too large to generate from: at most 1,000 files and 20 MB.",
   "milestone-exists": "A milestone with that title already exists.",
   "on-board": "That is already on this board.",
   "no-card-target":
