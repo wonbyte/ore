@@ -2090,3 +2090,59 @@ export const getContents: ApiHandler = async (context) => {
     },
   });
 };
+
+// Image types by file extension, for a blob read by its id (which has no
+// name of its own): what an image diff shows.
+const IMAGE_TYPES: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  avif: "image/avif",
+};
+
+export function imageType(path: string): string | undefined {
+  const dot = path.lastIndexOf(".");
+  const slash = path.lastIndexOf("/");
+  if (dot <= slash + 1) return undefined;
+  return IMAGE_TYPES[path.slice(dot + 1).toLowerCase()];
+}
+
+// One blob by its object id: a changed file's bytes as they were before or
+// after a change (a diff's images). The path names it only for its content
+// type; the bytes are served like a file's contents, as a download that
+// is never run.
+export const getBlob: ApiHandler = async (context) => {
+  const access = await loadRepo(context, "read");
+  const oid = param(context, "oid");
+  if (!/^[0-9a-f]{40}$/.test(oid))
+    throw new HttpError("unprocessable", "invalid object id");
+  const path = context.url.searchParams.get("path") ?? "";
+  if (path.length > 4096) throw new HttpError("unprocessable", "invalid path");
+  let blob: Blob | null;
+  try {
+    using repo = await context.env.ARTIFACTS.get(access.repo.artifactsName);
+    blob = await repo.readBlob(oid);
+  } catch (error) {
+    throw httpErrorForArtifacts(error, context.logger);
+  }
+  if (blob === null) throw new HttpError("not_found", "no such blob");
+  return new Response(blob.stream(), {
+    status: 200,
+    headers: {
+      "content-type": imageType(path) ?? "application/octet-stream",
+      "content-length": String(blob.size),
+      "content-disposition": "attachment",
+      "content-security-policy": "default-src 'none'; sandbox",
+      // An object id names the same bytes forever, but a private
+      // repository's are kept nowhere a later reader of the browser could
+      // find them after access ends.
+      "cache-control":
+        access.repo.visibility === "public"
+          ? "public, max-age=31536000, immutable"
+          : "no-store",
+      "x-content-type-options": "nosniff",
+    },
+  });
+};

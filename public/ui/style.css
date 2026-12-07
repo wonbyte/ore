@@ -1432,6 +1432,65 @@ div.diff > .del .ln {
   background: var(--del-ln);
   color: var(--fg);
 }
+/* The words a paired line changed, a shade deeper than their line. */
+div.diff mark.ix {
+  color: inherit;
+  border-radius: 3px;
+  padding: 0.0625rem 0;
+}
+div.diff > .add mark.ix {
+  background: var(--add-ln);
+}
+div.diff > .del mark.ix {
+  background: var(--del-ln);
+}
+/* A changed image: before and after side by side, on a checkerboard so
+   transparency shows. */
+div.image-diff {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+div.image-diff figure {
+  flex: 1 1 14rem;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+}
+div.image-diff img {
+  max-width: 100%;
+  max-height: 32rem;
+  object-fit: contain;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: repeating-conic-gradient(
+      color-mix(in srgb, var(--subtle) 18%, transparent) 0% 25%,
+      transparent 0% 50%
+    )
+    0 0 / 16px 16px;
+}
+div.image-diff > p {
+  flex-basis: 100%;
+  margin: 0;
+  text-align: center;
+  font-size: 0.8125rem;
+}
+div.image-diff figcaption {
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+div.image-diff figure:first-child:not(:last-child) img {
+  box-shadow: 0 0 0 2px var(--del-ln);
+}
+div.image-diff figure:last-child:not(:first-child) img {
+  box-shadow: 0 0 0 2px var(--add-ln);
+}
 div.diff > .hunk {
   background: var(--hunk-bg);
 }
