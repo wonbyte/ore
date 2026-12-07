@@ -247,6 +247,33 @@ export type Repo = typeof Repo.Type;
 
 export const Repos = Schema.Struct({ repos: Schema.Array(Repo) });
 
+// A person's contributions over the last year (GET
+// /api/users/:login/contributions): days with any, from `from` to `to`.
+export const Contributions = Schema.Struct({
+  login: Schema.String,
+  from: Schema.String,
+  to: Schema.String,
+  total: Schema.Number,
+  kinds: Schema.Struct({
+    commits: Schema.Number,
+    issues: Schema.Number,
+    pulls: Schema.Number,
+    reviews: Schema.Number,
+  }),
+  days: Schema.Array(
+    Schema.Struct({ date: Schema.String, count: Schema.Number }),
+  ),
+  repos: Schema.Array(
+    Schema.Struct({
+      owner: Schema.String,
+      name: Schema.String,
+      count: Schema.Number,
+    }),
+  ),
+  complete: Schema.Boolean,
+});
+export type Contributions = typeof Contributions.Type;
+
 export const Collaborators = Schema.Struct({
   collaborators: Schema.Array(
     Schema.Struct({ login: Schema.String, role: Schema.String }),

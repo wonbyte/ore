@@ -82,6 +82,7 @@ import {
   ThreadReply,
   Repo,
   Repos,
+  Contributions,
   Tree,
   Org,
   OrgMembers,
@@ -415,6 +416,25 @@ export class OwnerRepos extends Query.Service<OwnerRepos>()("ore/OwnerRepos", {
     Effect.gen(function* () {
       const ore = yield* Ore;
       return ({ owner }) => ore.get(`/owners/${segment(owner)}/repos`, Repos);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A user's contributions over the last year, for their profile.
+export class GetContributions extends Query.Service<GetContributions>()(
+  "ore/GetContributions",
+  {
+    args: { login: Schema.String },
+    success: Contributions,
+    error: ApiError,
+    staleTime: "60 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ login }) =>
+        ore.get(`/users/${segment(login)}/contributions`, Contributions);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

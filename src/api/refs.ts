@@ -255,7 +255,9 @@ const BAD_TARGET = "target must be a commit id or the name of a branch or tag";
 // changed under the caller (409, retry); any other refusal is passed on.
 // `pack` carries new objects (a merge commit and its trees); callers only
 // send updates that are fast-forwards, so the force-push check a push to
-// a protected branch gets after it applies is not needed here.
+// a protected branch gets after it applies is not needed here. `credit`
+// names whose commits these are when not the caller's (a merged pull
+// request's author).
 export async function applyAsPush(
   context: ApiContext,
   repo: RepoRecord,
@@ -263,6 +265,7 @@ export async function applyAsPush(
   by: string,
   command: RefCommand,
   pack?: Uint8Array,
+  credit?: string,
 ): Promise<void> {
   const rules = await context.catalog.getBranchRules(repo);
   const reason = refusedCommands([command], {
@@ -320,7 +323,7 @@ export async function applyAsPush(
   });
   try {
     await object.enqueuePushEvents(
-      pushEventsFor([command], repo, by, context.logger.requestId),
+      pushEventsFor([command], repo, by, context.logger.requestId, credit),
     );
   } catch (error) {
     // The ref moved upstream; only ore's bookkeeping failed.

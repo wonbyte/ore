@@ -1,10 +1,12 @@
-// An owner's repositories: those this viewer may see.
+// An owner's page: a user's contribution graph, and the repositories this
+// viewer may see.
 
 import { Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { GetOrg, OwnerRepos } from "../api";
+import { GetContributions, GetOrg, OwnerRepos } from "../api";
+import { contributionGraph } from "../contributions";
 import { AppRoute } from "../routes";
 import { avatar, failed, loading, topicChips } from "../views";
 
@@ -25,6 +27,12 @@ export const OwnerPage = Html.component({
       query: GetOrg,
       args: ({ props }) =>
         props.embedded === true ? undefined : { org: props.owner },
+    },
+    // A 404 here means the owner is no user (an organisation).
+    contributions: {
+      query: GetContributions,
+      args: ({ props }) =>
+        props.embedded === true ? undefined : { login: props.owner },
     },
   },
 })
@@ -85,78 +93,91 @@ export const OwnerPage = Html.component({
                     )
                   : null,
               ),
-          h.section.class("profile-repos").children(
-            h.h2(
-              h.props.embedded === true ? "Your repositories" : "Repositories",
-            ),
-            AsyncResult.match(h.queries.repos, {
-              onInitial: () => loading(h, "repositories"),
-              onFailure: (result) =>
-                failed(
-                  h,
-                  result,
-                  "owner",
-                  AppRoute.Owner.href({ params: { owner: h.props.owner } }),
-                ),
-              onSuccess: ({ value }) =>
-                value.repos.length === 0
-                  ? h.div
-                      .class("blankslate")
-                      .children(
-                        h.p.children(h.strong("No repositories yet.")),
-                        h.p
-                          .class("muted")
-                          .children(
-                            h.props.embedded === true
-                              ? "Create your first repository above."
-                              : "Nothing to show here yet.",
-                          ),
-                      )
-                  : h.ul.class("list repo-list").children(
-                      value.repos.map((repo) =>
-                        h.li.key(repo.name).children(
-                          h.div.class("repo-row-head").children(
-                            h.a
-                              .class("repo-name")
-                              .attr(
-                                "href",
-                                AppRoute.Repo.href({
-                                  params: {
-                                    owner: repo.owner,
-                                    name: repo.name,
-                                  },
-                                }),
-                              )
-                              .children(repo.name),
-                            h.span.class("badge").children(repo.visibility),
-                            repo.archived === undefined
+          h.div.class("profile-main").children(
+            kind === "User" &&
+              AsyncResult.isSuccess(h.queries.contributions) &&
+              h.queries.contributions.value.complete
+              ? contributionGraph(h, h.queries.contributions.value)
+              : null,
+            h.section.class("profile-repos").children(
+              h.h2(
+                h.props.embedded === true
+                  ? "Your repositories"
+                  : "Repositories",
+              ),
+              AsyncResult.match(h.queries.repos, {
+                onInitial: () => loading(h, "repositories"),
+                onFailure: (result) =>
+                  failed(
+                    h,
+                    result,
+                    "owner",
+                    AppRoute.Owner.href({ params: { owner: h.props.owner } }),
+                  ),
+                onSuccess: ({ value }) =>
+                  value.repos.length === 0
+                    ? h.div
+                        .class("blankslate")
+                        .children(
+                          h.p.children(h.strong("No repositories yet.")),
+                          h.p
+                            .class("muted")
+                            .children(
+                              h.props.embedded === true
+                                ? "Create your first repository above."
+                                : "Nothing to show here yet.",
+                            ),
+                        )
+                    : h.ul.class("list repo-list").children(
+                        value.repos.map((repo) =>
+                          h.li.key(repo.name).children(
+                            h.div.class("repo-row-head").children(
+                              h.a
+                                .class("repo-name")
+                                .attr(
+                                  "href",
+                                  AppRoute.Repo.href({
+                                    params: {
+                                      owner: repo.owner,
+                                      name: repo.name,
+                                    },
+                                  }),
+                                )
+                                .children(repo.name),
+                              h.span.class("badge").children(repo.visibility),
+                              repo.archived === undefined
+                                ? null
+                                : h.span
+                                    .class("badge warn")
+                                    .children("archived"),
+                              (repo.state ?? "active") === "active"
+                                ? null
+                                : h.span
+                                    .class("badge")
+                                    .children(
+                                      repo.state === "importing"
+                                        ? "importing"
+                                        : "import failed",
+                                    ),
+                            ),
+                            repo.forkedFrom === undefined
                               ? null
-                              : h.span.class("badge warn").children("archived"),
-                            (repo.state ?? "active") === "active"
+                              : h.p
+                                  .class("muted small")
+                                  .children(`Forked from ${repo.forkedFrom}`),
+                            repo.description === ""
                               ? null
-                              : h.span
-                                  .class("badge")
-                                  .children(
-                                    repo.state === "importing"
-                                      ? "importing"
-                                      : "import failed",
-                                  ),
+                              : h.p.class("muted").children(repo.description),
+                            topicChips(h, repo.topics ?? []),
                           ),
-                          repo.forkedFrom === undefined
-                            ? null
-                            : h.p
-                                .class("muted small")
-                                .children(`Forked from ${repo.forkedFrom}`),
-                          repo.description === ""
-                            ? null
-                            : h.p.class("muted").children(repo.description),
-                          topicChips(h, repo.topics ?? []),
                         ),
                       ),
-                    ),
-            }),
+              }),
+            ),
           ),
         );
     },
   })
-  .pipe(Component.provide([OwnerRepos.layer, GetOrg.layer]));
+  .pipe(
+    Component.provide([OwnerRepos.layer, GetOrg.layer, GetContributions.layer]),
+  );

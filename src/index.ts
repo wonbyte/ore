@@ -16,6 +16,7 @@ import { deliverEvents } from "./events/hooks";
 import { recordTimelines } from "./events/timeline";
 import { recordWork } from "./events/work";
 import { recordSearch } from "./events/search";
+import { recordContributions } from "./stats/contributions";
 import {
   isCodeIndexMessage,
   recordCodeIndex,
@@ -211,6 +212,7 @@ export default {
           await recordWork(catalog, events);
           await recordSearch(env.SEARCH, catalog, events);
           await recordCodeIndex(env, catalog, events);
+          await recordContributions(env, catalog, events);
           await deliverEvents(env, catalog, events);
           await autoMergeAfterEvents(env, catalog, logger, ctx, events);
         },

@@ -2180,6 +2180,7 @@ export async function landMerge(
     by,
     { ref: baseRef, oldOid: baseOid, newOid: plan.newOid, kind: "update" },
     plan.pack,
+    pull.author,
   );
   const merged = await context.catalog.updatePull(
     repo,

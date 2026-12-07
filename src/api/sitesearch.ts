@@ -131,7 +131,7 @@ function repoSummary(repo: RepoRecord) {
 }
 
 // The caller's role on a repository, active ones only, memoised.
-function reader(context: ApiContext) {
+export function reader(context: ApiContext) {
   const roles = new Map<string, Promise<boolean>>();
   return (repo: RepoRecord): Promise<boolean> => {
     const key = `${repo.generation}`;
