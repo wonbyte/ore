@@ -1,47 +1,31 @@
-// A typed client for stratadb's HTTP API, the subset ore uses:
+// ore's catalog client for stratadb: a thin layer over stratadb's own
+// client (@wonbyte/stratadb-client, vendored as a tarball under vendor/),
+// shaped to what the catalog needs:
 //
-//   GET    /kv/<key>               value + ETag "<version>"
-//   PUT    /kv/<key>               If-Match "<version>" / If-None-Match: *
-//   DELETE /kv/<key>               204, also when the key is absent
-//   POST   /transactions/commit    { reads, writes } -> { snapshot }
+//   get     a value and its version, or null
+//   put     conditional on a version (ifMatch) or on absence (create)
+//   delete  likewise conditional; succeeds when the key is absent
+//   list    one page of a prefix (a whole hash tag)
+//   commit  reads (versions, or null for "absent") and writes, atomically
 //
-// Contract details taken from stratadb's source (src/routes-kv.ts,
-// src/routes-transactions.ts, src/kv.ts, src/validation.ts):
-//   - A version is a number. The ETag carries it in quotes; a commit's
-//     `reads[].version` must be a JSON number, or null for "must be absent".
-//   - A failed If-Match / If-None-Match answers 412; a commit whose read set
-//     changed answers 409 with error "transaction_conflict". Those two
-//     answers are the whole concurrency story of the catalog: every update
-//     is read-modify-write under a version, retried on conflict. Errors
-//     are JSON { error, reason, requestId }; `error` is the code.
-//   - All keys of one commit must share a slot ({hash tag}), at most 64
-//     reads and 16 writes; keys are at most 512 bytes, values 65,536.
-//   - Commits require an Idempotency-Key, and puts and deletes take one; a
-//     retry with the same key and the same body replays the stored outcome
-//     (200, Idempotent-Replayed: true), even where the condition it was
-//     sent with no longer holds. The same key with a different body
-//     answers 409 "idempotency_conflict": a bug in the caller, never fixed
-//     by trying again.
-//   - 503 (and 429) means "retry later with the same idempotency key".
-//     For "unavailable" the outcome is unknown: the write may have been
-//     applied. So each write gets one key for all its attempts, and this
-//     client retries 503, 429 and lost connections itself with that key.
-//     A fresh key (a new request) after a lost success would turn "created"
-//     into "already exists".
+// The concurrency story of the catalog is two answers: a failed condition
+// (412) and a commit whose read set changed (409 "transaction_conflict").
+// Both become StrataConflict, which withRetry retries from scratch. Every
+// other error becomes an HttpError whose message never carries stratadb's
+// wording (that travels in `detail`, for the log only).
+//
+// Retries of a 503, a 429, a lost connection or a stalled attempt are the
+// client's: each write keeps one idempotency key for all its attempts, so
+// a write whose answer was lost replays instead of conflicting with
+// itself. A Retry-After longer than MAX_RETRY_WAIT_MS is not waited out in
+// a request: it is passed up as a 503 with that Retry-After.
 //
 // Requests go through a Fetcher: in production the service binding to the
-// stratadb Worker, in tests an in-process fake. The host of the URL is
-// meaningless over a service binding and is fixed to "stratadb".
-//
-// Each request names the kind of work it serves in x-stratadb-caller
-// ("web", "queue", "cron"). stratadb records it with its request metrics,
-// so background work (the once-a-minute auto-merge sweep runs on cold
-// isolates wherever Cloudflare places it, and is slower) can be told apart
-// from what users wait for.
-//
-// Upstream messages are never put in a client-facing error; they travel in
-// HttpError.detail, which only the log sees.
+// stratadb Worker, in tests an in-process fake. Each request names the
+// kind of work it serves in x-stratadb-caller ("web", "queue", "cron"),
+// so stratadb's metrics tell background work from what users wait for.
 
+import { Strata, StrataError } from "@wonbyte/stratadb-client";
 import { HttpError } from "../errors";
 
 export interface Versioned<T> {
@@ -62,7 +46,7 @@ export type CommitWrite =
 // Attempts for one request on 503, 429, a lost connection or a timeout
 // (the first included), and the longest Retry-After waited for in between
 // (stratadb asks for 1 s). A longer one (an operator's read-only window)
-// is passed to the caller.
+// is passed to the caller. All three are the stratadb client's options.
 const ATTEMPTS = 4;
 const MAX_RETRY_WAIT_MS = 2_000;
 // How long one attempt may take before it counts as lost: a stalled
@@ -105,11 +89,7 @@ export function byteLength(text: string): number {
 }
 
 export class StrataClient {
-  readonly #fetcher: Fetcher;
-  readonly #token: string;
-  readonly #base: string;
-  readonly #timeoutMs: number;
-  readonly #caller: StrataCaller | undefined;
+  readonly #db: Strata;
 
   constructor(
     fetcher: Fetcher,
@@ -120,81 +100,17 @@ export class StrataClient {
       readonly caller?: StrataCaller;
     } = {},
   ) {
-    this.#fetcher = fetcher;
-    this.#token = token;
-    this.#base = base.replace(/\/$/, "");
-    this.#timeoutMs = options.timeoutMs ?? ATTEMPT_TIMEOUT_MS;
-    this.#caller = options.caller;
-  }
-
-  // Sends one request, retrying a 503, a 429, a lost connection or a
-  // timed-out attempt with exactly the same request (its idempotency key included), so a write
-  // whose answer was lost is replayed, never applied twice or answered as
-  // a conflict with itself.
-  async #request(
-    method: string,
-    path: string,
-    init: { body?: string; headers?: Record<string, string> } = {},
-  ): Promise<Response> {
-    const headers: Record<string, string> = {
-      authorization: `Bearer ${this.#token}`,
-      ...(this.#caller === undefined
-        ? {}
-        : { "x-stratadb-caller": this.#caller }),
-      ...init.headers,
-    };
-    for (let attempt = 1; ; attempt++) {
-      let response: Response;
-      let retryAfter: number;
-      let failure: HttpError;
-      try {
-        response = await this.#fetcher.fetch(`${this.#base}${path}`, {
-          method,
-          headers,
-          signal: AbortSignal.timeout(this.#timeoutMs),
-          ...(init.body !== undefined ? { body: init.body } : {}),
-        });
-      } catch (error) {
-        retryAfter = 1;
-        failure = new HttpError(
-          "unavailable",
-          "catalog unavailable",
-          { "retry-after": "1" },
-          `${error instanceof Error ? error.message : String(error)} after ${attempt} attempt(s)`,
-        );
-        // A request ore built wrong, or a Worker out of subrequests, fails
-        // the same way every time: no point waiting to send it again.
-        if (!transient(error) || !(await pause(attempt, retryAfter)))
-          throw failure;
-        continue;
-      }
-      if (response.status === 503 || response.status === 429) {
-        const code = await errorCode(response);
-        retryAfter = parseRetryAfter(response.headers.get("retry-after"));
-        failure = new HttpError(
-          "unavailable",
-          "catalog is busy",
-          { "retry-after": String(Math.max(1, Math.ceil(retryAfter))) },
-          `catalog answered ${response.status}${code === null ? "" : ` ${code}`} after ${attempt} attempt(s)`,
-        );
-        if (!(await pause(attempt, retryAfter))) throw failure;
-        continue;
-      }
-      return this.#checked(response);
-    }
-  }
-
-  async #checked(response: Response): Promise<Response> {
-    if (response.status === 401 || response.status === 403) {
-      await response.body?.cancel();
-      throw new HttpError(
-        "internal",
-        "internal error",
-        {},
-        `catalog rejected the Worker's credentials (${response.status})`,
-      );
-    }
-    return response;
+    this.#db = new Strata({
+      token,
+      url: base,
+      binding: { fetch: (request) => fetcher.fetch(request) },
+      ...(options.caller === undefined ? {} : { caller: options.caller }),
+      retries: ATTEMPTS - 1,
+      retryBaseMs: 100,
+      retryMaxMs: MAX_RETRY_WAIT_MS,
+      maxRetryAfterMs: MAX_RETRY_WAIT_MS,
+      timeoutMs: options.timeoutMs ?? ATTEMPT_TIMEOUT_MS,
+    });
   }
 
   static #checkKey(key: string): void {
@@ -221,17 +137,10 @@ export class StrataClient {
 
   async get(key: string): Promise<Versioned<string> | null> {
     StrataClient.#checkKey(key);
-    const response = await this.#request(
-      "GET",
-      `/kv/${encodeURIComponent(key)}`,
-    );
-    if (response.status === 404) {
-      await response.body?.cancel();
-      return null;
-    }
-    if (response.status !== 200) throw await unexpected(response, "read");
-    const version = parseEtag(response.headers.get("etag"));
-    return { value: await response.text(), version };
+    const read = await call("read", () => this.#db.kv.get(key));
+    return read === null
+      ? null
+      : { value: read.value, version: checkedVersion(read.version) };
   }
 
   // Writes a value. `ifMatch` makes the write conditional on the current
@@ -244,47 +153,31 @@ export class StrataClient {
   ): Promise<number> {
     StrataClient.#checkKey(key);
     StrataClient.#checkValue(value);
-    const headers: Record<string, string> = {
-      "content-type": "text/plain; charset=utf-8",
-      "idempotency-key": crypto.randomUUID(),
-    };
-    if (options.ifMatch !== undefined)
-      headers["if-match"] = `"${options.ifMatch}"`;
-    if (options.create === true) headers["if-none-match"] = "*";
-    const response = await this.#request(
-      "PUT",
-      `/kv/${encodeURIComponent(key)}`,
-      { body: value, headers },
+    const written = await call(
+      "write",
+      () =>
+        this.#db.kv.put(key, value, {
+          ...(options.ifMatch === undefined
+            ? {}
+            : { ifVersion: options.ifMatch }),
+          ...(options.create === true ? { ifAbsent: true } : {}),
+        }),
+      key,
     );
-    if (response.status === 412) {
-      await response.body?.cancel();
-      throw new StrataConflict(`version conflict on ${key}`);
-    }
-    if (response.status !== 200 && response.status !== 201)
-      throw await unexpected(response, "write");
-    await response.body?.cancel();
-    return parseEtag(response.headers.get("etag"));
+    return checkedVersion(written.version);
   }
 
   async delete(key: string, options: { ifMatch?: number } = {}): Promise<void> {
     StrataClient.#checkKey(key);
-    const headers: Record<string, string> = {
-      "idempotency-key": crypto.randomUUID(),
-    };
-    if (options.ifMatch !== undefined)
-      headers["if-match"] = `"${options.ifMatch}"`;
-    const response = await this.#request(
-      "DELETE",
-      `/kv/${encodeURIComponent(key)}`,
-      { headers },
+    await call(
+      "delete",
+      () =>
+        this.#db.kv.delete(
+          key,
+          options.ifMatch === undefined ? {} : { ifVersion: options.ifMatch },
+        ),
+      key,
     );
-    if (response.status === 412) {
-      await response.body?.cancel();
-      throw new StrataConflict(`version conflict on ${key}`);
-    }
-    if (response.status !== 204 && response.status !== 404)
-      throw await unexpected(response, "delete");
-    await response.body?.cancel();
   }
 
   // One page of the keys starting with `prefix`, in key order. The prefix
@@ -296,21 +189,18 @@ export class StrataClient {
     options: { after?: string; limit?: number; values?: boolean } = {},
   ): Promise<ListPage> {
     StrataClient.#checkKey(prefix);
-    const query = new URLSearchParams({ prefix });
-    if (options.after !== undefined) query.set("after", options.after);
-    if (options.limit !== undefined) query.set("limit", String(options.limit));
-    if (options.values === false) query.set("values", "false");
-    const response = await this.#request("GET", `/kv?${query}`);
-    if (response.status !== 200) throw await unexpected(response, "listing");
-    const page = (await response.json()) as {
-      items: { key: string; value?: string; version: number }[];
-      next: string | null;
-    };
+    const page = await call("listing", () =>
+      this.#db.kv.list(prefix, {
+        ...(options.after === undefined ? {} : { after: options.after }),
+        ...(options.limit === undefined ? {} : { limit: options.limit }),
+        ...(options.values === false ? { values: false } : {}),
+      }),
+    );
     return {
       items: page.items.map((item) => ({
         key: item.key,
         value: item.value ?? null,
-        version: item.version,
+        version: item.version ?? 0,
       })),
       next: page.next,
     };
@@ -337,121 +227,92 @@ export class StrataClient {
       StrataClient.#checkKey(write.key);
       if ("value" in write) StrataClient.#checkValue(write.value);
     }
-    const response = await this.#request("POST", "/transactions/commit", {
-      body: JSON.stringify({ reads, writes }),
-      headers: {
-        "content-type": "application/json",
-        "idempotency-key": idempotencyKey,
-      },
-    });
-    if (response.status === 409) {
-      const code = await errorCode(response.clone());
-      // Only a changed read set is retried; any other named 409 (a reused
-      // idempotency key above all) is reported as it is. stratadb's commit
-      // route names every 409; one without a code is not stratadb's
-      // wording, and is left to the conflict retry as before.
-      if (code === "transaction_conflict" || code === null) {
-        await response.body?.cancel();
-        throw new StrataConflict("transaction conflict");
-      }
-    }
-    if (response.status !== 200)
-      throw await unexpected(response, "transaction commit");
-    await response.body?.cancel();
-  }
-}
-
-// Waits before attempt `attempt + 1`, when there is one and the server
-// asked for a wait short enough to spend inside a request; false to give
-// up. Retry-After is a minimum: the jitter (up to half again) only adds,
-// so clients turned away together spread out without coming back early.
-async function pause(attempt: number, retryAfter: number): Promise<boolean> {
-  const wait = retryAfter * 1000;
-  if (attempt >= ATTEMPTS || wait > MAX_RETRY_WAIT_MS) return false;
-  if (wait > 0)
-    await new Promise((resolve) =>
-      setTimeout(resolve, wait * (1 + Math.random() / 2)),
-    );
-  return true;
-}
-
-// Whether a thrown fetch may succeed when sent again: a dropped or
-// timed-out connection may; a malformed request (TypeError) or the
-// Worker's subrequest limit never does.
-function transient(error: unknown): boolean {
-  if (error instanceof TypeError) return false;
-  const message = error instanceof Error ? error.message : String(error);
-  return !/too many subrequests/i.test(message);
-}
-
-// Retry-After in seconds (stratadb sends delta-seconds); 1 when absent or
-// not a number.
-function parseRetryAfter(value: string | null): number {
-  const seconds = Number(value?.trim());
-  return value !== null &&
-    value.trim() !== "" &&
-    Number.isFinite(seconds) &&
-    seconds >= 0
-    ? seconds
-    : 1;
-}
-
-// The `error` code of a JSON error body, consuming it; null when there is
-// none.
-async function errorCode(response: Response): Promise<string | null> {
-  try {
-    const body = (await response.json()) as { error?: unknown };
-    return typeof body.error === "string" ? body.error : null;
-  } catch {
-    return null;
-  }
-}
-
-function parseEtag(etag: string | null): number {
-  const text = etag?.trim().replace(/^"|"$/g, "") ?? "";
-  const version = Number(text);
-  if (text.length === 0 || !Number.isSafeInteger(version) || version < 0) {
-    throw new HttpError(
-      "upstream_error",
-      "catalog failed",
-      {},
-      `catalog answered without a valid version: ${etag ?? "none"}`,
+    await call("transaction commit", () =>
+      this.#db.transactions.commit({ reads, writes }, { idempotencyKey }),
     );
   }
-  return version;
 }
 
-async function unexpected(
-  response: Response,
+// Runs one client call, turning its failures into ore's: StrataConflict
+// for a failed condition (on `key`) or a changed read set, HttpError for
+// the rest.
+async function call<T>(
   operation: string,
-): Promise<HttpError> {
-  let reason = "";
-  let code: unknown;
+  run: () => Promise<T>,
+  key?: string,
+): Promise<T> {
   try {
-    const body = (await response.json()) as {
-      error?: unknown;
-      reason?: unknown;
-    };
-    code = body.error;
-    if (typeof body.reason === "string") reason = `: ${body.reason}`;
-  } catch {
-    // The body is not JSON; the status is all there is to report.
+    return await run();
+  } catch (error) {
+    throw translate(error, operation, key);
   }
-  const detail = `catalog ${operation} answered ${response.status}${typeof code === "string" ? ` ${code}` : ""}${reason}`;
-  // A key sent again with another body: the client's own mistake, which
+}
+
+function translate(error: unknown, operation: string, key?: string): Error {
+  if (!(error instanceof StrataError)) {
+    // No answer after every attempt (a lost connection, a timeout), or a
+    // request that cannot succeed (a Worker out of subrequests).
+    return new HttpError(
+      "unavailable",
+      "catalog unavailable",
+      { "retry-after": "1" },
+      `catalog ${operation}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  const detail = `catalog ${operation} answered ${error.status} ${error.code}: ${error.reason}`;
+  if (error.status === 412 && key !== undefined)
+    return new StrataConflict(`version conflict on ${key}`);
+  // Only a changed read set is retried; any other named 409 (a reused
+  // idempotency key above all) is reported as it is. stratadb's commit
+  // route names every 409; one without a code is not stratadb's wording,
+  // and is left to the conflict retry.
+  if (
+    error.status === 409 &&
+    (error.code === "transaction_conflict" || error.code === "http_error")
+  )
+    return new StrataConflict("transaction conflict");
+  if (error.status === 503 || error.status === 429)
+    return new HttpError(
+      "unavailable",
+      "catalog is busy",
+      {
+        "retry-after": String(Math.max(1, Math.ceil(error.retryAfter ?? 1))),
+      },
+      detail,
+    );
+  if (error.status === 401 || error.status === 403)
+    return new HttpError(
+      "internal",
+      "internal error",
+      {},
+      `catalog rejected the Worker's credentials (${error.status})`,
+    );
+  // A key sent again with another body: the caller's own mistake, which
   // no retry fixes. Internal, so nothing up the stack retries it.
-  if (code === "idempotency_conflict")
+  if (error.code === "idempotency_conflict")
     return new HttpError("internal", "internal error", {}, detail);
-  if (response.status === 413)
+  if (error.status === 413)
     return new HttpError(
       "unprocessable",
       "the record is too large to store",
       {},
       detail,
     );
-  if (response.status === 400 || response.status === 422)
+  if (error.status === 400 || error.status === 422)
     return new HttpError("internal", "internal error", {}, detail);
   return new HttpError("upstream_error", "catalog failed", {}, detail);
+}
+
+function checkedVersion(version: number): number {
+  if (!Number.isSafeInteger(version) || version < 0) {
+    throw new HttpError(
+      "upstream_error",
+      "catalog failed",
+      {},
+      `catalog answered without a valid version: ${version}`,
+    );
+  }
+  return version;
 }
 
 // Retries a read-modify-write until it commits without a version conflict.

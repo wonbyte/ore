@@ -49,6 +49,8 @@ const MAX_TERMS = 10;
 const RESULTS = 30;
 // Repository records read per search at most.
 export const REPO_READS = 120;
+// Starred repositories a search looks among, newest first.
+const STARS_SEARCHED = 100;
 // Numbers of one repository scanned per page.
 export const SCAN = 100;
 // Repositories checked for access per cross-repository issue search.
@@ -162,14 +164,16 @@ async function searchRepos(context: ApiContext, query: Query) {
     const topic = query.terms.find((term) => TOPIC_PATTERN.test(term));
     const [own, stars, work, recent, topical] = await Promise.all([
       login === null ? [] : context.catalog.listRepos(login),
-      login === null ? [] : context.catalog.getUserStars(login),
+      login === null
+        ? { entries: [] }
+        : context.catalog.listUserStars(login, null, STARS_SEARCHED),
       login === null ? [] : context.catalog.getWork(login),
       context.catalog.listExplore(null),
       topic === undefined ? [] : context.catalog.listExplore(topic),
     ]);
     candidates.push(
       ...own.map((name) => ({ owner: login as string, name })),
-      ...[...stars].reverse(),
+      ...stars.entries,
       ...work,
       ...topical,
       ...recent,

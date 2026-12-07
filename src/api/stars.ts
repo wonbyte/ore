@@ -1,9 +1,9 @@
 // Stars: a user marks a repository they can read, and finds it again in
 // their own list. A repository's stargazers are listed to its readers.
 //
-// The repository's list of logins decides whether a user starred it
-// (catalog.setStar); the user's own list is an index, newest last, whose
-// entries may since be stale: the repository deleted, replaced by another
+// The repository's keys decide whether a user starred it (catalog.setStar);
+// the user's own list is an index, newest first, whose entries may since
+// be stale: the repository deleted, replaced by another
 // of the same name, or no longer readable. GET /api/user/starred checks
 // each entry it shows and drops the ones that are gone for good.
 
@@ -56,7 +56,7 @@ async function unstarrable(
     if (
       repo === null ||
       repo.state !== "active" ||
-      !(await context.catalog.getStargazers(repo)).includes(login)
+      !(await context.catalog.isStarred(repo, login))
     )
       throw error;
     return repo;
@@ -71,38 +71,35 @@ export const unstarRepo: ApiHandler = (context) => star(context, false);
 
 // GET /api/repos/:owner/:name/stargazers?before=: who starred it, newest
 // first, GAZERS_PAGE at a time, and whether the caller did. `before` is a
-// position from a previous page's `next`.
+// previous page's `next`.
 export const listStargazers: ApiHandler = async (context) => {
   const access = await loadRepo(context, "read");
-  const gazers = await context.catalog.getStargazers(access.repo);
   const login = access.principal?.user.login;
-  const before = position(context, gazers.length);
-  const start = Math.max(0, before - GAZERS_PAGE);
-  return json({
-    count: gazers.length,
-    starred: login !== undefined && gazers.includes(login),
-    stargazers: gazers.slice(start, before).reverse(),
-    next: start > 0 ? start : null,
-  });
+  const [count, starred, page] = await Promise.all([
+    context.catalog.countStars(access.repo),
+    login === undefined ? false : context.catalog.isStarred(access.repo, login),
+    context.catalog.listStargazers(access.repo, cursor(context), GAZERS_PAGE),
+  ]);
+  return json({ count, starred, stargazers: page.logins, next: page.next });
 };
 
-function position(context: ApiContext, length: number): number {
+// The `before` cursor: opaque, from a previous page's `next`.
+function cursor(context: ApiContext): string | null {
   const raw = new URL(context.request.url).searchParams.get("before");
-  return raw === null || !/^\d{1,6}$/.test(raw)
-    ? length
-    : Math.min(Number(raw), length);
+  return raw === null || raw === "" || raw.length > 200 ? null : raw;
 }
 
 // GET /api/user/starred?before=: the caller's starred repositories, newest
-// first, PAGE at a time (each checked). `before` is a position in the list from a
-// previous page's `next`.
+// first, PAGE at a time (each checked). `before` is a previous page's
+// `next`.
 export const listStarred: ApiHandler = async (context) => {
   const principal = await requirePrincipal(context);
   const login = principal.user.login;
-  const entries = await context.catalog.getUserStars(login);
-  const before = position(context, entries.length);
-  const start = Math.max(0, before - PAGE);
-  const page = entries.slice(start, before).reverse();
+  const { entries: page, next } = await context.catalog.listUserStars(
+    login,
+    cursor(context),
+    PAGE,
+  );
   const checked = await Promise.all(
     page.map(async (entry) => {
       const repo = await context.catalog.findRepo(
@@ -120,13 +117,13 @@ export const listStarred: ApiHandler = async (context) => {
       // Readable now? A private repository the caller lost access to is
       // left out, not dropped: access may come back, and the caller can
       // still unstar it.
-      const [role, gazers] = await Promise.all([
+      const [role, starred] = await Promise.all([
         context.catalog.resolveRole(repo, principal.user),
-        context.catalog.getStargazers(repo),
+        context.catalog.isStarred(repo, login),
       ]);
-      // A star the repository's list does not hold (a crash between the
-      // two writes) is not one.
-      if (!gazers.includes(login)) return { entry, stale: true } as const;
+      // A star the repository does not hold (a crash between the two
+      // writes) is not one.
+      if (!starred) return { entry, stale: true } as const;
       if (!roleAtLeast(effectiveRole(principal, role), "read"))
         return { entry, stale: false } as const;
       return { entry, stale: false, repo } as const;
@@ -148,5 +145,5 @@ export const listStarred: ApiHandler = async (context) => {
       : [],
   );
   await context.catalog.pruneUserStars(login, stale);
-  return json({ repos: shown, next: start > 0 ? start : null });
+  return json({ repos: shown, next });
 };

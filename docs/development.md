@@ -22,6 +22,13 @@ npx wrangler dev -c wrangler.jsonc -c ../stratadb/wrangler.jsonc
 changing `wrangler.jsonc`, run `npm run types` to regenerate
 `worker-configuration.d.ts` (never edit that file by hand).
 
+stratadb's own client, `@wonbyte/stratadb-client`, is vendored as the
+tarball it is published as (`vendor/`), so installing ore needs no token
+for GitHub Packages. To take a new version: build and pack it in
+stratadb (`cd client && npx tsc -p . && npm pack`), put the tarball in
+`vendor/` in place of the old one, and `npm install
+./vendor/<tarball>`.
+
 The test suite runs inside `workerd` through `@cloudflare/vitest-plugin`.
 The Artifacts binding is the local simulator, the Durable Object and the
 queue are real, and the `STRATADB` service binding is replaced by an
@@ -240,7 +247,7 @@ deploys are of the same commit, so the second changes nothing.
 | `src/ui/render.ts`                                                     | Server rendering of a page request                             |
 | `ui/client.ts`, `ui/vite.config.ts`                                    | The browser entry (hydration) and its build                    |
 | `public/ui/style.css`                                                  | The UI's stylesheet, served as a static asset                  |
-| `src/catalog/stratadb.ts`                                              | Typed stratadb HTTP client with conditions and retries         |
+| `src/catalog/stratadb.ts`                                              | The catalog's stratadb client, over `@wonbyte/stratadb-client` |
 | `src/catalog/model.ts`                                                 | Records and key layout                                         |
 | `src/catalog/catalog.ts`                                               | Every catalog read and write                                   |
 | `src/artifacts/repo-object.ts`                                         | Durable Object: token cache, event outbox and feed, push lock  |

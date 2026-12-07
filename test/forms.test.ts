@@ -3472,16 +3472,16 @@ describe("web UI forms", () => {
         count: number;
         starred: boolean;
         stargazers: string[];
-        next?: number | null;
+        next?: string | null;
       };
-    const starred = async (user: TestUser, before?: number) =>
+    const starred = async (user: TestUser, before?: string) =>
       (await (
         await call(
           "GET",
           `/api/user/starred${before === undefined ? "" : `?before=${before}`}`,
           { token: user.token },
         )
-      ).json()) as { repos: { fullName: string }[]; next: number | null };
+      ).json()) as { repos: { fullName: string }[]; next: string | null };
 
     expect(await gazers(owner.token)).toEqual({
       count: 0,
@@ -3501,12 +3501,12 @@ describe("web UI forms", () => {
         (await call("PUT", `/api/repos/${repo}/star`, { token: user.token }))
           .status,
       ).toBe(204);
-    expect(await gazers(writer.token)).toEqual({
-      count: 2,
-      starred: true,
-      stargazers: [owner.login, writer.login],
-      next: null,
-    });
+    // Newest first (two stars in one millisecond fall back to login order).
+    const both = await gazers(writer.token);
+    expect(both).toMatchObject({ count: 2, starred: true, next: null });
+    expect([...both.stargazers].sort()).toEqual(
+      [owner.login, writer.login].sort(),
+    );
     expect((await starred(writer)).repos.map((r) => r.fullName)).toEqual([
       repo,
     ]);

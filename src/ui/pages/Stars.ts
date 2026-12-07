@@ -15,7 +15,7 @@ export const StargazersPage = Html.component({
   props: Schema.Struct({
     owner: Schema.String,
     name: Schema.String,
-    before: Schema.optional(Schema.Number),
+    before: Schema.optional(Schema.String),
   }),
   model: Schema.Null,
   message: Schema.Never,
@@ -42,7 +42,7 @@ export const StargazersPage = Html.component({
     ],
     view: (h) => {
       const { owner, name, before } = h.props;
-      const href = (at: number | undefined) =>
+      const href = (at: string | undefined) =>
         AppRoute.Stargazers.href({
           params: { owner, name },
           search: { before: at },
@@ -83,7 +83,7 @@ export const StargazersPage = Html.component({
 
 export const StarsPage = Html.component({
   name: "StarsPage",
-  props: Schema.Struct({ before: Schema.optional(Schema.Number) }),
+  props: Schema.Struct({ before: Schema.optional(Schema.String) }),
   model: Schema.Null,
   message: Schema.Never,
   queries: {
@@ -98,7 +98,7 @@ export const StarsPage = Html.component({
     update: () => null,
     head: () => [Head.title("Your stars")],
     view: (h) => {
-      const href = (before: number | undefined) =>
+      const href = (before: string | undefined) =>
         AppRoute.Stars.href({ search: { before } });
       return h.section(
         h.h1("Your stars"),

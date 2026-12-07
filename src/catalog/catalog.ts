@@ -84,9 +84,9 @@ import {
   type ForkEntry,
   forkOrder,
   type ListedFork,
+  type ListedStar,
   type UserRecord,
   MAX_PASSKEYS_PER_USER,
-  MAX_STARS_PER_USER,
   MAX_AUTO_MERGES,
   MAX_NOTIFICATIONS,
   MAX_WORK_ITEMS,
@@ -1670,7 +1670,7 @@ export class Catalog {
       this.#db.delete(keys.repoTeams(repo)),
       this.#db.delete(keys.repoPushes(repo)),
       this.#deleteForks(repo),
-      this.#db.delete(keys.repoStars(repo)),
+      this.#deleteStars(repo),
       this.#db.delete(keys.repoWatchers(repo)),
     ]);
     await this.releaseRepoName(repo.owner, repo.name);
@@ -2762,12 +2762,115 @@ export class Catalog {
 
   // ---- stars ---------------------------------------------------------------
 
-  // The logins that starred a repository, oldest first. This list decides
-  // whether a user starred it; each user's own list is an index of it.
-  async getStargazers(repo: RepoRef): Promise<string[]> {
+  // One key per star under the repository (repoStar, plus repoStarOrder
+  // for newest-first pages and repoStarCount), all written in one commit:
+  // these decide whether a user starred it. Each user's index has one key
+  // per star too (userStarOrder, found by generation through userStarred);
+  // its entries may be stale, and readers skip and prune them.
+
+  // Whether a user starred a repository.
+  async isStarred(repo: RepoRef, login: string): Promise<boolean> {
+    await this.#moveStargazers(repo);
+    return (await this.#db.get(keys.repoStar(repo, login))) !== null;
+  }
+
+  // How many users starred a repository.
+  async countStars(repo: RepoRef): Promise<number> {
+    await this.#moveStargazers(repo);
     return (
-      parse<string[]>(await this.#db.get(keys.repoStars(repo)))?.value ?? []
+      parse<number>(await this.#db.get(keys.repoStarCount(repo)))?.value ?? 0
     );
+  }
+
+  // A page of a repository's stargazers, newest first, after the `before`
+  // cursor of the previous page. `next` is the cursor for the page after.
+  async listStargazers(
+    repo: RepoRef,
+    before: string | null,
+    limit: number,
+  ): Promise<{ logins: string[]; next: string | null }> {
+    await this.#moveStargazers(repo);
+    const prefix = keys.repoStarOrder(repo);
+    const page = await this.#db.list(prefix, {
+      limit,
+      ...(before === null ? {} : { after: `${prefix}${before}` }),
+    });
+    return {
+      logins: page.items.flatMap((item) =>
+        item.value === null ? [] : [item.value],
+      ),
+      next: page.next === null ? null : page.next.slice(prefix.length),
+    };
+  }
+
+  // Moves the list stargazers used to share (capped by its bytes) to
+  // per-star keys, once. The list kept no times: its order is kept, as
+  // stars long ago. Every write is guarded by the list's version, so a
+  // mover that falls behind another stops; the count and the list's
+  // deletion are one commit.
+  async #moveStargazers(repo: RepoRef): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const legacyKey = keys.repoStars(repo);
+      const legacy = parse<string[]>(await this.#db.get(legacyKey));
+      if (legacy === null) return;
+      const guard = { key: legacyKey, version: legacy.version };
+      const logins = [...new Set(legacy.value)];
+      const perCommit = MAX_TXN_WRITES / 2;
+      for (let start = 0; start < logins.length; start += perCommit) {
+        const chunk = logins.slice(start, start + perCommit);
+        const held = await Promise.all(
+          chunk.map((login) => this.#db.get(keys.repoStar(repo, login))),
+        );
+        const writes = chunk.flatMap((login, index) => {
+          if (held[index] !== null) return [];
+          const order = forkOrder(
+            new Date((start + index) * 1000).toISOString(),
+            login,
+          );
+          return [
+            { key: keys.repoStar(repo, login), value: order },
+            { key: `${keys.repoStarOrder(repo)}${order}`, value: login },
+          ];
+        });
+        if (writes.length > 0) await this.#db.commit([guard], writes);
+      }
+      const countKey = keys.repoStarCount(repo);
+      const count = await this.#db.get(countKey);
+      const total = await this.#countKeys(keys.repoStarPrefix(repo));
+      await this.#db.commit(
+        [guard, { key: countKey, version: count?.version ?? null }],
+        [
+          { key: countKey, value: String(total) },
+          { key: legacyKey, delete: true },
+        ],
+      );
+    });
+  }
+
+  // How many keys start with `prefix`.
+  async #countKeys(prefix: string): Promise<number> {
+    let total = 0;
+    let after: string | undefined;
+    do {
+      const page = await this.#db.list(prefix, {
+        limit: 1000,
+        values: false,
+        ...(after === undefined ? {} : { after }),
+      });
+      total += page.items.length;
+      after = page.next ?? undefined;
+    } while (after !== undefined);
+    return total;
+  }
+
+  // Deletes every key of a repository's stars.
+  async #deleteStars(repo: RepoRef): Promise<void> {
+    await Promise.all([
+      this.#deletePrefix(keys.repoStarPrefix(repo)),
+      this.#deletePrefix(keys.repoStarOrder(repo)),
+    ]);
+    await this.#db.delete(keys.repoStarCount(repo));
+    await this.#db.delete(keys.repoStars(repo));
   }
 
   // ---- forks ---------------------------------------------------------------
@@ -2858,13 +2961,17 @@ export class Catalog {
 
   // Deletes every key of a repository's forks list.
   async #deleteForks(repo: RepoRef): Promise<void> {
-    const prefix = keys.repoForkPrefix(repo);
+    await this.#deletePrefix(keys.repoForkPrefix(repo));
+    await this.#db.delete(keys.repoForks(repo));
+  }
+
+  // Deletes every key starting with `prefix`.
+  async #deletePrefix(prefix: string): Promise<void> {
     for (;;) {
       const page = await this.#db.list(prefix, { limit: 1000, values: false });
       await this.#deleteKeys(page.items.map((item) => item.key));
       if (page.next === null) break;
     }
-    await this.#db.delete(keys.repoForks(repo));
   }
 
   // Deletes keys of one hash tag, MAX_TXN_WRITES to a transaction.
@@ -2899,51 +3006,93 @@ export class Catalog {
     });
   }
 
-  async getUserStars(login: string): Promise<StarEntry[]> {
-    return (
-      parse<StarEntry[]>(await this.#db.get(keys.userStars(login)))?.value ?? []
-    );
+  // A page of a user's starred repositories, newest first, after the
+  // `before` cursor of the previous page. Entries may be stale.
+  async listUserStars(
+    login: string,
+    before: string | null,
+    limit: number,
+  ): Promise<{ entries: ListedStar[]; next: string | null }> {
+    await this.#moveUserStars(login);
+    const prefix = keys.userStarOrder(login);
+    const page = await this.#db.list(prefix, {
+      limit,
+      ...(before === null ? {} : { after: `${prefix}${before}` }),
+    });
+    return {
+      entries: page.items.flatMap((item) =>
+        item.value === null
+          ? []
+          : [
+              {
+                ...(JSON.parse(item.value) as StarEntry),
+                cursor: item.key.slice(prefix.length),
+              },
+            ],
+      ),
+      next: page.next === null ? null : page.next.slice(prefix.length),
+    };
   }
 
-  // Stars or unstars a repository for a user. The repository's list is
-  // the truth; the user's list is an index of it. A star writes the index
-  // first, where the user's limit is checked atomically, then the
-  // repository's list; an unstar the repository's list first, then the
-  // index. Either way a crash between the two leaves an index entry the
-  // repository does not list, which readers of the index skip and prune,
-  // and the next star or unstar repairs. Answers the repository's
-  // stargazers after the change.
+  // Stars or unstars a repository for a user. The repository's keys are
+  // the truth; the user's index follows them. A star writes the index
+  // first, then the repository's keys; an unstar the repository's keys
+  // first, then the index. Either way a crash between the two leaves an
+  // index entry the repository does not hold, which readers of the index
+  // skip and prune, and the next star or unstar repairs.
   async setStar(
     repo: RepoRef,
     login: string,
     starred: boolean,
     now = new Date(),
-  ): Promise<string[]> {
+  ): Promise<void> {
     if (starred) await this.#indexStar(repo, login, true, now);
-    const gazers = await withRetry(RETRIES, async () => {
-      const key = keys.repoStars(repo);
-      const current = parse<string[]>(await this.#db.get(key));
-      const names = current?.value ?? [];
-      if (names.includes(login) === starred) return names;
-      const next = starred
-        ? [...names, login]
-        : names.filter((name) => name !== login);
-      const text = JSON.stringify(next);
-      if (byteLength(text) > MAX_VALUE_BYTES)
-        throw new HttpError(
-          "unprocessable",
-          "this repository has as many stars as it can hold",
-        );
-      await this.#db.put(key, text, writeOptions(current));
-      return next;
-    }).catch(async (error: unknown) => {
+    try {
+      await this.#starRepo(repo, login, starred, now);
+    } catch (error) {
       // A star the repository refused leaves no index entry behind.
       if (starred)
         await this.#indexStar(repo, login, false, now).catch(() => undefined);
       throw error;
-    });
+    }
     if (!starred) await this.#indexStar(repo, login, false, now);
-    return gazers;
+  }
+
+  async #starRepo(
+    repo: RepoRef,
+    login: string,
+    starred: boolean,
+    now: Date,
+  ): Promise<void> {
+    await this.#moveStargazers(repo);
+    await withRetry(RETRIES, async () => {
+      const starKey = keys.repoStar(repo, login);
+      const countKey = keys.repoStarCount(repo);
+      const [star, count] = await Promise.all([
+        this.#db.get(starKey),
+        this.#db.get(countKey),
+      ]);
+      if ((star !== null) === starred) return;
+      const total = count === null ? 0 : Number(JSON.parse(count.value));
+      const reads = [
+        { key: starKey, version: star?.version ?? null },
+        { key: countKey, version: count?.version ?? null },
+      ];
+      if (star === null) {
+        const order = forkOrder(now.toISOString(), login);
+        await this.#db.commit(reads, [
+          { key: starKey, value: order },
+          { key: `${keys.repoStarOrder(repo)}${order}`, value: login },
+          { key: countKey, value: String(total + 1) },
+        ]);
+      } else {
+        await this.#db.commit(reads, [
+          { key: starKey, delete: true },
+          { key: `${keys.repoStarOrder(repo)}${star.value}`, delete: true },
+          { key: countKey, value: String(Math.max(0, total - 1)) },
+        ]);
+      }
+    });
   }
 
   // The pull requests waiting to merge on its own, site-wide.
@@ -3163,94 +3312,98 @@ export class Catalog {
     starred: boolean,
     now: Date,
   ): Promise<void> {
+    await this.#moveUserStars(login);
     await withRetry(RETRIES, async () => {
-      const key = keys.userStars(login);
-      const current = parse<StarEntry[]>(await this.#db.get(key));
-      const entries = current?.value ?? [];
       // By generation: an entry made before a rename is the same star.
-      const has = entries.some((entry) => entry.generation === repo.generation);
-      if (has === starred) return;
-      if (!starred) {
-        await this.#db.put(
-          key,
-          JSON.stringify(
-            entries.filter((entry) => entry.generation !== repo.generation),
-          ),
-          writeOptions(current),
-        );
-        return;
-      }
-      // Entries for repositories that are gone or replaced count for
-      // nothing: dropped here once the list is full.
-      const live =
-        entries.length < MAX_STARS_PER_USER
-          ? entries
-          : await this.#liveEntries(entries);
-      const next = [
-        ...live,
-        {
+      const lookupKey = keys.userStarred(login, repo.generation);
+      const lookup = await this.#db.get(lookupKey);
+      if ((lookup !== null) === starred) return;
+      const prefix = keys.userStarOrder(login);
+      if (lookup === null) {
+        const entry: StarEntry = {
           owner: repo.owner,
           name: repo.name,
           generation: repo.generation,
           at: now.toISOString(),
-        },
-      ];
-      const text = JSON.stringify(next);
-      if (
-        next.length > MAX_STARS_PER_USER ||
-        byteLength(text) > MAX_VALUE_BYTES
-      )
-        throw new HttpError(
-          "unprocessable",
-          `a user may star at most ${MAX_STARS_PER_USER} repositories`,
+        };
+        const order = forkOrder(entry.at, entry.generation);
+        await this.#db.commit(
+          [{ key: lookupKey, version: null }],
+          [
+            { key: lookupKey, value: order },
+            { key: `${prefix}${order}`, value: JSON.stringify(entry) },
+          ],
         );
-      await this.#db.put(key, text, writeOptions(current));
+      } else {
+        await this.#db.commit(
+          [{ key: lookupKey, version: lookup.version }],
+          [
+            { key: lookupKey, delete: true },
+            { key: `${prefix}${lookup.value}`, delete: true },
+          ],
+        );
+      }
     });
   }
 
-  // Entries whose repository still exists (found by generation, so one
-  // that moved counts).
-  async #liveEntries(
-    entries: readonly StarEntry[],
-    // States that count as gone besides deleting.
-    gone: readonly RepoRecord["state"][] = [],
-  ): Promise<StarEntry[]> {
-    const repos = await Promise.all(
-      entries.map((entry) =>
-        this.findRepo(entry.owner, entry.name, entry.generation),
-      ),
-    );
-    return entries.filter((entry, at) => {
-      const repo = repos[at];
-      return (
-        repo != null &&
-        repo.generation === entry.generation &&
-        repo.state !== "deleting" &&
-        !gone.includes(repo.state)
+  // Moves the list a user's stars used to share (capped at 250) to
+  // per-star keys, once, guarded by the list's version as for stargazers.
+  async #moveUserStars(login: string): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const legacyKey = keys.userStars(login);
+      const legacy = parse<StarEntry[]>(await this.#db.get(legacyKey));
+      if (legacy === null) return;
+      const guard = { key: legacyKey, version: legacy.version };
+      const byGeneration = new Map(
+        legacy.value.map((entry) => [entry.generation, entry]),
       );
+      const entries = [...byGeneration.values()];
+      const perCommit = MAX_TXN_WRITES / 2;
+      for (let start = 0; start < entries.length; start += perCommit) {
+        const chunk = entries.slice(start, start + perCommit);
+        const held = await Promise.all(
+          chunk.map((entry) =>
+            this.#db.get(keys.userStarred(login, entry.generation)),
+          ),
+        );
+        const writes = chunk.flatMap((entry, index) => {
+          if (held[index] !== null) return [];
+          const order = forkOrder(entry.at, entry.generation);
+          return [
+            { key: keys.userStarred(login, entry.generation), value: order },
+            {
+              key: `${keys.userStarOrder(login)}${order}`,
+              value: JSON.stringify(entry),
+            },
+          ];
+        });
+        if (writes.length > 0) await this.#db.commit([guard], writes);
+      }
+      await this.#db.commit([guard], [{ key: legacyKey, delete: true }]);
     });
   }
 
-  // Drops exactly these entries from a user's index (an entry written
-  // again since, with a new time, stays).
+  // Drops exactly these entries from a user's index (a repository starred
+  // again since has a new entry, which stays).
   async pruneUserStars(
     login: string,
-    stale: readonly StarEntry[],
+    stale: readonly ListedStar[],
   ): Promise<void> {
-    if (stale.length === 0) return;
-    await withRetry(RETRIES, async () => {
-      const key = keys.userStars(login);
-      const current = parse<StarEntry[]>(await this.#db.get(key));
-      if (current === null) return;
-      const next = current.value.filter(
-        (entry) =>
-          !stale.some((gone) => sameRepo(entry, gone) && gone.at === entry.at),
-      );
-      if (next.length === current.value.length) return;
-      await this.#db.put(key, JSON.stringify(next), {
-        ifMatch: current.version,
+    const prefix = keys.userStarOrder(login);
+    for (const entry of stale) {
+      await withRetry(RETRIES, async () => {
+        const lookupKey = keys.userStarred(login, entry.generation);
+        const lookup = await this.#db.get(lookupKey);
+        const current = lookup !== null && lookup.value === entry.cursor;
+        await this.#db.commit(
+          [{ key: lookupKey, version: lookup?.version ?? null }],
+          [
+            { key: `${prefix}${entry.cursor}`, delete: true },
+            ...(current ? [{ key: lookupKey, delete: true as const }] : []),
+          ],
+        );
       });
-    });
+    }
   }
 
   // ---- watching and notifications -------------------------------------------
@@ -4796,12 +4949,6 @@ function refuseDuplicate(
       "conflict",
       `pull request #${duplicate.number} already proposes ${head} into ${base}`,
     );
-}
-
-function sameRepo(a: RepoRef, b: RepoRef): boolean {
-  return (
-    a.owner === b.owner && a.name === b.name && a.generation === b.generation
-  );
 }
 
 function trimRuns(records: readonly CiRunRecord[]): CiRunRecord[] {

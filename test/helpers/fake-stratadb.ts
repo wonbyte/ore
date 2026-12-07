@@ -177,13 +177,16 @@ export class FakeStrataDb {
     const replay = this.#replayed(request, fingerprint);
     if (replay instanceof Response) return replay;
     if (replay !== null)
-      return new Response(null, {
-        status: 200,
-        headers: {
-          etag: `"${replay.version}"`,
-          "idempotent-replayed": "true",
+      return Response.json(
+        { key, outcome: "updated", version: replay.version },
+        {
+          status: 200,
+          headers: {
+            etag: `"${replay.version}"`,
+            "idempotent-replayed": "true",
+          },
         },
-      });
+      );
     const existing = this.#store.get(key);
     if (ifMatch !== null && existing?.version !== ifMatch)
       return error(412, "precondition_failed", "version mismatch");
@@ -192,10 +195,17 @@ export class FakeStrataDb {
     const version = ++this.#clock;
     this.#store.set(key, { value, version });
     this.#remember(request, fingerprint, version);
-    return new Response(null, {
-      status: existing === undefined ? 201 : 200,
-      headers: { etag: `"${version}"` },
-    });
+    return Response.json(
+      {
+        key,
+        outcome: existing === undefined ? "created" : "updated",
+        version,
+      },
+      {
+        status: existing === undefined ? 201 : 200,
+        headers: { etag: `"${version}"` },
+      },
+    );
   }
 
   #delete(key: string, request: Request): Response {

@@ -1264,7 +1264,7 @@ export class IssueComments extends Query.Service<IssueComments>()(
 export class GetStargazers extends Query.Service<GetStargazers>()(
   "ore/GetStargazers",
   {
-    args: { ...RepoArgs, before: Schema.optional(Schema.Number) },
+    args: { ...RepoArgs, before: Schema.optional(Schema.String) },
     success: Stargazers,
     error: ApiError,
     staleTime: "0 millis",
@@ -1275,7 +1275,7 @@ export class GetStargazers extends Query.Service<GetStargazers>()(
       const ore = yield* Ore;
       return ({ owner, name, before }) =>
         ore.get(
-          `${repoPath(owner, name)}/stargazers${query({ before: before?.toString() })}`,
+          `${repoPath(owner, name)}/stargazers${query({ before })}`,
           Stargazers,
         );
     }),
@@ -1573,7 +1573,7 @@ export class SearchSite extends Query.Service<SearchSite>()("ore/SearchSite", {
 export class ListStarred extends Query.Service<ListStarred>()(
   "ore/ListStarred",
   {
-    args: { before: Schema.optional(Schema.Number) },
+    args: { before: Schema.optional(Schema.String) },
     success: Starred,
     error: ApiError,
     staleTime: "0 millis",
@@ -1583,10 +1583,7 @@ export class ListStarred extends Query.Service<ListStarred>()(
     Effect.gen(function* () {
       const ore = yield* Ore;
       return ({ before }) =>
-        ore.get(
-          `/user/starred${query({ before: before?.toString() })}`,
-          Starred,
-        );
+        ore.get(`/user/starred${query({ before })}`, Starred);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

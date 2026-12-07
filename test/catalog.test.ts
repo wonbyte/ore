@@ -5,12 +5,7 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { Catalog } from "../src/catalog/catalog";
-import {
-  keys,
-  MAX_STARS_PER_USER,
-  type RepoRecord,
-  type UserRecord,
-} from "../src/catalog/model";
+import { keys, type RepoRecord, type UserRecord } from "../src/catalog/model";
 import { StrataClient, StrataConflict } from "../src/catalog/stratadb";
 import { HttpError } from "../src/errors";
 
@@ -372,47 +367,104 @@ describe("catalog", () => {
     ).rejects.toMatchObject({ status: 422 });
   });
 
-  it("keeps a user's stars within the limit, dropping gone ones first", async () => {
+  it("keeps one key per star, newest first, with a count", async () => {
     const owner = unique("o");
     await catalog.createUser(user(owner));
-    const live = await createRepo(repo(owner, "live"));
     const target = await createRepo(repo(owner, "target"));
-    const login = unique("fan");
-    const fill = (entries: object[]) =>
-      client.put(keys.userStars(login), JSON.stringify(entries));
-    const at = new Date().toISOString();
-    // A full list of stars on repositories that are gone: they make room.
-    await fill(
-      Array.from({ length: MAX_STARS_PER_USER }, (_, i) => ({
-        owner,
-        name: `gone${i}`,
-        generation: crypto.randomUUID(),
-        at,
-      })),
-    );
-    expect(await catalog.setStar(target, login, true)).toEqual([login]);
-    expect(await catalog.getUserStars(login)).toHaveLength(1);
-    // A full list that still stands refuses, and the repository's list is
-    // left as it was.
-    await catalog.setStar(target, login, false);
-    await fill(
-      Array.from({ length: MAX_STARS_PER_USER }, () => ({
-        owner,
-        name: "live",
-        generation: live.generation,
-        at,
-      })),
-    );
-    await expect(catalog.setStar(target, login, true)).rejects.toMatchObject({
-      status: 422,
-    });
-    expect(await catalog.getStargazers(target)).toEqual([]);
-    // Pruning drops only the exact entries seen.
-    await fill([{ owner, name: "live", generation: live.generation, at }]);
-    await catalog.pruneUserStars(login, [
-      { owner, name: "live", generation: live.generation, at: "earlier" },
+    const [a, b, c] = [unique("a"), unique("b"), unique("c")];
+    const at = (s: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, s));
+    await catalog.setStar(target, b, true, at(1));
+    await catalog.setStar(target, a, true, at(2));
+    await catalog.setStar(target, a, true, at(3));
+    await catalog.setStar(target, c, true, at(4));
+    expect(await catalog.countStars(target)).toBe(3);
+    const first = await catalog.listStargazers(target, null, 2);
+    expect(first.logins).toEqual([c, a]);
+    expect(first.next).not.toBeNull();
+    const second = await catalog.listStargazers(target, first.next, 2);
+    expect(second).toEqual({ logins: [b], next: null });
+    expect(await catalog.isStarred(target, a)).toBe(true);
+
+    await catalog.setStar(target, a, false);
+    await catalog.setStar(target, a, false);
+    expect(await catalog.isStarred(target, a)).toBe(false);
+    expect(await catalog.countStars(target)).toBe(2);
+    expect((await catalog.listStargazers(target, null, 10)).logins).toEqual([
+      c,
+      b,
     ]);
-    expect(await catalog.getUserStars(login)).toHaveLength(1);
+    // Each user's index follows, newest first, with no cap.
+    const indexed = await catalog.listUserStars(c, null, 10);
+    expect(indexed.entries.map((entry) => entry.generation)).toEqual([
+      target.generation,
+    ]);
+    expect((await catalog.listUserStars(a, null, 10)).entries).toEqual([]);
+
+    // Deleting the repository deletes every key of its stars.
+    await catalog.removeRepo(target);
+    expect(
+      (await client.list(keys.repoStarPrefix(target), { values: false })).items,
+    ).toEqual([]);
+    expect(
+      (await client.list(keys.repoStarOrder(target), { values: false })).items,
+    ).toEqual([]);
+    expect(await client.get(keys.repoStarCount(target))).toBeNull();
+  });
+
+  it("moves the lists stars used to share to their own keys", async () => {
+    const owner = unique("o");
+    await catalog.createUser(user(owner));
+    const target = await createRepo(repo(owner, "target"));
+    const logins = Array.from({ length: 20 }, (_, i) => unique(`g${i}`));
+    await client.put(keys.repoStars(target), JSON.stringify(logins));
+    // Oldest first in the list: newest first in the listing.
+    expect(await catalog.countStars(target)).toBe(20);
+    expect(await client.get(keys.repoStars(target))).toBeNull();
+    const all: string[] = [];
+    let before: string | null = null;
+    do {
+      const page: Awaited<ReturnType<typeof catalog.listStargazers>> =
+        await catalog.listStargazers(target, before, 7);
+      all.push(...page.logins);
+      before = page.next;
+    } while (before !== null);
+    expect(all).toEqual([...logins].reverse());
+    // A new star counts on from there.
+    await catalog.setStar(target, unique("late"), true);
+    expect(await catalog.countStars(target)).toBe(21);
+
+    // A user's list of more than the old cap of 250.
+    const fan = unique("fan");
+    const old = Array.from({ length: 260 }, (_, i) => ({
+      owner,
+      name: `gone${i}`,
+      generation: crypto.randomUUID(),
+      at: new Date(Date.UTC(2025, 0, 1, 0, 0, i)).toISOString(),
+    }));
+    await client.put(keys.userStars(fan), JSON.stringify(old));
+    await catalog.setStar(target, fan, true);
+    expect(await client.get(keys.userStars(fan))).toBeNull();
+    const page = await catalog.listUserStars(fan, null, 3);
+    expect(page.entries.map((entry) => entry.name)).toEqual([
+      "target",
+      "gone259",
+      "gone258",
+    ]);
+
+    // Pruning drops exactly the entries seen; a star given again since
+    // has a new entry, which stays.
+    const [, stale] = page.entries;
+    await catalog.pruneUserStars(fan, [stale!]);
+    expect(
+      (await catalog.listUserStars(fan, null, 2)).entries.map((e) => e.name),
+    ).toEqual(["target", "gone258"]);
+    const [mine] = page.entries;
+    await catalog.setStar(target, fan, false);
+    await catalog.setStar(target, fan, true, new Date(Date.now() + 1000));
+    await catalog.pruneUserStars(fan, [mine!]);
+    const now = await catalog.listUserStars(fan, null, 1);
+    expect(now.entries.map((e) => e.name)).toEqual(["target"]);
+    expect(now.entries[0]!.cursor).not.toBe(mine!.cursor);
   });
 
   it("keeps milestone indexes right when syncs run late or a milestone is gone", async () => {
