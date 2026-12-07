@@ -238,6 +238,37 @@ describe("auto-merge", () => {
     expect(await waiting(repo, number)).toBe(false);
   });
 
+  it("merges as soon as a required check finishes, without the sweep", async () => {
+    const { owner, author, repo, number, topic } = await fixture(0);
+    expect(
+      (
+        await call("PUT", `/api/repos/${repo}/branch-rules`, {
+          token: owner.token,
+          body: {
+            rules: [
+              { pattern: "main", requiredChecks: [`${owner.login}/lint`] },
+            ],
+          },
+        })
+      ).status,
+    ).toBe(200);
+    expect((await enable(author, repo, number)).status).toBe(200);
+    expect((await view(author, repo, number)).state).toBe("open");
+    // A finished check is an event like ore-ci's callback makes: the
+    // queue consumer retries the repository's waiting pull requests.
+    expect(
+      (
+        await call("PUT", `/api/repos/${repo}/commits/${topic}/checks/lint`, {
+          token: owner.token,
+          body: { conclusion: "success" },
+        })
+      ).status,
+    ).toBeLessThan(300);
+    await waitFor(async () =>
+      (await view(author, repo, number)).state === "merged" ? true : undefined,
+    );
+  });
+
   it("merges after a review clears the last blocker", async () => {
     const { owner, author, reviewer, name, repo, number } = await fixture();
     expect((await enable(author, repo, number)).status).toBe(200);

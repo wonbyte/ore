@@ -1,0 +1,90 @@
+// ore-ci's call back when a run finishes (docs/how-it-works.md, "CI").
+// ore-ci reaches this entrypoint over a service binding (ci/wrangler.jsonc,
+// ORE); it is not a route, so nothing on the Internet can call it.
+//
+// A finished run becomes an ore/ci check event on the repository's
+// outbox, so webhooks hear of it and the queue consumer retries the
+// repository's waiting auto-merges at once, instead of at the next
+// minute's sweep (which still catches anything this misses).
+
+import { WorkerEntrypoint } from "cloudflare:workers";
+import { ORE_CI } from "../api/checks";
+import { Catalog } from "../catalog/catalog";
+import { StrataClient } from "../catalog/stratadb";
+import type { CheckEvent } from "../events/check";
+import { requestLogger, type RequestLogger } from "../log";
+import { CI_RUN_ID, type CiRunFinished } from "./contract";
+
+export class CiCallback extends WorkerEntrypoint<Env> {
+  async runFinished(run: CiRunFinished): Promise<boolean> {
+    const logger = requestLogger(crypto.randomUUID());
+    const catalog = new Catalog(
+      new StrataClient(this.env.STRATADB, this.env.STRATADB_TOKEN, undefined, {
+        caller: "ci",
+      }),
+    );
+    return reportRunFinished(this.env, catalog, logger, run);
+  }
+}
+
+// Whether the run was taken: it must be one this repository recorded.
+export async function reportRunFinished(
+  env: Env,
+  catalog: Catalog,
+  logger: RequestLogger,
+  run: CiRunFinished,
+): Promise<boolean> {
+  if (
+    typeof run !== "object" ||
+    run === null ||
+    !CI_RUN_ID.test(run.id) ||
+    !/^[0-9a-f]{40}$/.test(run.sha) ||
+    (run.status !== "passed" && run.status !== "failed")
+  ) {
+    logger.warn("ci.callback_refused", { reason: "malformed" });
+    return false;
+  }
+  const repo = await catalog.getRepo(run.owner, run.name);
+  // Renamed or deleted since the run started: the sweep covers it.
+  if (repo === null || repo.artifactsName !== run.artifactsName) return false;
+  // A push mirror's run is not CI: it has no ore/ci check.
+  const recorded = (await catalog.listCiRuns(repo)).some(
+    (entry) =>
+      entry.id === run.id &&
+      entry.sha === run.sha &&
+      entry.trigger !== "mirror",
+  );
+  if (!recorded) {
+    logger.warn("ci.callback_refused", {
+      reason: "unknown run",
+      owner: repo.owner,
+      repo: repo.name,
+      run: run.id,
+    });
+    return false;
+  }
+  const event: CheckEvent = {
+    type: "check",
+    action: "updated",
+    owner: repo.owner,
+    repo: repo.name,
+    generation: repo.generation,
+    sha: run.sha,
+    check: ORE_CI,
+    status: "completed",
+    conclusion: run.status === "passed" ? "success" : "failure",
+    by: "ore-ci",
+    at: new Date().toISOString(),
+    requestId: logger.requestId,
+  };
+  await env.REPO_OBJECT.getByName(repo.artifactsName).enqueuePushEvents([
+    event,
+  ]);
+  logger.info("ci.run_finished", {
+    owner: repo.owner,
+    repo: repo.name,
+    run: run.id,
+    status: run.status,
+  });
+  return true;
+}

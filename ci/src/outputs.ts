@@ -13,6 +13,11 @@ import { MAX_CI_OUTPUT_BYTES } from "../../src/ci/contract";
 
 export const outputKey = (runId: string, step: string) =>
   `runs/${runId}/outputs/${step}.tar.gz`;
+// The tail of a running step's output, which it uploads every few
+// seconds (steps.ts) and the log route serves until the step ends.
+export const liveKey = (runId: string, step: string) =>
+  `runs/${runId}/live/${step}`;
+
 // Which upload the step's pass kept (records.ts).
 export const outputPinKey = (runId: string, step: string) =>
   `runs/${runId}/outputs/${step}.json`;
@@ -38,7 +43,7 @@ export function outputsCommand(paths: readonly string[]): string {
     `  echo "ore: the step's outputs are $ore_bytes bytes packed, over the limit of ${MAX_CI_OUTPUT_BYTES}"`,
     `  exit 1`,
     `fi`,
-    `if ! curl -fsS --retry 3 -X PUT -H "content-type: application/gzip" --upload-file ${archive} "$ORE_OUTPUTS_URL"; then`,
+    `if ! curl -fsS --retry 3 -X PUT -H "content-type: application/gzip" --upload-file ${archive} "$ore_outputs_url"; then`,
     `  echo "ore: the step's outputs could not be uploaded"`,
     `  exit 1`,
     `fi`,
@@ -103,22 +108,43 @@ export async function presign(input: PresignInput): Promise<string> {
 
 // The URL a step uploads its outputs to: R2's S3 endpoint for the
 // account, path-style, good for the step's whole life and its retry.
+export interface UploadEnv {
+  readonly CLOUDFLARE_ACCOUNT_ID: string;
+  readonly BACKUP_BUCKET_NAME: string;
+  readonly R2_ACCESS_KEY_ID: string;
+  readonly R2_SECRET_ACCESS_KEY: string;
+}
+
 export function outputsUrl(
-  env: {
-    readonly CLOUDFLARE_ACCOUNT_ID: string;
-    readonly BACKUP_BUCKET_NAME: string;
-    readonly R2_ACCESS_KEY_ID: string;
-    readonly R2_SECRET_ACCESS_KEY: string;
-  },
+  env: UploadEnv,
   runId: string,
   step: string,
   expiresSeconds: number,
   now = new Date(),
 ): Promise<string> {
+  return uploadUrl(env, outputKey(runId, step), expiresSeconds, now);
+}
+
+export function liveUrl(
+  env: UploadEnv,
+  runId: string,
+  step: string,
+  expiresSeconds: number,
+  now = new Date(),
+): Promise<string> {
+  return uploadUrl(env, liveKey(runId, step), expiresSeconds, now);
+}
+
+function uploadUrl(
+  env: UploadEnv,
+  key: string,
+  expiresSeconds: number,
+  now: Date,
+): Promise<string> {
   return presign({
     method: "PUT",
     host: `${env.CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com`,
-    path: `/${env.BACKUP_BUCKET_NAME}/${outputKey(runId, step)}`,
+    path: `/${env.BACKUP_BUCKET_NAME}/${key}`,
     region: "auto",
     accessKeyId: env.R2_ACCESS_KEY_ID,
     secretAccessKey: env.R2_SECRET_ACCESS_KEY,

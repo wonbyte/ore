@@ -101,10 +101,13 @@ export const getStepLog: ApiHandler = async (context) => {
   if (log === null) throw new HttpError("not_found", "no log for that step");
   // Output of commands from the repository: attacker-controlled text, so
   // served like repository contents (never rendered on ore's domain).
-  return new Response(log, {
+  // While the step runs it is the output so far: shown in the browser
+  // (still sandboxed, as plain text) so it can be reloaded.
+  return new Response(log.text, {
     headers: {
       "content-type": "text/plain; charset=utf-8",
-      "content-disposition": "attachment",
+      "content-disposition": log.live ? "inline" : "attachment",
+      ...(log.live ? { "x-ore-live": "true" } : {}),
       "content-security-policy": "default-src 'none'; sandbox",
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",

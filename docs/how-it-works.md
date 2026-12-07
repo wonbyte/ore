@@ -1258,8 +1258,25 @@ names files a step keeps once it passes (see "CI outputs" below), and
    values ore-ci reports in step logs are redacted.
 5. `ore-ci` records each step's start, outcome and the tail of its output
    (stdout and stderr together; a step prints at most its last 250 KB) in
-   R2, which the API serves. A run that could not start (an invalid
-   file, `ore-ci` unreachable) is still recorded, with the reason.
+   R2, which the API serves. While a step runs, it uploads the last 64 KB of
+   its output every 10 seconds (from the Sandbox, through a presigned URL
+   for that one object, as outputs do), and the run's page links it as
+   "Output so far". A step that names secrets, or holds source-control
+   credentials, has none: @cloudflare/ci redacts secrets only from what it
+   reports when a step ends. The upload URLs are taken out of the step's
+   environment before its command runs, and any signature that still
+   reaches its output is cut when the log is served. A run that could not
+   start (an invalid file, `ore-ci` unreachable) is still recorded, with
+   the reason.
+6. When a run ends, `ore-ci` tells ore at once through ore's `CiCallback`
+   entrypoint, a service binding that is not a route. Just before, it
+   records the result with the run, so ore-ci answers it as the run's
+   status while the Workflow is still finishing. ore checks the run is
+   one the repository recorded, then puts an `ore/ci` check event on
+   the repository's outbox: webhooks hear of it, and the queue consumer
+   retries the waiting auto-merges whose head the check was on (as it
+   does for any finished check) instead of leaving them to the next
+   minute's sweep, which still catches a report that was lost.
 
 ### CI matrix
 

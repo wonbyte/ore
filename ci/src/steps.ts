@@ -53,6 +53,10 @@ export const STEP_PATH =
 // command's output therefore goes to a file, and only its tail is printed.
 export const STEP_OUTPUT_BYTES = 250_000;
 
+// How often a running step uploads its output's tail, and how much.
+export const LIVE_SECONDS = 10;
+export const LIVE_BYTES = 64 * 1024;
+
 // The command a step runs: its own, in a subshell (so an `exit` inside it
 // still reaches the tail), with stdout and stderr together in a file, then
 // the tail of that file, then, if it passed, keeping its outputs
@@ -62,16 +66,40 @@ export const STEP_OUTPUT_BYTES = 250_000;
 // the runner's environment: @cloudflare/ci redacts every value of that
 // environment from the logs, and "20" is not a secret. They are checked
 // at the boundary to be characters the shell takes literally.
+//
+// With live output, a loop in the background uploads the file's tail
+// every LIVE_SECONDS while the command runs; its own output goes nowhere,
+// so the step does not wait on it.
+//
+// The upload URLs are moved out of the environment before the command
+// runs (`env` or `printenv` in a step does not show them; they stay in
+// unexported shell variables for ore's own lines), and the live loop
+// stops at the command's deadline even if the shell is killed without
+// reaching the end, so a hung attempt cannot write over its retry's.
 export function boundedCommand(
   run: string,
   outputs: readonly string[] = [],
   env: Readonly<Record<string, string>> = {},
+  live = false,
+  deadlineSeconds = 3600,
 ): string {
   return [
     ...Object.entries(env).map(([name, value]) => `export ${name}='${value}'`),
+    `ore_outputs_url="\${ORE_OUTPUTS_URL:-}"; unset ORE_OUTPUTS_URL`,
+    `ore_live_url="\${ORE_LIVE_URL:-}"; unset ORE_LIVE_URL`,
+    ...(live
+      ? [
+          `: > /tmp/ore-step-output`,
+          `ore_live_end=$(( $(date +%s) + ${deadlineSeconds} ))`,
+          `( while [ "$(date +%s)" -lt "$ore_live_end" ] && sleep ${LIVE_SECONDS}; do tail -c ${LIVE_BYTES} /tmp/ore-step-output | curl -fsS -m 20 -X PUT -H "content-type: text/plain; charset=utf-8" --data-binary @- "$ore_live_url"; done ) >/dev/null 2>&1 &`,
+          `ore_live=$!`,
+          `trap 'kill $ore_live 2>/dev/null' EXIT TERM INT`,
+        ]
+      : []),
     `( ${run}`,
     `) > /tmp/ore-step-output 2>&1`,
     `ore_status=$?`,
+    ...(live ? [`kill $ore_live 2>/dev/null`] : []),
     `tail -c ${STEP_OUTPUT_BYTES} /tmp/ore-step-output`,
     ...(outputs.length === 0
       ? []
@@ -83,11 +111,15 @@ export function boundedCommand(
 // A step's runner: its command, cache and timeout, and the secrets it
 // names as environment variables (@cloudflare/ci redacts these values from
 // the output previews and failure messages it reports).
-// A step with outputs also gets ORE_OUTPUTS_URL, where they go.
+// A step with outputs also gets ORE_OUTPUTS_URL, where they go, and one
+// with live output ORE_LIVE_URL. A step that names secrets has no live
+// output: @cloudflare/ci redacts them only from what it reports at the
+// end, and the live tail is the command's own output.
 export function runnerOptions(
   spec: CiStepSpec,
   secrets: Readonly<Record<string, string>> = {},
   outputsUrl?: string,
+  liveUrl?: string,
 ): RunnerOptions {
   const outputs = spec.outputs ?? [];
   const timeoutMs =
@@ -99,6 +131,12 @@ export function runnerOptions(
       throw new Error(`step ${spec.name}: no place for its outputs`);
     env["ORE_OUTPUTS_URL"] = outputsUrl;
   }
+  // Nor one with source-control credentials (ARTIFACTS_TOKEN).
+  const live =
+    liveUrl !== undefined &&
+    (spec.secrets ?? []).length === 0 &&
+    spec.sourceControl !== true;
+  if (live) env["ORE_LIVE_URL"] = liveUrl;
   for (const name of spec.secrets ?? []) {
     const value = secrets[name];
     if (value === undefined)
@@ -107,7 +145,13 @@ export function runnerOptions(
   }
   return {
     name: spec.name,
-    command: boundedCommand(spec.run, outputs, spec.env),
+    command: boundedCommand(
+      spec.run,
+      outputs,
+      spec.env,
+      live,
+      Math.ceil(timeoutMs / 1000),
+    ),
     ...(spec.sourceControl === true ? { sourceControlCredentials: true } : {}),
     env,
     ...(spec.cache !== undefined ? { cache: { inputs: [...spec.cache] } } : {}),

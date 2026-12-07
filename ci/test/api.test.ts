@@ -8,6 +8,8 @@ import {
   type WorkflowState,
 } from "../src/api";
 import {
+  markResult,
+  markRestart,
   recordStepEnd,
   recordStepStart,
   type RecordBucket,
@@ -432,6 +434,82 @@ describe("restarting runs", () => {
     expect((await call("GET", `/runs/${ID}/steps/nope/output`)).status).toBe(
       404,
     );
+  });
+
+  it("serves a running step's output so far, from this run of it", async () => {
+    const { bucket, call, instances } = setup();
+    instances.set(ID, new FakeInstance("running"));
+    await recordStepStart(bucket, ID, "test", new Date("2026-12-02T00:00:00Z"));
+    // Nothing uploaded yet.
+    expect((await call("GET", `/runs/${ID}/steps/test/log`)).status).toBe(404);
+    // A tail left by an earlier run of the step: not this one's.
+    bucket.objects.set(`runs/${ID}/live/test`, "old");
+    bucket.uploaded.set(
+      `runs/${ID}/live/test`,
+      new Date("2026-12-01T00:00:00Z"),
+    );
+    expect((await call("GET", `/runs/${ID}/steps/test/log`)).status).toBe(404);
+    bucket.objects.set(`runs/${ID}/live/test`, "3 passing so far");
+    bucket.uploaded.set(
+      `runs/${ID}/live/test`,
+      new Date("2026-12-02T00:00:10Z"),
+    );
+    const live = await call("GET", `/runs/${ID}/steps/test/log`);
+    expect(live.headers.get("x-ore-live")).toBe("true");
+    expect(await live.text()).toBe("3 passing so far");
+    // The run view says so, for the page's link.
+    const running = (await (await call("GET", `/runs/${ID}`)).json()) as {
+      steps: { name: string; live?: boolean }[];
+    };
+    expect(running.steps).toEqual([
+      expect.objectContaining({ name: "test", live: true }),
+    ]);
+    // A signature the step printed is cut.
+    bucket.objects.set(
+      `runs/${ID}/live/test`,
+      "curl https://r2/x?X-Amz-Credential=AK%2Fauto&X-Amz-Signature=" +
+        "a".repeat(64),
+    );
+    const cut = await (await call("GET", `/runs/${ID}/steps/test/log`)).text();
+    expect(cut).not.toContain("aaaa");
+    expect(cut).not.toContain("AK%2F");
+    expect(cut).toContain("X-Amz-Signature=[REDACTED]");
+    // Something far larger than the loop writes is not served.
+    bucket.objects.set(`runs/${ID}/live/test`, "x".repeat(200 * 1024));
+    expect((await call("GET", `/runs/${ID}/steps/test/log`)).status).toBe(404);
+    bucket.objects.set(`runs/${ID}/live/test`, "3 passing so far");
+    // Once it ends, the reported log, unmarked.
+    await recordStepEnd(
+      bucket,
+      ID,
+      "test",
+      "passed",
+      {
+        cacheHit: false,
+        durationMs: 20_000,
+        logs: { stdout: "done", stderr: "" },
+      },
+      new Date("2026-12-02T00:00:20Z"),
+    );
+    const done = await call("GET", `/runs/${ID}/steps/test/log`);
+    expect(done.headers.get("x-ore-live")).toBeNull();
+    expect(await done.text()).toContain("done");
+  });
+
+  it("answers a reported result while the Workflow finishes", async () => {
+    const { bucket, call, instances } = setup();
+    instances.set(ID, new FakeInstance("running"));
+    const status = async () =>
+      ((await (await call("GET", `/runs/${ID}`)).json()) as { status: string })
+        .status;
+    expect(await status()).toBe("running");
+    await markResult(bucket, ID, "passed", new Date("2026-12-02T00:01:00Z"));
+    expect(await status()).toBe("passed");
+    // A restart after it: the new attempt has no result yet.
+    await markRestart(bucket, ID, new Date("2026-12-02T00:02:00Z"));
+    expect(await status()).toBe("running");
+    await markResult(bucket, ID, "failed", new Date("2026-12-02T00:03:00Z"));
+    expect(await status()).toBe("failed");
   });
 
   it("refuses outputs with a cache, secrets or unsafe paths", async () => {

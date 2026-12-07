@@ -140,6 +140,20 @@ describe("bounded step output", () => {
     expect(big.stdout.trimEnd().endsWith("the-end")).toBe(true);
   });
 
+  it("hides the upload URLs from the command's environment", async () => {
+    const { spawnSync } = await import("node:child_process");
+    const run = spawnSync("sh", ["-c", boundedCommand("env")], {
+      encoding: "utf8",
+      env: {
+        PATH: process.env["PATH"] ?? "",
+        ORE_LIVE_URL: "https://example/live?X-Amz-Signature=abc",
+        ORE_OUTPUTS_URL: "https://example/upload?X-Amz-Signature=def",
+      } as unknown as NodeJS.ProcessEnv,
+    });
+    expect(run.status).toBe(0);
+    expect(run.stdout).not.toContain("example");
+  });
+
   it("keeps stderr, failures and an exit inside the command", async () => {
     const failed = await sh(boundedCommand("echo out; echo err >&2; exit 3"));
     expect(failed.status).toBe(3);
@@ -160,7 +174,7 @@ describe("a step's outputs", () => {
     expect(command).toContain(
       "tar -czf /tmp/ore-outputs.tar.gz -- dist coverage/*.json",
     );
-    expect(command).toContain('"$ORE_OUTPUTS_URL"');
+    expect(command).toContain('"$ore_outputs_url"');
     expect(command.trimEnd().endsWith("exit $ore_status")).toBe(true);
     expect(boundedCommand("true")).not.toContain("tar ");
   });
@@ -233,8 +247,54 @@ describe("a matrix step's values", () => {
       env: { MATRIX_NODE: "20" },
     });
     expect(options.env).toEqual({ PATH: STEP_PATH });
-    expect(
-      options.command.startsWith("export MATRIX_NODE='20'\n( npm test"),
-    ).toBe(true);
+    expect(options.command.startsWith("export MATRIX_NODE='20'\n")).toBe(true);
+    expect(options.command).toContain("\n( npm test");
+  });
+});
+
+describe("live output", () => {
+  it("uploads the tail while the command runs, then stops", () => {
+    const options = runnerOptions(
+      { name: "test", run: "npm test", timeoutMinutes: 5 },
+      {},
+      undefined,
+      "https://example/live",
+    );
+    expect(options.env).toMatchObject({ ORE_LIVE_URL: "https://example/live" });
+    const command = options.command;
+    const loop = command.indexOf("while [");
+    expect(loop).toBeGreaterThan(-1);
+    expect(loop).toBeLessThan(command.indexOf("( npm test"));
+    // Its own output goes nowhere, so the step never waits on it.
+    expect(command).toContain("done ) >/dev/null 2>&1 &");
+    expect(command.lastIndexOf("kill $ore_live")).toBeGreaterThan(
+      command.indexOf("ore_status=$?"),
+    );
+    // A shell that is killed first stops it too, and it stops by itself
+    // at the command's deadline.
+    expect(command).toContain("trap 'kill $ore_live 2>/dev/null' EXIT");
+    expect(command).toContain("ore_live_end=$(( $(date +%s) + 300 ))");
+  });
+
+  it("is never on for a step with source-control credentials", () => {
+    const options = runnerOptions(
+      { name: "tag", run: "git push", timeoutMinutes: 5, sourceControl: true },
+      {},
+      undefined,
+      "https://example/live",
+    );
+    expect(options.env?.["ORE_LIVE_URL"]).toBeUndefined();
+    expect(options.command).not.toContain("while [");
+  });
+
+  it("is never on for a step with secrets", () => {
+    const options = runnerOptions(
+      { name: "deploy", run: "deploy", timeoutMinutes: 5, secrets: ["T"] },
+      { T: "hush" },
+      undefined,
+      "https://example/live",
+    );
+    expect(options.env?.["ORE_LIVE_URL"]).toBeUndefined();
+    expect(options.command).not.toContain("while [");
   });
 });

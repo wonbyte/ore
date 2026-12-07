@@ -71,7 +71,7 @@ export class StrataConflict extends Error {
 }
 
 // What a request to stratadb is for; see the module comment.
-export type StrataCaller = "web" | "queue" | "cron";
+export type StrataCaller = "web" | "queue" | "cron" | "ci";
 
 export const MAX_KEY_BYTES = 512;
 export const MAX_VALUE_BYTES = 65_536;

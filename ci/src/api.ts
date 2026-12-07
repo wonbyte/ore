@@ -30,6 +30,7 @@ import {
   listStepsWithOutputs,
   markRestart,
   readStepLog,
+  readResult,
   readStepOutput,
   type RecordBucket,
 } from "./records";
@@ -105,8 +106,12 @@ export async function handle(
       if (!CI_STEP_NAME.test(step)) return error(404, "no such step");
       const log = await readStepLog(deps.bucket, id, step);
       if (log === null) return error(404, "no log for that step");
-      return new Response(log, {
-        headers: { "content-type": "text/plain; charset=utf-8" },
+      return new Response(log.text, {
+        headers: {
+          "content-type": "text/plain; charset=utf-8",
+          // The step is still running: this is its output so far.
+          ...(log.live ? { "x-ore-live": "true" } : {}),
+        },
       });
     }
     if (parts.length === 5 && parts[2] === "steps" && parts[4] === "output") {
@@ -265,7 +270,13 @@ async function summarize(
   const instance = await deps.instance(id);
   if (instance === null) return null;
   const state = await instance.status();
-  const status = runStatus(state.status);
+  let status = runStatus(state.status);
+  // The pipeline has reported its result and is finishing: that is the
+  // status (ore asks the moment the report reaches it).
+  if (status === "running") {
+    const result = await readResult(deps.bucket, id);
+    if (result !== null) status = result;
+  }
   return status === "failed" && state.error !== undefined
     ? { id, status, error: state.error.message }
     : { id, status };

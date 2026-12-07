@@ -10,7 +10,9 @@
 //   POST /runs                         CiStartRequest -> CiStartResponse
 //   POST /runs/status                  { ids } -> { runs: CiRunSummary[] }
 //   GET  /runs/:id                     -> CiRunView
-//   GET  /runs/:id/steps/:step/log     -> text/plain (tail of stdout, stderr)
+//   GET  /runs/:id/steps/:step/log     -> text/plain (tail of stdout, stderr;
+//                                         while it runs, its output so far,
+//                                         marked x-ore-live: true)
 //   GET  /runs/:id/steps/:step/output  -> application/gzip (the step's
 //                                         outputs, once it passed)
 //   POST /runs/:id/restart             -> CiStartResponse; 409 while the run
@@ -70,6 +72,17 @@ export interface CiStartRequest {
   readonly key?: string;
 }
 
+// What ore-ci tells ore when a run ends (ore's CiCallback entrypoint,
+// src/ci/callback.ts): the run, and the repository as the run named it.
+export interface CiRunFinished {
+  readonly id: string;
+  readonly artifactsName: string;
+  readonly owner: string;
+  readonly name: string;
+  readonly sha: string;
+  readonly status: "passed" | "failed";
+}
+
 export interface CiStartResponse {
   readonly id: string;
   // False when the run already existed. A run is identified by the
@@ -102,6 +115,8 @@ export interface CiStepRecord {
   readonly error?: string;
   // The step's outputs, when it passed with some kept.
   readonly output?: { readonly bytes: number };
+  // A running step with output so far (the log route serves it).
+  readonly live?: boolean;
 }
 
 export interface CiRunView extends CiRunSummary {
