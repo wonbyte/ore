@@ -229,6 +229,9 @@ describe("releases", () => {
     expect(download.headers.get("content-disposition")).toBe(
       "attachment; filename*=UTF-8''ore%20x.tar",
     );
+    expect(download.headers.get("content-security-policy")).toBe(
+      "default-src 'none'; sandbox",
+    );
     expect(new Uint8Array(await download.arrayBuffer())).toEqual(bytes);
     // The repository is private: no shared cache keeps it.
     expect(download.headers.get("cache-control")).toBe("private, no-store");

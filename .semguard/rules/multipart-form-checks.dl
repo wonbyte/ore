@@ -1,0 +1,23 @@
+% A handler that reads a multipart form checks it first.
+%
+% Multipart form posts (uploads) bypass formRoute, which checks every other
+% form, so the handler that calls `request.formData()` makes the same
+% checks itself: the post comes from ore's own page (`sameOrigin`), a
+% session signs it (`sessionAndOwner`), its `csrf` field matches the
+% session's token (`csrfToken`, compared with `safeEqual`), and its
+% declared `content-length` is checked before the body is read.
+% src/api/forms.ts, uploadReleaseAsset and uploadFiles.
+
+reads_form(W, File, Line) :-
+  ts:expr(_, W, call, formData, File, Line),
+  startsWith(File, "src/").
+
+calls(W, Fn) :- ts:expr(_, W, call, Fn, _, _).
+reads_length(W) :- ts:expr(_, W, string, "content-length", _, _).
+
+needed(sameOrigin). needed(sessionAndOwner). needed(csrfToken). needed(safeEqual).
+
+found(File, Line, Fn) :- reads_form(W, File, Line), needed(Fn), !calls(W, Fn).
+found(File, Line, "content-length") :- reads_form(W, File, Line), !reads_length(W).
+
+found(File, Line, Missing)

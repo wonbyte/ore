@@ -1,0 +1,6 @@
+# The ore rules over small examples: scripts/semguard-fixture.sh checks
+# that each finds exactly what expected.txt lists.
+
+[rules]
+packs = []
+dir = "../rules"

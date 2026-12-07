@@ -14,7 +14,8 @@
     "typecheck": "tsc && tsc -p test && tsc -p ui",
     "format": "prettier --write .",
     "test": "npm run build:ui && vitest run",
-    "check": "wrangler types --check && tsc && tsc -p test && tsc -p ui && prettier --check . && npm run build:ui && vitest run && npm --prefix ci run check",
+    "check": "wrangler types --check && tsc && tsc -p test && tsc -p ui && prettier --check . && npm run build:ui && vitest run && npm --prefix ci run check && npm run semguard",
+    "semguard": "scripts/semguard.sh check",
     "build:ui": "vite build -c ui/vite.config.ts --logLevel warn"
   },
   "devDependencies": {

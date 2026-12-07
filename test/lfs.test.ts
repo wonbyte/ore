@@ -122,6 +122,10 @@ describe("git lfs", () => {
     expect(action).toBeDefined();
     const got = await send(action!, "GET");
     expect(got.status).toBe(200);
+    // Sandboxed, should a browser render the bytes.
+    expect(got.headers.get("content-security-policy")).toBe(
+      "default-src 'none'; sandbox",
+    );
     expect(new Uint8Array(await got.arrayBuffer())).toEqual(content);
   });
 
