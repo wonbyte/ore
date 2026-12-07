@@ -102,6 +102,14 @@ export interface UserRecord {
   // one conditional write, which no concurrent request can race. Absent
   // until the first revoke-all.
   readonly tokensValidFrom?: string;
+  // Set by a site administrator (src/api/admin.ts): every credential the
+  // user held was revoked then (tokensValidFrom), and new ones come only
+  // from an administrator restoring the account.
+  // Nothing signs in while it is set (src/auth/principal.ts).
+  readonly suspended?: { readonly at: string; readonly by: string };
+  // In the directory of users ({ore:directory}), which the admin page
+  // lists. Accounts from before the directory join on their next request.
+  readonly listed?: true;
 }
 
 // An invitation to join ore (src/api/invites.ts). Every invitation is a
@@ -1273,6 +1281,11 @@ export const keys = {
   // A GitHub account that has joined ore (its numeric id), kept when it
   // is unlinked: open sign-up makes one account per GitHub account.
   githubJoined: (id: string) => `{ore:invites}:github:${id}`,
+  // The directory of users, for the admin page: one key per user under
+  // one hash tag, read with a prefix listing. Written when a user is made
+  // and at each sign-in (so users from before it fill in).
+  directoryUser: (login: string) => `{ore:directory}:user:${login}`,
+  directoryPrefix: () => "{ore:directory}:user:",
   ownerRepos: (name: string) => `{ore:owner:${name}}:repos`,
   orgProfile: (name: string) => `{ore:org:${name}}:profile`,
   orgMembers: (name: string) => `{ore:org:${name}}:members`,

@@ -89,6 +89,14 @@ export const AppRoute = Route.union({
       done: Schema.optional(Schema.String),
     },
   }),
+  // Site administration: status and users (site administrators only).
+  Admin: Route.make("/settings/admin", {
+    search: {
+      error: Schema.optional(Schema.String),
+      done: Schema.optional(Schema.String),
+      after: Schema.optional(Schema.String),
+    },
+  }),
   // The viewer's saved replies.
   SavedReplies: Route.make("/settings/replies", {
     search: {

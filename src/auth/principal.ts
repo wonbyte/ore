@@ -60,6 +60,9 @@ export async function authenticate(
   if (user === null) throw unauthorized("token belongs to a deleted user");
   if (isRevokedBy(pat, user.tokensValidFrom))
     throw unauthorized("revoked token");
+  if (user.suspended !== undefined) throw unauthorized("suspended account");
+  // Accounts from before the directory of users join it here, once.
+  await catalog.ensureListed(user);
   return { user, pat };
 }
 
@@ -71,7 +74,21 @@ export async function authenticate(
 // `/<owner>/<name>/number/<n>` (issues.numberPage).
 const NUMBER_REDIRECT = /^\/[^/]+\/[^/]+\/number\/[^/]+$/;
 
+// A suspended account's sessions let nothing in, whichever way they
+// began.
 async function sessionPrincipal(
+  request: Request,
+  catalog: Catalog,
+  pepper: string,
+  now: Date,
+): Promise<Principal | null> {
+  const principal = await anySessionPrincipal(request, catalog, pepper, now);
+  if (principal === null || principal.user.suspended !== undefined) return null;
+  await catalog.ensureListed(principal.user);
+  return principal;
+}
+
+async function anySessionPrincipal(
   request: Request,
   catalog: Catalog,
   pepper: string,

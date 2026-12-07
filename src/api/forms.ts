@@ -55,6 +55,7 @@ import * as passkeys from "./passkeys";
 import * as totp from "./totp";
 import * as invites from "./invites";
 import * as email from "./email";
+import * as admin from "./admin";
 import { readForm, redirect, sameOrigin } from "./session";
 
 // Room for an issue body (32 KiB) URL-encoded, with the other fields.
@@ -1780,6 +1781,8 @@ function flashCookie(url: URL, value: string, maxAge: number): string {
 
 // A sealed "minted" secret that is an invitation link, not a token.
 const INVITE_SCOPE = "invitation";
+// One that is another user's token, from restoring them: "restored:<login>".
+const RESTORED_SCOPE = "restored:";
 
 interface Minted {
   readonly token: string;
@@ -1905,6 +1908,20 @@ export const showNewToken: ApiHandler = async (context) => {
       cleared,
       "Invitation link",
     );
+  if (minted.scope.startsWith(RESTORED_SCOPE)) {
+    const login = minted.scope.slice(RESTORED_SCOPE.length);
+    return tokenPage(
+      `<p>${escapeHtml(login)} is restored. This admin-scoped token is their way back in: send it to them over a channel you trust. It works ${
+        minted.expiresAt === null
+          ? "until revoked"
+          : `until ${escapeHtml(minted.expiresAt.slice(0, 10))}`
+      }; they should make their own tokens and revoke it.</p>
+<p><input class="token" readonly aria-label="Token for ${escapeHtml(login)}" value="${escapeHtml(minted.token)}"></p>
+<p class="muted">ore shows it only this once.</p>`,
+      cleared,
+      `Token for ${escapeHtml(login)}`,
+    );
+  }
   const expires =
     minted.expiresAt === null
       ? "does not expire"
@@ -2007,6 +2024,49 @@ export const revokeInvite = formRoute({
   body: () => ({}),
   back: () => "/settings",
   done: () => "/settings?done=invite-revoked",
+});
+
+// The admin page (src/api/admin.ts), /settings/admin.
+export const setSiteAdmin = formRoute({
+  handler: admin.updateAdminUser,
+  body: (form) => ({ siteAdmin: form.get("siteAdmin") === "true" }),
+  back: () => "/settings/admin",
+  done: () => "/settings/admin?done=site-admin",
+});
+
+export const suspendUser = formRoute({
+  handler: admin.suspendUser,
+  body: () => ({}),
+  back: () => "/settings/admin",
+  done: () => "/settings/admin?done=suspended",
+});
+
+// Restoring answers a new token for the user, shown once to the
+// administrator to hand over.
+export const restoreUser = formRoute({
+  handler: admin.restoreUser,
+  body: () => ({}),
+  back: () => "/settings/admin",
+  done: () => NEW_TOKEN_PATH,
+  respond: async (answer, context, sessionId) => {
+    const restored = answer as {
+      token?: unknown;
+      expiresAt?: unknown;
+      user?: { login?: unknown };
+    } | null;
+    const login =
+      typeof restored?.user?.login === "string" ? restored.user.login : "";
+    const sealed = await sealMinted(context.env.PAT_PEPPER, sessionId, {
+      token: typeof restored?.token === "string" ? restored.token : "",
+      scope: `${RESTORED_SCOPE}${login}`,
+      expiresAt:
+        typeof restored?.expiresAt === "string" ? restored.expiresAt : null,
+    });
+    return redirect(
+      NEW_TOKEN_PATH,
+      flashCookie(context.url, sealed, NEW_TOKEN_SECONDS),
+    );
+  },
 });
 
 // Email (src/api/email.ts), on /settings.

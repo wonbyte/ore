@@ -98,13 +98,17 @@ describe("stratadb retries", () => {
     };
     await catalog.createUser(user);
     expect(await catalog.getUser(login)).toMatchObject({ login });
-    // The name reservation and the profile: two writes, each sent twice
-    // under one key.
+    // The name reservation, the profile and the directory entry: three
+    // writes, each sent twice under one key.
     const puts = sent.filter((each) => each.method === "PUT");
-    expect(puts).toHaveLength(4);
+    expect(puts).toHaveLength(6);
     expect(puts[1]!.key).toBe(puts[0]!.key);
     expect(puts[3]!.key).toBe(puts[2]!.key);
-    expect(puts[2]!.key).not.toBe(puts[0]!.key);
+    expect(puts[5]!.key).toBe(puts[4]!.key);
+    expect(new Set([puts[0]!.key, puts[2]!.key, puts[4]!.key]).size).toBe(3);
+    expect(await catalog.listDirectory(undefined, 1000)).toMatchObject({
+      logins: expect.arrayContaining([login]),
+    });
   });
 
   it("replays a commit whose answer was lost, and retries one never applied", async () => {
