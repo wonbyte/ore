@@ -21,7 +21,22 @@ class FakeBucket implements RecordBucket {
   }
   async get(key: string) {
     const value = this.objects.get(key);
-    return value === undefined ? null : { text: async () => value };
+    return value === undefined
+      ? null
+      : {
+          text: async () => value,
+          body: new Response(value).body as ReadableStream,
+        };
+  }
+  readonly uploaded = new Map<string, Date>();
+  async head(key: string) {
+    const value = this.objects.get(key);
+    return value === undefined
+      ? null
+      : {
+          size: new TextEncoder().encode(value).length,
+          uploaded: this.uploaded.get(key) ?? new Date(),
+        };
   }
   // Pages of two, to exercise the cursor.
   async list({ prefix, cursor }: { prefix: string; cursor?: string }) {
@@ -360,6 +375,74 @@ describe("restarting runs", () => {
         }
       ).steps,
     ).toHaveLength(1);
+  });
+  it("serves a passed step's outputs from this attempt only", async () => {
+    const { bucket, call, instances } = setup();
+    instances.set(ID, new FakeInstance("complete"));
+    const pass = async (step: string, at: string) => {
+      await recordStepStart(bucket, ID, step, new Date(at));
+      await recordStepEnd(
+        bucket,
+        ID,
+        step,
+        "passed",
+        { cacheHit: false, durationMs: 1000, logs: { stdout: "", stderr: "" } },
+        new Date(new Date(at).getTime() + 1000),
+      );
+    };
+    await pass("build", "2026-12-02T00:00:00Z");
+    await pass("test", "2026-12-02T00:00:00Z");
+    bucket.objects.set(`runs/${ID}/outputs/build.tar.gz`, "packed");
+    bucket.uploaded.set(
+      `runs/${ID}/outputs/build.tar.gz`,
+      new Date("2026-12-02T00:00:00.500Z"),
+    );
+    // Left by an attempt before this step started: not this attempt's.
+    bucket.objects.set(`runs/${ID}/outputs/test.tar.gz`, "stale");
+    bucket.uploaded.set(
+      `runs/${ID}/outputs/test.tar.gz`,
+      new Date("2026-12-01T00:00:00Z"),
+    );
+    const view = (await (await call("GET", `/runs/${ID}`)).json()) as {
+      steps: { name: string; output?: { bytes: number } }[];
+    };
+    expect(view.steps.find((step) => step.name === "build")?.output).toEqual({
+      bytes: 6,
+    });
+    expect(
+      view.steps.find((step) => step.name === "test")?.output,
+    ).toBeUndefined();
+    const output = await call("GET", `/runs/${ID}/steps/build/output`);
+    expect(output.headers.get("content-type")).toBe("application/gzip");
+    expect(await output.text()).toBe("packed");
+    expect((await call("GET", `/runs/${ID}/steps/test/output`)).status).toBe(
+      404,
+    );
+    expect((await call("GET", `/runs/${ID}/steps/nope/output`)).status).toBe(
+      404,
+    );
+  });
+
+  it("refuses outputs with a cache or with unsafe paths", async () => {
+    const { call } = setup();
+    const step = { name: "build", run: "make", timeoutMinutes: 5 };
+    for (const bad of [
+      { ...step, outputs: ["dist"], cache: ["package-lock.json"] },
+      { ...step, outputs: ["../etc"] },
+      { ...step, outputs: ["dist; rm -rf /"] },
+      { ...step, outputs: [] },
+    ])
+      expect(
+        (await call("POST", "/runs", { ...request, steps: [bad] })).status,
+      ).toBe(400);
+    expect(
+      (
+        await call("POST", "/runs", {
+          ...request,
+          steps: [{ ...step, outputs: ["dist", "coverage/*.json"] }],
+        })
+      ).status,
+    ).toBe(202);
   });
 });
 

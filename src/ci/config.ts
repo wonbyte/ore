@@ -23,14 +23,18 @@
 // for which runs may have them. A step with "fresh": true starts from a
 // clean checkout instead of the previous step's workspace, and "needs"
 // lists earlier steps it waits for (plan.ts): steps whose needs are done
-// run at the same time. Unknown fields are refused, so
+// run at the same time. "outputs" names paths kept after the step passes,
+// downloadable from the run's page (ci/src/outputs.ts). Unknown fields
+// are refused, so
 // a typo ("step", "timeout") is an error rather than silently ignored.
 
 import { isValidBranchPattern, tagPatternMatches } from "../git/refs";
 import { branchPatternMatches } from "../git/refs";
 import {
   CI_STEP_NAME,
+  isValidOutputPath,
   isValidSecretName,
+  MAX_CI_OUTPUT_PATHS,
   MAX_CI_STEP_SECRETS,
   MAX_CI_CACHE_PATHS,
   MAX_CI_RUN_CHARS,
@@ -192,6 +196,7 @@ function parseSteps(value: unknown): CiConfigStep[] {
         "secrets",
         "fresh",
         "needs",
+        "outputs",
       ],
       what,
     );
@@ -244,6 +249,13 @@ function parseSteps(value: unknown): CiConfigStep[] {
     }
     if (step["secrets"] !== undefined)
       spec = { ...spec, secrets: secretNames(step["secrets"], what) };
+    if (step["outputs"] !== undefined) {
+      if (spec.cache !== undefined)
+        throw new Invalid(
+          `${what}: a step with "outputs" cannot have "cache" (a cache hit runs nothing, so it would keep nothing)`,
+        );
+      spec = { ...spec, outputs: outputPaths(step["outputs"], what) };
+    }
     if (step["on"] !== undefined) {
       const on = object(step["on"], `${what}: "on"`);
       only(on, ["branches", "tags"], `${what}: "on"`);
@@ -285,6 +297,19 @@ function cachePaths(value: unknown, what: string): string[] {
       );
     return path;
   });
+}
+
+function outputPaths(value: unknown, what: string): string[] {
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    value.length > MAX_CI_OUTPUT_PATHS ||
+    !value.every((path) => typeof path === "string" && isValidOutputPath(path))
+  )
+    throw new Invalid(
+      `${what}: "outputs" must be a list of 1 to ${MAX_CI_OUTPUT_PATHS} relative paths inside the repository, of letters, digits, ".", "_", "-", "/" and "*"`,
+    );
+  return [...new Set(value as string[])];
 }
 
 function secretNames(value: unknown, what: string): string[] {

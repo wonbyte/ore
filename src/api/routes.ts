@@ -256,6 +256,11 @@ export function buildRouter(): Router<h.ApiHandler> {
       "/api/repos/:owner/:name/ci/runs/:run/steps/:step/log",
       ci.getStepLog,
     )
+    .add(
+      "GET",
+      "/api/repos/:owner/:name/ci/runs/:run/steps/:step/output",
+      ci.getStepOutput,
+    )
     .add("GET", "/api/repos/:owner/:name/ci/secrets", ci.listSecrets)
     .add("PUT", "/api/repos/:owner/:name/ci/secrets/:secret", ci.putSecret)
     .add(

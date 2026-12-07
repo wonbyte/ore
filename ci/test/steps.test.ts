@@ -7,6 +7,7 @@ import {
   STEP_OUTPUT_BYTES,
   STEP_PATH,
 } from "../src/steps";
+import { outputsUrl, presign } from "../src/outputs";
 
 const KEY = "test-ci-secrets-key-0123456789abcdef";
 const SHA = "a".repeat(40);
@@ -145,5 +146,75 @@ describe("bounded step output", () => {
     expect(failed.stdout).toBe("out\nerr\n");
     const multiline = await sh(boundedCommand("echo one\necho two"));
     expect(multiline.stdout).toBe("one\ntwo\n");
+  });
+});
+
+describe("a step's outputs", () => {
+  it("are packed and uploaded only after the command passes", () => {
+    const command = boundedCommand("npm run build", [
+      "dist",
+      "coverage/*.json",
+    ]);
+    const pass = command.indexOf("if [ $ore_status -eq 0 ]");
+    expect(pass).toBeGreaterThan(command.indexOf("tail -c"));
+    expect(command).toContain(
+      "tar -czf /tmp/ore-outputs.tar.gz -- dist coverage/*.json",
+    );
+    expect(command).toContain('"$ORE_OUTPUTS_URL"');
+    expect(command.trimEnd().endsWith("exit $ore_status")).toBe(true);
+    expect(boundedCommand("true")).not.toContain("tar ");
+  });
+
+  it("get the upload URL in their environment, and need one", () => {
+    const spec = {
+      name: "build",
+      run: "make",
+      timeoutMinutes: 5,
+      outputs: ["dist"],
+    };
+    expect(runnerOptions(spec, {}, "https://example/upload").env).toMatchObject(
+      { ORE_OUTPUTS_URL: "https://example/upload" },
+    );
+    expect(() => runnerOptions(spec, {})).toThrow(/no place for its outputs/);
+  });
+});
+
+describe("presigned URLs", () => {
+  // The example from AWS's Signature Version 4 query-string documentation.
+  it("match the published example", async () => {
+    const url = await presign({
+      method: "GET",
+      host: "examplebucket.s3.amazonaws.com",
+      path: "/test.txt",
+      region: "us-east-1",
+      accessKeyId: "AKIAIOSFODNN7EXAMPLE",
+      secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+      expiresSeconds: 86400,
+      now: new Date("2013-05-24T00:00:00Z"),
+    });
+    expect(url).toBe(
+      "https://examplebucket.s3.amazonaws.com/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20130524T000000Z&X-Amz-Expires=86400&X-Amz-SignedHeaders=host&X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404",
+    );
+  });
+
+  it("name one object in the run's bucket, for at most a week", async () => {
+    const url = new URL(
+      await outputsUrl(
+        {
+          CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
+          BACKUP_BUCKET_NAME: "ore-ci-dev",
+          R2_ACCESS_KEY_ID: "id",
+          R2_SECRET_ACCESS_KEY: "secret",
+        },
+        "ci-ore-abc",
+        "build",
+        30 * 24 * 3600,
+      ),
+    );
+    expect(url.host).toBe(`${"a".repeat(32)}.r2.cloudflarestorage.com`);
+    expect(url.pathname).toBe(
+      "/ore-ci-dev/runs/ci-ore-abc/outputs/build.tar.gz",
+    );
+    expect(url.searchParams.get("X-Amz-Expires")).toBe(String(7 * 24 * 3600));
   });
 });

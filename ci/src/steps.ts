@@ -5,13 +5,14 @@
 import type { RunnerOptions } from "@cloudflare/ci/worker";
 import type { CiStartRequest, CiStepSpec } from "../../src/ci/contract";
 import { open, runSecretsContext } from "../../src/ci/sealed";
+import { outputsCommand } from "./outputs";
 
 // How long a step's workspace snapshot stays restorable: long enough to
 // restart a run the next day, short enough not to pile up in R2.
 const SNAPSHOT_RETENTION_SECONDS = 7 * 24 * 60 * 60;
 // The Workflow step outlives the command by this much, so a command that
 // times out is reported as such instead of the step being cut off.
-const STEP_MARGIN_MS = 60_000;
+export const STEP_MARGIN_MS = 60_000;
 
 export interface SealedRunSecrets {
   readonly repo: string;
@@ -54,13 +55,20 @@ export const STEP_OUTPUT_BYTES = 250_000;
 
 // The command a step runs: its own, in a subshell (so an `exit` inside it
 // still reaches the tail), with stdout and stderr together in a file, then
-// the tail of that file, then the command's exit status.
-export function boundedCommand(run: string): string {
+// the tail of that file, then, if it passed, keeping its outputs
+// (outputs.ts), then the command's exit status.
+export function boundedCommand(
+  run: string,
+  outputs: readonly string[] = [],
+): string {
   return [
     `( ${run}`,
     `) > /tmp/ore-step-output 2>&1`,
     `ore_status=$?`,
     `tail -c ${STEP_OUTPUT_BYTES} /tmp/ore-step-output`,
+    ...(outputs.length === 0
+      ? []
+      : [`if [ $ore_status -eq 0 ]; then`, outputsCommand(outputs), `fi`]),
     `exit $ore_status`,
   ].join("\n");
 }
@@ -68,12 +76,20 @@ export function boundedCommand(run: string): string {
 // A step's runner: its command, cache and timeout, and the secrets it
 // names as environment variables (@cloudflare/ci redacts these values from
 // the output previews and failure messages it reports).
+// A step with outputs also gets ORE_OUTPUTS_URL, where they go.
 export function runnerOptions(
   spec: CiStepSpec,
   secrets: Readonly<Record<string, string>> = {},
+  outputsUrl?: string,
 ): RunnerOptions {
   const timeoutMs = spec.timeoutMinutes * 60_000;
   const env: Record<string, string> = { PATH: STEP_PATH };
+  const outputs = spec.outputs ?? [];
+  if (outputs.length > 0) {
+    if (outputsUrl === undefined)
+      throw new Error(`step ${spec.name}: no place for its outputs`);
+    env["ORE_OUTPUTS_URL"] = outputsUrl;
+  }
   for (const name of spec.secrets ?? []) {
     const value = secrets[name];
     if (value === undefined)
@@ -82,7 +98,7 @@ export function runnerOptions(
   }
   return {
     name: spec.name,
-    command: boundedCommand(spec.run),
+    command: boundedCommand(spec.run, outputs),
     ...(spec.sourceControl === true ? { sourceControlCredentials: true } : {}),
     env,
     ...(spec.cache !== undefined ? { cache: { inputs: [...spec.cache] } } : {}),

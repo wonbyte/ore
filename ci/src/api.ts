@@ -7,7 +7,9 @@ import {
   CI_RUN_ID,
   CI_RUN_KEY,
   CI_STEP_NAME,
+  isValidOutputPath,
   isValidSecretName,
+  MAX_CI_OUTPUT_PATHS,
   MAX_CI_STEP_SECRETS,
   MAX_CI_CACHE_PATHS,
   MAX_CI_RUN_CHARS,
@@ -22,9 +24,10 @@ import {
 } from "../../src/ci/contract";
 import { planSteps } from "../../src/ci/plan";
 import {
-  listSteps,
+  listStepsWithOutputs,
   markRestart,
   readStepLog,
+  readStepOutput,
   type RecordBucket,
 } from "./records";
 
@@ -76,7 +79,7 @@ export async function handle(
       if (summary === null) return error(404, "no such run");
       const view: CiRunView = {
         ...summary,
-        steps: await listSteps(deps.bucket, id),
+        steps: await listStepsWithOutputs(deps.bucket, id),
       };
       return json(view);
     }
@@ -101,6 +104,18 @@ export async function handle(
       if (log === null) return error(404, "no log for that step");
       return new Response(log, {
         headers: { "content-type": "text/plain; charset=utf-8" },
+      });
+    }
+    if (parts.length === 5 && parts[2] === "steps" && parts[4] === "output") {
+      const step = parts[3] ?? "";
+      if (!CI_STEP_NAME.test(step)) return error(404, "no such step");
+      const output = await readStepOutput(deps.bucket, id, step);
+      if (output === null) return error(404, "no outputs for that step");
+      return new Response(output.body, {
+        headers: {
+          "content-type": "application/gzip",
+          "content-length": String(output.bytes),
+        },
       });
     }
     return error(404, "no such route");
@@ -176,7 +191,16 @@ function parseStart(value: unknown): CiStartRequest {
       (step.fresh !== undefined && typeof step.fresh !== "boolean") ||
       (step.needs !== undefined &&
         (!Array.isArray(step.needs) ||
-          !step.needs.every((need: unknown) => typeof need === "string")))
+          !step.needs.every((need: unknown) => typeof need === "string"))) ||
+      (step.outputs !== undefined &&
+        (!Array.isArray(step.outputs) ||
+          step.outputs.length === 0 ||
+          step.outputs.length > MAX_CI_OUTPUT_PATHS ||
+          step.cache !== undefined ||
+          !step.outputs.every(
+            (path: unknown) =>
+              typeof path === "string" && isValidOutputPath(path),
+          )))
     )
       throw new BadRequest("malformed step in start request");
     names.add(step.name);
