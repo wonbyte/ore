@@ -445,6 +445,14 @@ describe("restarting runs", () => {
       { ...step, outputs: [".*"] },
       { ...step, outputs: ["a/..*"] },
       { ...step, outputs: ["dist"], secrets: ["TOKEN"] },
+      { ...step, env: { PATH: "/evil" } },
+      { ...step, env: { MATRIX_V: 1 } },
+      { ...step, env: ["MATRIX_V"] },
+      { ...step, env: { MATRIX_V: "a'; rm -rf /" } },
+      {
+        ...step,
+        env: { MATRIX_A: "1", MATRIX_B: "1", MATRIX_C: "1", MATRIX_D: "1" },
+      },
     ])
       expect(
         (
@@ -502,6 +510,24 @@ describe("run ids", () => {
     expect(one).toBe(
       await runId("ore", "greg--hello", SHA, "branch", test, "push-1"),
     );
+  });
+
+  it("differ by a step's matrix values and outputs, and not otherwise", async () => {
+    const plain = await runId("ore", "greg--hello", SHA, "branch", test);
+    const env = (value: string) => [
+      { ...test[0]!, env: { MATRIX_NODE: value } },
+    ];
+    expect(
+      await runId("ore", "greg--hello", SHA, "branch", env("20")),
+    ).not.toBe(plain);
+    expect(
+      await runId("ore", "greg--hello", SHA, "branch", env("20")),
+    ).not.toBe(await runId("ore", "greg--hello", SHA, "branch", env("22")));
+    expect(
+      await runId("ore", "greg--hello", SHA, "branch", [
+        { ...test[0]!, outputs: ["dist"] },
+      ]),
+    ).not.toBe(plain);
   });
 
   it("differ when a step starts fresh", async () => {

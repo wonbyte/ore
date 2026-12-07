@@ -57,11 +57,18 @@ export const STEP_OUTPUT_BYTES = 250_000;
 // still reaches the tail), with stdout and stderr together in a file, then
 // the tail of that file, then, if it passed, keeping its outputs
 // (outputs.ts), then the command's exit status.
+//
+// A matrix step's values are exported first, in the command rather than
+// the runner's environment: @cloudflare/ci redacts every value of that
+// environment from the logs, and "20" is not a secret. They are checked
+// at the boundary to be characters the shell takes literally.
 export function boundedCommand(
   run: string,
   outputs: readonly string[] = [],
+  env: Readonly<Record<string, string>> = {},
 ): string {
   return [
+    ...Object.entries(env).map(([name, value]) => `export ${name}='${value}'`),
     `( ${run}`,
     `) > /tmp/ore-step-output 2>&1`,
     `ore_status=$?`,
@@ -100,7 +107,7 @@ export function runnerOptions(
   }
   return {
     name: spec.name,
-    command: boundedCommand(spec.run, outputs),
+    command: boundedCommand(spec.run, outputs, spec.env),
     ...(spec.sourceControl === true ? { sourceControlCredentials: true } : {}),
     env,
     ...(spec.cache !== undefined ? { cache: { inputs: [...spec.cache] } } : {}),

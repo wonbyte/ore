@@ -45,6 +45,9 @@ export interface CiStepSpec {
   // (ci/src/outputs.ts). Never with `cache` (a cache hit runs nothing) or
   // `secrets` (readers of the repository download outputs, unredacted).
   readonly outputs?: readonly string[];
+  // Environment variables the step's command runs with: a matrix step's
+  // values (MATRIX_<KEY>, src/ci/matrix.ts).
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 export interface CiStartRequest {
@@ -124,6 +127,12 @@ export const MAX_CI_RUN_CHARS = 8 * 1024;
 export const MAX_CI_CACHE_PATHS = 10;
 export const MAX_CI_TIMEOUT_MINUTES = 60;
 export const MAX_CI_OUTPUT_PATHS = 10;
+
+// A step's env: matrix values only, of characters the shell takes
+// literally (ci/src/steps.ts exports them in the command).
+export const CI_ENV_NAME = /^MATRIX_[A-Z0-9_]{1,20}$/;
+export const CI_ENV_VALUE = /^[A-Za-z0-9._-]{1,32}$/;
+export const MAX_CI_ENV_ENTRIES = 3;
 // The largest packed outputs one step keeps.
 export const MAX_CI_OUTPUT_BYTES = 250 * 1024 * 1024;
 

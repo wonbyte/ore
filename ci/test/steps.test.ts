@@ -223,3 +223,18 @@ describe("presigned URLs", () => {
     expect(url.searchParams.get("X-Amz-Expires")).toBe(String(7 * 24 * 3600));
   });
 });
+
+describe("a matrix step's values", () => {
+  it("are exported by the command, not redacted runner env", () => {
+    const options = runnerOptions({
+      name: "t-20",
+      run: "npm test",
+      timeoutMinutes: 5,
+      env: { MATRIX_NODE: "20" },
+    });
+    expect(options.env).toEqual({ PATH: STEP_PATH });
+    expect(
+      options.command.startsWith("export MATRIX_NODE='20'\n( npm test"),
+    ).toBe(true);
+  });
+});
