@@ -623,6 +623,10 @@ p[role="status"].muted::before {
 .repo-header h1 strong {
   font-weight: 600;
 }
+.repo-header h1 .repo-template {
+  margin-left: 0.25rem;
+  font-weight: 500;
+}
 .tabs,
 .filters {
   display: flex;

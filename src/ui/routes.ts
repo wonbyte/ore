@@ -330,6 +330,11 @@ export const AppRoute = Route.union({
     params: repo,
     search: { error: Schema.optional(Schema.String) },
   }),
+  // A new repository from this template; `error` is a refused one.
+  RepoGenerate: Route.make("/:owner/:name/generate", {
+    params: repo,
+    search: { error: Schema.optional(Schema.String) },
+  }),
   Commits: Route.make("/:owner/:name/commits", {
     params: repo,
     // `from` names the ref an older page started from.

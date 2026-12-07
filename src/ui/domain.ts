@@ -230,6 +230,10 @@ export const Repo = Schema.Struct({
   ),
   // "owner/name" of the repository a fork was copied from.
   forkedFrom: Schema.optional(Schema.String),
+  // A template others may generate repositories from.
+  template: Schema.optional(Schema.Boolean),
+  // "owner/name" of the template it was generated from, when readable.
+  generatedFrom: Schema.optional(Schema.String),
   // Words it is about; each links to the explore page.
   topics: Schema.optional(Schema.Array(Schema.String)),
   // Issue numbers pinned above the issues list, in order.

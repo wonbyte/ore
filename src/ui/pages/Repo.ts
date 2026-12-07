@@ -392,8 +392,33 @@ export const TreePage = Html.component({
                         .attr("href", `/${value.forkedFrom}`)
                         .children(value.forkedFrom),
                     ),
+              value.generatedFrom === undefined
+                ? null
+                : h.p
+                    .class("muted")
+                    .children(
+                      "Generated from ",
+                      h.a
+                        .attr("href", `/${value.generatedFrom}`)
+                        .children(value.generatedFrom),
+                    ),
               h.div.class("repo-bar").children(
                 h.div.class("repo-actions").children(
+                  value.template === true &&
+                    (value.state ?? "active") === "active" &&
+                    AsyncResult.isSuccess(h.queries.session) &&
+                    h.queries.session.value !== null
+                    ? h.a
+                        .class("button primary")
+                        .attr(
+                          "href",
+                          AppRoute.RepoGenerate.href({
+                            params: { owner, name },
+                            search: {},
+                          }),
+                        )
+                        .children("Use this template")
+                    : null,
                   stars(h, owner, name, h.queries.session, h.queries.gazers),
                   watch(
                     h,

@@ -475,6 +475,29 @@ and pull requests, CI secrets and the mirror are re-checked where they
 commit; a comment, push or other write already past its check when the
 archive lands may still finish.
 
+### Template repositories
+
+An admin can mark a repository a template (a checkbox in its settings,
+or `template: true` in `PATCH /api/repos/:owner/:name`). Its page then
+shows a Template badge and, to anyone signed in who can read it, a "Use
+this template" button: a form for an owner, name, description and
+visibility that calls `POST /api/repos/:owner/:name/generate`. The new
+repository gets the files of the template's default branch as they are
+now, in one commit ("Initial commit") by the person who generated it,
+on a branch of the same name; the template's history, other branches,
+issues and settings are not copied, and neither are Git LFS objects
+(pointer files arrive as they are). Its page says which template it was
+generated from, to those who can still read that template.
+
+Only the objects of that tree are read from the template's storage and
+packed into the new repository's first push (not a storage fork), so
+nothing else the template holds reaches the copy. The tree is read and
+checked first (at most 1,000 files, 500 directories and 20 MB, else 422), then the
+repository is created and pushed; if the push fails, the new repository
+is removed again. A repository generated from a private template must
+stay private, as a fork of one does. An archived template still
+generates.
+
 ## Explore and topics
 
 `/explore` lists public repositories, most recently active first (a
