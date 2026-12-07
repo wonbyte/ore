@@ -2,17 +2,19 @@
 // last year (src/stats/contributions.ts), for their profile's graph. The
 // year runs from the Sunday 52 weeks before this week's to today (UTC),
 // so the graph has whole weeks. Only repositories the viewer may read
-// now count: each repository is checked once, the busiest first, at most
-// REPO_CHECKS of them (`complete` says whether all were).
+// now count: each repository is checked once, the busiest first, and only
+// the REPO_CHECKS busiest are (a person's activity past them does not
+// show). `complete` is false when the counts could not be read.
 
 import { HttpError } from "../errors";
 import { json } from "../http";
+import { log } from "../log";
 import { isValidName, type RepoRecord } from "../catalog/model";
 import { dayOf, listContributions } from "../stats/contributions";
 import { param, type ApiHandler } from "./handlers";
 import { reader } from "./sitesearch";
 
-export const REPO_CHECKS = 100;
+export const REPO_CHECKS = 50;
 // Repositories listed, busiest first.
 const TOP_REPOS = 6;
 
@@ -42,9 +44,16 @@ export const listUserContributions: ApiHandler = async (context) => {
     complete: true,
   };
   if (db === undefined) return json({ ...empty, complete: false });
-  const rows = (await listContributions(db, user.login, from)).filter(
-    (row) => row.day <= to,
-  );
+  let read: Awaited<ReturnType<typeof listContributions>>;
+  try {
+    read = await listContributions(db, user.login, from);
+  } catch (error) {
+    log("error", "contributions.unavailable", {
+      message: error instanceof Error ? error.message : String(error),
+    });
+    return json({ ...empty, complete: false });
+  }
+  const rows = read.filter((row) => row.day <= to);
   // Each repository once, the busiest first.
   const byRepo = new Map<
     string,
@@ -109,6 +118,5 @@ export const listUserContributions: ApiHandler = async (context) => {
         const repo = readable.get(entry.generation)!;
         return { owner: repo.owner, name: repo.name, count: entry.count };
       }),
-    complete: ordered.length <= REPO_CHECKS,
   });
 };

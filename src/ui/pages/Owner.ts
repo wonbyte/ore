@@ -94,7 +94,9 @@ export const OwnerPage = Html.component({
                   : null,
               ),
           h.div.class("profile-main").children(
-            kind === "User" && AsyncResult.isSuccess(h.queries.contributions)
+            kind === "User" &&
+              AsyncResult.isSuccess(h.queries.contributions) &&
+              h.queries.contributions.value.complete
               ? contributionGraph(h, h.queries.contributions.value)
               : null,
             h.section.class("profile-repos").children(

@@ -168,7 +168,8 @@ describe("contributions", () => {
         : undefined;
     }, 30_000);
     expect(mine.total).toBe(5);
-    expect(mine.days).toEqual([{ date: dayOf(Date.now()), count: 5 }]);
+    // All today (or, across midnight UTC, yesterday and today).
+    expect(mine.days.reduce((sum, day) => sum + day.count, 0)).toBe(5);
     expect(mine.repos).toEqual([
       { owner: owner.login, name: open, count: 4 },
       { owner: owner.login, name: hidden, count: 1 },
@@ -209,13 +210,47 @@ describe("contributions", () => {
       owner: "o",
       name: "n",
       kind: "issues" as const,
-      count: 1,
     };
     await addContributions(db, [
-      { ...base, at: new Date(now - 500 * 86_400_000).toISOString() },
+      {
+        ...base,
+        keys: ["i:1"],
+        at: new Date(now - 500 * 86_400_000).toISOString(),
+      },
     ]);
-    await addContributions(db, [{ ...base, at: new Date(now).toISOString() }]);
+    await addContributions(db, [
+      { ...base, keys: ["i:2"], at: new Date(now).toISOString() },
+    ]);
     const rows = await listContributions(db, base.login, "2000-01-01");
     expect(rows.map((row) => row.day)).toEqual([dayOf(now)]);
+  });
+
+  it("counts each commit, issue or review once", async () => {
+    const db = env.SEARCH!;
+    const now = Date.now();
+    const at = new Date(now).toISOString();
+    const base = {
+      login: `twice${now}`,
+      generation: `g${now}`,
+      owner: "o",
+      name: "n",
+      at,
+    };
+    const many = Array.from({ length: 200 }, (_, i) => `c:${i}`);
+    const push = { ...base, kind: "commits" as const, keys: many };
+    const issue = { ...base, kind: "issues" as const, keys: ["i:7"] };
+    // Delivered twice, at once and again later; then a re-push of some.
+    await Promise.all([
+      addContributions(db, [push, issue]),
+      addContributions(db, [push, issue]),
+    ]);
+    await addContributions(db, [push, issue]);
+    await addContributions(db, [
+      { ...push, keys: ["c:5", "c:6", "c:new", "c:new"] },
+    ]);
+    const rows = await listContributions(db, base.login, "2000-01-01");
+    expect(rows).toEqual([
+      expect.objectContaining({ commits: 201, issues: 1, pulls: 0 }),
+    ]);
   });
 });

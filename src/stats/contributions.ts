@@ -6,8 +6,16 @@
 // them (recordContributions); GET /api/users/:login/contributions reads
 // them, showing only repositories the viewer may read now.
 //
-// Rows older than KEEP_DAYS are pruned as their person's next row is
-// written.
+// Each contribution is counted once: a key per commit hash, issue, pull
+// request or review is kept per repository incarnation
+// (`contribution_keys`), and a row grows only by the keys that were new.
+// So an event delivered twice, a commit pushed again after a branch was
+// rewound, or a merged branch's commits already counted when they landed
+// count nothing more. Rows and keys older than KEEP_DAYS are pruned as
+// their person's or repository's next ones are written.
+//
+// The default branch is the repository's when the event is processed: a
+// push just before the default branch changes counts by the new one.
 
 import type { Catalog } from "../catalog/catalog";
 import { log } from "../log";
@@ -36,6 +44,14 @@ const SCHEMA = [
     reviews INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (login, day, generation)
   )`,
+  `CREATE TABLE IF NOT EXISTS contribution_keys (
+    generation TEXT NOT NULL,
+    key TEXT NOT NULL,
+    day TEXT NOT NULL,
+    PRIMARY KEY (generation, key)
+  )`,
+  `CREATE INDEX IF NOT EXISTS contribution_keys_day
+    ON contribution_keys (generation, day)`,
 ];
 
 const ready = new WeakMap<D1Database, Promise<void>>();
@@ -60,8 +76,14 @@ export interface Contribution {
   readonly owner: string;
   readonly name: string;
   readonly kind: ContributionKind;
-  readonly count: number;
+  // What is counted, one each: commit hashes ("c:<hash>"), or an issue,
+  // pull request or review ("i:<n>", "p:<n>", "r:<n>:<review>").
+  readonly keys: readonly string[];
 }
+
+// Keys inserted per statement (with the generation and day, under D1's
+// 100 bound parameters).
+const KEYS_PER_STATEMENT = 90;
 
 const COLUMNS: Record<ContributionKind, string> = {
   commits: "commits",
@@ -74,41 +96,61 @@ export function dayOf(at: string | number): string {
   return new Date(at).toISOString().slice(0, 10);
 }
 
-// Adds contributions, each to its person's row for that day and
-// repository, and prunes what has aged out.
+// Adds contributions, each key once, to its person's row for that day and
+// repository, and prunes what has aged out. One batch (a transaction):
+// each run of keys is inserted where absent, and the row then grows by
+// the number inserted (SQLite's changes()), so concurrent deliveries of
+// the same event cannot both count it.
 export async function addContributions(
   db: D1Database,
   items: readonly Contribution[],
   now: number = Date.now(),
 ): Promise<void> {
-  const kept = items.filter((item) => item.count > 0 && item.login !== "");
+  const kept = items.filter(
+    (item) => item.keys.length > 0 && item.login !== "",
+  );
   if (kept.length === 0) return;
   await ensureSchema(db);
   const cutoff = dayOf(now - KEEP_DAYS * 86_400_000);
-  const statements = kept.map((item) => {
+  const statements: D1PreparedStatement[] = [];
+  for (const item of kept) {
     const column = COLUMNS[item.kind];
-    return db
-      .prepare(
-        `INSERT INTO contributions (login, day, generation, owner, name, ${column})
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT (login, day, generation) DO UPDATE SET
-           owner = excluded.owner, name = excluded.name,
-           ${column} = contributions.${column} + excluded.${column}`,
-      )
-      .bind(
-        item.login,
-        dayOf(item.at),
-        item.generation,
-        item.owner,
-        item.name,
-        item.count,
+    const day = dayOf(item.at);
+    const keys = [...new Set(item.keys)];
+    for (let at = 0; at < keys.length; at += KEYS_PER_STATEMENT) {
+      const run = keys.slice(at, at + KEYS_PER_STATEMENT);
+      statements.push(
+        db
+          .prepare(
+            `INSERT OR IGNORE INTO contribution_keys (generation, day, key)
+             VALUES ${run.map((_, i) => `(?1, ?2, ?${i + 3})`).join(", ")}`,
+          )
+          .bind(item.generation, day, ...run),
+        db
+          .prepare(
+            `INSERT INTO contributions (login, day, generation, owner, name, ${column})
+             SELECT ?1, ?2, ?3, ?4, ?5, changes() WHERE changes() > 0
+             ON CONFLICT (login, day, generation) DO UPDATE SET
+               owner = excluded.owner, name = excluded.name,
+               ${column} = contributions.${column} + excluded.${column}`,
+          )
+          .bind(item.login, day, item.generation, item.owner, item.name),
       );
-  });
+    }
+  }
   for (const login of new Set(kept.map((item) => item.login)))
     statements.push(
       db
         .prepare(`DELETE FROM contributions WHERE login = ?1 AND day < ?2`)
         .bind(login, cutoff),
+    );
+  for (const generation of new Set(kept.map((item) => item.generation)))
+    statements.push(
+      db
+        .prepare(
+          `DELETE FROM contribution_keys WHERE generation = ?1 AND day < ?2`,
+        )
+        .bind(generation, cutoff),
     );
   await db.batch(statements);
 }
@@ -146,7 +188,8 @@ export async function listContributions(
 // brought in.
 const MAX_PUSH_LOGS = 10;
 
-// The commits a push added to a branch, merge commits aside. Storage logs
+// The commits a push added to a branch, merge commits aside (their
+// hashes). Storage logs
 // follow first parents, so the new line is read from `after` until it
 // meets the branch's line before the push (from `before`, read further
 // back so that a force push that kept older commits is recognised), and
@@ -157,7 +200,7 @@ async function pushedCommits(
   artifactsName: string,
   before: string | null,
   after: string,
-): Promise<number> {
+): Promise<string[]> {
   using artifacts = await env.ARTIFACTS.get(artifactsName);
   const known = new Set<string>();
   if (before !== null)
@@ -169,7 +212,7 @@ async function pushedCommits(
   const lines = [after];
   let reads = 0;
   let walked = 0;
-  let count = 0;
+  const added: string[] = [];
   while (
     lines.length > 0 &&
     reads < MAX_PUSH_LOGS &&
@@ -187,10 +230,10 @@ async function pushedCommits(
       known.add(commit.hash);
       walked += 1;
       if (commit.parents.length > 1) lines.push(...commit.parents.slice(1));
-      else count += 1;
+      else added.push(commit.hash);
     }
   }
-  return count;
+  return added;
 }
 
 const ZERO = "0".repeat(40);
@@ -227,7 +270,7 @@ export async function recordContributions(
           event.ref !== `refs/heads/${repo.defaultBranch}`
         )
           continue;
-        const count = await pushedCommits(
+        const commits = await pushedCommits(
           env,
           repo.artifactsName,
           event.kind === "create" || event.before === ZERO
@@ -239,14 +282,18 @@ export async function recordContributions(
           ...base,
           login: event.credit ?? event.by,
           kind: "commits",
-          count,
+          keys: commits.map((hash) => `c:${hash}`),
         });
       } else if (isIssueEvent(event) && event.action === "opened")
-        items.push({ ...base, kind: "issues", count: 1 });
+        items.push({ ...base, kind: "issues", keys: [`i:${event.number}`] });
       else if (isPullRequestEvent(event) && event.action === "opened")
-        items.push({ ...base, kind: "pulls", count: 1 });
+        items.push({ ...base, kind: "pulls", keys: [`p:${event.number}`] });
       else if (isPullRequestEvent(event) && event.action === "reviewed")
-        items.push({ ...base, kind: "reviews", count: 1 });
+        items.push({
+          ...base,
+          kind: "reviews",
+          keys: [`r:${event.number}:${event.reviewId ?? event.requestId}`],
+        });
     } catch (error) {
       log("error", "contributions.read_failed", {
         owner: event.owner,
