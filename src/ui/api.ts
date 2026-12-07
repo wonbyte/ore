@@ -10,6 +10,8 @@ import {
   ApiError,
   AuthProviders,
   Invites,
+  AdminStatus,
+  AdminUsers,
   EmailSettings,
   Blame,
   SearchResults,
@@ -264,6 +266,38 @@ export class ListSavedReplies extends Query.Service<ListSavedReplies>()(
     Effect.gen(function* () {
       const ore = yield* Ore;
       return () => ore.get("/user/replies", SavedReplies);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// The admin page: refused (403) unless a site administrator's
+// admin-scoped session.
+export class GetAdminStatus extends Query.Service<GetAdminStatus>()(
+  "ore/GetAdminStatus",
+  { success: AdminStatus, error: ApiError, staleTime: "0 millis" },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return () => ore.get("/admin/status", AdminStatus);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+export class ListAdminUsers extends Query.Service<ListAdminUsers>()(
+  "ore/ListAdminUsers",
+  {
+    args: { after: Schema.optional(Schema.String) },
+    success: AdminUsers,
+    error: ApiError,
+    staleTime: "0 millis",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ after }) =>
+        ore.get(`/admin/users${query({ after })}`, AdminUsers);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

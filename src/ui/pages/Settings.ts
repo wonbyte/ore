@@ -341,19 +341,23 @@ export const SettingsPage = Html.component({
           : h.p.attr("role", "alert").class("error").children(error),
         error === undefined ? formError(h, h.props.error) : null,
         done === undefined ? null : h.p.attr("role", "status").children(done),
-        h.p
-          .class("settings-links")
-          .children(
-            h.a
-              .attr("href", AppRoute.SavedReplies.href({ search: {} }))
-              .children("Saved replies"),
-            h.a
-              .attr("href", AppRoute.Stars.href({ search: {} }))
-              .children("Stars"),
-            h.a
-              .attr("href", AppRoute.Notifications.href())
-              .children("Notifications"),
-          ),
+        h.p.class("settings-links").children(
+          h.a
+            .attr("href", AppRoute.SavedReplies.href({ search: {} }))
+            .children("Saved replies"),
+          h.a
+            .attr("href", AppRoute.Stars.href({ search: {} }))
+            .children("Stars"),
+          h.a
+            .attr("href", AppRoute.Notifications.href())
+            .children("Notifications"),
+          // A site administrator's admin-scoped session lists invitations.
+          AsyncResult.isSuccess(h.queries.invites)
+            ? h.a
+                .attr("href", AppRoute.Admin.href({ search: {} }))
+                .children("Administration")
+            : null,
+        ),
         h.h2("Tokens"),
         AsyncResult.match(h.queries.tokens, {
           onInitial: () => loading(h, "your tokens"),

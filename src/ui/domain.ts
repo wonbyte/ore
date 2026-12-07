@@ -113,6 +113,32 @@ export const EmailSettings = Schema.Struct({
   ),
 });
 
+// The admin page (src/api/admin.ts).
+export const AdminStatus = Schema.Struct({
+  users: Schema.Number,
+  pendingInvites: Schema.Number,
+  email: Schema.NullOr(Schema.String),
+  github: Schema.Boolean,
+  signup: Schema.Boolean,
+  ssh: Schema.NullOr(Schema.String),
+  publicUrl: Schema.String,
+});
+export const AdminUser = Schema.Struct({
+  login: Schema.String,
+  name: Schema.String,
+  kind: Schema.String,
+  owner: Schema.NullOr(Schema.String),
+  siteAdmin: Schema.Boolean,
+  createdAt: Schema.String,
+  suspended: Schema.NullOr(
+    Schema.Struct({ at: Schema.String, by: Schema.String }),
+  ),
+});
+export const AdminUsers = Schema.Struct({
+  users: Schema.Array(AdminUser),
+  next: Schema.NullOr(Schema.String),
+});
+
 // Invitations to join ore (src/api/invites.ts), for site administrators.
 export const Invite = Schema.Struct({
   id: Schema.String,

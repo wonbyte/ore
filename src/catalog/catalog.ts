@@ -231,6 +231,55 @@ export class Catalog {
         throw new HttpError("conflict", `user ${user.login} already exists`);
       throw error;
     }
+    await this.addToDirectory(user.login);
+  }
+
+  // ---- the directory of users -------------------------------------------
+
+  // Lists `login` in the directory; nothing if it is there already.
+  async addToDirectory(login: string): Promise<void> {
+    try {
+      await this.#db.put(keys.directoryUser(login), "{}", { create: true });
+    } catch (error) {
+      if (!(error instanceof StrataConflict)) throw error;
+    }
+  }
+
+  // A page of the directory's logins, in order, after `after`.
+  async listDirectory(
+    after: string | undefined,
+    limit: number,
+  ): Promise<{ logins: string[]; next: string | null }> {
+    const prefix = keys.directoryPrefix();
+    const page = await this.#db.list(prefix, {
+      limit,
+      values: false,
+      ...(after === undefined ? {} : { after: keys.directoryUser(after) }),
+    });
+    const logins = page.items.map((item) => item.key.slice(prefix.length));
+    return {
+      logins,
+      next: page.next === null ? null : (logins[logins.length - 1] ?? null),
+    };
+  }
+
+  // Changes a user's record, retrying a conflicting write; `change` may
+  // throw to refuse. Answers the record written.
+  async updateUser(
+    login: string,
+    change: (current: UserRecord) => UserRecord,
+  ): Promise<UserRecord> {
+    return withRetry(RETRIES, async () => {
+      const current = parse<UserRecord>(
+        await this.#db.get(keys.userProfile(login)),
+      );
+      if (current === null) throw new HttpError("not_found", "user not found");
+      const next = change(current.value);
+      await this.#db.put(keys.userProfile(login), JSON.stringify(next), {
+        ifMatch: current.version,
+      });
+      return next;
+    });
   }
 
   async #reserveOwner(owner: OwnerRecord): Promise<void> {

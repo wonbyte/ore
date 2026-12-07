@@ -16,6 +16,7 @@ import { HomePage } from "./pages/Home";
 import { IssuePage, IssuesPage } from "./pages/Issues";
 import { LabelsPage } from "./pages/Labels";
 import { JoinPage } from "./pages/Join";
+import { AdminPage } from "./pages/Admin";
 import { LoginPage, LoginVerifyPage } from "./pages/Login";
 import { OrgMembersPage } from "./pages/Org";
 import { OrgTeamPage } from "./pages/Team";
@@ -205,6 +206,15 @@ export const App = Html.component({
               LoginPage(h, {
                 key: AppRoute.printPath(r),
                 props: { error: r.search.error, next: r.search.next },
+              }),
+            Admin: (r) =>
+              AdminPage(h, {
+                key: AppRoute.printPath(r),
+                props: {
+                  error: r.search.error,
+                  done: r.search.done,
+                  after: r.search.after,
+                },
               }),
             Join: (r) =>
               JoinPage(h, {

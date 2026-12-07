@@ -90,6 +90,8 @@ export async function createSession(
     expiresAt: new Date(now.getTime() + seconds * 1000).toISOString(),
   };
   await catalog.putSession(record);
+  // Users made before the directory existed join it as they sign in.
+  await catalog.addToDirectory(login);
   return `${id}.${secret}`;
 }
 

@@ -267,6 +267,24 @@ carries `In-Reply-To` and `References` for its thread, so mail clients
 group a thread's emails. Email Service allows the account 200 emails a
 day at first.
 
+## Administration
+
+Site administrators (and the operator's `ADMIN_TOKEN`) have a page at
+`/settings/admin`, linked from settings. It shows how the server is set
+up (email, GitHub sign-in, open sign-up, SSH, how many users and pending
+invitations) and lists every user, 50 a page, in login order. The list
+is a directory in the catalog that each new account, and each account
+that signs in, adds itself to, so accounts from before it appear once
+they next sign in.
+
+From there an administrator makes or unmakes other site administrators
+(never themself, and never an agent), suspends an account and restores
+one. Suspending sets the account's `tokensValidFrom` to now, which ends
+every token, session, passkey sign-in, SSH key and GitHub link at once,
+and marks it suspended. Restoring clears the mark and shows a new
+admin-scoped token, good for seven days, once, for the administrator to
+hand over; nothing from before the suspension works again.
+
 ## Passkeys and two-factor sign-in
 
 A user signed in with an admin-scoped token adds passkeys on

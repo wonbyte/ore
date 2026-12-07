@@ -43,6 +43,7 @@ import * as totp from "./totp";
 import * as searchindex from "./searchindex";
 import * as invites from "./invites";
 import * as email from "./email";
+import * as admin from "./admin";
 import { Router } from "./router";
 
 export function buildRouter(): Router<h.ApiHandler> {
@@ -60,6 +61,11 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("POST", "/join/github", invites.joinWithGithub)
     .add("POST", "/api/join/check", invites.checkInvite)
     .add("GET", "/api/invites", invites.listInvites)
+    .add("GET", "/api/admin/status", admin.adminStatus)
+    .add("GET", "/api/admin/users", admin.adminUsers)
+    .add("PATCH", "/api/admin/users/:login", admin.updateAdminUser)
+    .add("POST", "/api/admin/users/:login/suspend", admin.suspendUser)
+    .add("POST", "/api/admin/users/:login/restore", admin.restoreUser)
     .add("GET", "/api/user/email", email.getEmail)
     .add("PUT", "/api/user/email", email.setEmail)
     .add("PATCH", "/api/user/email", email.setEmailNotify)
@@ -570,6 +576,9 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/settings/notifications/read", forms.markNotificationsRead)
     .add("POST", "/settings/tokens/:token/revoke", forms.revokeToken)
     .add("POST", "/settings/invitations", forms.createInvite)
+    .add("POST", "/settings/admin/users/:login/site-admin", forms.setSiteAdmin)
+    .add("POST", "/settings/admin/users/:login/suspend", forms.suspendUser)
+    .add("POST", "/settings/admin/users/:login/restore", forms.restoreUser)
     .add("POST", "/settings/email", forms.setEmail)
     .add("POST", "/settings/email/verify", forms.verifyEmail)
     .add("POST", "/settings/email/notify", forms.setEmailNotify)

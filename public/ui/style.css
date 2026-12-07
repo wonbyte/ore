@@ -3929,3 +3929,71 @@ form.write .gist-visibility input[type="radio"] {
 .clone-choice:has(#clone-https:checked) .clone-ssh {
   display: none;
 }
+
+/* ---- administration (/settings/admin) -------------------------------------------- */
+
+section.admin {
+  max-width: 960px;
+}
+dl.admin-status {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.375rem 1.5rem;
+  margin: 1rem 0 1.5rem;
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+dl.admin-status dt {
+  color: var(--muted);
+}
+dl.admin-status dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+table.admin-users {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.5rem 0 1rem;
+}
+table.admin-users th,
+table.admin-users td {
+  padding: 0.5rem 0.625rem;
+  border-bottom: 1px solid var(--line-soft);
+  text-align: left;
+  vertical-align: middle;
+}
+table.admin-users th {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+table.admin-users td.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+table.admin-users td.actions form {
+  margin: 0;
+}
+.badge.danger {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+}
+@media (max-width: 640px) {
+  table.admin-users thead {
+    display: none;
+  }
+  table.admin-users tr {
+    display: block;
+    padding: 0.5rem 0;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  table.admin-users td {
+    display: block;
+    padding: 0.125rem 0;
+    border: 0;
+  }
+}
