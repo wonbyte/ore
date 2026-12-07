@@ -1044,7 +1044,9 @@ last year (53 weeks, Sunday at the top of each column), shaded in four
 steps by how much they did that day relative to their busiest day, with
 totals by kind and the repositories they were most active in. A
 contribution is a commit pushed to a repository's default branch (counted
-from the push, at most 100 per push, by the person who pushed), an issue
+from the push, at most 100 per push and no merge commits, and credited to
+the person who pushed it or, for a pull request merged in ore, to its
+author), an issue
 or pull request opened, or a review submitted. The queue's settled step
 counts them into the `contributions` table in D1 (the `SEARCH` binding),
 one row per person, UTC day and repository, each increment one atomic

@@ -81,6 +81,60 @@ describe("the graph's year", () => {
 });
 
 describe("contributions", () => {
+  it("credits a merged pull request's commits to its author", async () => {
+    const owner = await createUser();
+    const writer = await createUser();
+    const name = await createRepo(owner, undefined, { visibility: "public" });
+    const repo = `${owner.login}/${name}`;
+    await pushFirst(owner, name);
+    await call("PUT", `/api/repos/${repo}/collaborators/${writer.login}`, {
+      token: owner.token,
+      body: { role: "write" },
+    });
+    const branch = await call("PUT", `/api/repos/${repo}/branches/topic`, {
+      token: writer.token,
+      body: { target: "main" },
+    });
+    expect(branch.status).toBe(201);
+    for (const n of [1, 2]) {
+      const made = await call("POST", `/api/repos/${repo}/upload`, {
+        token: writer.token,
+        body: {
+          branch: "topic",
+          files: [{ path: `t${n}.txt`, content: btoa(`${n}\n`) }],
+        },
+      });
+      expect(made.status).toBe(201);
+    }
+    const pull = await call("POST", `/api/repos/${repo}/pulls`, {
+      token: writer.token,
+      body: { title: "Topic", head: "topic", base: "main" },
+    });
+    expect(pull.status).toBe(201);
+    const { number } = (await pull.json()) as { number: number };
+    const merged = await call(
+      "PUT",
+      `/api/repos/${repo}/pulls/${number}/merge`,
+      {
+        token: owner.token,
+        body: { method: "merge" },
+      },
+    );
+    expect(merged.status, await merged.clone().text()).toBe(200);
+
+    // The writer: two commits (not the merge commit) and a pull request.
+    const theirs = await waitFor(async () => {
+      const answer = await contributions(writer.login);
+      return answer.kinds.commits === 2 && answer.kinds.pulls === 1
+        ? answer
+        : undefined;
+    }, 30_000);
+    expect(theirs.total).toBe(3);
+    // The owner: the first push alone.
+    const mine = await contributions(owner.login);
+    expect(mine.kinds).toEqual({ commits: 1, issues: 0, pulls: 0, reviews: 0 });
+  });
+
   it("counts what a person did, where the viewer may look", async () => {
     const owner = await createUser();
     const stranger = await createUser();

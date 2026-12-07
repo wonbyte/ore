@@ -142,23 +142,53 @@ export async function listContributions(
   return results;
 }
 
-// The commits a push added to a branch: from `after` back to `before`,
-// at most MAX_PUSH_COMMITS.
+// Storage logs read at most per push: the new line and the lines merges
+// brought in.
+const MAX_PUSH_LOGS = 10;
+
+// The commits a push added to a branch, merge commits aside. Storage logs
+// follow first parents, so the new line is read from `after` until it
+// meets the branch's line before the push (from `before`, read further
+// back so that a force push that kept older commits is recognised), and
+// each merge commit's other parents' lines likewise, at most
+// MAX_PUSH_COMMITS commits and MAX_PUSH_LOGS reads in all.
 async function pushedCommits(
   env: Env,
   artifactsName: string,
-  before: string,
+  before: string | null,
   after: string,
 ): Promise<number> {
   using artifacts = await env.ARTIFACTS.get(artifactsName);
-  const commits = await artifacts.log({
-    ref: after,
-    limit: MAX_PUSH_COMMITS + 1,
-  });
+  const known = new Set<string>();
+  if (before !== null)
+    for (const commit of await artifacts.log({
+      ref: before,
+      limit: MAX_PUSH_COMMITS * 2,
+    }))
+      known.add(commit.hash);
+  const lines = [after];
+  let reads = 0;
+  let walked = 0;
   let count = 0;
-  for (const commit of commits) {
-    if (commit.hash === before || count >= MAX_PUSH_COMMITS) break;
-    count += 1;
+  while (
+    lines.length > 0 &&
+    reads < MAX_PUSH_LOGS &&
+    walked < MAX_PUSH_COMMITS
+  ) {
+    const ref = lines.shift()!;
+    if (known.has(ref)) continue;
+    reads += 1;
+    const commits = await artifacts.log({
+      ref,
+      limit: MAX_PUSH_COMMITS - walked,
+    });
+    for (const commit of commits) {
+      if (known.has(commit.hash)) break;
+      known.add(commit.hash);
+      walked += 1;
+      if (commit.parents.length > 1) lines.push(...commit.parents.slice(1));
+      else count += 1;
+    }
   }
   return count;
 }
@@ -200,10 +230,17 @@ export async function recordContributions(
         const count = await pushedCommits(
           env,
           repo.artifactsName,
-          event.kind === "create" ? ZERO : event.before,
+          event.kind === "create" || event.before === ZERO
+            ? null
+            : event.before,
           event.after,
         );
-        items.push({ ...base, kind: "commits", count });
+        items.push({
+          ...base,
+          login: event.credit ?? event.by,
+          kind: "commits",
+          count,
+        });
       } else if (isIssueEvent(event) && event.action === "opened")
         items.push({ ...base, kind: "issues", count: 1 });
       else if (isPullRequestEvent(event) && event.action === "opened")

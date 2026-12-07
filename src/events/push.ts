@@ -22,6 +22,9 @@ export interface PushEvent {
   readonly after: string;
   readonly kind: "create" | "update" | "delete";
   readonly requestId: string;
+  // Whose commits these are when not the pusher's: a merged pull
+  // request's author (contribution graphs credit them).
+  readonly credit?: string;
 }
 
 export function isPushEvent(value: unknown): value is PushEvent {
@@ -40,7 +43,8 @@ export function isPushEvent(value: unknown): value is PushEvent {
     (event["kind"] === "create" ||
       event["kind"] === "update" ||
       event["kind"] === "delete") &&
-    typeof event["requestId"] === "string"
+    typeof event["requestId"] === "string" &&
+    (event["credit"] === undefined || typeof event["credit"] === "string")
   );
 }
 
@@ -61,6 +65,7 @@ export function pushEventsFor(
   },
   by: string,
   requestId: string,
+  credit?: string,
 ): PushEvent[] {
   const at = new Date().toISOString();
   return commands.map((command) => ({
@@ -75,5 +80,6 @@ export function pushEventsFor(
     after: command.newOid,
     kind: command.kind,
     requestId,
+    ...(credit === undefined || credit === by ? {} : { credit }),
   }));
 }
