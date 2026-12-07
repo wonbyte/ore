@@ -78,6 +78,9 @@ interface DiffLine {
   readonly kind: "hunk" | "add" | "del" | "note" | "context";
   readonly side?: "new" | "old";
   readonly line?: number;
+  // A removed line paired with the added line that replaced it: the part
+  // of its text (after the marker) that changed, from start to end.
+  readonly changed?: readonly [number, number];
 }
 
 const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
@@ -85,7 +88,7 @@ const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 export function numberLines(patch: string): ReadonlyArray<DiffLine> {
   let older = 0;
   let newer = 0;
-  return patch
+  const lines = patch
     .replace(/\n$/, "")
     .split("\n")
     .map((text): DiffLine => {
@@ -103,6 +106,80 @@ export function numberLines(patch: string): ReadonlyArray<DiffLine> {
       older++;
       return { text, kind: "context", side: "new", line: newer++ };
     });
+  return pairChanges(lines);
+}
+
+const WORD = /[\p{L}\p{N}_]/u;
+
+// The parts of two lines that differ: the common start and end taken
+// away, each widened to whole words so a changed name reads as one. Null
+// when the lines have too little in common for the difference to help
+// (then the whole line is the change), or nothing differs.
+export function changedSpans(
+  before: string,
+  after: string,
+): readonly [readonly [number, number], readonly [number, number]] | null {
+  if (before === after) return null;
+  const shorter = Math.min(before.length, after.length);
+  let start = 0;
+  while (start < shorter && before[start] === after[start]) start++;
+  let end = 0;
+  while (
+    end < shorter - start &&
+    before[before.length - 1 - end] === after[after.length - 1 - end]
+  )
+    end++;
+  // Back to the start of a word cut in two by the common start, and to
+  // the end of one cut by the common end.
+  const inWord = (text: string, at: number) =>
+    at > 0 &&
+    at < text.length &&
+    WORD.test(text[at - 1]!) &&
+    WORD.test(text[at]!);
+  while (start > 0 && (inWord(before, start) || inWord(after, start))) start--;
+  while (
+    end > 0 &&
+    (inWord(before, before.length - end) || inWord(after, after.length - end))
+  )
+    end--;
+  const common = start + end;
+  const longer = Math.max(before.length, after.length);
+  // Less than half of the longer line in common: a rewrite, not an edit.
+  if (common === 0 || common * 2 < longer) return null;
+  return [
+    [start, before.length - end],
+    [start, after.length - end],
+  ];
+}
+
+// Each run of removed lines followed by added lines, paired in order: a
+// removed line and the added line in its place get their changed parts.
+function pairChanges(lines: DiffLine[]): DiffLine[] {
+  let at = 0;
+  while (at < lines.length) {
+    if (lines[at]!.kind !== "del") {
+      at++;
+      continue;
+    }
+    const dels = at;
+    while (at < lines.length && lines[at]!.kind === "del") at++;
+    // A "no newline" note may sit between the two runs.
+    let adds = at;
+    while (adds < lines.length && lines[adds]!.kind === "note") adds++;
+    let addsEnd = adds;
+    while (addsEnd < lines.length && lines[addsEnd]!.kind === "add") addsEnd++;
+    const pairs = Math.min(at - dels, addsEnd - adds);
+    for (let i = 0; i < pairs; i++) {
+      const removed = lines[dels + i]!;
+      const added = lines[adds + i]!;
+      const spans = changedSpans(removed.text.slice(1), added.text.slice(1));
+      if (spans === null) continue;
+      lines[dels + i] = { ...removed, changed: spans[0] };
+      lines[adds + i] = { ...added, changed: spans[1] };
+    }
+    at = Math.max(at, addsEnd);
+  }
+  return lines;
 }
 
 interface Place {
@@ -219,7 +296,7 @@ function lineView<Msg>(
                 title: `Comment on ${place.side === "old" ? "removed " : ""}line ${place.line}`,
               })
               .children(String(place.line)),
-        diffCode(h, file.path, line.text, line.kind),
+        diffCode(h, file.path, line.text, line.kind, line.changed),
       ),
     threads.length === 0
       ? null
@@ -294,10 +371,46 @@ function lineView<Msg>(
   ];
 }
 
+interface RepoName {
+  readonly owner: string;
+  readonly name: string;
+}
+
+// Images a browser shows (and ore serves as images: src/api/handlers.ts
+// imageType); SVG is text, with a text diff.
+const IMAGE = /\.(png|jpe?g|gif|webp|avif)$/i;
+
+// A changed image, before and after side by side (only after for an added
+// one, only before for a removed one), read by blob id from the API with
+// the session cookie. Null for anything else.
+function imageDiff<Msg>(h: Html.H<Msg>, repo: RepoName, file: PullFile) {
+  if (
+    !IMAGE.test(file.path) ||
+    (file.oldOid === undefined && file.newOid === undefined)
+  )
+    return null;
+  const side = (label: string, oid: string | undefined) =>
+    oid === undefined
+      ? null
+      : h.figure(
+          h.img.attrs({
+            src: `/api/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/blobs/${oid}?path=${encodeURIComponent(file.path)}`,
+            alt: `${file.path}, ${label.toLowerCase()}`,
+            loading: "lazy",
+          }),
+          h.figcaption(label),
+        );
+  return h.div
+    .class("image-diff")
+    .children(side("Before", file.oldOid), side("After", file.newOid));
+}
+
 // One changed file: its status, path and counts, then its diff, each line
-// drawn by `line` (or why there is no diff).
+// drawn by `line` (or why there is no diff; an image shows before and
+// after).
 function diffFile<Msg>(
   h: Html.H<Msg>,
+  repo: RepoName,
   file: PullFile,
   index: number,
   line: (
@@ -334,14 +447,18 @@ function diffFile<Msg>(
       // An empty patch: only the mode changed, or an empty file came
       // or went.
       file.patch === undefined || file.patch === ""
-        ? h.p
-            .class("muted")
-            .children(
-              (file.patchOmitted !== undefined && OMITTED[file.patchOmitted]) ||
-                (file.patch === ""
-                  ? "No lines changed."
-                  : "This diff was not loaded."),
-            )
+        ? ((file.patchOmitted === "binary" || file.patchOmitted === "too_large"
+            ? imageDiff(h, repo, file)
+            : null) ??
+            h.p
+              .class("muted")
+              .children(
+                (file.patchOmitted !== undefined &&
+                  OMITTED[file.patchOmitted]) ||
+                  (file.patch === ""
+                    ? "No lines changed."
+                    : "This diff was not loaded."),
+              ))
         : h.div
             .class("diff")
             .children(...numberLines(file.patch).flatMap(line)),
@@ -352,10 +469,11 @@ function diffFile<Msg>(
 // comparison's, where no thread can be written).
 export function plainDiffFile<Msg>(
   h: Html.H<Msg>,
+  repo: RepoName,
   file: PullFile,
   index: number,
 ) {
-  return diffFile(h, file, index, (line, i) =>
+  return diffFile(h, repo, file, index, (line, i) =>
     h.div
       .key(String(i))
       .class("line", line.kind)
@@ -363,7 +481,7 @@ export function plainDiffFile<Msg>(
         h.span
           .class("ln")
           .children(line.line === undefined ? "" : String(line.line)),
-        diffCode(h, file.path, line.text, line.kind),
+        diffCode(h, file.path, line.text, line.kind, line.changed),
       ),
   );
 }
@@ -374,7 +492,7 @@ function fileView<Msg>(
   index: number,
   notes: Annotations,
 ) {
-  return diffFile(h, file, index, (line, i) =>
+  return diffFile(h, notes, file, index, (line, i) =>
     lineView(h, file, notes, line, i).filter((part) => part !== null),
   );
 }

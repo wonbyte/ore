@@ -1066,23 +1066,68 @@ export function codeTokens<Msg>(
   );
 }
 
+// Tokens with the characters from start to end (of their joined text)
+// marked: each token cut where the range begins and ends, and each run of
+// marked pieces drawn in one <mark>.
+function markedTokens<Msg>(
+  h: Html.H<Msg>,
+  tokens: readonly Token[],
+  [start, end]: readonly [number, number],
+): (View.Content<Msg> | string)[] {
+  const before: Token[] = [];
+  const inside: Token[] = [];
+  const after: Token[] = [];
+  let at = 0;
+  for (const token of tokens) {
+    const from = at;
+    const to = at + token.text.length;
+    at = to;
+    const cut = (a: number, b: number): Token | null => {
+      const lo = Math.max(a, from);
+      const hi = Math.min(b, to);
+      return lo < hi
+        ? { ...token, text: token.text.slice(lo - from, hi - from) }
+        : null;
+    };
+    const pieces: [Token[], Token | null][] = [
+      [before, cut(0, start)],
+      [inside, cut(start, end)],
+      [after, cut(end, Infinity)],
+    ];
+    for (const [list, piece] of pieces) if (piece !== null) list.push(piece);
+  }
+  return [
+    ...codeTokens(h, before),
+    ...(inside.length === 0
+      ? []
+      : [h.mark.class("ix").children(...codeTokens(h, inside))]),
+    ...codeTokens(h, after),
+  ];
+}
+
 // One line of a patch, its +/- marker kept plain and the rest
-// highlighted for the file's language.
+// highlighted for the file's language; `changed` marks the part of the
+// rest that a paired line changed.
 export function diffCode<Msg>(
   h: Html.H<Msg>,
   path: string,
   text: string,
   kind: string,
+  changed?: readonly [number, number],
 ): View.Content<Msg> {
-  if (
-    (kind !== "add" && kind !== "del" && kind !== "context") ||
-    !highlights(path)
-  )
+  const code = kind === "add" || kind === "del" || kind === "context";
+  if (!code || (!highlights(path) && changed === undefined))
     return h.span.class("code").children(text);
+  const rest = text.slice(1);
+  const tokens: Token[] = highlights(path)
+    ? (highlightLines(path, [rest])[0] ?? [])
+    : [{ text: rest, kind: "plain" }];
   return h.span
     .class("code")
     .children(
       text.slice(0, 1),
-      ...codeTokens(h, highlightLines(path, [text.slice(1)])[0] ?? []),
+      ...(changed === undefined
+        ? codeTokens(h, tokens)
+        : markedTokens(h, tokens, changed)),
     );
 }

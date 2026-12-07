@@ -514,6 +514,14 @@ boundary. The file list is the head's changes since the merge base (a
 files are listed without one, and say why in `patchOmitted`: `binary`,
 `too_large` (a side over 512 KiB, a diff past 2,000 edits, or the answer's
 1 MiB of patches used up), `submodule` or `unavailable` (a read failed).
+Each file names its blobs (`oldOid`, `newOid`). On the pages, a removed
+line followed by its replacement marks the words that changed (when the
+two lines share at least half their length; otherwise the whole line is
+the change), and a changed PNG, JPEG, GIF, WebP or AVIF image shows
+before and after side by side, read by blob id from
+`GET /api/repos/:owner/:name/blobs/:oid?path=`, which serves it like a
+file's contents: an image type only for those extensions, always as a
+download, sandboxed.
 
 Merging is a write to the base branch, so it goes through what a push
 does: the base's branch rules and the caller's role, the push lock, and a

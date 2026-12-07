@@ -154,7 +154,9 @@ export const CommitPage = Html.component({
                 : h.ol
                     .class("files diffs")
                     .children(
-                      files.map((file, i) => plainDiffFile(h, file, i)),
+                      files.map((file, i) =>
+                        plainDiffFile(h, { owner, name }, file, i),
+                      ),
                     ),
               truncated
                 ? h.p

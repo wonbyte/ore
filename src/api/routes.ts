@@ -605,6 +605,7 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("GET", "/api/repos/:owner/:name/search", search.search)
     .add("GET", "/api/repos/:owner/:name/commits", h.listCommits)
     .add("GET", "/api/repos/:owner/:name/contents/*path", h.getContents)
+    .add("GET", "/api/repos/:owner/:name/blobs/:oid", h.getBlob)
     .add("PUT", "/api/repos/:owner/:name/contents/*path", contents.putContents)
     .add("POST", "/api/repos/:owner/:name/upload", contents.uploadFiles)
     .add(

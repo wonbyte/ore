@@ -814,6 +814,10 @@ export const PullFile = Schema.Struct({
   patch: Schema.optional(Schema.String),
   // too_large, binary, submodule or unavailable.
   patchOmitted: Schema.optional(Schema.String),
+  // Its blobs before and after (absent on the side where it does not
+  // exist): what an image diff shows.
+  oldOid: Schema.optional(Schema.String),
+  newOid: Schema.optional(Schema.String),
   // Its code owners under the base branch's CODEOWNERS (pull requests).
   owners: Schema.optional(Schema.Array(Schema.String)),
 });

@@ -246,7 +246,7 @@ export const ComparePage = Html.component({
                           .class("files diffs")
                           .children(
                             value.files.map((file, i) =>
-                              plainDiffFile(h, file, i),
+                              plainDiffFile(h, { owner, name }, file, i),
                             ),
                           ),
                     value.truncated
