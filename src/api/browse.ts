@@ -15,6 +15,7 @@ import { TREE_MODE } from "../git/objects";
 import { json } from "../http";
 import { loadRepo, type ApiContext, type ApiHandler } from "./handlers";
 import { withArtifacts } from "./pulls";
+import { withVerifications } from "./signatures";
 import { commitOrNull, resolveRefName } from "./refs";
 
 // The most text a blob view carries; a larger file is reported without
@@ -368,7 +369,12 @@ export async function pathHistory(
       commit = parent;
       here = there;
     }
-    return json({ ref, path, commits, next });
+    return json({
+      ref,
+      path,
+      commits: await withVerifications(context, repo, commits),
+      next,
+    });
   });
 }
 

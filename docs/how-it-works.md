@@ -1477,6 +1477,40 @@ minting a token does. An operator's revoke-all
 (`POST /admin/users/:login/tokens` with `revokeExisting`) deletes the
 user's keys along with their tokens.
 
+## Verified commits
+
+A user's SSH keys also verify the commits they sign with them (git's SSH
+signatures: `git config gpg.format ssh`, `git config user.signingkey
+~/.ssh/id_ed25519.pub`, then `git commit -S` or `commit.gpgsign true`).
+A commit is **Verified** when its signature checks out with a key a user
+has on ore, a key that still counts (not ended by a revoke-all), and its
+committer email is that user's verified address (Settings, Email). Any
+other signed commit is **Unverified**, and says why: the signature does
+not match the commit, no one on ore has the key, the key is no longer
+active (its owner was suspended or revoked their keys), the committer
+email is not the key owner's verified address, or it is an OpenPGP or
+X.509 signature, which ore does not check. Unsigned commits show
+neither. Since adding a public key proves nothing about holding its
+private half, only a Verified commit names the key's owner.
+
+ore checks the signature itself (OpenSSH's SSHSIG format, with WebCrypto)
+for every key type it accepts for SSH, security keys included (which
+must have seen the user present). The Artifacts binding decodes commits
+without their signatures, so ore asks storage for the commit object over
+git's protocol with its parents as "have", scans the answer's objects
+(up to 1 MiB of it) for the one whose SHA-1 is the commit's, and trusts
+nothing else. What a commit's
+signature says is kept once read (a commit never changes); whose key it
+is and whether the address is theirs are looked up each time it is
+shown, so a deleted key verifies nothing more. A commit whose object
+cannot be read that way is kept as such, and shows neither. A commit's
+page reads the signature alongside its changes and waits for it at most
+2.5 seconds (a slower read finishes after the answer, for the next
+view); the lists of commits show what was read before and read up to 20
+more after answering, for the next time.
+Commits ore makes itself (web edits, merges, suggestions) are not
+signed.
+
 ## SSH gateway
 
 Git over SSH is on in production, at `ssh.wonbyte.dev` on port 22:

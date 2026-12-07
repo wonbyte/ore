@@ -432,6 +432,11 @@ export const SettingsPage = Html.component({
               ),
             ),
         h.h2("SSH keys"),
+        h.p
+          .class("muted")
+          .children(
+            "Your keys push and fetch over SSH, and verify the commits you sign with them (git config gpg.format ssh) when the committer email is your verified address.",
+          ),
         AsyncResult.match(h.queries.keys, {
           onInitial: () => loading(h, "your SSH keys"),
           onFailure: (result) =>

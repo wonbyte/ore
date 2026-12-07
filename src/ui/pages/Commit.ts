@@ -7,7 +7,14 @@ import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { CommitChecksQuery, GetCommit, GetRepo } from "../api";
 import { AppRoute } from "../routes";
-import { failed, isoTime, loading, repoHeader } from "../views";
+import {
+  failed,
+  isoTime,
+  loading,
+  repoHeader,
+  verificationBadge,
+  verificationText,
+} from "../views";
 import { checkList } from "./Checks";
 import { plainDiffFile } from "./PullChanges";
 
@@ -54,7 +61,14 @@ export const CommitPage = Html.component({
           onInitial: () => loading(h, "commit"),
           onFailure: (result) => failed(h, result, "commit", here),
           onSuccess: ({
-            value: { commit, files, truncated, parentMissing, ci },
+            value: {
+              commit,
+              files,
+              truncated,
+              parentMissing,
+              ci,
+              verification,
+            },
           }) => {
             const [subject = "", ...rest] = commit.message.split("\n");
             const body = rest.join("\n").trim();
@@ -72,6 +86,17 @@ export const CommitPage = Html.component({
                     ? ""
                     : ` · ${commit.committer.name} committed`,
                 ),
+              verification === undefined
+                ? null
+                : h.p
+                    .class("signature")
+                    .children(
+                      verificationBadge(h, verification),
+                      " ",
+                      h.span
+                        .class("muted")
+                        .children(verificationText(verification)),
+                    ),
               h.p.class("crumbs").children(
                 h.code(commit.hash),
                 commit.parents.length === 0

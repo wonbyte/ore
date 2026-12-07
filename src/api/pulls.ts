@@ -18,6 +18,7 @@
 // and commit itself and pushes them in a small packfile, so no container
 // is involved.
 
+import { verifyCommit, withVerifications } from "./signatures";
 import { mentionField, mentions, newMentions } from "../mentions";
 import type { Principal } from "../auth/principal";
 import { artifactsErrorCode, httpErrorForArtifacts } from "../artifacts/errors";
@@ -1456,7 +1457,11 @@ export const listPullCommits: ApiHandler = async (context) => {
     baseSha: tips.base,
     headSha: tips.head,
     mergeBase: comparison.mergeBase,
-    commits: commits.slice(0, MAX_PULL_COMMITS),
+    commits: await withVerifications(
+      context,
+      repo,
+      commits.slice(0, MAX_PULL_COMMITS),
+    ),
     truncated: commits.length > MAX_PULL_COMMITS,
   });
 };
@@ -1552,6 +1557,8 @@ export const getCommit: ApiHandler = async (context) => {
   ]);
   if (commit === null) throw new HttpError("not_found", "commit not found");
   const ci = runs.get(sha);
+  // The signature is read alongside the changes (it waits a bounded time).
+  const verifying = verifyCommit(context, repo, commit);
   const answer = await withArtifacts(context, repo, async (artifacts) => {
     const first = commit.parents[0];
     // A shallow history's oldest commit names a parent it does not hold:
@@ -1570,7 +1577,13 @@ export const getCommit: ApiHandler = async (context) => {
       )),
     };
   });
-  return json({ commit, ...(ci !== undefined ? { ci } : {}), ...answer });
+  const verification = await verifying;
+  return json({
+    commit,
+    ...(verification !== null ? { verification } : {}),
+    ...(ci !== undefined ? { ci } : {}),
+    ...answer,
+  });
 };
 
 // A compare side: a branch or tag name (a branch first), or a commit id.

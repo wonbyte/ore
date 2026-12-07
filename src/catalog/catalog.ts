@@ -78,6 +78,7 @@ import {
   type MilestoneIssue,
   type MilestoneRecord,
   type ProjectBoard,
+  type CommitSignatureRecord,
   type ProjectSummary,
   type StarEntry,
   type AutoMergeEntry,
@@ -4520,6 +4521,34 @@ export class Catalog {
       await this.#db.put(key, JSON.stringify(next), writeOptions(current));
       return next;
     });
+  }
+
+  // ---- commit signatures -----------------------------------------------------
+
+  async getCommitSignatures(
+    repo: RepoRef,
+    shas: readonly string[],
+  ): Promise<Map<string, CommitSignatureRecord>> {
+    const found = await Promise.all(
+      shas.map(async (sha) => {
+        const record = parse<CommitSignatureRecord>(
+          await this.#db.get(keys.commitSignature(repo, sha)),
+        );
+        return [sha, record?.value ?? null] as const;
+      }),
+    );
+    const map = new Map<string, CommitSignatureRecord>();
+    for (const [sha, record] of found)
+      if (record !== null) map.set(sha, record);
+    return map;
+  }
+
+  async putCommitSignature(
+    repo: RepoRef,
+    sha: string,
+    record: CommitSignatureRecord,
+  ): Promise<void> {
+    await this.#db.put(keys.commitSignature(repo, sha), JSON.stringify(record));
   }
 
   // ---- projects --------------------------------------------------------------

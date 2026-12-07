@@ -533,6 +533,22 @@ export interface MilestoneIssue {
 
 export const MAX_MILESTONES_PER_REPO = 100;
 
+// What a commit's signature is, as its object says (src/git/sshsig.ts):
+// none, an SSH signature with the key it names and whether it verifies
+// over the commit, or an OpenPGP or X.509 one, not checked. A commit's
+// object never changes, so this is kept once read; who the key belongs
+// to, and whether the committer's address is theirs, are looked up each
+// time it is shown (src/api/signatures.ts).
+export interface CommitSignatureRecord {
+  // "unreadable": the object could not be read from the pack (too large,
+  // or not sent), kept so it is not read again.
+  readonly format: "none" | "unreadable" | "ssh" | "gpg" | "x509";
+  readonly valid?: boolean;
+  readonly keyType?: string;
+  readonly digest?: string;
+  readonly fingerprint?: string;
+}
+
 // A project board: a repository's issues, pull requests and notes laid
 // out in columns. Its summary is in the repository's index of projects
 // (keys.repoProjects); its columns and cards are one value of their own
@@ -1458,6 +1474,8 @@ export const keys = {
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:wiki:${slug}:${version}`,
   repoMilestones: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:milestones`,
+  commitSignature: (repo: RepoRef, sha: string) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:signature:${sha}`,
   repoProjects: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:projects`,
   project: (repo: RepoRef, id: string) =>
