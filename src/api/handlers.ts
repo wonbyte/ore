@@ -53,6 +53,7 @@ import { json, noContent, readJson } from "../http";
 import { reconcileImport } from "../catalog/imports";
 import { parsePath, pathHistory } from "./browse";
 import { withVerifications } from "./signatures";
+import { recordAudit, recordRepoAudit } from "./audit";
 import type { RequestLogger } from "../log";
 import type { RouteParams } from "./router";
 
@@ -675,6 +676,13 @@ export const createOrg: ApiHandler = async (context) => {
     createdAt: new Date().toISOString(),
     createdBy: principal.user.login,
   });
+  await recordAudit(
+    context,
+    body.name,
+    principal.user.login,
+    "org.created",
+    body.name,
+  );
   return json({ name: body.name }, 201);
 };
 
@@ -740,21 +748,44 @@ export const listMembers: ApiHandler = async (context) => {
 export const setMember: ApiHandler = async (context) => {
   const org = param(context, "org");
   const login = loginParam(context);
-  await requireOrgAdmin(context, org);
+  const principal = await requireOrgAdmin(context, org);
   const body = await readJson<{ role?: unknown }>(context.request);
   const role = body.role;
   if (role !== "member" && role !== "admin")
     throw new HttpError("unprocessable", "role must be member or admin");
   if ((await context.catalog.getUser(login)) === null)
     throw new HttpError("not_found", "user not found");
-  await context.catalog.setMembership(org, login, role as OrgRole);
+  const before = await context.catalog.setMembership(
+    org,
+    login,
+    role as OrgRole,
+  );
+  if (before !== role)
+    await recordAudit(
+      context,
+      org,
+      principal.user.login,
+      before === null ? "member.added" : "member.role_changed",
+      login,
+      role as string,
+    );
   return json({ org, login, role });
 };
 
 export const removeMember: ApiHandler = async (context) => {
   const org = param(context, "org");
-  await requireOrgAdmin(context, org);
-  await context.catalog.setMembership(org, loginParam(context), null);
+  const principal = await requireOrgAdmin(context, org);
+  const login = loginParam(context);
+  const before = await context.catalog.setMembership(org, login, null);
+  if (before !== null)
+    await recordAudit(
+      context,
+      org,
+      principal.user.login,
+      "member.removed",
+      login,
+      before,
+    );
   return noContent();
 };
 
@@ -868,6 +899,14 @@ export const createRepo: ApiHandler = async (context) => {
     visibility,
     by: principal.user.login,
   });
+  await recordRepoAudit(
+    context,
+    owner,
+    principal.user.login,
+    "repo.created",
+    name,
+    visibility,
+  );
   return json(repoView(repo, context.env, "admin"), 201);
 };
 
@@ -1091,6 +1130,14 @@ export const importRepo: ApiHandler = async (context) => {
     by: principal.user.login,
     sourceHost: url.host,
   });
+  await recordRepoAudit(
+    context,
+    owner,
+    principal.user.login,
+    "repo.imported",
+    name,
+    url.host,
+  );
   // The import may already be complete; say so when it is.
   const current = await reconcileImport(
     context.env,
@@ -1251,6 +1298,14 @@ export const forkRepo: ApiHandler = async (context) => {
     visibility,
     by: principal.user.login,
   });
+  await recordRepoAudit(
+    context,
+    owner,
+    principal.user.login,
+    "repo.forked",
+    name,
+    `${source.repo.owner}/${source.repo.name}`,
+  );
   const current = await reconcileImport(
     context.env,
     context.catalog,
@@ -1362,6 +1417,14 @@ async function setArchived(
     repo: updated.name,
     by: login,
   });
+  if ((access.repo.archived !== undefined) !== archived)
+    await recordRepoAudit(
+      context,
+      updated.owner,
+      login,
+      archived ? "repo.archived" : "repo.unarchived",
+      updated.name,
+    );
   return json(
     repoView(
       updated,
@@ -1430,6 +1493,18 @@ export const updateRepo: ApiHandler = async (context) => {
       ...(topics !== undefined ? { topics } : {}),
     };
   });
+  if (
+    access.principal !== null &&
+    updated.visibility !== access.repo.visibility
+  )
+    await recordRepoAudit(
+      context,
+      updated.owner,
+      access.principal.user.login,
+      "repo.visibility_changed",
+      updated.name,
+      updated.visibility,
+    );
   return json(
     repoView(
       updated,
@@ -1506,6 +1581,35 @@ async function moveRepo(
     to: `${owner}/${name}`,
     home: repoHome(moved),
   });
+  const actor = principal.user.login;
+  if (owner === repo.owner)
+    await recordRepoAudit(
+      context,
+      owner,
+      actor,
+      "repo.renamed",
+      name,
+      repo.name,
+    );
+  else
+    await Promise.all([
+      recordRepoAudit(
+        context,
+        repo.owner,
+        actor,
+        "repo.transferred_out",
+        repo.name,
+        `${owner}/${name}`,
+      ),
+      recordRepoAudit(
+        context,
+        owner,
+        actor,
+        "repo.transferred_in",
+        name,
+        `${repo.owner}/${repo.name}`,
+      ),
+    ]);
   return json(repoView(moved, context.env, role));
 }
 
@@ -1561,6 +1665,14 @@ export const deleteRepo: ApiHandler = async (context) => {
     repo: repo.name,
     by: access.principal?.user.login,
   });
+  if (access.principal !== null)
+    await recordRepoAudit(
+      context,
+      repo.owner,
+      access.principal.user.login,
+      "repo.deleted",
+      repo.name,
+    );
   return noContent();
 };
 
@@ -1842,12 +1954,31 @@ export const setCollaborator: ApiHandler = async (context) => {
     throw new HttpError("not_found", "user not found");
   const role: CollaboratorRole = body.role;
   await context.catalog.setCollaborator(access.repo, login, role);
+  if (access.principal !== null)
+    await recordRepoAudit(
+      context,
+      access.repo.owner,
+      access.principal.user.login,
+      "repo.collaborator_set",
+      access.repo.name,
+      `${login}: ${role}`,
+    );
   return json({ login, role });
 };
 
 export const removeCollaborator: ApiHandler = async (context) => {
   const access = await loadRepo(context, "admin");
-  await context.catalog.setCollaborator(access.repo, loginParam(context), null);
+  const login = loginParam(context);
+  await context.catalog.setCollaborator(access.repo, login, null);
+  if (access.principal !== null)
+    await recordRepoAudit(
+      context,
+      access.repo.owner,
+      access.principal.user.login,
+      "repo.collaborator_removed",
+      access.repo.name,
+      login,
+    );
   return noContent();
 };
 

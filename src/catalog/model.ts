@@ -149,6 +149,44 @@ export interface OrgRecord {
 
 export type OrgRole = "member" | "admin";
 
+// One entry of an organisation's audit log: who changed what in it, and
+// when. `subject` is what it was done to (a member's login, a team's
+// slug, a repository's name); `detail` says more where the action needs
+// it (a role, a visibility, an earlier name).
+export type AuditAction =
+  | "org.created"
+  | "member.added"
+  | "member.role_changed"
+  | "member.removed"
+  | "team.created"
+  | "team.updated"
+  | "team.deleted"
+  | "team.member_added"
+  | "team.member_removed"
+  | "repo.created"
+  | "repo.imported"
+  | "repo.forked"
+  | "repo.deleted"
+  | "repo.renamed"
+  | "repo.transferred_in"
+  | "repo.transferred_out"
+  | "repo.visibility_changed"
+  | "repo.archived"
+  | "repo.unarchived"
+  | "repo.collaborator_set"
+  | "repo.collaborator_removed"
+  | "repo.team_set"
+  | "repo.team_removed";
+
+export interface AuditEntry {
+  readonly id: string;
+  readonly at: string;
+  readonly actor: string;
+  readonly action: AuditAction;
+  readonly subject: string;
+  readonly detail?: string;
+}
+
 export interface OrgMembers {
   readonly [login: string]: OrgRole;
 }
@@ -1368,6 +1406,9 @@ export const keys = {
   ownerRepos: (name: string) => `{ore:owner:${name}}:repos`,
   orgProfile: (name: string) => `{ore:org:${name}}:profile`,
   orgMembers: (name: string) => `{ore:org:${name}}:members`,
+  // An organisation's audit log: one key per entry, newest first
+  // (forkOrder of its time and id).
+  orgAudit: (name: string) => `{ore:org:${name}}:audit:`,
   // The record a name holds: a repository's own record at its home, or a
   // RepoAlias at a name it was renamed or transferred to.
   repoMeta: (owner: string, name: string) => `{ore:repo:${owner}/${name}}:meta`,

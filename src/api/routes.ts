@@ -7,6 +7,7 @@ import * as ci from "./ci";
 import * as h from "./handlers";
 import * as sitesearch from "./sitesearch";
 import * as teams from "./teams";
+import * as audit from "./audit";
 import * as pulls from "./pulls";
 import * as issues from "./issues";
 import * as reviews from "./reviews";
@@ -126,6 +127,7 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("POST", "/api/orgs", h.createOrg)
     .add("GET", "/api/orgs/:org", h.getOrg)
     .add("GET", "/api/orgs/:org/members", h.listMembers)
+    .add("GET", "/api/orgs/:org/audit", audit.listAudit)
     .add("PUT", "/api/orgs/:org/members/:login", h.setMember)
     .add("DELETE", "/api/orgs/:org/members/:login", h.removeMember)
     .add("GET", "/api/orgs/:org/teams", teams.listTeams)

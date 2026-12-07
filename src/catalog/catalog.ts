@@ -121,6 +121,7 @@ import {
   type WikiEntry,
   type WikiPageRecord,
   type WikiRevision,
+  type AuditEntry,
 } from "./model";
 import {
   INVITE_KEEP_MS,
@@ -1117,21 +1118,24 @@ export class Catalog {
   // Members are one record, changed under its version, so the rule "an
   // organisation always keeps at least one admin" is checked and applied
   // atomically: two admins demoting each other at once cannot both win.
+  // Answers the role they held before, null for none.
   async setMembership(
     org: string,
     login: string,
     role: OrgRole | null,
-  ): Promise<void> {
+  ): Promise<OrgRole | null> {
     // Someone joining starts in no team: an entry left from an earlier
     // membership (a cleanup that failed, or a team add that raced the
     // removal) would otherwise grant its access again. Cleared before
     // they join, and the join fails if it cannot be.
     if (role !== null && (await this.getMembership(org, login)) === null)
       await this.#leaveTeams(org, login);
+    let before: OrgRole | null = null;
     await withRetry(RETRIES, async () => {
       const current = parse<OrgMembers>(
         await this.#db.get(keys.orgMembers(org)),
       );
+      before = current?.value[login] ?? null;
       const next: Record<string, OrgRole> = { ...(current?.value ?? {}) };
       if (role === null) delete next[login];
       else next[login] = role;
@@ -1157,6 +1161,48 @@ export class Catalog {
     // they are out, and is cleared if they join again.
     if (role === null)
       await this.#leaveTeams(org, login).catch(() => undefined);
+    return before;
+  }
+
+  // ---- audit log -----------------------------------------------------------
+
+  // Adds an entry to an organisation's audit log.
+  async appendAudit(org: string, entry: AuditEntry): Promise<void> {
+    await this.#db.put(
+      `${keys.orgAudit(org)}${forkOrder(entry.at, entry.id)}`,
+      JSON.stringify(entry),
+    );
+  }
+
+  // Up to `scan` entries of an organisation's audit log, newest first,
+  // after the `before` cursor of the previous page. `next` is the cursor
+  // for the page after, null at the end.
+  async listAudit(
+    org: string,
+    before: string | null,
+    scan: number,
+  ): Promise<{
+    entries: (AuditEntry & { cursor: string })[];
+    next: string | null;
+  }> {
+    const prefix = keys.orgAudit(org);
+    const page = await this.#db.list(prefix, {
+      limit: scan,
+      ...(before === null ? {} : { after: `${prefix}${before}` }),
+    });
+    return {
+      entries: page.items.flatMap((item) =>
+        item.value === null
+          ? []
+          : [
+              {
+                ...(JSON.parse(item.value) as AuditEntry),
+                cursor: item.key.slice(prefix.length),
+              },
+            ],
+      ),
+      next: page.next === null ? null : page.next.slice(prefix.length),
+    };
   }
 
   // ---- teams -----------------------------------------------------------
