@@ -112,6 +112,30 @@ export const getStepLog: ApiHandler = async (context) => {
   });
 };
 
+// A step's outputs, as one .tar.gz named for the repository, step and
+// commit. Files built from the repository: always a download.
+export const getStepOutput: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "read");
+  const record = await ownedRun(context, repo);
+  const step = param(context, "step");
+  if (!CI_STEP_NAME.test(step))
+    throw new HttpError("not_found", "no outputs for that step");
+  const output = await client(context).output(record.id, step);
+  if (output === null)
+    throw new HttpError("not_found", "no outputs for that step");
+  const filename = `${repo.name}-${step}-${record.sha.slice(0, 7)}.tar.gz`;
+  const headers = new Headers({
+    "content-type": "application/gzip",
+    "content-disposition": `attachment; filename="${filename}"`,
+    "content-security-policy": "default-src 'none'; sandbox",
+    "cache-control": "private, no-store",
+    "x-content-type-options": "nosniff",
+  });
+  const length = output.headers.get("content-length");
+  if (length !== null) headers.set("content-length", length);
+  return new Response(output.body, { headers });
+};
+
 const PULL_HEAD = /^refs\/pull\/[1-9][0-9]{0,9}\/head$/;
 
 async function pullHeadTip(

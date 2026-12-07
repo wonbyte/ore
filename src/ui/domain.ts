@@ -74,6 +74,7 @@ export const CiStep = Schema.Struct({
   durationMs: Schema.optional(Schema.Number),
   cacheHit: Schema.optional(Schema.Boolean),
   error: Schema.optional(Schema.String),
+  output: Schema.optional(Schema.Struct({ bytes: Schema.Number })),
 });
 export const CiRunDetail = Schema.Struct({
   ...CiRun.fields,

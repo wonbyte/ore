@@ -37,6 +37,8 @@ export async function runId(
     step.sourceControl === true,
     step.fresh === true,
     step.needs ?? null,
+    // Appended only when present, so runs without outputs keep their ids.
+    ...(step.outputs === undefined ? [] : [step.outputs]),
   ]);
   const digest = await crypto.subtle.digest(
     "SHA-256",
