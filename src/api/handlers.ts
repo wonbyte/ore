@@ -2135,8 +2135,13 @@ export const getBlob: ApiHandler = async (context) => {
       "content-length": String(blob.size),
       "content-disposition": "attachment",
       "content-security-policy": "default-src 'none'; sandbox",
-      // An object id names the same bytes forever.
-      "cache-control": "private, max-age=31536000, immutable",
+      // An object id names the same bytes forever, but a private
+      // repository's are kept nowhere a later reader of the browser could
+      // find them after access ends.
+      "cache-control":
+        access.repo.visibility === "public"
+          ? "public, max-age=31536000, immutable"
+          : "no-store",
       "x-content-type-options": "nosniff",
     },
   });

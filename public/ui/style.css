@@ -1475,6 +1475,12 @@ div.image-diff img {
     )
     0 0 / 16px 16px;
 }
+div.image-diff > p {
+  flex-basis: 100%;
+  margin: 0;
+  text-align: center;
+  font-size: 0.8125rem;
+}
 div.image-diff figcaption {
   font-size: 0.8125rem;
   color: var(--muted);

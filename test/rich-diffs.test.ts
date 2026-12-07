@@ -2,7 +2,7 @@
 // image shows before and after, read by blob id.
 
 import { describe, expect, it } from "vitest";
-import { changedSpans, numberLines } from "../src/ui/pages/PullChanges";
+import { changedSpans, pairedLines } from "../src/ui/pages/PullChanges";
 import { BASE, basic, call, createRepo, createUser } from "./helpers/api";
 import { simpleCommit } from "./helpers/git-objects";
 import { pushBody, ZERO } from "./helpers/push";
@@ -47,8 +47,20 @@ describe("changed spans", () => {
     expect(changedSpans("x", "a much longer line of text x")).toBeNull();
   });
 
+  it("keeps characters and words whole", () => {
+    // Two emoji sharing their first half: the whole emoji is the change.
+    const before = 'const icon = "a\u{1F600}b";';
+    const after = 'const icon = "a\u{1F601}b";';
+    const [old, now] = changedSpans(before, after)!;
+    expect(before.slice(...old)).toBe("\u{1F600}");
+    expect(after.slice(...now)).toBe("\u{1F601}");
+    // A combining accent belongs to its word.
+    const accent = changedSpans('name = "cafe\u0301"', 'name = "cafe\u0300"')!;
+    expect('name = "cafe\u0301"'.slice(...accent[0])).toBe("cafe\u0301");
+  });
+
   it("pairs removed lines with the added lines after them", () => {
-    const lines = numberLines(
+    const lines = pairedLines(
       [
         "@@ -1,3 +1,3 @@",
         " keep",
@@ -129,6 +141,7 @@ describe("rich diffs", () => {
     expect(blob.status).toBe(200);
     expect(blob.headers.get("content-type")).toBe("image/png");
     expect(blob.headers.get("content-security-policy")).toContain("sandbox");
+    expect(blob.headers.get("cache-control")).toContain("immutable");
     expect(new Uint8Array(await blob.arrayBuffer())).toEqual(png(1));
     const opaque = await call(
       "GET",
@@ -144,6 +157,21 @@ describe("rich diffs", () => {
       await response.arrayBuffer();
       expect(response.status, path).toBe(status);
     }
+
+    // A private repository's blobs are never cached.
+    const hidden = await call("PATCH", `/api/repos/${repo}`, {
+      token: owner.token,
+      body: { visibility: "private" },
+    });
+    await hidden.arrayBuffer();
+    expect(hidden.status).toBe(200);
+    const kept = await call(
+      "GET",
+      `/api/repos/${repo}/blobs/${logo.newOid}?path=logo.png`,
+      { token: owner.token },
+    );
+    await kept.arrayBuffer();
+    expect(kept.headers.get("cache-control")).toBe("no-store");
 
     // The commit page.
     const cookie = await cookieOf(owner.token);

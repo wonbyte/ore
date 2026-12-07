@@ -85,10 +85,10 @@ interface DiffLine {
 
 const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 
-export function numberLines(patch: string): ReadonlyArray<DiffLine> {
+export function numberLines(patch: string): DiffLine[] {
   let older = 0;
   let newer = 0;
-  const lines = patch
+  return patch
     .replace(/\n$/, "")
     .split("\n")
     .map((text): DiffLine => {
@@ -106,10 +106,18 @@ export function numberLines(patch: string): ReadonlyArray<DiffLine> {
       older++;
       return { text, kind: "context", side: "new", line: newer++ };
     });
-  return pairChanges(lines);
 }
 
-const WORD = /[\p{L}\p{N}_]/u;
+// A patch's lines, numbered, with the changed words of each replaced line.
+export function pairedLines(patch: string): ReadonlyArray<DiffLine> {
+  return pairChanges(numberLines(patch));
+}
+
+// Letters with their combining marks, digits and underscores.
+const WORD = /[\p{L}\p{M}\p{N}_]/u;
+
+const isLowSurrogate = (text: string, at: number) =>
+  at > 0 && at < text.length && /[\uDC00-\uDFFF]/.test(text[at]!);
 
 // The parts of two lines that differ: the common start and end taken
 // away, each widened to whole words so a changed name reads as one. Null
@@ -129,6 +137,14 @@ export function changedSpans(
     before[before.length - 1 - end] === after[after.length - 1 - end]
   )
     end++;
+  // Never between the two halves of a character outside the BMP (an
+  // emoji): the common start or end gives up its half.
+  if (isLowSurrogate(before, start) || isLowSurrogate(after, start)) start--;
+  if (
+    isLowSurrogate(before, before.length - end) ||
+    isLowSurrogate(after, after.length - end)
+  )
+    end--;
   // Back to the start of a word cut in two by the common start, and to
   // the end of one cut by the common end.
   const inWord = (text: string, at: number) =>
@@ -378,7 +394,7 @@ interface RepoName {
 
 // Images a browser shows (and ore serves as images: src/api/handlers.ts
 // imageType); SVG is text, with a text diff.
-const IMAGE = /\.(png|jpe?g|gif|webp|avif)$/i;
+const IMAGE = /[^/]\.(png|jpe?g|gif|webp|avif)$/i;
 
 // A changed image, before and after side by side (only after for an added
 // one, only before for a removed one), read by blob id from the API with
@@ -400,9 +416,18 @@ function imageDiff<Msg>(h: Html.H<Msg>, repo: RepoName, file: PullFile) {
           }),
           h.figcaption(label),
         );
-  return h.div
-    .class("image-diff")
-    .children(side("Before", file.oldOid), side("After", file.newOid));
+  return h.div.class("image-diff").children(
+    side("Before", file.oldOid),
+    side("After", file.newOid),
+    // Too large for a patch: maybe too large for storage to serve too.
+    file.patchOmitted === "too_large"
+      ? h.p
+          .class("muted")
+          .children(
+            "A large image: if it does not show, open the file instead.",
+          )
+      : null,
+  );
 }
 
 // One changed file: its status, path and counts, then its diff, each line
@@ -461,7 +486,7 @@ function diffFile<Msg>(
               ))
         : h.div
             .class("diff")
-            .children(...numberLines(file.patch).flatMap(line)),
+            .children(...pairedLines(file.patch).flatMap(line)),
     );
 }
 
