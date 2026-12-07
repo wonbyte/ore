@@ -174,5 +174,6 @@ export async function gatewayPrincipal(
   const user = await catalog.getUser(owner.login);
   if (user === null) throw unauthorized("SSH key belongs to a deleted user");
   if (!keyIsLive(owner.key, user)) throw unauthorized("revoked SSH key");
+  await catalog.ensureListed(user);
   return { user, pat: sshKeyPat(user.login, owner.key) };
 }

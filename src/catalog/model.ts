@@ -105,7 +105,11 @@ export interface UserRecord {
   // Set by a site administrator (src/api/admin.ts): every credential the
   // user held was revoked then (tokensValidFrom), and new ones come only
   // from an administrator restoring the account.
+  // Nothing signs in while it is set (src/auth/principal.ts).
   readonly suspended?: { readonly at: string; readonly by: string };
+  // In the directory of users ({ore:directory}), which the admin page
+  // lists. Accounts from before the directory join on their next request.
+  readonly listed?: true;
 }
 
 // An invitation to join ore (src/api/invites.ts). Every invitation is a

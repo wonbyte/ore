@@ -116,6 +116,7 @@ export const EmailSettings = Schema.Struct({
 // The admin page (src/api/admin.ts).
 export const AdminStatus = Schema.Struct({
   users: Schema.Number,
+  usersMore: Schema.Boolean,
   pendingInvites: Schema.Number,
   email: Schema.NullOr(Schema.String),
   github: Schema.Boolean,

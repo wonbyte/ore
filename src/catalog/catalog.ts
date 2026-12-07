@@ -220,10 +220,15 @@ export class Catalog {
   // by users and organisations. If the profile write then fails, the name
   // is reserved for a user that does not exist; createUser with the same
   // login completes it, because the profile is written create-only too.
+  // The directory entry comes before the profile, so a profile that says
+  // `listed` is listed; one that failed leaves an entry for no user, which
+  // the listing skips.
   async createUser(user: UserRecord): Promise<void> {
     await this.#reserveOwner({ name: user.login, kind: "user" });
+    const listed = await this.addToDirectory(user.login);
+    const record: UserRecord = listed ? { ...user, listed: true } : user;
     try {
-      await this.#db.put(keys.userProfile(user.login), JSON.stringify(user), {
+      await this.#db.put(keys.userProfile(user.login), JSON.stringify(record), {
         create: true,
       });
     } catch (error) {
@@ -231,17 +236,35 @@ export class Catalog {
         throw new HttpError("conflict", `user ${user.login} already exists`);
       throw error;
     }
-    await this.addToDirectory(user.login);
   }
 
   // ---- the directory of users -------------------------------------------
 
   // Lists `login` in the directory; nothing if it is there already.
-  async addToDirectory(login: string): Promise<void> {
+  // Best effort, never thrown: the directory only feeds the admin page,
+  // and a login it missed is added on the account's next request
+  // (ensureListed). Whether it is listed now.
+  async addToDirectory(login: string): Promise<boolean> {
     try {
       await this.#db.put(keys.directoryUser(login), "{}", { create: true });
+      return true;
     } catch (error) {
-      if (!(error instanceof StrataConflict)) throw error;
+      return error instanceof StrataConflict;
+    }
+  }
+
+  // Lists an account not yet in the directory and marks its profile so,
+  // once: after that, a request costs nothing more. Best effort.
+  async ensureListed(user: UserRecord): Promise<void> {
+    if (user.listed === true) return;
+    if (!(await this.addToDirectory(user.login))) return;
+    try {
+      await this.updateUser(user.login, (current) => ({
+        ...current,
+        listed: true,
+      }));
+    } catch {
+      // Listed already; the mark is tried again on the next request.
     }
   }
 

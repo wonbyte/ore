@@ -481,6 +481,11 @@ export const issueUserToken: ApiHandler = async (context) => {
   const login = loginParam(context);
   const user = await context.catalog.getUser(login);
   if (user === null) throw new HttpError("not_found", "user not found");
+  if (user.suspended !== undefined)
+    throw new HttpError(
+      "conflict",
+      "that user is suspended; restore them from /settings/admin",
+    );
 
   const body = await readJson<IssueTokenBody>(context.request);
   const label =

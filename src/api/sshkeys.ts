@@ -29,8 +29,9 @@ import {
 // Whether a key still counts: added since the user's last revoke-all.
 export function keyIsLive(key: SshKeyRecord, user: UserRecord): boolean {
   return (
-    user.tokensValidFrom === undefined ||
-    Date.parse(keyLineage(key)) >= Date.parse(user.tokensValidFrom)
+    user.suspended === undefined &&
+    (user.tokensValidFrom === undefined ||
+      Date.parse(keyLineage(key)) >= Date.parse(user.tokensValidFrom))
   );
 }
 

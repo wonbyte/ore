@@ -2,8 +2,14 @@
 // administrators, suspend (revoking everything) and restore (with a new
 // token); nobody changes their own standing; others are refused.
 
+import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { Catalog } from "../src/catalog/catalog";
+import { StrataClient } from "../src/catalog/stratadb";
 import { BASE, call, createUser, type TestUser } from "./helpers/api";
+
+const strata = new StrataClient(env.STRATADB, env.STRATADB_TOKEN);
+const catalog = new Catalog(strata);
 
 const FORM = "application/x-www-form-urlencoded";
 
@@ -67,6 +73,27 @@ describe("administration", () => {
     expect([...logins].sort()).toEqual(logins);
   });
 
+  it("lists an account from before the directory on its next request", async () => {
+    const admin = await createUser(true);
+    const old = await createUser();
+    // As it was before the directory: no entry, no mark.
+    await catalog.updateUser(old.login, (current) => {
+      const { listed: _listed, ...rest } = current;
+      return rest;
+    });
+    await strata.delete(`{ore:directory}:user:${old.login}`);
+    expect((await allUsers(admin)).map((user) => user.login)).not.toContain(
+      old.login,
+    );
+    expect((await call("GET", "/api/user", { token: old.token })).status).toBe(
+      200,
+    );
+    expect((await allUsers(admin)).map((user) => user.login)).toContain(
+      old.login,
+    );
+    expect((await catalog.getUser(old.login))?.listed).toBe(true);
+  });
+
   it("makes and unmakes administrators, never oneself", async () => {
     const admin = await createUser(true);
     const user = await createUser();
@@ -109,6 +136,16 @@ describe("administration", () => {
     expect((await call("GET", "/api/user", { token: user.token })).status).toBe(
       401,
     );
+    // Nothing made since works while suspended: not even the operator's
+    // token route.
+    expect(
+      (
+        await call("POST", `/admin/users/${user.login}/tokens`, {
+          admin: true,
+          body: {},
+        })
+      ).status,
+    ).toBe(409);
     expect(
       (
         await call("POST", `/api/admin/users/${admin.login}/suspend`, {

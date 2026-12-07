@@ -24,8 +24,11 @@ import {
   type ApiHandler,
 } from "./handlers";
 import { signupOpen } from "./invites";
+import { pruneDeadKeys } from "./sshkeys";
 
 const PAGE = 50;
+// The status counts users this far, then says "at least".
+const COUNT_LIMIT = 10_000;
 
 // Who acts: a site administrator's login, or null for the operator.
 export async function requireSiteAdmin(
@@ -58,17 +61,23 @@ export function userView(user: UserRecord) {
 export const adminStatus: ApiHandler = async (context) => {
   await requireSiteAdmin(context);
   let users = 0;
+  let more = false;
   let after: string | undefined;
   for (;;) {
     const page = await context.catalog.listDirectory(after, 1000);
     users += page.logins.length;
     if (page.next === null) break;
+    if (users >= COUNT_LIMIT) {
+      more = true;
+      break;
+    }
     after = page.next;
   }
   const invites = await context.catalog.listInvites();
   const now = Date.now();
   return json({
     users,
+    usersMore: more,
     pendingInvites: invites.filter(
       ({ value }) =>
         value.used === undefined && Date.parse(value.expiresAt) > now,
@@ -149,20 +158,32 @@ export const suspendUser: ApiHandler = async (context) => {
     tokensValidFrom: at,
     suspended: current.suspended ?? { at, by: actor ?? "operator" },
   }));
-  context.logger.info("admin.suspended", { by: actor ?? "operator", login });
+  // Their dead tokens and keys go too, so a restore has room for a token.
+  // Failures leave records that are revoked anyway.
+  const tokens = await context.catalog
+    .pruneAllPats(login)
+    .catch(() => ({ removed: [], failed: ["(list)"] }));
+  const keys = await pruneDeadKeys(context.catalog, login, at);
+  context.logger.info("admin.suspended", {
+    by: actor ?? "operator",
+    login,
+    removedTokens: tokens.removed.length,
+    removedSshKeys: keys.removed.length,
+    cleanupFailed: tokens.failed.length + keys.failed.length,
+  });
   return json(userView(user));
 };
 
 export const restoreUser: ApiHandler = async (context) => {
   const actor = await requireSiteAdmin(context);
   const login = await target(context, actor);
-  const user = await context.catalog.updateUser(login, (current) => {
-    if (current.suspended === undefined)
-      throw new HttpError("conflict", "that user is not suspended");
-    const { suspended: _lifted, ...rest } = current;
-    return rest;
-  });
-  // Their old credentials stay revoked: this is their way back in.
+  const before = await context.catalog.getUser(login);
+  if (before === null) throw new HttpError("not_found", "user not found");
+  if (before.suspended === undefined)
+    throw new HttpError("conflict", "that user is not suspended");
+  // The token first: if it cannot be made, the account stays suspended and
+  // the restore can be tried again. Their old credentials stay revoked:
+  // this is their way back in, and works once the mark is lifted.
   const pat = await newPat(
     context,
     login,
@@ -170,6 +191,10 @@ export const restoreUser: ApiHandler = async (context) => {
     "admin",
     new Date(Date.now() + 7 * 86_400_000).toISOString(),
   );
+  const user = await context.catalog.updateUser(login, (current) => {
+    const { suspended: _lifted, ...rest } = current;
+    return rest;
+  });
   context.logger.info("admin.restored", { by: actor ?? "operator", login });
   return json({
     user: userView(user),

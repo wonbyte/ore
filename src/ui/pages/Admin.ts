@@ -91,7 +91,7 @@ export const AdminPage = Html.component({
               .class("admin-status")
               .children(
                 h.dt("Users"),
-                h.dd(String(status.users)),
+                h.dd(`${status.users}${status.usersMore ? "+" : ""}`),
                 h.dt("Open invitations"),
                 h.dd(
                   `${status.pendingInvites} · `,
@@ -120,7 +120,15 @@ export const AdminPage = Html.component({
           : null,
         AsyncResult.match(h.queries.users, {
           onInitial: () => loading(h, "users"),
-          onFailure: () => null,
+          onFailure: () =>
+            h.p
+              .attr("role", "alert")
+              .class("error")
+              .children(
+                "The users could not be listed. ",
+                h.a.attr("href", "/settings/admin").children("Start over"),
+                " or reload.",
+              ),
           onSuccess: ({ value }) =>
             h.div.children(
               value.users.length === 0
