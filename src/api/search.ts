@@ -242,7 +242,7 @@ export const search: ApiHandler = async (context) => {
       [...query].length >= MIN_INDEXED_QUERY
     ) {
       try {
-        const state = await getCodeState(db, repo.generation);
+        let state = await getCodeState(db, repo.generation);
         if (state !== null && indexServes(state, at.commit)) {
           const results: FileResult[] = [];
           let rowsRead = 0;
@@ -286,6 +286,8 @@ export const search: ApiHandler = async (context) => {
               { truncated, skipped: 0, read: rowsRead },
               true,
             );
+          // Whether a sync is asked for turns on what the index is now.
+          state = after;
         }
         if (indexBehind(state, at.commit, Date.now()))
           context.ctx.waitUntil(

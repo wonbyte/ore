@@ -58,9 +58,14 @@ export interface Lease {
 }
 
 // A change refused because the writer's lease is no longer its own.
+// `gone` when the repository's row was dropped rather than its lease
+// taken by another sync.
 export class LeaseLost extends Error {
-  constructor() {
-    super("code index lease lost");
+  constructor(
+    readonly gone: boolean,
+    options?: { cause?: unknown },
+  ) {
+    super(gone ? "code index dropped" : "code index lease lost", options);
     this.name = "LeaseLost";
   }
 }
@@ -235,15 +240,23 @@ function fence(db: D1Database, lease: Lease): D1PreparedStatement {
     .bind(lease.generation, lease.until);
 }
 
-async function holds(db: D1Database, lease: Lease): Promise<boolean> {
+// The lease as lost: dropped with its row, or taken by another sync.
+async function lost(
+  db: D1Database,
+  lease: Lease,
+  cause?: unknown,
+): Promise<LeaseLost> {
   const row = await db
-    .prepare(
-      `SELECT 1 AS held FROM code_repos
-       WHERE generation = ?1 AND lease_until = ?2`,
-    )
-    .bind(lease.generation, lease.until)
-    .first<{ held: number }>();
-  return row !== null;
+    .prepare(`SELECT 1 AS present FROM code_repos WHERE generation = ?1`)
+    .bind(lease.generation)
+    .first<{ present: number }>()
+    .catch(() => ({ present: 1 }));
+  return new LeaseLost(row === null, { cause });
+}
+
+// The error the fence raises: the JSON it reads is malformed.
+function refusedByFence(error: unknown): boolean {
+  return error instanceof Error && /malformed JSON/i.test(error.message);
 }
 
 // Runs a writer's statements as one transaction behind its fence;
@@ -257,8 +270,9 @@ async function fenced(
   try {
     await db.batch([fence(db, lease), ...statements]);
   } catch (error) {
-    if (!(await holds(db, lease))) throw new LeaseLost();
-    throw error;
+    // Any other failure is a failure, whatever became of the lease.
+    if (!refusedByFence(error)) throw error;
+    throw await lost(db, lease, error);
   }
 }
 
@@ -300,7 +314,7 @@ export async function updateCodeState(
     )
     .bind(...args)
     .run();
-  if (result.meta.changes === 0) throw new LeaseLost();
+  if (result.meta.changes === 0) throw await lost(db, lease);
 }
 
 // Files a build still has to read, replacing any listed already.
@@ -489,6 +503,36 @@ export async function countFiles(
     .bind(generation, build)
     .first<{ n: number }>();
   return row?.n ?? 0;
+}
+
+// Whether any repository in reach has its served build being changed in
+// place, which leaves it out of searchCode until the change lands.
+export async function codeIndexChanging(
+  db: D1Database,
+  filter: { readonly generation?: string; readonly owner?: string },
+): Promise<boolean> {
+  await ensureSchema(db);
+  const where = [
+    `build IS NOT NULL`,
+    `writing = build`,
+    `(commit_oid IS NULL OR target IS NOT commit_oid)`,
+  ];
+  const args: string[] = [];
+  if (filter.generation !== undefined) {
+    args.push(filter.generation);
+    where.push(`generation = ?${args.length}`);
+  }
+  if (filter.owner !== undefined) {
+    args.push(filter.owner);
+    where.push(`owner = ?${args.length}`);
+  }
+  const row = await db
+    .prepare(
+      `SELECT 1 AS changing FROM code_repos WHERE ${where.join(" AND ")} LIMIT 1`,
+    )
+    .bind(...args)
+    .first<{ changing: number }>();
+  return row !== null;
 }
 
 function likePrefix(path: string): string {

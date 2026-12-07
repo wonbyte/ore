@@ -10,6 +10,7 @@ import { StrataClient } from "../src/catalog/stratadb";
 import {
   addPending,
   claimLease,
+  codeIndexChanging,
   dropCodeRepo,
   getCodeState,
   LeaseLost,
@@ -189,6 +190,54 @@ describe("the code index's lease", () => {
     ]);
     await releaseLease(db, second!, now + 1_400);
     expect(await claimLease(db, repo, now + 1_500, now + 7_000)).not.toBeNull();
+    await dropCodeRepo(db, repo.generation);
+  });
+
+  it("tells a dropped index from a lease another took", async () => {
+    const db = env.SEARCH!;
+    const repo = { generation: unique("gen"), owner: "o", name: "n" };
+    const now = Date.now();
+    const lease = await claimLease(db, repo, now, now + 1_000);
+    const taken = await updateCodeState(
+      db,
+      { ...lease!, until: lease!.until + 1 },
+      { target: "c1" },
+      now,
+    ).catch((error) => error);
+    expect(taken).toBeInstanceOf(LeaseLost);
+    expect(taken.gone).toBe(false);
+    await dropCodeRepo(db, repo.generation);
+    for (const write of [
+      updateCodeState(db, lease!, { target: "c1" }, now),
+      addPending(db, lease!, "b1", [{ path: "a.txt", oid: "1".repeat(40) }]),
+    ]) {
+      const error = await write.catch((error) => error);
+      expect(error).toBeInstanceOf(LeaseLost);
+      expect(error.gone).toBe(true);
+    }
+  });
+
+  it("says when a repository's index is being changed in place", async () => {
+    const db = env.SEARCH!;
+    const repo = { generation: unique("gen"), owner: unique("o"), name: "n" };
+    const now = Date.now();
+    const lease = await claimLease(db, repo, now, now + 1_000);
+    const scope = { generation: repo.generation };
+    await updateCodeState(db, lease!, { build: "b1", commit: "c1" }, now);
+    expect(await codeIndexChanging(db, scope)).toBe(false);
+    // A new build beside the served one leaves it searchable.
+    await updateCodeState(db, lease!, { writing: "b2", target: "c2" }, now);
+    expect(await codeIndexChanging(db, scope)).toBe(false);
+    // The served build changed in place is not.
+    await updateCodeState(
+      db,
+      lease!,
+      { writing: "b1", target: "c2", commit: null },
+      now,
+    );
+    expect(await codeIndexChanging(db, scope)).toBe(true);
+    expect(await codeIndexChanging(db, { owner: repo.owner })).toBe(true);
+    expect(await codeIndexChanging(db, { owner: unique("o") })).toBe(false);
     await dropCodeRepo(db, repo.generation);
   });
 });

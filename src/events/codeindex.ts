@@ -315,12 +315,17 @@ export async function syncCodeIndex(
       await dropBuild(db, lease, current.build);
     return outcome;
   } catch (error) {
-    // Another sync took the lease after this one's ran out: it carries on.
+    // Another sync took the lease after this one's ran out: it carries
+    // on. Or the repository went, and its index with it.
     if (error instanceof LeaseLost) {
-      log("warn", "code_index.lease_lost", {
-        owner: target.owner,
-        repo: target.repo,
-      });
+      log(
+        error.gone ? "info" : "warn",
+        error.gone ? "code_index.dropped" : "code_index.lease_lost",
+        {
+          owner: target.owner,
+          repo: target.repo,
+        },
+      );
       return "done";
     }
     throw error;

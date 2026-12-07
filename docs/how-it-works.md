@@ -1171,11 +1171,13 @@ above.
   that sync's claim is still the repository's (each D1 batch opens with a
   statement that fails otherwise), so a sync that outlives its lease
   changes nothing once another has taken it, and stops
-  (`code_index.lease_lost`). A diff applied in place to the served build
+  (`code_index.lease_lost`, or `code_index.dropped` when the repository's
+  index was dropped under it). A diff applied in place to the served build
   clears the commit it serves until the build is complete again, so a
   sync cut short midway leaves no build claiming a commit it does not
   hold. Searches read only a build that serves a commit and is not being
-  changed, checked in the statement that reads the rows.
+  changed, checked in the statement that reads the rows; a search across
+  ore that meets a repository mid-change says its answer is incomplete.
 - `specs/codeindex.spock` models the sync and the searches, and `spock`
   checks every way they can interleave (two syncs, pushes, a lease that
   runs out at any moment): only the lease's holder changes the index, a
