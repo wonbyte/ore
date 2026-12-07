@@ -7,7 +7,15 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { Catalog } from "../src/catalog/catalog";
 import { StrataClient } from "../src/catalog/stratadb";
-import { dropCodeRepo, getCodeState, literalQuery } from "../src/search/code";
+import {
+  dropCodeRepo,
+  getCodeState,
+  literalQuery,
+  updateCodeState,
+  type CodeState,
+} from "../src/search/code";
+import { indexServes } from "../src/api/search";
+import { codeText } from "../src/ui/codequery";
 import {
   basic,
   call,
@@ -107,6 +115,42 @@ describe("literal queries", () => {
   });
 });
 
+describe("code queries", () => {
+  it("keeps the text's own spacing and drops qualifiers", () => {
+    expect(codeText("x  = 1 repo:a/b")).toBe("x  = 1");
+    expect(codeText("owner:me foo\tbar is:open")).toBe("foo\tbar");
+    // An is: word that is no qualifier is text.
+    expect(codeText("is:foo bar")).toBe("is:foo bar");
+  });
+
+  it("serves only a build that matches its commit", () => {
+    const state: CodeState = {
+      generation: "g",
+      owner: "o",
+      name: "n",
+      build: "b1",
+      commit: "c1",
+      writing: "b1",
+      target: "c1",
+      files: 1,
+      truncated: false,
+      writingTruncated: false,
+      leaseUntil: 0,
+      updatedAt: 0,
+    };
+    expect(indexServes(state, "c1")).toBe(true);
+    expect(indexServes(state, "c2")).toBe(false);
+    // Being changed in place toward another commit, or with its plan cut
+    // short: not served, even for the commit it last reflected.
+    expect(indexServes({ ...state, target: "c2" }, "c1")).toBe(false);
+    expect(indexServes({ ...state, target: null }, "c1")).toBe(false);
+    // A new build being written beside it leaves it served.
+    expect(indexServes({ ...state, writing: "b2", target: null }, "c1")).toBe(
+      true,
+    );
+  });
+});
+
 describe("the code index", () => {
   it("follows the default branch and answers repository search", async () => {
     const owner = await createUser();
@@ -172,6 +216,15 @@ describe("the code index", () => {
     );
     expect(state?.files).toBe(4);
 
+    // A directory that is not there.
+    const missing = await call(
+      "GET",
+      `/api/repos/${repo}/search?q=${marker}&path=no/such`,
+      { token: owner.token },
+    );
+    await missing.arrayBuffer();
+    expect(missing.status).toBe(404);
+
     // Other refs, and short queries, are searched by reading files.
     const short = await repoSearch(owner.token, repo, "zq");
     expect(short.indexed).toBe(false);
@@ -201,6 +254,18 @@ describe("the code index", () => {
     expect((await repoSearch(owner.token, repo, marker)).indexed).toBe(false);
     const again = await indexedAt(owner.token, repo, marker, commit);
     expect(again.results.map((r) => r.path)).toEqual(["a.txt"]);
+
+    // A plan cut short (no target) is not served; once stale, a search
+    // asks again and the index is planned anew.
+    const generation = await repoGeneration(owner, name);
+    await updateCodeState(
+      env.SEARCH!,
+      generation,
+      { target: null },
+      Date.now() - 120_000,
+    );
+    expect((await repoSearch(owner.token, repo, marker)).indexed).toBe(false);
+    await indexedAt(owner.token, repo, marker, commit);
   });
 
   it("searches code across ore, readable repositories only", async () => {
@@ -253,6 +318,7 @@ describe("the code index", () => {
         pathMatch: false,
         lines: [{ line: 1, text: `// ${marker} open` }],
         count: 1,
+        lineCount: 1,
       },
     ]);
     // One repository; and a phrase of words.
@@ -264,6 +330,16 @@ describe("the code index", () => {
         )
       ).files.map((i) => i.path),
     ).toEqual(["lib/hidden.ts"]);
+    // The text keeps its spacing; each file says how long it is.
+    const aligned = await upload(owner, `${owner.login}/${open}`, [
+      { path: "lib/aligned.ts", content: `const ${marker}  = 1;\n` },
+    ]);
+    await indexedAt(owner.token, `${owner.login}/${open}`, marker, aligned);
+    const spaced = await site(owner.token, `${marker}  = 1`);
+    expect(spaced.files).toMatchObject([
+      { path: "lib/aligned.ts", lineCount: 1 },
+    ]);
+    expect((await site(owner.token, `${marker} = 1`)).files).toEqual([]);
     const tooShort = await call("GET", `/api/search?type=code&q=ab`);
     await tooShort.arrayBuffer();
     expect(tooShort.status).toBe(422);

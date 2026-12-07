@@ -1259,6 +1259,7 @@ export const SiteSearch = Schema.Struct({
           Schema.Struct({ line: Schema.Number, text: Schema.String }),
         ),
         count: Schema.Number,
+        lineCount: Schema.optional(Schema.Number),
       }),
     ),
   ),

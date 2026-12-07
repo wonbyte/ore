@@ -107,6 +107,17 @@ const INDEX_BATCH = 100;
 // writer at work.
 const STALE_MS = 60_000;
 
+// Whether the index can answer for `commit`: its served build reflects
+// that commit and is not being changed in place toward another.
+export function indexServes(state: CodeState | null, commit: string): boolean {
+  return (
+    state !== null &&
+    state.build !== null &&
+    state.commit === commit &&
+    (state.writing !== state.build || state.target === state.commit)
+  );
+}
+
 // Whether the index is worth asking to catch up with `commit`.
 export function indexBehind(
   state: CodeState | null,
@@ -114,7 +125,7 @@ export function indexBehind(
   now: number,
 ): boolean {
   if (state === null) return true;
-  if (state.commit === commit && state.build !== null) return false;
+  if (indexServes(state, commit)) return false;
   return state.leaseUntil <= now && now - state.updatedAt >= STALE_MS;
 }
 
@@ -216,6 +227,10 @@ export const search: ApiHandler = async (context) => {
         });
       throw error;
     }
+    const start = await walk(artifacts, at.tree, under);
+    if (start === null)
+      throw new HttpError("not_found", `no ${under} at ${at.ref}`);
+
     // The default branch, when the index has its head: every indexed
     // file, not only those a scan reaches. Else the index is asked to
     // catch up, and the files are read.
@@ -228,7 +243,7 @@ export const search: ApiHandler = async (context) => {
     ) {
       try {
         const state = await getCodeState(db, repo.generation);
-        if (state?.build != null && state.commit === at.commit) {
+        if (state !== null && indexServes(state, at.commit)) {
           const results: FileResult[] = [];
           let rowsRead = 0;
           let truncated = state.truncated;
@@ -276,10 +291,6 @@ export const search: ApiHandler = async (context) => {
         });
       }
     }
-
-    const start = await walk(artifacts, at.tree, under);
-    if (start === null)
-      throw new HttpError("not_found", `no ${under} at ${at.ref}`);
 
     // Every file under `under`, in order, within the tree budget.
     const files: { path: string; oid: string }[] = [];

@@ -196,6 +196,11 @@ export async function syncCodeIndex(
     const state = await getCodeState(db, generation);
     using artifacts = await env.ARTIFACTS.get(repo.artifactsName);
     let writing = state?.writing ?? null;
+    // A plan is recorded in three steps: the target is cleared (the
+    // build being written is in flux), the build is changed, and the
+    // target is set. A plan cut short leaves no target, so the next sync
+    // plans a new build from scratch rather than diffing onto a build
+    // that does not match any commit.
     if (state?.target !== head) {
       const newTree = await treeOf(artifacts, head);
       let planned = false;
@@ -206,6 +211,7 @@ export async function syncCodeIndex(
           newTree,
         );
         if (!diff.truncated) {
+          await updateCodeState(db, generation, { target: null }, now());
           const gone: string[] = [];
           const changed: CodeFile[] = [];
           for (const file of diff.files)
@@ -222,15 +228,23 @@ export async function syncCodeIndex(
         }
       }
       if (!planned) {
-        // A new build beside the served one; a half-written one goes.
-        if (writing !== null && writing !== state?.build)
-          await dropBuild(db, generation, writing);
+        // A new build beside the served one; a half-written one goes,
+        // once the state no longer names it.
+        const stale =
+          writing !== null && writing !== state?.build ? writing : null;
         writing = crypto.randomUUID();
+        await updateCodeState(db, generation, { writing, target: null }, now());
+        if (stale !== null) await dropBuild(db, generation, stale);
         const { files, truncated } = await allFiles(artifacts, newTree);
         await addPending(db, generation, writing, files);
-        await updateCodeState(db, generation, { truncated }, now());
+        await updateCodeState(
+          db,
+          generation,
+          { writingTruncated: truncated },
+          now(),
+        );
       }
-      await updateCodeState(db, generation, { writing, target: head }, now());
+      await updateCodeState(db, generation, { target: head }, now());
     }
     if (writing === null) return "done";
 
@@ -266,7 +280,15 @@ export async function syncCodeIndex(
     await updateCodeState(
       db,
       generation,
-      { build: writing, commit: current?.target ?? head, files },
+      {
+        build: writing,
+        commit: current?.target ?? head,
+        files,
+        // A new build brings its own; an update in place keeps the old.
+        ...(current?.build !== writing
+          ? { truncated: current?.writingTruncated ?? false }
+          : {}),
+      },
       now(),
     );
     if (current?.build != null && current.build !== writing)

@@ -8,6 +8,7 @@ import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { SearchSite } from "../api";
 import { AppRoute } from "../routes";
+import { codeText } from "../codequery";
 import { fileResult } from "./Search";
 import {
   date,
@@ -211,16 +212,8 @@ export const SiteSearchPage = Html.component({
                               file,
                               true,
                               {
-                                // The words searched for, as one text.
-                                query: (q ?? "")
-                                  .split(/\s+/)
-                                  .filter(
-                                    (word) =>
-                                      !/^(repo|owner|user|org|is):/i.test(
-                                        word,
-                                      ) && word !== "",
-                                  )
-                                  .join(" "),
+                                // The text searched for, qualifiers aside.
+                                query: codeText(q ?? ""),
                                 caseSensitive: false,
                               },
                             ),

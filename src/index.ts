@@ -19,6 +19,7 @@ import { recordSearch } from "./events/search";
 import {
   isCodeIndexMessage,
   recordCodeIndex,
+  requestCodeIndex,
   runCodeIndex,
 } from "./events/codeindex";
 import { HttpError } from "./errors";
@@ -167,12 +168,17 @@ export default {
   async queue(batch, env, ctx): Promise<void> {
     const catalog = catalogFor(env, "queue");
     const logger = requestLogger(crypto.randomUUID());
-    // The code index's own messages (src/events/codeindex.ts): one sync
-    // per repository, acknowledged whatever happens (a sync logs its
-    // failures, and the next push or search asks again).
+    // The code index's own messages (src/events/codeindex.ts), by
+    // repository. One sync runs per invocation, after the events, and its
+    // messages are acknowledged only once it ends, so one killed for its
+    // limits is delivered again; the other repositories go back on the
+    // queue as fresh messages.
     const syncs = new Map<
       string,
-      { owner: string; repo: string; generation: string }
+      {
+        target: { owner: string; repo: string; generation: string };
+        messages: Message<unknown>[];
+      }
     >();
     const others: Message<unknown>[] = [];
     for (const message of batch.messages) {
@@ -181,8 +187,12 @@ export default {
         continue;
       }
       const { owner, repo, generation } = message.body;
-      syncs.set(generation, { owner, repo, generation });
-      message.ack();
+      const entry = syncs.get(generation) ?? {
+        target: { owner, repo, generation },
+        messages: [],
+      };
+      entry.messages.push(message);
+      syncs.set(generation, entry);
     }
     if (others.length > 0)
       await consumePushEvents(
@@ -207,8 +217,24 @@ export default {
         mailSetup(env),
       );
     // After the events, which wait on nobody's index.
-    for (const target of syncs.values())
-      await runCodeIndex(env, ctx, catalog, target);
+    const [first, ...rest] = [...syncs.values()];
+    for (const entry of rest) {
+      try {
+        await requestCodeIndex(env, {
+          owner: entry.target.owner,
+          name: entry.target.repo,
+          generation: entry.target.generation,
+        });
+        entry.messages.forEach((message) => message.ack());
+      } catch {
+        // Delivered again by the queue.
+        entry.messages.forEach((message) => message.retry());
+      }
+    }
+    if (first !== undefined) {
+      await runCodeIndex(env, ctx, catalog, first.target);
+      first.messages.forEach((message) => message.ack());
+    }
   },
 
   // Every minute (wrangler.jsonc): pull requests waiting to auto-merge.

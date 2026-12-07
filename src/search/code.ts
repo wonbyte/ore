@@ -30,8 +30,10 @@ export interface CodeState {
   readonly writing: string | null;
   readonly target: string | null;
   readonly files: number;
-  // The repository had more files than the index takes.
+  // The repository had more files than the served build took, and than
+  // the build being written takes.
   readonly truncated: boolean;
+  readonly writingTruncated: boolean;
   readonly leaseUntil: number;
   readonly updatedAt: number;
 }
@@ -60,6 +62,7 @@ const SCHEMA = [
     target TEXT,
     files INTEGER NOT NULL DEFAULT 0,
     truncated INTEGER NOT NULL DEFAULT 0,
+    writing_truncated INTEGER NOT NULL DEFAULT 0,
     lease_until INTEGER NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL
   )`,
@@ -121,6 +124,7 @@ interface StateRow {
   target: string | null;
   files: number;
   truncated: number;
+  writing_truncated: number;
   lease_until: number;
   updated_at: number;
 }
@@ -136,6 +140,7 @@ function stateOf(row: StateRow): CodeState {
     target: row.target,
     files: row.files,
     truncated: row.truncated === 1,
+    writingTruncated: row.writing_truncated === 1,
     leaseUntil: row.lease_until,
     updatedAt: row.updated_at,
   };
@@ -200,6 +205,7 @@ export async function updateCodeState(
     readonly target?: string | null;
     readonly files?: number;
     readonly truncated?: boolean;
+    readonly writingTruncated?: boolean;
   },
   now: number,
 ): Promise<void> {
@@ -212,6 +218,7 @@ export async function updateCodeState(
     target: "target",
     files: "files",
     truncated: "truncated",
+    writingTruncated: "writing_truncated",
   } as const;
   for (const key of Object.keys(column) as (keyof typeof column)[]) {
     const value = change[key];

@@ -45,6 +45,7 @@ import { json } from "../http";
 import { deleteDocs, indexable, searchDocs } from "../search/fts";
 import { dropCodeRepo, MIN_INDEXED_QUERY, searchCode } from "../search/code";
 import { matchingLines } from "./search";
+import { codeText } from "../ui/codequery";
 import { log } from "../log";
 import { callerOf, type ApiContext, type ApiHandler } from "./handlers";
 
@@ -514,9 +515,10 @@ async function searchCodeIndex(
   context: ApiContext,
   db: D1Database | undefined,
   query: Query,
+  raw: string,
   offset: number,
 ) {
-  const text = query.terms.join(" ");
+  const text = codeText(raw);
   if ([...text].length < MIN_INDEXED_QUERY)
     throw new HttpError(
       "unprocessable",
@@ -582,6 +584,7 @@ async function searchCodeIndex(
     pathMatch: boolean;
     lines: { line: number; text: string }[];
     count: number;
+    lineCount?: number;
   }[] = [];
   let at = offset;
   let next: number | null = null;
@@ -599,10 +602,11 @@ async function searchCodeIndex(
       at++;
       if (repo === null) continue;
       const pathMatch = fold(row.path).includes(needle);
+      const text = row.content === "" ? null : row.content.split("\n");
       const { lines, count } =
-        row.content === ""
+        text === null
           ? { lines: [], count: 0 }
-          : matchingLines(row.content.split("\n"), fold, needle);
+          : matchingLines(text, fold, needle);
       // The index matches what folding case differently would not.
       if (!pathMatch && count === 0) continue;
       files.push({
@@ -612,6 +616,7 @@ async function searchCodeIndex(
         pathMatch,
         lines,
         count,
+        ...(text === null ? {} : { lineCount: text.length }),
       });
       if (files.length >= CODE_RESULTS) {
         next = at;
@@ -711,6 +716,7 @@ export const search: ApiHandler = async (context) => {
         context,
         context.env.SEARCH,
         query,
+        params.get("q") ?? "",
         Number(rawOffset),
       ),
     );

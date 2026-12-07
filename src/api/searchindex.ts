@@ -55,7 +55,14 @@ export const reindexRepo: ApiHandler = async (context) => {
   const repo = await context.catalog.getRepo(body.owner, body.name);
   if (repo === null) throw new HttpError("not_found", "repository not found");
   // The code index catches up on its own, from the queue.
-  if (before === null) await requestCodeIndex(context.env, repo);
+  if (before === null)
+    await requestCodeIndex(context.env, repo).catch((error: unknown) =>
+      context.logger.error("code_index.request_failed", {
+        owner: repo.owner,
+        repo: repo.name,
+        message: error instanceof Error ? error.message : String(error),
+      }),
+    );
   // Issues and pull requests share numbers: one scan of each over the
   // same PAGE numbers, every record kept.
   const [issues, pulls] = await Promise.all([
