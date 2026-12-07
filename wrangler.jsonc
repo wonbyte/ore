@@ -90,6 +90,8 @@
     // Optional: "github" lets anyone with a GitHub account join without
     // an invitation (docs/how-it-works.md, "Joining"). Unset: invitation
     // only.
+    // Optional: MAIL_FROM, the address ore's email comes from, with a
+    // send_email binding EMAIL (as in production below). Unset: no email.
   },
   // Secrets the Worker cannot run without. Values are never stored here:
   // locally they come from .dev.vars, in deployments from Wrangler secrets.
@@ -164,8 +166,12 @@
         ],
       },
       "triggers": { "crons": ["* * * * *"] },
+      // Email (docs/how-it-works.md, "Email"): Cloudflare Email Service,
+      // with wonbyte.dev onboarded for sending. MAIL_FROM below turns it on.
+      "send_email": [{ "name": "EMAIL" }],
       "vars": {
         "PUBLIC_URL": "https://git.wonbyte.dev",
+        "MAIL_FROM": "notifications@wonbyte.dev",
         "ARTIFACTS_TOKEN_TTL_SECONDS": "3600",
         // Git over SSH. Also needs the SSH_GATEWAY_SECRET and SSH_HOST_KEY
         // secrets, set on the Worker (deploys keep them).

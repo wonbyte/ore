@@ -241,6 +241,32 @@ invitation's organisation is the one that existed when it was made: if
 it is deleted and its name taken again, the new account joins neither.
 Open sign-up is off unless set.
 
+## Email
+
+ore sends email through Cloudflare Email Service: a `send_email` binding
+`EMAIL` and the variable `MAIL_FROM`, the address mail comes from
+(production sends from `notifications@wonbyte.dev`, a domain onboarded
+for sending). Without both, ore sends nothing and settings says so.
+
+A user adds an address in settings (or `PUT /api/user/email`, with an
+admin-scoped token). ore emails it a 6-digit code, good for 30 minutes,
+one a minute and five a day at most (removing the address does not
+reset these); the address is used only once the code is
+entered, so a typo or someone else's address gets one email and nothing
+more. Five wrong codes end that code. Only an HMAC of the code is kept.
+
+Notifications (each user's inbox at `/settings/notifications`) are
+emailed as the user chooses: `participating` (the default: mentions, review
+requests and threads they take part in), `all` (also everything in
+repositories they watch) or `off`. The queue consumer emails an entry
+once its inbox write has taken it as new, so a retried message, whose
+entries are already there, sends nothing again; a failed send is logged
+(`email.send_failed`) and not retried, since the inbox holds it anyway.
+An issue comment's text is quoted, up to 4,000 characters; each email
+carries `In-Reply-To` and `References` for its thread, so mail clients
+group a thread's emails. Email Service allows the account 200 emails a
+day at first.
+
 ## Passkeys and two-factor sign-in
 
 A user signed in with an admin-scoped token adds passkeys on

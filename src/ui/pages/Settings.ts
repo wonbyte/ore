@@ -9,6 +9,7 @@ import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
   CurrentSession,
+  GetEmail,
   GetTwoFactor,
   LinkedGithub,
   ListInvites,
@@ -21,7 +22,7 @@ import {
   MAX_INVITE_NOTE,
   MAX_PASSKEY_NAME,
 } from "../../catalog/limits";
-import type { Invites } from "../domain";
+import type { EmailSettings as EmailSettingsSchema, Invites } from "../domain";
 import { AppRoute } from "../routes";
 import { date, failed, formError, loading, writeForm } from "../views";
 import { TotpSetup } from "./TotpSetup";
@@ -53,7 +54,140 @@ const DONE: Record<string, string> = {
     "Authenticator app set up. Its codes now answer two-factor sign-in.",
   "totp-deleted": "Authenticator app removed.",
   "invite-revoked": "Invitation revoked.",
+  "email-sent": "Code sent. Enter it below to use that address.",
+  "email-verified": "Email address confirmed. Notifications go there now.",
+  "email-notify": "Email notifications changed.",
+  "email-deleted": "Email address removed. ore sends it nothing more.",
 };
+
+type Email = typeof EmailSettingsSchema.Type;
+
+const NOTIFY_LABELS = {
+  participating:
+    "Participating: mentions, review requests and threads you take part in",
+  all: "All: also everything in repositories you watch",
+  off: "Off: send no notifications",
+} as const;
+
+// The address (set only once its code is entered) and what is sent to
+// it. Changing the address needs an admin-scoped session; what is sent,
+// any session that writes.
+function emailSection<Msg>(
+  h: Html.H<Msg>,
+  email: Email,
+  csrf: string | null,
+  admin: string | null,
+) {
+  if (!email.available)
+    return h.p
+      .class("muted")
+      .children(
+        "Email is not set up on this server: notifications show only in ore.",
+      );
+  return h.div.class("email-settings").children(
+    email.address === null
+      ? h.p
+          .class("muted")
+          .children("No email address: notifications show only in ore.")
+      : h.p.children(
+          "Notifications go to ",
+          h.strong(email.address),
+          email.verifiedAt === null
+            ? "."
+            : `, confirmed ${date(email.verifiedAt)}.`,
+        ),
+    email.pending === null || admin === null
+      ? null
+      : writeForm(
+          h,
+          "/settings/email/verify",
+          admin,
+          h.label
+            .attr("for", "email-code")
+            .children(`Code sent to ${email.pending.address}`),
+          h.input.attrs({
+            id: "email-code",
+            name: "code",
+            required: "",
+            inputmode: "numeric",
+            autocomplete: "one-time-code",
+            pattern: "[0-9 ]{6,7}",
+            maxlength: "7",
+            placeholder: "123456",
+          }),
+          h.button.class("primary").attr("type", "submit").children("Confirm"),
+        ),
+    email.address === null || csrf === null
+      ? null
+      : writeForm(
+          h,
+          "/settings/email/notify",
+          csrf,
+          h.fieldset.children(
+            h.legend("Email me"),
+            ...(["participating", "all", "off"] as const).map((value) =>
+              h.label.class("radio").children(
+                h.input.attrs({
+                  type: "radio",
+                  name: "notify",
+                  value,
+                  checked: email.notify === value ? "" : undefined,
+                }),
+                ` ${NOTIFY_LABELS[value]}`,
+              ),
+            ),
+          ),
+          h.button.attr("type", "submit").children("Save"),
+        ),
+    admin === null
+      ? h.p
+          .class("muted")
+          .children(
+            "Changing your email address needs a session started with an admin-scoped token.",
+          )
+      : h.details.class("new").children(
+          h.summary(
+            email.address === null
+              ? "Add an email address"
+              : "Change email address",
+          ),
+          writeForm(
+            h,
+            "/settings/email",
+            admin,
+            h.label.attr("for", "email-address").children("Email address"),
+            h.input.attrs({
+              id: "email-address",
+              name: "address",
+              type: "email",
+              required: "",
+              maxlength: "254",
+              autocomplete: "email",
+            }),
+            h.p
+              .class("muted")
+              .children(
+                "ore sends a 6-digit code to it; the address is used once the code is entered here.",
+              ),
+            h.button
+              .class("primary")
+              .attr("type", "submit")
+              .children("Send code"),
+          ),
+        ),
+    email.address === null || admin === null
+      ? null
+      : writeForm(
+          h,
+          "/settings/email/delete",
+          admin,
+          h.button
+            .class("quiet")
+            .attr("type", "submit")
+            .children("Remove email address"),
+        ),
+  );
+}
 
 type InviteRow = (typeof Invites.Type)["invites"][number];
 
@@ -178,6 +312,7 @@ export const SettingsPage = Html.component({
     twoFactor: { query: GetTwoFactor, args: () => ({}) },
     github: { query: LinkedGithub, args: () => ({}) },
     invites: { query: ListInvites, args: () => ({}) },
+    email: { query: GetEmail, args: () => ({}) },
   },
 })
   .make({
@@ -558,6 +693,14 @@ export const SettingsPage = Html.component({
             );
           },
         }),
+        h.h2("Email"),
+        AsyncResult.match(h.queries.email, {
+          onInitial: () => loading(h, "your email settings"),
+          onFailure: (result) =>
+            failed(h, result, "page", AppRoute.Settings.href({ search: {} })),
+          onSuccess: ({ value }) =>
+            emailSection(h, value, session?.csrf ?? null, admin),
+        }),
         h.h2("Organizations"),
         admin === null
           ? h.p
@@ -634,5 +777,6 @@ export const SettingsPage = Html.component({
       GetTwoFactor.layer,
       LinkedGithub.layer,
       ListInvites.layer,
+      GetEmail.layer,
     ]),
   );

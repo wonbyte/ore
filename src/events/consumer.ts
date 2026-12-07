@@ -24,7 +24,7 @@ import { isCheckEvent } from "./check";
 import { isIssueEvent } from "./issue";
 import { isPullRequestEvent } from "./pull";
 import { isPushEvent, type PushEvent } from "./push";
-import { notifyThreads, type ThreadMessage } from "./notify";
+import { notifyThreads, type MailSetup, type ThreadMessage } from "./notify";
 import type { OreEvent } from "./hooks";
 
 interface Group {
@@ -44,6 +44,8 @@ export async function consumePushEvents(
   ) => Promise<void> = async () => {},
   // Last, with every event the batch settled for good: the webhooks.
   afterSettled: (events: readonly OreEvent[]) => Promise<void> = async () => {},
+  // Email for notifications, when it is set up.
+  mail: MailSetup | null = null,
 ): Promise<void> {
   const groups = new Map<string, Group>();
   const threads: ThreadMessage[] = [];
@@ -161,7 +163,7 @@ export async function consumePushEvents(
     }
   }
   if (threads.length > 0) {
-    const failed = await notifyThreads(catalog, threads);
+    const failed = await notifyThreads(catalog, threads, mail);
     for (const { event, message } of threads) {
       if (failed.has(message)) {
         message.retry();

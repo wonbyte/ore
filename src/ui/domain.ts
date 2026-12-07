@@ -102,6 +102,17 @@ export const SshKey = Schema.Struct({
 });
 export const SshKeys = Schema.Struct({ keys: Schema.Array(SshKey) });
 
+// The viewer's email address and what ore sends to it (src/api/email.ts).
+export const EmailSettings = Schema.Struct({
+  available: Schema.Boolean,
+  address: Schema.NullOr(Schema.String),
+  verifiedAt: Schema.NullOr(Schema.String),
+  notify: Schema.Literals(["participating", "all", "off"]),
+  pending: Schema.NullOr(
+    Schema.Struct({ address: Schema.String, expiresAt: Schema.String }),
+  ),
+});
+
 // Invitations to join ore (src/api/invites.ts), for site administrators.
 export const Invite = Schema.Struct({
   id: Schema.String,

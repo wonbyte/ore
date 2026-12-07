@@ -24,6 +24,8 @@ import { errorResponse, requestIdFrom, withHeader } from "./http";
 import { requestLogger, type RequestLogger } from "./log";
 import { isPagePath, renderPage } from "./ui/render";
 import { handleConnect } from "./ssh/container";
+import { mailerFor } from "./mail";
+import type { MailSetup } from "./events/notify";
 
 export { RepoObject } from "./artifacts/repo-object";
 export { SshGateway } from "./ssh/container";
@@ -92,6 +94,12 @@ function inProcessApi(page: Request, url: URL, services: Services) {
       return errorResponse(error, services.logger);
     }
   };
+}
+
+// Email for notifications, when sending is set up (src/mail.ts).
+function mailSetup(env: Env): MailSetup | null {
+  const mailer = mailerFor(env);
+  return mailer === null ? null : { mailer, base: env.PUBLIC_URL };
 }
 
 export default {
@@ -164,6 +172,7 @@ export default {
         await deliverEvents(env, catalog, events);
         await autoMergeAfterEvents(env, catalog, logger, ctx, events);
       },
+      mailSetup(env),
     );
   },
 
