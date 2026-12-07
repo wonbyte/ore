@@ -13,16 +13,23 @@
 import type { RepoRecord } from "../catalog/model";
 import type { RequestLogger } from "../log";
 import type { RefCommand } from "./receive";
-import { scanChange, type BlobReader } from "./secretscan";
+import { scanBudget, scanChange, type BlobReader } from "./secretscan";
 import type { SecretFinding } from "./secrets";
 
 export interface SecretScanRepo
   extends BlobReader, Pick<ArtifactsRepo, "readCommit" | "log"> {}
 
-export interface SecretAllowList {
-  // The fingerprints among these that writers allowed.
-  allowed(fingerprints: readonly string[]): Promise<ReadonlySet<string>>;
+export interface SecretScanDeps {
+  // Every fingerprint writers allowed (at most MAX_ALLOWED_SECRETS).
+  allowed(): Promise<ReadonlySet<string>>;
+  // The commit an annotated tag ref now names, or null.
+  peel(ref: string): Promise<string | null>;
 }
+
+// Refs scanned per push; the rest of a larger push is not (logged as
+// git.secret_scan_partial). The file and byte bounds hold for the push
+// as a whole.
+export const MAX_SCAN_REFS = 100;
 
 export interface PushSecrets {
   // Each ref to revert, with the one-line reason git prints beside it.
@@ -44,7 +51,7 @@ export function allowUrl(
 
 export async function scanPushedSecrets(
   open: () => Promise<SecretScanRepo & Disposable>,
-  allowList: SecretAllowList,
+  deps: SecretScanDeps,
   repo: Pick<RepoRecord, "owner" | "name" | "defaultBranch">,
   commands: readonly RefCommand[],
   allCommands: readonly RefCommand[],
@@ -56,6 +63,9 @@ export async function scanPushedSecrets(
   if (pending.length === 0) return NONE;
   const found = new Map<string, readonly SecretFinding[]>();
   try {
+    // Allowed findings are left out of the scan, so they never use up its
+    // bound on findings.
+    const allowed = await deps.allowed();
     using handle = await open();
     const treeOf = async (oid: string): Promise<string | null> =>
       (await handle.readCommit(oid))?.treeHash ?? null;
@@ -79,23 +89,41 @@ export async function scanPushedSecrets(
             ?.treeHash ?? null;
       return defaultTree;
     };
-    for (const command of pending) {
-      // An annotated tag or other non-commit tip is not scanned.
-      const newTree = await treeOf(command.newOid);
-      if (newTree === null) continue;
+    const budget = scanBudget();
+    let complete = pending.length <= MAX_SCAN_REFS;
+    for (const command of pending.slice(0, MAX_SCAN_REFS)) {
+      // An annotated tag is scanned as the commit it names. Storage reads
+      // a tag object as a commit with an error rather than null; peeling
+      // still has to find a commit, so a real failure is not hidden.
+      let newTree = await treeOf(command.newOid).catch(() => null);
+      if (newTree === null) {
+        const peeled = await deps.peel(command.ref);
+        newTree = peeled === null ? null : await treeOf(peeled);
+      }
+      if (newTree === null) {
+        complete = false;
+        continue;
+      }
       const oldTree =
         command.kind === "update"
-          ? await treeOf(command.oldOid)
+          ? ((await treeOf(command.oldOid)) ?? (await baseForCreate()))
           : await baseForCreate();
-      const result = await scanChange(handle, oldTree, newTree);
-      if (!result.complete)
-        logger.info("git.secret_scan_partial", {
-          owner: repo.owner,
-          repo: repo.name,
-          ref: command.ref,
-        });
+      const result = await scanChange(
+        handle,
+        oldTree,
+        newTree,
+        allowed,
+        budget,
+      );
+      if (!result.complete) complete = false;
       if (result.findings.length > 0) found.set(command.ref, result.findings);
     }
+    if (!complete)
+      logger.info("git.secret_scan_partial", {
+        owner: repo.owner,
+        repo: repo.name,
+        refs: pending.length,
+      });
   } catch (error) {
     logger.error("git.secret_scan_failed", {
       owner: repo.owner,
@@ -106,17 +134,10 @@ export async function scanPushedSecrets(
   }
   if (found.size === 0) return NONE;
 
-  const allowed = await allowList.allowed([
-    ...new Set(
-      [...found.values()].flat().map((finding) => finding.fingerprint),
-    ),
-  ]);
   const violations = new Map<string, string>();
   const shown = new Map<string, SecretFinding>();
   for (const [ref, findings] of found) {
-    const blocking = findings.filter(
-      (finding) => !allowed.has(finding.fingerprint),
-    );
+    const blocking = findings;
     const first = blocking[0];
     if (first === undefined) continue;
     for (const finding of blocking) shown.set(finding.fingerprint, finding);

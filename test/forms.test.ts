@@ -4064,4 +4064,37 @@ describe("web UI forms", () => {
       ).json(),
     ).toMatchObject({ enabled: false, allowed: [] });
   });
+
+  it("brings a refused edit's fingerprint back to the editor", async () => {
+    const { owner, repo } = await fixture();
+    const browser = await signIn(owner);
+    const first = await simpleCommit("README.md", "hello\n", "first");
+    await call("POST", `/${repo}.git/git-receive-pack`, {
+      headers: {
+        authorization: basic(owner.token),
+        "content-type": "application/x-git-receive-pack-request",
+      },
+      rawBody: await pushBody(
+        [{ ref: "refs/heads/main", oldOid: ZERO, newOid: first.commitOid }],
+        first.objects,
+        "report-status",
+      ),
+    });
+    // Assembled, so no file holds a key in a scanner's shape.
+    const key = ["AK", "IA", "QW3ER5TY7UI2OP4A"].join("");
+    const location = (
+      await post(browser, `/${repo}/files`, {
+        csrf: browser.csrf,
+        branch: "main",
+        path: "config.env",
+        content: `KEY=${key}\n`,
+      })
+    ).headers.get("location");
+    expect(location).toMatch(/[?&]error=secret-found-[0-9a-f]{20}$/);
+    const fingerprint = /secret-found-([0-9a-f]{20})/.exec(location ?? "")?.[1];
+    const page = await (
+      await call("GET", location ?? "", { headers: { cookie: browser.cookie } })
+    ).text();
+    expect(page).toContain(`Its fingerprint is ${fingerprint}.`);
+  });
 });

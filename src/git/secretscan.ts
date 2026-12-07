@@ -27,26 +27,45 @@ export interface ScanResult {
   readonly complete: boolean;
 }
 
+// What one scan may still read, shared by every ref of a push so the
+// bounds hold for the push as a whole.
+export interface ScanBudget {
+  files: number;
+  bytes: number;
+  findings: number;
+}
+
+export function scanBudget(): ScanBudget {
+  return {
+    files: MAX_SCAN_FILES,
+    bytes: MAX_SCAN_BYTES,
+    findings: MAX_FINDINGS,
+  };
+}
+
 // Regular files only: links and submodules hold no file text.
 const FILE_MODES = new Set(["100644", "100755"]);
 
+// `skip`: fingerprints already allowed, which are neither reported nor
+// counted against the findings bound.
 export async function scanChange(
   reader: BlobReader,
   oldTree: string | null,
   newTree: string,
+  skip: ReadonlySet<string> = new Set(),
+  budget: ScanBudget = scanBudget(),
 ): Promise<ScanResult> {
   const diff = await diffTrees(reader, oldTree, newTree);
   let complete = !diff.truncated;
-  let budget = MAX_SCAN_BYTES;
   const findings: SecretFinding[] = [];
   const read = async (hash: string): Promise<Uint8Array | null> => {
     const blob = await reader.readBlob(hash);
     if (blob === null) return null;
-    if (blob.size > MAX_SCAN_FILE_BYTES || blob.size > budget) {
+    if (blob.size > MAX_SCAN_FILE_BYTES || blob.size > budget.bytes) {
       complete = false;
       return null;
     }
-    budget -= blob.size;
+    budget.bytes -= blob.size;
     return new Uint8Array(await blob.arrayBuffer());
   };
   const files = diff.files.filter(
@@ -55,30 +74,35 @@ export async function scanChange(
       FILE_MODES.has(file.newMode ?? "") &&
       file.status !== "deleted",
   );
-  if (files.length > MAX_SCAN_FILES) complete = false;
-  for (const file of files.slice(0, MAX_SCAN_FILES)) {
+  for (const file of files) {
+    if (budget.files <= 0 || budget.findings <= 0) {
+      complete = false;
+      break;
+    }
+    budget.files -= 1;
     const after = await read(file.newOid as string);
     if (after === null) continue;
     const beforeBytes =
       file.oldOid !== undefined && FILE_MODES.has(file.oldMode ?? "")
         ? await read(file.oldOid)
         : null;
-    findings.push(...(await scanFile(file.path, after, beforeBytes)));
-    if (findings.length >= MAX_FINDINGS) {
-      complete = false;
-      break;
-    }
+    const found = await scanFile(file.path, after, beforeBytes, skip);
+    findings.push(...found.slice(0, budget.findings));
+    budget.findings -= found.length;
   }
-  return { findings: findings.slice(0, MAX_FINDINGS), complete };
+  return { findings, complete };
 }
 
 // One file's findings: its lines that `before` does not have (all of them
 // for a new file, an unreadable old one, or one with too many edits to
-// diff). Binary files have none.
+// diff). A private key block with any added line counts from its header,
+// so a key swapped in under an old header is found. Binary files have
+// none.
 export async function scanFile(
   path: string,
   after: Uint8Array,
   before: Uint8Array | null,
+  skip: ReadonlySet<string> = new Set(),
 ): Promise<SecretFinding[]> {
   if (after.byteLength > MAX_SCAN_FILE_BYTES) return [];
   const text = textLines(after);
@@ -88,13 +112,32 @@ export async function scanFile(
       ? null
       : textLines(before);
   const origins = old === null ? null : lineOrigins(old, text);
+  const isAdded = (index: number) => origins === null || origins[index] === -1;
+  const headers = new Set<number>();
+  if (origins !== null)
+    for (let index = 0; index < text.lines.length; index += 1) {
+      if (!PRIVATE_KEY_HEADER.test(text.lines[index] as string)) continue;
+      for (let at = index; at < text.lines.length; at += 1) {
+        if (isAdded(at)) {
+          headers.add(index);
+          break;
+        }
+        if (
+          at > index &&
+          /-----END [A-Z ]*PRIVATE KEY/.test(text.lines[at] as string)
+        )
+          break;
+      }
+    }
   const added: AddedLine[] = text.lines.flatMap((line, index) =>
-    origins === null || origins[index] === -1
+    isAdded(index) || headers.has(index)
       ? [{ number: index + 1, text: line }]
       : [],
   );
-  return scanLines(path, added, (number) => text.lines[number]);
+  return scanLines(path, added, text.lines, skip);
 }
+
+const PRIVATE_KEY_HEADER = /-----BEGIN [A-Z ]*PRIVATE KEY/;
 
 export interface FileEdit {
   readonly path: string;
@@ -109,6 +152,7 @@ export interface FileEdit {
 export async function scanEdits(
   reader: Pick<BlobReader, "readBlob">,
   edits: readonly FileEdit[],
+  skip: ReadonlySet<string> = new Set(),
 ): Promise<ScanResult> {
   const findings: SecretFinding[] = [];
   let complete = edits.length <= MAX_SCAN_FILES;
@@ -119,7 +163,7 @@ export async function scanEdits(
       if (blob !== null && blob.size <= MAX_SCAN_FILE_BYTES)
         before = new Uint8Array(await blob.arrayBuffer());
     }
-    findings.push(...(await scanFile(edit.path, edit.bytes, before)));
+    findings.push(...(await scanFile(edit.path, edit.bytes, before, skip)));
     if (findings.length >= MAX_FINDINGS) {
       complete = false;
       break;

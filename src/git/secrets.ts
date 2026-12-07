@@ -134,16 +134,38 @@ export async function fingerprintOf(secret: string): Promise<string> {
     .join("");
 }
 
-// The findings in one file's added lines, in line order. A private key's
-// fingerprint covers its header and the line after it (the key itself
-// starts there), so two keys are told apart.
+// The most lines of a private key block hashed into its fingerprint: an
+// RSA 4096 PEM key is about 50.
+const MAX_KEY_LINES = 200;
+
+// A private key's whole block, from its header (line `number`) through
+// its END line: what tells two keys apart, since keys of one format share
+// their first lines.
+export function keyBlock(lines: readonly string[], number: number): string {
+  const block: string[] = [];
+  for (
+    let index = number - 1;
+    index < lines.length && block.length < MAX_KEY_LINES;
+    index += 1
+  ) {
+    const line = lines[index] as string;
+    block.push(line.trim());
+    if (index > number - 1 && /-----END [A-Z ]*PRIVATE KEY/.test(line)) break;
+  }
+  return block.join("\n");
+}
+
+// The findings in one file's added lines, in line order; `fileLines` is
+// the whole file, for a private key's block. Findings whose fingerprint is
+// in `skip` (allowed ones) are passed over.
 export async function scanLines(
   path: string,
   lines: readonly AddedLine[],
-  next: (number: number) => string | undefined = () => undefined,
+  fileLines: readonly string[] = [],
+  skip: ReadonlySet<string> = new Set(),
 ): Promise<SecretFinding[]> {
   const findings: SecretFinding[] = [];
-  const seen = new Set<string>();
+  const seen = new Set<string>(skip);
   for (const { number, text } of lines) {
     const line =
       text.length > MAX_LINE_CHARS ? text.slice(0, MAX_LINE_CHARS) : text;
@@ -153,7 +175,9 @@ export async function scanLines(
         if (isPlaceholder(detector.kind, value)) continue;
         const secret =
           detector.kind === "private_key"
-            ? `${value}\n${next(number) ?? ""}`
+            ? fileLines.length >= number
+              ? keyBlock(fileLines, number)
+              : line
             : value;
         const fingerprint = await fingerprintOf(secret);
         if (seen.has(fingerprint)) continue;

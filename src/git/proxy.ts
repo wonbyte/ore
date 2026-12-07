@@ -54,6 +54,7 @@ import { prepend, skipBytes } from "./streams";
 import {
   acquirePushLock,
   applyRefCommand,
+  listRefs,
   upstreamFetch,
   upstreamToken,
   type UpstreamDeps,
@@ -388,8 +389,7 @@ async function receivePack(
   const scanning =
     scanned.length > 0 &&
     (await deps.env.REPO_OBJECT.getByName(repo.artifactsName)
-      .secretScanning([])
-      .then((state) => state.enabled)
+      .secretScanningEnabled()
       .catch(() => true));
   const token = await upstreamToken(repo, "write", deps).catch(
     async (error: unknown) => {
@@ -477,8 +477,9 @@ async function forwardPush(
 const PUSH_LOCK_TTL_MS = 5 * 60_000;
 const PUSH_LOCK_VERIFY_MS = 60_000;
 // A status report is one line per ref plus progress; anything larger is
-// not a report the proxy will vouch for.
-const MAX_REPORT_BYTES = 1024 * 1024;
+// not a report the proxy will vouch for. The command section is capped at
+// 1 MiB, so a report for every ref of the largest push fits well within.
+const MAX_REPORT_BYTES = 4 * 1024 * 1024;
 
 // The guarded path for pushes that update protected branches:
 //
@@ -586,8 +587,18 @@ async function guardedReceivePack(
         : await scanPushedSecrets(
             () => deps.env.ARTIFACTS.get(repo.artifactsName),
             {
-              allowed: async (fingerprints) =>
-                new Set((await object.secretScanning(fingerprints)).allowed),
+              allowed: async () =>
+                new Set(
+                  (await object.secretScanningSettings()).allowed.map(
+                    (entry) => entry.fingerprint,
+                  ),
+                ),
+              peel: async (ref) => {
+                const [found] = (
+                  await listRefs(repo, token, [ref], deps)
+                ).filter((listed) => listed.name === ref);
+                return found?.peeled ?? null;
+              },
             },
             repo,
             scanned.filter(

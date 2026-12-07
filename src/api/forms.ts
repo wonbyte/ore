@@ -148,7 +148,20 @@ export type FormError =
   | "upload-twice"
   | "upload-path"
   | "secret-found"
+  // With the finding's fingerprint, for the Security page's allow form.
+  | `secret-found-${string}`
   | "too-many-allowed";
+
+// A commit ore would make that adds a credential (refuseSecrets in
+// src/api/secretscanning.ts): its first finding's fingerprint goes back
+// to the page, so the writer can allow it.
+function secretRefusal(status: number, message: string): FormError | null {
+  if (status !== 422 || !message.startsWith("secret found: ")) return null;
+  const fingerprint = /[?&]allow=([0-9a-f]{20})/.exec(message)?.[1];
+  return fingerprint === undefined
+    ? "secret-found"
+    : `secret-found-${fingerprint}`;
+}
 
 function errorCode(status: number): FormError | null {
   switch (status) {
@@ -295,11 +308,8 @@ function formRoute(spec: FormSpec): ApiHandler {
         : status === 403 && message === LOCKED_REASON
           ? "locked"
           : (spec.refusal?.(status, message) ??
-            // A commit ore would make that adds a credential
-            // (refuseSecrets in src/api/secretscanning.ts).
-            (status === 422 && message.startsWith("secret found: ")
-              ? "secret-found"
-              : errorCode(status)));
+            secretRefusal(status, message) ??
+            errorCode(status));
     const after = (code: FormError | "done") =>
       redirect(
         code === "done"
@@ -3281,6 +3291,8 @@ export const uploadReleaseAsset: ApiHandler = async (context) => {
 function uploadRefusal(status: number, message: string): FormError | null {
   if (status === 409) return "conflict";
   if (status !== 422) return errorCode(status);
+  const secret = secretRefusal(status, message);
+  if (secret !== null) return secret;
   if (message.includes("unchanged")) return "upload-unchanged";
   if (/is not a (regular file|directory)/.test(message))
     return "upload-blocked";

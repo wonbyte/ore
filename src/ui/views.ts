@@ -496,6 +496,16 @@ export function formError<Msg>(
   h: Html.H<Msg>,
   code: string | undefined,
 ): View.Content<Msg> | null {
+  // A refused commit that adds a credential names its fingerprint.
+  const secret =
+    code === undefined ? null : /^secret-found-([0-9a-f]{20})$/.exec(code);
+  if (secret !== null)
+    return h.p
+      .attr("role", "alert")
+      .class("error")
+      .children(
+        `${FORM_ERRORS["secret-found"] as string} Its fingerprint is ${secret[1]}.`,
+      );
   if (code === undefined || !Object.hasOwn(FORM_ERRORS, code)) return null;
   return h.p
     .attr("role", "alert")

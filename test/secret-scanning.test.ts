@@ -18,7 +18,14 @@ import {
 import { scanFile } from "../src/git/secretscan";
 import { decodeText, PktReader } from "../src/pktline";
 import { basic, BASE, call, createRepo, createUser } from "./helpers/api";
-import { simpleCommit, type GitObject } from "./helpers/git-objects";
+import {
+  blob,
+  commit,
+  gitObject,
+  simpleCommit,
+  tree,
+  type GitObject,
+} from "./helpers/git-objects";
 import { pushBody, ZERO, type PushCommand } from "./helpers/push";
 
 // A GitHub token's shape, with varied characters so it is no placeholder.
@@ -77,23 +84,34 @@ describe("detectors", () => {
     ).toEqual([]);
   });
 
-  it("tells private keys apart by the line after the header, and reports each secret once", async () => {
-    const one = await scanLines(
-      "id_rsa",
-      lines(KEY_HEADER, "MIIEowIBAAKCAQEAone", "-----END-----"),
-      (number) => ["MIIEowIBAAKCAQEAone"][number - 1],
-    );
-    const two = await scanLines(
-      "id_rsa",
-      lines(KEY_HEADER, "MIIEowIBAAKCAQEAtwo"),
-      (number) => ["MIIEowIBAAKCAQEAtwo"][number - 1],
-    );
-    expect(one).toHaveLength(1);
-    expect(one[0]?.kind).toBe("private_key");
-    expect(one[0]?.fingerprint).not.toBe(two[0]?.fingerprint);
+  it("tells private keys apart by their whole block, and reports each secret once", async () => {
+    const END = ["-----END ", "RSA PRIVATE", " KEY-----"].join("");
+    // Keys of one format share their first lines: only the rest differs.
+    const key = (body: string) => [
+      KEY_HEADER,
+      "b3BlbnNzaC1rZXktdjEAAAAA",
+      body,
+      END,
+    ];
+    const one = key("MIIEowIBAAKCAQEAone");
+    const two = key("MIIEowIBAAKCAQEAtwo");
+    const first = await scanLines("id_rsa", lines(...one), one);
+    const second = await scanLines("id_rsa", lines(...two), two);
+    expect(first).toHaveLength(1);
+    expect(first[0]?.kind).toBe("private_key");
+    expect(first[0]?.fingerprint).not.toBe(second[0]?.fingerprint);
     expect(
       await scanLines("a", lines(`a=${GITHUB}`, `b=${GITHUB}`)),
     ).toHaveLength(1);
+    // An allowed fingerprint is passed over.
+    expect(
+      await scanLines(
+        "a",
+        lines(`a=${GITHUB}`),
+        [],
+        new Set([await fingerprintOf(GITHUB)]),
+      ),
+    ).toEqual([]);
   });
 });
 
@@ -106,6 +124,16 @@ describe("scanFile", () => {
     ).toEqual(["aws_access_key"]);
     // A new file: every line.
     expect(await scanFile("f", after, null)).toHaveLength(2);
+    // A key swapped in under an old header is found from its header.
+    const END = ["-----END ", "RSA PRIVATE", " KEY-----"].join("");
+    const swapped = await scanFile(
+      "server.key",
+      encode(`${KEY_HEADER}\nMIIEnewkeybody\n${END}\n`),
+      encode(`${KEY_HEADER}\nMIIEoldkeybody\n${END}\n`),
+    );
+    expect(swapped.map((finding) => [finding.kind, finding.line])).toEqual([
+      ["private_key", 1],
+    ]);
     // Binary files hold no lines.
     expect(
       await scanFile("f", new Uint8Array([0, 1, 2, ...encode(GITHUB)]), null),
@@ -295,6 +323,84 @@ describe("secret scanning on push", () => {
         })
       ).status,
     ).toBe(204);
+  });
+
+  it("scans an annotated tag as its commit", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const first = await simpleCommit("README.md", "hello\n", "first");
+    await push(
+      owner.login,
+      name,
+      owner.token,
+      [{ ref: "refs/heads/main", oldOid: ZERO, newOid: first.commitOid }],
+      first.objects,
+    );
+    const leak = await simpleCommit(
+      "README.md",
+      `hello\n${AWS}\n`,
+      "leak",
+      first.commitOid,
+    );
+    const tag = await gitObject(
+      "tag",
+      new TextEncoder().encode(
+        `object ${leak.commitOid}\ntype commit\ntag v1\ntagger T <t@example.com> 1700000000 +0000\n\nv1\n`,
+      ),
+    );
+    const result = await push(
+      owner.login,
+      name,
+      owner.token,
+      [{ ref: "refs/tags/v1", oldOid: ZERO, newOid: tag.oid }],
+      [tag, ...leak.objects],
+    );
+    expect(result.lines[1]).toMatch(
+      /^ng refs\/tags\/v1 secret found: AWS access key in README\.md:2;/,
+    );
+  });
+
+  it("does not count allowed findings against the bound", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const path = `/api/repos/${owner.login}/${name}`;
+    await call("POST", `${path}/secret-scanning/allowed`, {
+      token: owner.token,
+      body: { fingerprint: await fingerprintOf(GITHUB), reason: "fixture" },
+    });
+    // 25 files holding the allowed fixture, then a real key.
+    const files = await Promise.all(
+      Array.from({ length: 25 }, (_, index) =>
+        blob(`token${index} = ${GITHUB}\n`),
+      ),
+    );
+    const key = await blob(`${AWS}\n`);
+    const root = await tree([
+      ...files.map((file, index) => ({
+        mode: "100644" as const,
+        name: `f${String(index).padStart(2, "0")}.txt`,
+        oid: file.oid,
+      })),
+      { mode: "100644" as const, name: "z.txt", oid: key.oid },
+    ]);
+    const head = await commit({ tree: root.oid, message: "many" });
+    const result = await push(
+      owner.login,
+      name,
+      owner.token,
+      [{ ref: "refs/heads/main", oldOid: ZERO, newOid: head.oid }],
+      [head, root, ...files, key],
+    );
+    expect(result.lines[1]).toMatch(
+      /^ng refs\/heads\/main secret found: AWS access key in z\.txt:1;/,
+    );
+    // Allowing it again keeps the allowance as it was.
+    const again = await call("POST", `${path}/secret-scanning/allowed`, {
+      token: owner.token,
+      body: { fingerprint: await fingerprintOf(GITHUB), reason: "other" },
+    });
+    expect(again.status).toBe(200);
+    expect(await again.json()).toMatchObject({ reason: "fixture" });
   });
 
   it("lets everything through when an admin turns it off", async () => {

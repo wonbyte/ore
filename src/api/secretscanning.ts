@@ -35,17 +35,19 @@ export async function refuseSecrets(
   edits: readonly FileEdit[],
 ): Promise<void> {
   const store = object(context, repo.artifactsName);
-  let blocking: SecretFinding[];
+  let blocking: readonly SecretFinding[];
   try {
-    if (!(await store.secretScanning([])).enabled) return;
-    const { findings } = await scanEdits(reader, edits);
-    if (findings.length === 0) return;
-    const { allowed } = await store.secretScanning([
-      ...new Set(findings.map((finding) => finding.fingerprint)),
-    ]);
-    blocking = findings.filter(
-      (finding) => !allowed.includes(finding.fingerprint),
-    );
+    const settings = await store.secretScanningSettings();
+    if (settings.off !== null) return;
+    // Allowed findings are left out of the scan, so they never use up its
+    // bound on findings.
+    blocking = (
+      await scanEdits(
+        reader,
+        edits,
+        new Set(settings.allowed.map((entry) => entry.fingerprint)),
+      )
+    ).findings;
   } catch (error) {
     context.logger.error("secret_scanning.failed", {
       owner: repo.owner,
@@ -140,11 +142,14 @@ export const allowSecret: ApiHandler = async (context) => {
     at: new Date().toISOString(),
     reason: body.reason.trim(),
   };
-  if (!(await object(context, repo.artifactsName).allowSecret(entry)))
+  const stored = await object(context, repo.artifactsName).allowSecret(entry);
+  if (stored === null)
     throw new HttpError(
       "unprocessable",
       `at most ${MAX_ALLOWED_SECRETS} findings may be allowed; revoke some first`,
     );
+  // Allowed already: the allowance stands as it was, and nothing changed.
+  if (!stored.created) return json(stored.entry);
   context.logger.info("secret_scanning.allowed", {
     owner: repo.owner,
     repo: repo.name,

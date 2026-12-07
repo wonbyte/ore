@@ -387,22 +387,11 @@ export class RepoObject extends DurableObject<Env> {
   // findings writers allowed, by fingerprint (src/git/secrets.ts). Kept
   // here, beside the push lock, so the proxy asks one object per push.
 
-  async secretScanning(
-    fingerprints: readonly string[],
-  ): Promise<{ enabled: boolean; allowed: string[] }> {
-    const off =
-      await this.ctx.storage.get<SecretScanningOff>(SECRET_SCANNING_OFF);
-    if (fingerprints.length === 0)
-      return { enabled: off === undefined, allowed: [] };
-    const found = await this.ctx.storage.get<AllowedSecret>(
-      fingerprints.map(
-        (fingerprint) => `${ALLOWED_SECRET_PREFIX}${fingerprint}`,
-      ),
+  async secretScanningEnabled(): Promise<boolean> {
+    return (
+      (await this.ctx.storage.get<SecretScanningOff>(SECRET_SCANNING_OFF)) ===
+      undefined
     );
-    return {
-      enabled: off === undefined,
-      allowed: [...found.values()].map((entry) => entry.fingerprint),
-    };
   }
 
   async secretScanningSettings(): Promise<{
@@ -423,18 +412,23 @@ export class RepoObject extends DurableObject<Env> {
   }
 
   // False when the list is full.
-  async allowSecret(entry: AllowedSecret): Promise<boolean> {
+  // The stored entry and whether this call stored it (an allowance
+  // already there is kept as it was), or null when the list is full.
+  async allowSecret(
+    entry: AllowedSecret,
+  ): Promise<{ entry: AllowedSecret; created: boolean } | null> {
     const key = `${ALLOWED_SECRET_PREFIX}${entry.fingerprint}`;
-    if ((await this.ctx.storage.get(key)) !== undefined) return true;
+    const existing = await this.ctx.storage.get<AllowedSecret>(key);
+    if (existing !== undefined) return { entry: existing, created: false };
     const count = (
       await this.ctx.storage.list({
         prefix: ALLOWED_SECRET_PREFIX,
         limit: MAX_ALLOWED_SECRETS,
       })
     ).size;
-    if (count >= MAX_ALLOWED_SECRETS) return false;
+    if (count >= MAX_ALLOWED_SECRETS) return null;
     await this.ctx.storage.put(key, entry);
-    return true;
+    return { entry, created: true };
   }
 
   async revokeSecret(fingerprint: string): Promise<boolean> {
