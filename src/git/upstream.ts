@@ -69,7 +69,7 @@ export async function upstreamFetch(
   return upstream;
 }
 
-function ownHeaders(token: string, service: string): Headers {
+export function ownHeaders(token: string, service: string): Headers {
   return new Headers({
     authorization: `Bearer ${token}`,
     "content-type": `application/x-${service}-request`,

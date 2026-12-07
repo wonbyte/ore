@@ -4269,3 +4269,24 @@ main details.add-card > summary:hover {
 .board-settings > details {
   margin-top: 0.75rem;
 }
+
+/* ---- verified commits (src/api/signatures.ts) ------------------------------ */
+
+.badge.verified,
+.badge.unverified {
+  --tone: var(--open);
+  color: var(--tone);
+  border-color: color-mix(in srgb, var(--tone) 45%, transparent);
+  background: color-mix(in srgb, var(--tone) 10%, transparent);
+  cursor: help;
+}
+.badge.unverified {
+  --tone: var(--warn, #9a6700);
+}
+p.signature {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  font-size: 0.8125rem;
+}

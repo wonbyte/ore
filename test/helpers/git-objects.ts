@@ -90,20 +90,31 @@ export interface CommitInput {
   readonly message: string;
   readonly author?: string;
   readonly timestamp?: number;
+  // Signs what the commit says (its object without the signature) and
+  // answers the armored signature, put in a gpgsig header as git does.
+  readonly sign?: (payload: Uint8Array) => Promise<string>;
 }
 
-export function commit(input: CommitInput): Promise<GitObject> {
+export async function commit(input: CommitInput): Promise<GitObject> {
   const author = input.author ?? "Test User <test@example.com>";
   const timestamp = input.timestamp ?? 1_700_000_000;
-  const lines = [`tree ${input.tree}`];
-  for (const parent of input.parents ?? []) lines.push(`parent ${parent}`);
-  lines.push(
+  const head = [`tree ${input.tree}`];
+  for (const parent of input.parents ?? []) head.push(`parent ${parent}`);
+  head.push(
     `author ${author} ${timestamp} +0000`,
     `committer ${author} ${timestamp} +0000`,
-    "",
-    input.message,
   );
-  return gitObject("commit", encoder.encode(`${lines.join("\n")}\n`));
+  const rest = ["", input.message];
+  if (input.sign !== undefined) {
+    const signature = await input.sign(
+      encoder.encode(`${[...head, ...rest].join("\n")}\n`),
+    );
+    head.push(`gpgsig ${signature.split("\n").join("\n ")}`);
+  }
+  return gitObject(
+    "commit",
+    encoder.encode(`${[...head, ...rest].join("\n")}\n`),
+  );
 }
 
 async function deflate(bytes: Uint8Array): Promise<Uint8Array> {

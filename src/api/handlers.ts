@@ -52,6 +52,7 @@ import { sshGatewayConfig } from "../ssh/gateway";
 import { json, noContent, readJson } from "../http";
 import { reconcileImport } from "../catalog/imports";
 import { parsePath, pathHistory } from "./browse";
+import { withVerifications } from "./signatures";
 import type { RequestLogger } from "../log";
 import type { RouteParams } from "./router";
 
@@ -1878,7 +1879,10 @@ export const listCommits: ApiHandler = async (context) => {
   try {
     using repo = await context.env.ARTIFACTS.get(access.repo.artifactsName);
     const commits = await repo.log({ ref, limit });
-    return json({ ref, commits });
+    return json({
+      ref,
+      commits: await withVerifications(context, access.repo, commits),
+    });
   } catch (error) {
     throw httpErrorForArtifacts(error, context.logger);
   }

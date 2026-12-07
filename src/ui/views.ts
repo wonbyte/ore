@@ -9,7 +9,13 @@ import { AsyncResult } from "effect/reactivity";
 import { Component, Mount, type View } from "effect/ui";
 import { Markdown, MarkdownParser, type Html } from "effect/ui/html";
 import { MAX_SUGGESTIONS_PER_COMMIT } from "../catalog/limits";
-import type { ApiError, Commit, Templates, TimelineEntry } from "./domain";
+import type {
+  ApiError,
+  Commit,
+  Templates,
+  TimelineEntry,
+  Verification,
+} from "./domain";
 import { AppRoute } from "./routes";
 
 export type Tab =
@@ -757,6 +763,42 @@ export function isoTime(seconds: number): string {
   return new Date(seconds * 1000).toISOString();
 }
 
+// What a commit's signature shows, in words.
+export function verificationText(verification: Verification): string {
+  const key =
+    verification.fingerprint === undefined
+      ? "an SSH key"
+      : `an SSH key (${verification.fingerprint})`;
+  switch (verification.reason) {
+    case "valid":
+      return `Signed by ${verification.signer ?? "its committer"} with ${key}; the committer email is their verified address.`;
+    case "email_mismatch":
+      return `Signed with ${verification.signer ?? "someone"}'s ${key.replace(/^an /, "")}, but the committer email is not their verified address.`;
+    case "unknown_key":
+      return `Signed with ${key} that no one on ore has added.`;
+    case "unsupported":
+      return `Signed with ${verification.format === "x509" ? "X.509" : "OpenPGP"}, which ore does not check.`;
+    default:
+      return "The signature does not match this commit.";
+  }
+}
+
+// "Verified" or "Unverified", with what it means as its title.
+export function verificationBadge<Msg>(
+  h: Html.H<Msg>,
+  verification: Verification | undefined,
+): View.Content<Msg> | null {
+  if (verification === undefined) return null;
+  const text = verificationText(verification);
+  return h.span
+    .class("badge", verification.verified ? "verified" : "unverified")
+    .attrs({
+      title: text,
+      "aria-label": `${verification.verified ? "Verified" : "Unverified"}: ${text}`,
+    })
+    .children(verification.verified ? "Verified" : "Unverified");
+}
+
 // Commits as a list: each message's first line links to the tree at
 // that commit. Authors show by name, never by email address.
 export function commitList<Msg>(
@@ -776,6 +818,8 @@ export function commitList<Msg>(
             }),
           )
           .children(commit.message.split("\n")[0]?.trim() || "(no message)"),
+        commit.verification === undefined ? null : " ",
+        verificationBadge(h, commit.verification),
         h.p
           .class("muted")
           .children(

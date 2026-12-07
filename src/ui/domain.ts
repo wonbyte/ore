@@ -756,12 +756,25 @@ export const Pull = Schema.Struct({
 });
 export type Pull = typeof Pull.Type;
 
+// What a commit's signature shows (src/api/signatures.ts): absent for an
+// unsigned commit, and in a list for one not yet read.
+export const Verification = Schema.Struct({
+  verified: Schema.Boolean,
+  reason: Schema.String,
+  format: Schema.String,
+  signer: Schema.optional(Schema.String),
+  keyType: Schema.optional(Schema.String),
+  fingerprint: Schema.optional(Schema.String),
+});
+export type Verification = typeof Verification.Type;
+
 export const Commit = Schema.Struct({
   hash: Schema.String,
   message: Schema.String,
   author: Schema.Struct({ name: Schema.String }),
   authoredAt: Schema.Number,
   parents: Schema.Array(Schema.String),
+  verification: Schema.optional(Verification),
 });
 export type Commit = typeof Commit.Type;
 export const PullCommits = Schema.Struct({
@@ -797,6 +810,7 @@ export const CommitDetail = Schema.Struct({
   }),
   files: Schema.Array(PullFile),
   truncated: Schema.Boolean,
+  verification: Schema.optional(Verification),
   // Its first parent is not stored (a shallow history's oldest commit).
   parentMissing: Schema.optional(Schema.Boolean),
   // Its ore/ci run (no id for one that never started).
