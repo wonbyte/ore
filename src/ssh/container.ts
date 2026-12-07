@@ -6,6 +6,13 @@
 // The handler closes every connection unless the gateway is on and the
 // SSH_GATEWAY_CONTAINER binding exists; wrangler.jsonc's production
 // environment has both (docs/how-it-works.md, "SSH gateway").
+//
+// Capacity: a pool of SSH_GATEWAY_INSTANCES gateways (each its own Durable
+// Object and container, at most SSH_GATEWAY_CONNECTIONS connections at
+// once). A connection goes to the first gateway with room, the first
+// ("ssh") before the rest, so the others start only under load; a gateway
+// other than the first stops its container once it has been idle for
+// IDLE_MS. When every gateway is full the connection is closed.
 
 import { DurableObject } from "cloudflare:workers";
 import { sshGatewayConfig } from "./gateway";
@@ -24,6 +31,87 @@ export const READY_DEADLINE_MS = 60_000;
 export const READY_RETRY_MS = 2_000;
 
 type GatewayBinding = DurableObjectNamespace<SshGateway>;
+
+export const DEFAULT_INSTANCES = 1;
+export const MAX_INSTANCES = 8;
+export const DEFAULT_CONNECTIONS = 40;
+export const MAX_CONNECTIONS = 1000;
+// How long an admission waits for its connection before it lapses.
+export const ADMIT_TTL_MS = 30_000;
+// How long a gateway other than the first stays up with nothing open.
+export const IDLE_MS = 10 * 60_000;
+
+function bounded(value: string | undefined, fallback: number, max: number) {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 1 ? Math.min(n, max) : fallback;
+}
+
+// The pool's size and each gateway's connection limit, from the vars.
+export function gatewayPool(env: Env): {
+  readonly instances: number;
+  readonly connections: number;
+} {
+  const vars = env as Partial<
+    Record<"SSH_GATEWAY_INSTANCES" | "SSH_GATEWAY_CONNECTIONS", string>
+  >;
+  return {
+    instances: bounded(
+      vars.SSH_GATEWAY_INSTANCES,
+      DEFAULT_INSTANCES,
+      MAX_INSTANCES,
+    ),
+    connections: bounded(
+      vars.SSH_GATEWAY_CONNECTIONS,
+      DEFAULT_CONNECTIONS,
+      MAX_CONNECTIONS,
+    ),
+  };
+}
+
+// The gateway's Durable Object name: the first keeps the name the single
+// gateway had.
+export function gatewayName(index: number): string {
+  return index === 0 ? "ssh" : `ssh-${index}`;
+}
+
+// One gateway's connections: those admitted (on their way) and those
+// open. Admissions lapse after ADMIT_TTL_MS, so a connect handler that
+// died between admitting and connecting holds no room for long.
+export class Admissions {
+  #admitted: number[] = [];
+  #open = 0;
+
+  #prune(now: number): void {
+    this.#admitted = this.#admitted.filter((at) => at > now - ADMIT_TTL_MS);
+  }
+
+  // Takes room for one connection if there is any.
+  admit(now: number, limit: number): boolean {
+    this.#prune(now);
+    if (this.#open + this.#admitted.length >= limit) return false;
+    this.#admitted.push(now);
+    return true;
+  }
+
+  // A connection arrived: its admission becomes an open connection.
+  opened(): void {
+    this.#admitted.shift();
+    this.#open += 1;
+  }
+
+  closed(): void {
+    this.#open = Math.max(0, this.#open - 1);
+  }
+
+  idle(now: number): boolean {
+    this.#prune(now);
+    return this.#open === 0 && this.#admitted.length === 0;
+  }
+
+  get open(): number {
+    return this.#open;
+  }
+}
 
 function gatewayBinding(env: Env): GatewayBinding | null {
   return (
@@ -47,11 +135,37 @@ export async function handleConnect(socket: Socket, env: Env): Promise<void> {
     await socket.close();
     return;
   }
-  const stub = binding.getByName("ssh");
-  const upstream = stub.connect(`localhost:${CONTAINER_PORT}`, {
-    allowHalfOpen: false,
-  });
-  await splice(socket, upstream);
+  const pool = gatewayPool(env);
+  for (let index = 0; index < pool.instances; index++) {
+    const stub = binding.getByName(gatewayName(index));
+    let admitted: boolean;
+    try {
+      admitted = await stub.admit(pool.connections, index === 0);
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          msg: "ssh gateway: admit failed",
+          gateway: index,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+      continue;
+    }
+    if (!admitted) continue;
+    const upstream = stub.connect(`localhost:${CONTAINER_PORT}`, {
+      allowHalfOpen: false,
+    });
+    await splice(socket, upstream);
+    return;
+  }
+  console.error(
+    JSON.stringify({
+      msg: "ssh gateway: full",
+      instances: pool.instances,
+      connections: pool.connections,
+    }),
+  );
+  await socket.close();
 }
 
 export interface RetryClock {
@@ -106,8 +220,39 @@ export class SshGateway extends DurableObject<Env> {
   // A start under way, so connections that arrive together while the
   // container is cold start it once.
   #starting: Promise<void> | null = null;
+  #connections = new Admissions();
+
+  // Room for one more connection, which then comes through connect().
+  // The first gateway stays up; the others stop when idle.
+  async admit(limit: number, first: boolean): Promise<boolean> {
+    if (!this.#connections.admit(Date.now(), limit)) return false;
+    await this.ctx.storage.put("idleStop", !first);
+    await this.ctx.storage.deleteAlarm();
+    return true;
+  }
 
   override async connect(socket: Socket): Promise<void> {
+    this.#connections.opened();
+    try {
+      await this.#serve(socket);
+    } finally {
+      this.#connections.closed();
+      if (
+        this.#connections.idle(Date.now()) &&
+        (await this.ctx.storage.get<boolean>("idleStop")) === true
+      )
+        await this.ctx.storage.setAlarm(Date.now() + IDLE_MS);
+    }
+  }
+
+  // Stops the container of a gateway that stayed idle.
+  override async alarm(): Promise<void> {
+    if (!this.#connections.idle(Date.now())) return;
+    const container = this.ctx.container;
+    if (container?.running === true) await container.destroy();
+  }
+
+  async #serve(socket: Socket): Promise<void> {
     const container = this.ctx.container;
     const config = sshGatewayConfig(this.env);
     if (container === undefined || config === null) {
