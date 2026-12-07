@@ -278,6 +278,15 @@ export function failed<Msg>(
           .attr("href", AppRoute.Login.href({ search: { next: here } }))
           .children("Sign in"),
       );
+  // ore's data store is briefly out of reach (503), or the browser lost
+  // the connection (0): a reload in a moment fixes either.
+  if (error?.status === 503 || error?.status === 0)
+    return h.p
+      .attr("role", "alert")
+      .children(
+        `The ${what} can't be loaded right now: ore can't reach its data. `,
+        "This usually passes within a minute; reload the page to try again.",
+      );
   return h.p
     .attr("role", "alert")
     .children(

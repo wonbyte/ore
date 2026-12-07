@@ -93,6 +93,10 @@ export async function renderPage(
   // repository, path or number, or one hidden from this viewer) is a 404
   // too, though it renders the page's own message.
   let missing = false;
+  // A page whose data the API could not reach (stratadb unavailable) is a
+  // 503 with Retry-After, though it renders the page's own message: so
+  // monitors, crawlers and caches see an outage, not a page.
+  let unavailable = false;
   // A repository's page by an earlier name (it was renamed or
   // transferred): the API answers for it under its current name, and the
   // page moves there.
@@ -102,6 +106,7 @@ export async function renderPage(
   let moved: string | null = null;
   const recording = async (path: string) => {
     const response = await apiFetch(path);
+    if (response.status === 503) unavailable = true;
     if (response.status === 404 && !ABSENT_IS_AN_ANSWER.test(path))
       missing = true;
     if (path === repoApi && response.status === 200 && segments !== null) {
@@ -156,7 +161,10 @@ ${rendered.head}
 </body>
 </html>`;
   return new Response(request.method === "HEAD" ? null : html, {
-    status: notFound || missing ? 404 : 200,
-    headers: pageHeaders({ vary: "cookie" }),
+    status: unavailable ? 503 : notFound || missing ? 404 : 200,
+    headers: pageHeaders({
+      vary: "cookie",
+      ...(unavailable ? { "retry-after": "5" } : {}),
+    }),
   });
 }
