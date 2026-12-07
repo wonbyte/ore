@@ -271,14 +271,19 @@ async function summarize(
   if (instance === null) return null;
   const state = await instance.status();
   let status = runStatus(state.status);
+  let error = state.error?.message;
   // The pipeline has reported its result and is finishing: that is the
-  // status (ore asks the moment the report reaches it).
-  if (status === "running") {
+  // status (ore asks the moment the report reaches it). Its reason stands
+  // in when the instance has none of its own.
+  if (status === "running" || (status === "failed" && error === undefined)) {
     const result = await readResult(deps.bucket, id);
-    if (result !== null) status = result;
+    if (result !== null) {
+      if (status === "running") status = result.status;
+      error ??= result.error;
+    }
   }
-  return status === "failed" && state.error !== undefined
-    ? { id, status, error: state.error.message }
+  return status === "failed" && error !== undefined
+    ? { id, status, error }
     : { id, status };
 }
 

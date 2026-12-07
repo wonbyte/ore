@@ -18,21 +18,48 @@ describe("ore's own .ore/ci.json", () => {
     expect(config.branches).toEqual(["*"]);
     expect(
       stepsFor(config, "refs/heads/topic").map((step) => step.name),
-    ).toEqual(["install", "check", "e2e"]);
+    ).toEqual(["install", "check", "e2e", "test-1", "test-2"]);
     expect(
       stepsFor(config, "refs/heads/main").map((step) => step.name),
-    ).toEqual(["install", "check", "e2e", "deploy", "smoke"]);
+    ).toEqual([
+      "install",
+      "check",
+      "e2e",
+      "test-1",
+      "test-2",
+      "deploy",
+      "smoke",
+    ]);
   });
 
-  it("runs check and e2e side by side, and deploys only after both", () => {
+  it("runs check beside e2e, then the tests in two halves, and deploys after all", () => {
     const byName = new Map(config.steps.map((step) => [step.name, step]));
     expect(byName.get("check")?.needs).toEqual(["install"]);
+    expect(byName.get("check")?.run).toContain("npm run check:static");
     expect(byName.get("e2e")?.needs).toEqual(["install"]);
-    expect(byName.get("deploy")?.needs).toEqual(["check", "e2e"]);
+    expect(byName.get("deploy")?.needs).toEqual(["test"]);
     expect(byName.get("smoke")?.needs).toEqual(["deploy"]);
+    const main = new Map(
+      stepsFor(config, "refs/heads/main").map((step) => [step.name, step]),
+    );
+    // Each half of the suite is its own step, so no one step runs as long
+    // as the whole suite did.
+    for (const shard of ["1", "2"]) {
+      const test = main.get(`test-${shard}`);
+      expect(test?.needs).toEqual(["check", "e2e"]);
+      expect(test?.env).toEqual({ MATRIX_SHARD: shard });
+      expect(test?.run).toBe("npm test -- --shard=$MATRIX_SHARD/2");
+    }
+    expect(main.get("deploy")?.needs).toEqual(["test-1", "test-2"]);
     // On a topic branch, deploy and smoke are left out and the rest fits.
     const topic = stepsFor(config, "refs/heads/topic");
-    expect(topic.map((step) => step.name)).toEqual(["install", "check", "e2e"]);
+    expect(topic.map((step) => step.name)).toEqual([
+      "install",
+      "check",
+      "e2e",
+      "test-1",
+      "test-2",
+    ]);
   });
 
   it("keeps deploy and smoke short, and smoke off the previous workspace", () => {

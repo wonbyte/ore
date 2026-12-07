@@ -18,7 +18,10 @@ npm run build:ui                 # the web UI's browser bundle
 npx wrangler dev -c wrangler.jsonc -c ../stratadb/wrangler.jsonc
 ```
 
-`npm run check` is the gate: it must pass before every commit. After
+`npm run check` is the gate: it must pass before every commit. It is
+`npm run check:static` (types, formatting, ore-ci's checks, the security
+rules and the specs) followed by `npm test` (the web UI build and the
+test suite). After
 changing `wrangler.jsonc`, run `npm run types` to regenerate
 `worker-configuration.d.ts` (never edit that file by hand).
 
@@ -193,7 +196,12 @@ read for the ore-ci deploy.
 ## ore on ore
 
 ore's own pipeline is `.ore/ci.json` in this repository. Every branch runs
-install (cached on both lockfiles), `npm run check` and `scripts/e2e.sh`.
+install (cached on both lockfiles), then `npm run check:static` beside
+`scripts/e2e.sh`, then the test suite in two halves side by side (a matrix
+over `--shard=1/2` and `--shard=2/2`). A run holds at most two steps at
+once, and splitting the suite keeps each step near ten minutes: the whole
+suite as one step ran over twenty, long enough that a Workflow reset
+while it ran (ore-ci logs `ci.run_failed`) failed the run as it ended.
 `main` then runs `scripts/deploy.sh production --ore-only` and the smoke
 test. The smoke test is read-only; with `ADMIN_TOKEN` it also asks
 `GET /admin/reserved-owners` whether an account holds a name the site

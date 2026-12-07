@@ -11,8 +11,8 @@
     },
     {
       "name": "check",
-      "run": "node --version && npm run check",
-      "timeoutMinutes": 30,
+      "run": "node --version && npm run check:static",
+      "timeoutMinutes": 15,
       "needs": ["install"]
     },
     {
@@ -20,6 +20,13 @@
       "run": "scripts/e2e.sh",
       "timeoutMinutes": 20,
       "needs": ["install"]
+    },
+    {
+      "name": "test",
+      "run": "npm test -- --shard=$MATRIX_SHARD/2",
+      "matrix": { "shard": ["1", "2"] },
+      "timeoutMinutes": 20,
+      "needs": ["check", "e2e"]
     },
     {
       "name": "deploy",
@@ -38,7 +45,7 @@
         "OAUTH_CLIENT_SECRET"
       ],
       "timeoutMinutes": 4,
-      "needs": ["check", "e2e"]
+      "needs": ["test"]
     },
     {
       "name": "smoke",
