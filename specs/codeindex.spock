@@ -1,0 +1,453 @@
+// The code index sync (src/events/codeindex.ts, src/search/code.ts) and the
+// searches that read it (src/api/search.ts, src/api/sitesearch.ts).
+//
+// Writers are queue invocations of syncCodeIndex: each takes the
+// repository's lease, reads the default branch's head, plans toward it
+// (from the commit it last wrote toward, the changed files into the build
+// being written; else every file, as a new build), writes pending files a
+// pass at a time, and once none remain swaps the build in, the commit it
+// was written toward with it. A lease runs out on its own (a writer that
+// stalls, or dies), and another writer may then take it.
+//
+// Every commit changes every file, so a file's version is the commit it
+// was read at, and a build is complete for commit c when every file of it
+// is at version c.
+//
+// What must hold:
+// - one writer: no change lands in the index except from the writer that
+//   holds the lease now;
+// - the served commit matches its build: whenever the index says it serves
+//   a commit, its build is complete for that commit;
+// - a search never reads a half-built build: what a search reads is
+//   complete for the commit it answers for.
+
+type Writer;
+type File;
+
+// Commits pushed after the first, and claims of the lease, at most.
+const PUSHES: Int;
+const CLAIMS: Int;
+// Whether each change is fenced by the lease (lands only while the writer
+// still holds it), whether a search checks the state and reads the build
+// in one statement,
+// and whether a change in place to the served build first clears the
+// commit it serves.
+const FENCED: Bool;
+const ATOMIC_SEARCH: Bool;
+const CLEARS_COMMIT: Bool;
+
+type Commit = 0..=PUSHES;
+type Epoch = 0..=CLAIMS;
+
+// Where a writer is in syncCodeIndex.
+type Pc =
+    | Idle
+    | Plan
+    | IncrementalClear
+    | IncrementalAdd
+    | NewBuild
+    | NewAdd
+    | SetTarget
+    | Take
+    | Put
+    | Finish
+    | Release
+
+struct Worker {
+    pc: Pc,
+    // The lease epoch it claimed, the head it read, and the build it writes.
+    token: Epoch,
+    head: Commit,
+    writes: Option<Epoch>,
+    // Pending files taken for this pass, with the versions to write.
+    taken: Map<File, Commit>,
+}
+
+type Search = | Ready | Checked(Commit)
+
+struct State {
+    head: Commit,
+    // The lease: claims so far (the newest claim's epoch) and whether it is
+    // free to take (released, or run out).
+    epoch: Epoch,
+    free: Bool,
+    // code_repos: the served build and its commit; the build being written
+    // and the commit it is written toward. A build is named by the epoch of
+    // the claim that created it.
+    build: Option<Epoch>,
+    commit: Option<Commit>,
+    writing: Option<Epoch>,
+    target: Option<Commit>,
+    // code_files and code_pending, by build.
+    files: Map<Epoch, Map<File, Commit>>,
+    pending: Map<Epoch, Map<File, Commit>>,
+    workers: Map<Writer, Worker>,
+    // A change landed from a writer that no longer held the lease.
+    stale_write: Bool,
+    // The repository search: its last check, and what it last read, for
+    // which commit.
+    search: Search,
+    read: Option<(Commit, Map<File, Commit>)>,
+}
+
+fn every_file(c: Commit) -> Map<File, Commit> {
+    { f -> c for f: File }
+}
+
+fn complete(files: Map<File, Commit>, c: Commit) -> Bool {
+    files.keys() == { f for f: File } && all f: File { files[f] == c }
+}
+
+impl State {
+    action init() -> State {
+        let none: Map<Epoch, Map<File, Commit>> = {};
+        State {
+            head: 0,
+            epoch: 0,
+            free: true,
+            build: None,
+            commit: None,
+            writing: None,
+            target: None,
+            files: none,
+            pending: none,
+            workers: {
+                w -> Worker { pc: Idle, token: 0, head: 0, writes: None, taken: {} }
+                for w: Writer
+            },
+            stale_write: false,
+            search: Ready,
+            read: None,
+        }
+    }
+
+    // A push moves the default branch.
+    action push(self) -> State {
+        require self.head < PUSHES;
+        Self { ..self, head: self.head + 1 }
+    }
+
+    // The lease runs out while its writer is still at work.
+    action expire(self) -> State {
+        require !self.free;
+        Self { ..self, free: true }
+    }
+
+    fn worker(self, w: Writer) -> Worker { self.workers[w] }
+
+    fn at(self, w: Writer, pc: Pc) -> State {
+        Self { ..self, workers: self.workers.update(w, Worker { ..self.workers[w], pc }) }
+    }
+
+    // Whether a change by w lands: with fencing, only while w's claim is the
+    // newest one.
+    fn holds(self, w: Writer) -> Bool { self.epoch == self.workers[w].token }
+
+    // A change by w that lands: noted when w no longer holds the lease.
+    fn landed(self, w: Writer) -> State {
+        Self { ..self, stale_write: self.stale_write || !self.holds(w) }
+    }
+
+    // claimLease, then branchHead.
+    action claim(self, w: Writer) -> State {
+        require self.worker(w).pc == Idle;
+        require self.free;
+        require self.epoch < CLAIMS;
+        let token = self.epoch + 1;
+        Self {
+            ..self,
+            epoch: token,
+            free: false,
+            workers: self.workers.update(
+                w,
+                Worker { pc: Plan, token, head: self.head, writes: self.writing, taken: {} },
+            ),
+        }
+    }
+
+    // A writer whose change would not land (fenced, the lease lost) stops:
+    // the change throws, and the queue asks again.
+    action lost(self, w: Writer) -> State {
+        require FENCED;
+        let pc = self.worker(w).pc;
+        require pc != Idle && pc != Plan && pc != Take && pc != Release;
+        require !self.holds(w);
+        self.at(w, Idle)
+    }
+
+    // getCodeState: the plan, from the state as it is now.
+    action plan(self, w: Writer) -> State {
+        let me = self.worker(w);
+        require me.pc == Plan;
+        let me = Worker { ..me, writes: self.writing };
+        let s = Self { ..self, workers: self.workers.update(w, me) };
+        if self.target == Some(me.head) {
+            s.at(w, Take)
+        } else if self.writing != None && self.target != None {
+            // A diff onto the build being written, unless it is too large.
+            any { s.at(w, IncrementalClear), s.at(w, NewBuild) }
+        } else {
+            s.at(w, NewBuild)
+        }
+    }
+
+    // A change lands when fencing lets it.
+    fn may_write(self, w: Writer) -> Bool { !FENCED || self.holds(w) }
+
+    // updateCodeState({ target: null }), and, for a change in place to the
+    // served build, commit: null: from here until the swap it reflects no
+    // one commit, even if this writer never finishes.
+    action incremental_clear(self, w: Writer) -> State {
+        require self.worker(w).pc == IncrementalClear;
+        require self.may_write(w);
+        let s = self.landed(w);
+        let commit = if CLEARS_COMMIT && s.writing == s.build { None } else { s.commit };
+        Self { ..s, target: None, commit }.at(w, IncrementalAdd)
+    }
+
+    // addPending: every file changed since the old target.
+    action incremental_add(self, w: Writer) -> State {
+        let me = self.worker(w);
+        require me.pc == IncrementalAdd;
+        require self.may_write(w);
+        require let Some(b) = me.writes;
+        let s = self.landed(w);
+        Self { ..s, pending: s.pending.update(b, every_file(me.head)) }.at(w, SetTarget)
+    }
+
+    // updateCodeState({ writing: new, target: null }), then dropBuild of a
+    // half-written one that is not served.
+    action new_build(self, w: Writer) -> State {
+        let me = self.worker(w);
+        require me.pc == NewBuild;
+        require self.may_write(w);
+        let b = me.token;
+        let s = self.landed(w);
+        let files = match s.writing {
+            Some(stale) => if Some(stale) != s.build { s.files.remove(stale) } else { s.files },
+            None => s.files,
+        };
+        let pending = match s.writing {
+            Some(stale) => if Some(stale) != s.build { s.pending.remove(stale) } else { s.pending },
+            None => s.pending,
+        };
+        Self {
+            ..s,
+            writing: Some(b),
+            target: None,
+            files,
+            pending,
+            workers: s.workers.update(w, Worker { ..me, pc: NewAdd, writes: Some(b) }),
+        }
+    }
+
+    // addPending: every file of the head.
+    action new_add(self, w: Writer) -> State {
+        let me = self.worker(w);
+        require me.pc == NewAdd;
+        require self.may_write(w);
+        require let Some(b) = me.writes;
+        let s = self.landed(w);
+        Self { ..s, pending: s.pending.update(b, every_file(me.head)) }.at(w, SetTarget)
+    }
+
+    // updateCodeState({ target: head }).
+    action set_target(self, w: Writer) -> State {
+        let me = self.worker(w);
+        require me.pc == SetTarget;
+        require self.may_write(w);
+        Self { ..self.landed(w), target: Some(me.head) }.at(w, Take)
+    }
+
+    // takePending: this pass's files (all of them, in this model).
+    action take(self, w: Writer) -> State {
+        let me = self.worker(w);
+        require me.pc == Take;
+        match me.writes {
+            None => self.at(w, Release),
+            Some(b) => {
+                let taken = if b in self.pending.keys() { self.pending[b] } else { {} };
+                Self {
+                    ..self,
+                    workers: self.workers.update(w, Worker { ..me, pc: Put, taken }),
+                }
+            }
+        }
+    }
+
+    // putCodeFiles: each file written, and taken off the pending list if it
+    // still waits for that version.
+    action put(self, w: Writer) -> State {
+        let me = self.worker(w);
+        require me.pc == Put;
+        require self.may_write(w);
+        require let Some(b) = me.writes;
+        let s = self.landed(w);
+        let old = if b in s.files.keys() { s.files[b] } else { {} };
+        let written = { f -> (if f in me.taken.keys() { me.taken[f] } else { old[f] })
+                        for f in old.keys() | me.taken.keys() };
+        let waiting = if b in s.pending.keys() { s.pending[b] } else { {} };
+        let still = { f for f in waiting.keys()
+                      if !(f in me.taken.keys()) || waiting[f] != me.taken[f] };
+        let left = { f -> waiting[f] for f in still };
+        Self {
+            ..s,
+            files: s.files.update(b, written),
+            pending: if b in s.pending.keys() { s.pending.update(b, left) } else { s.pending },
+        }.at(w, Finish)
+    }
+
+    // More pending: another pass is asked for. None: the build serves, with
+    // the commit it was written toward, and the one it replaces goes.
+    action finish(self, w: Writer) -> State {
+        let me = self.worker(w);
+        require me.pc == Finish;
+        require let Some(b) = me.writes;
+        let waiting = if b in self.pending.keys() { self.pending[b].len() } else { 0 };
+        if waiting > 0 {
+            self.at(w, Release)
+        } else {
+            require self.may_write(w);
+            let s = self.landed(w);
+            let commit = match s.target { Some(c) => Some(c), None => Some(me.head) };
+            let files = match s.build {
+                Some(old) => if old != b { s.files.remove(old) } else { s.files },
+                None => s.files,
+            };
+            Self { ..s, build: Some(b), commit, files }.at(w, Release)
+        }
+    }
+
+    // releaseLease: fenced, it frees only this writer's own claim.
+    action release(self, w: Writer) -> State {
+        require self.worker(w).pc == Release;
+        let free = if FENCED { self.free || self.holds(w) } else { true };
+        Self { ..self, free }.at(w, Idle)
+    }
+
+    // indexServes: the served build reflects the commit and is not being
+    // changed in place toward another.
+    fn serves(self, c: Commit) -> Bool {
+        self.build != None && self.commit == Some(c)
+            && (self.writing != self.build || self.target == self.commit)
+    }
+
+    fn served_files(self) -> Map<File, Commit> {
+        match self.build {
+            Some(b) => if b in self.files.keys() { self.files[b] } else { {} },
+            None => ({}),
+        }
+    }
+
+    // A repository search of the head: in one statement, the check and the
+    // read; in two, a writer may come between them.
+    action check(self) -> State {
+        require self.search == Ready;
+        require self.serves(self.head);
+        if ATOMIC_SEARCH {
+            Self { ..self, read: Some((self.head, self.served_files())) }
+        } else {
+            Self { ..self, search: Checked(self.head) }
+        }
+    }
+
+    action read_rows(self) -> State {
+        require let Checked(c) = self.search;
+        Self { ..self, search: Ready, read: Some((c, self.served_files())) }
+    }
+
+    action next(self) -> State {
+        any {
+            self.push(),
+            self.expire(),
+            self.check(),
+            self.read_rows(),
+            any w: Writer {
+                any {
+                    self.claim(w),
+                    self.lost(w),
+                    self.plan(w),
+                    self.incremental_clear(w),
+                    self.incremental_add(w),
+                    self.new_build(w),
+                    self.new_add(w),
+                    self.set_target(w),
+                    self.take(w),
+                    self.put(w),
+                    self.finish(w),
+                    self.release(w),
+                }
+            },
+        }
+    }
+
+    // No change lands except from the lease's holder.
+    fn one_writer(self) -> Bool { !self.stale_write }
+
+    // Whenever the index says it serves a commit, its build is complete
+    // for it.
+    fn served_matches(self) -> Bool {
+        all c: Commit { self.serves(c) ==> complete(self.served_files(), c) }
+    }
+
+    // A search reads only a build complete for the commit it answers for.
+    fn whole_build_read(self) -> Bool {
+        match self.read {
+            Some((c, files)) => complete(files, c),
+            None => true,
+        }
+    }
+}
+
+model fixed {
+    type Writer = {a, b};
+    type File = {f1, f2};
+    const PUSHES = 2;
+    const CLAIMS = 4;
+    const FENCED = true;
+    const ATOMIC_SEARCH = true;
+    const CLEARS_COMMIT = true;
+    init = State::init;
+    next = State::next;
+    invariants = [State::one_writer, State::served_matches, State::whole_build_read];
+    symmetry = [Writer];
+    deadlock = false;
+}
+
+// Before fencing: a writer whose lease ran out goes on writing beside the
+// next one, and its release frees the next one's lease.
+model unfenced {
+    ..fixed;
+    const FENCED = false;
+    expect = invariant(State::one_writer);
+}
+
+// Unfenced, the index can serve a commit its build does not hold: the
+// writer that outlived its lease swaps in its build after the next writer,
+// planning a new build, has already dropped it.
+model unfenced_serves_stale {
+    ..fixed;
+    const FENCED = false;
+    invariants = [State::served_matches];
+    expect = invariant(State::served_matches);
+}
+
+// Before a change in place cleared the served commit: a sync changes the
+// served build in place, loses its lease before the swap, and the next one
+// plans a new build beside it. The served build still claims its old
+// commit, with some files at a newer version.
+model interrupted_in_place {
+    ..fixed;
+    const CLEARS_COMMIT = false;
+    invariants = [State::served_matches];
+    expect = invariant(State::served_matches);
+}
+
+// Before the search joined on the state: a sync starts changing the
+// served build in place between the search's check and its read.
+model split_search {
+    ..fixed;
+    const ATOMIC_SEARCH = false;
+    invariants = [State::whole_build_read];
+    expect = invariant(State::whole_build_read);
+}

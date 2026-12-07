@@ -242,16 +242,19 @@ export const search: ApiHandler = async (context) => {
       [...query].length >= MIN_INDEXED_QUERY
     ) {
       try {
-        const state = await getCodeState(db, repo.generation);
+        let state = await getCodeState(db, repo.generation);
         if (state !== null && indexServes(state, at.commit)) {
           const results: FileResult[] = [];
           let rowsRead = 0;
           let truncated = state.truncated;
           for (;;) {
+            // Each page reads only while the build still serves this
+            // commit (the condition is in its statement), so no row comes
+            // from a build in the middle of a change.
             const rows = await searchCode(
               db,
               query,
-              { generation: repo.generation, under },
+              { generation: repo.generation, under, commit: at.commit },
               rowsRead,
               INDEX_BATCH,
             );
@@ -273,12 +276,18 @@ export const search: ApiHandler = async (context) => {
               break;
             }
           }
-          return answer(
-            at,
-            results.slice(0, MAX_RESULTS),
-            { truncated, skipped: 0, read: rowsRead },
-            true,
-          );
+          // A page cut short because a sync began changing the build
+          // means rows may be missing: the files are read instead.
+          const after = await getCodeState(db, repo.generation);
+          if (after !== null && indexServes(after, at.commit))
+            return answer(
+              at,
+              results.slice(0, MAX_RESULTS),
+              { truncated, skipped: 0, read: rowsRead },
+              true,
+            );
+          // Whether a sync is asked for turns on what the index is now.
+          state = after;
         }
         if (indexBehind(state, at.commit, Date.now()))
           context.ctx.waitUntil(

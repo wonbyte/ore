@@ -14,6 +14,13 @@
 // from the pending list; while files remain, it sends itself another
 // message. A sync that finds the lease taken sends one a minute later.
 //
+// Each change is fenced by the lease (src/search/code.ts): a sync that
+// outlived its lease stops at its next change (LeaseLost) and changes
+// nothing once another has taken it. specs/codeindex.spock models the
+// sync and the searches, and checks that only the lease's holder changes
+// the index, that a served commit's build holds that commit, and that a
+// search never reads a build in the middle of a change.
+//
 // Failures are logged; the next push or search asks again.
 
 import type { Catalog } from "../catalog/catalog";
@@ -30,6 +37,7 @@ import {
   dropBuild,
   dropCodeRepo,
   getCodeState,
+  LeaseLost,
   putCodeFiles,
   releaseLease,
   takePending,
@@ -184,13 +192,14 @@ export async function syncCodeIndex(
     return "gone";
   }
   const generation = repo.generation;
-  if (!(await claimLease(db, repo, now(), now() + LEASE_MS))) return "busy";
+  const lease = await claimLease(db, repo, now(), now() + LEASE_MS);
+  if (lease === null) return "busy";
   let outcome: SyncOutcome = "done";
   try {
     const head = await branchHead(env, ctx, repo);
     if (head === null) {
       // Nothing to search: an empty repository, or no default branch.
-      await dropCodeRepo(db, generation);
+      await dropCodeRepo(db, generation, lease);
       return "gone";
     }
     const state = await getCodeState(db, generation);
@@ -200,7 +209,10 @@ export async function syncCodeIndex(
     // build being written is in flux), the build is changed, and the
     // target is set. A plan cut short leaves no target, so the next sync
     // plans a new build from scratch rather than diffing onto a build
-    // that does not match any commit.
+    // that does not match any commit. A change in place to the served
+    // build also clears its commit, until the swap: should this sync
+    // stop before then and the next plan a new build, the served build,
+    // part changed, claims no commit.
     if (state?.target !== head) {
       const newTree = await treeOf(artifacts, head);
       let planned = false;
@@ -211,7 +223,15 @@ export async function syncCodeIndex(
           newTree,
         );
         if (!diff.truncated) {
-          await updateCodeState(db, generation, { target: null }, now());
+          await updateCodeState(
+            db,
+            lease,
+            {
+              target: null,
+              ...(writing === state.build ? { commit: null } : {}),
+            },
+            now(),
+          );
           const gone: string[] = [];
           const changed: CodeFile[] = [];
           for (const file of diff.files)
@@ -222,8 +242,8 @@ export async function syncCodeIndex(
             )
               changed.push({ path: file.path, oid: file.newOid });
             else gone.push(file.path);
-          await deleteCodeFiles(db, generation, writing, gone);
-          await addPending(db, generation, writing, changed);
+          await deleteCodeFiles(db, lease, writing, gone);
+          await addPending(db, lease, writing, changed);
           planned = true;
         }
       }
@@ -233,18 +253,18 @@ export async function syncCodeIndex(
         const stale =
           writing !== null && writing !== state?.build ? writing : null;
         writing = crypto.randomUUID();
-        await updateCodeState(db, generation, { writing, target: null }, now());
-        if (stale !== null) await dropBuild(db, generation, stale);
+        await updateCodeState(db, lease, { writing, target: null }, now());
+        if (stale !== null) await dropBuild(db, lease, stale);
         const { files, truncated } = await allFiles(artifacts, newTree);
-        await addPending(db, generation, writing, files);
+        await addPending(db, lease, writing, files);
         await updateCodeState(
           db,
-          generation,
+          lease,
           { writingTruncated: truncated },
           now(),
         );
       }
-      await updateCodeState(db, generation, { target: head }, now());
+      await updateCodeState(db, lease, { target: head }, now());
     }
     if (writing === null) return "done";
 
@@ -267,7 +287,7 @@ export async function syncCodeIndex(
           read.push({ ...chunk[at + i]!, content: text.content });
         });
       }
-      await putCodeFiles(db, generation, writing, read);
+      await putCodeFiles(db, lease, writing, read);
     }
     if ((await takePending(db, generation, writing, 1)).length > 0) {
       outcome = "more";
@@ -279,7 +299,7 @@ export async function syncCodeIndex(
     const files = await countFiles(db, generation, writing);
     await updateCodeState(
       db,
-      generation,
+      lease,
       {
         build: writing,
         commit: current?.target ?? head,
@@ -292,10 +312,25 @@ export async function syncCodeIndex(
       now(),
     );
     if (current?.build != null && current.build !== writing)
-      await dropBuild(db, generation, current.build);
+      await dropBuild(db, lease, current.build);
     return outcome;
+  } catch (error) {
+    // Another sync took the lease after this one's ran out: it carries
+    // on. Or the repository went, and its index with it.
+    if (error instanceof LeaseLost) {
+      log(
+        error.gone ? "info" : "warn",
+        error.gone ? "code_index.dropped" : "code_index.lease_lost",
+        {
+          owner: target.owner,
+          repo: target.repo,
+        },
+      );
+      return "done";
+    }
+    throw error;
   } finally {
-    await releaseLease(db, generation, now()).catch(() => {});
+    await releaseLease(db, lease, now()).catch(() => {});
   }
 }
 

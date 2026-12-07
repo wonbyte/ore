@@ -43,7 +43,12 @@ import { HttpError } from "../errors";
 import { roleAtLeast } from "../git/policy";
 import { json } from "../http";
 import { deleteDocs, indexable, searchDocs } from "../search/fts";
-import { dropCodeRepo, MIN_INDEXED_QUERY, searchCode } from "../search/code";
+import {
+  codeIndexChanging,
+  dropCodeRepo,
+  MIN_INDEXED_QUERY,
+  searchCode,
+} from "../search/code";
 import { matchingLines } from "./search";
 import { codeText } from "../ui/codequery";
 import { log } from "../log";
@@ -631,6 +636,9 @@ async function searchCodeIndex(
     (await searchCode(db, text, filter, next, 1)).length === 0
   )
     next = null;
+  // A repository whose index a push is changing in place is left out
+  // until the change lands, so the answer may lack its files.
+  if (complete && (await codeIndexChanging(db, filter))) complete = false;
   return {
     type: "code",
     scope: query.repo !== null ? "repository-index" : "index",

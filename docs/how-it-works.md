@@ -1167,6 +1167,23 @@ above.
   build that serves only once complete. It then reads and writes at most
   300 files (16 MiB) and, while files remain, sends itself another
   message; finding the lease taken, it asks again a minute later.
+- Every change a sync makes is fenced by its lease: it lands only while
+  that sync's claim is still the repository's (each D1 batch opens with a
+  statement that fails otherwise), so a sync that outlives its lease
+  changes nothing once another has taken it, and stops
+  (`code_index.lease_lost`, or `code_index.dropped` when the repository's
+  index was dropped under it). A diff applied in place to the served build
+  clears the commit it serves until the build is complete again, so a
+  sync cut short midway leaves no build claiming a commit it does not
+  hold. Searches read only a build that serves a commit and is not being
+  changed, checked in the statement that reads the rows; a search across
+  ore that meets a repository mid-change says its answer is incomplete.
+- `specs/codeindex.spock` models the sync and the searches, and `spock`
+  checks every way they can interleave (two syncs, pushes, a lease that
+  runs out at any moment): only the lease's holder changes the index, a
+  served commit's build holds that commit, and a search never reads a
+  build in the middle of a change. Its models of the design without each
+  of those three fixes fail, as they must.
 - A repository's index takes at most 20,000 files and 3,000 trees
   (`truncated` past that); a binary file, or one over 256 KiB, is
   indexed by its path alone. Symbolic links and submodules are not.
