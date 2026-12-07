@@ -250,7 +250,8 @@ for sending). Without both, ore sends nothing and settings says so.
 
 A user adds an address in settings (or `PUT /api/user/email`, with an
 admin-scoped token). ore emails it a 6-digit code, good for 30 minutes,
-one per minute at most; the address is used only once the code is
+one a minute and five a day at most (removing the address does not
+reset these); the address is used only once the code is
 entered, so a typo or someone else's address gets one email and nothing
 more. Five wrong codes end that code. Only an HMAC of the code is kept.
 

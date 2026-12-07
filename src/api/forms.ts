@@ -2020,7 +2020,7 @@ const emailRefusal = (
       ? "email-failed"
       : status === 409 && /not set up/.test(message)
         ? "email-off"
-        : status === 409
+        : status === 409 && /no code is waiting/.test(message)
           ? "email-none"
           : undefined;
 

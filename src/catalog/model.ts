@@ -867,6 +867,13 @@ export interface EmailSettings {
     readonly sentAt: string;
     readonly tries: number;
   };
+  // Codes sent on `day` (UTC, YYYY-MM-DD) and the last one's time: kept
+  // when the address is removed, so removing it does not lift the limits.
+  readonly codes?: {
+    readonly day: string;
+    readonly count: number;
+    readonly lastAt: string;
+  };
 }
 
 // One entry of a user's session index: enough to prune without reading

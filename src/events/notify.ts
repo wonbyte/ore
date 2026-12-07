@@ -431,22 +431,28 @@ async function sendMail(
       }
     }),
   );
+  // Each comment read once, however many it is sent to.
+  const comments = new Map<string, Promise<string | null>>();
+  const commentText = (source: Source): Promise<string | null> => {
+    const { entry, repo, commentId } = source;
+    if (commentId === undefined) return Promise.resolve(null);
+    const key = `${repo.generation}/${entry.number}/${commentId}`;
+    let text = comments.get(key);
+    if (text === undefined) {
+      text = catalog
+        .getIssueComment(repo, entry.number, commentId)
+        .then((comment) => comment?.body ?? null);
+      comments.set(key, text);
+    }
+    return text;
+  };
   const send = async () => {
     for (let job = jobs.pop(); job !== undefined; job = jobs.pop()) {
-      const { entry, repo, commentId } = job.source;
+      const { entry } = job.source;
       try {
-        const comment =
-          commentId === undefined
-            ? null
-            : await catalog.getIssueComment(repo, entry.number, commentId);
+        const body = await commentText(job.source);
         await mail.mailer(
-          notificationMail(
-            job.to,
-            entry,
-            mail.base,
-            host,
-            comment?.body ?? null,
-          ),
+          notificationMail(job.to, entry, mail.base, host, body),
         );
       } catch (error) {
         log("error", "email.send_failed", {

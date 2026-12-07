@@ -397,7 +397,7 @@ const FORM_ERRORS: Record<string, string> = {
   "email-code":
     "That code is not right. Check the latest email from ore, or send a new code.",
   "email-wait":
-    "A code was just sent, or too many wrong codes were tried: wait a minute, then send a new code.",
+    "Not now: a code was just sent (wait a minute), too many wrong codes were tried (send a new one), or today's codes are used up (try tomorrow).",
   "email-failed": "The email could not be sent. Try again in a few minutes.",
   "email-off": "Email is not set up on this server.",
   "email-none": "No code is waiting, or it ended: send a new code.",

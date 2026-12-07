@@ -24,6 +24,9 @@ import {
 const CODE_MINUTES = 30;
 const RESEND_SECONDS = 60;
 const MAX_TRIES = 5;
+// Codes a user may have sent in a UTC day: each is an email to an address
+// not yet shown to be theirs, from the site's shared daily quota.
+const MAX_CODES_PER_DAY = 5;
 const MAX_ADDRESS = 254;
 // One "@", something on each side, a dot in the domain, no spaces or
 // angle brackets: enough to refuse a typo; the code proves the rest.
@@ -37,6 +40,7 @@ function view(env: Env, settings: EmailSettings) {
     notify: settings.notify,
     pending:
       settings.pending === undefined ||
+      settings.pending.tries >= MAX_TRIES ||
       Date.parse(settings.pending.expiresAt) <= Date.now()
         ? null
         : {
@@ -90,18 +94,26 @@ export const setEmail: ApiHandler = async (context) => {
   const code = newCode();
   const hash = await codeHash(context.env.PAT_PEPPER, login, address, code);
   const now = new Date();
+  const day = now.toISOString().slice(0, 10);
   await context.catalog.updateEmailSettings(login, (current) => {
-    const sent = current.pending?.sentAt;
+    const codes = current.codes;
     if (
-      sent !== undefined &&
-      now.getTime() - Date.parse(sent) < RESEND_SECONDS * 1_000
+      codes !== undefined &&
+      now.getTime() - Date.parse(codes.lastAt) < RESEND_SECONDS * 1_000
     )
       throw new HttpError(
         "rate_limited",
         "a code was just sent; wait a minute before asking again",
       );
+    const today = codes?.day === day ? codes.count : 0;
+    if (today >= MAX_CODES_PER_DAY)
+      throw new HttpError(
+        "rate_limited",
+        `at most ${MAX_CODES_PER_DAY} codes a day; try again tomorrow`,
+      );
     return {
       ...current,
+      codes: { day, count: today + 1, lastAt: now.toISOString() },
       pending: {
         address,
         hash,
@@ -120,6 +132,15 @@ export const setEmail: ApiHandler = async (context) => {
       kind: "verification",
       message: error instanceof Error ? error.message : String(error),
     });
+    // No code waits for an email that never went; the limits still count
+    // it, as the quota may have.
+    await context.catalog
+      .updateEmailSettings(login, (current) => {
+        if (current.pending?.hash !== hash) return current;
+        const { pending: _unsent, ...rest } = current;
+        return rest;
+      })
+      .catch(() => undefined);
     throw new HttpError("upstream_error", "the email could not be sent");
   }
   context.logger.info("email.code_sent", { login });
@@ -155,8 +176,17 @@ export const verifyEmail: ApiHandler = async (context) => {
     // Another request changed it meanwhile: a new code, or this one used.
     if (now.pending?.hash !== pending.hash)
       throw new HttpError("conflict", "that code was replaced; try again");
+    // As stored now: guesses sent at once each count.
+    if (now.pending.tries >= MAX_TRIES)
+      throw new HttpError(
+        "rate_limited",
+        "too many wrong codes; ask for a new one",
+      );
     if (!right)
-      return { ...now, pending: { ...pending, tries: pending.tries + 1 } };
+      return {
+        ...now,
+        pending: { ...now.pending, tries: now.pending.tries + 1 },
+      };
     const { pending: _used, ...rest } = now;
     return {
       ...rest,
@@ -198,6 +228,8 @@ export const deleteEmail: ApiHandler = async (context) => {
       address: null,
       verifiedAt: null,
       notify: current.notify,
+      // Kept: removing an address does not lift the limits on codes.
+      ...(current.codes === undefined ? {} : { codes: current.codes }),
     }),
   );
   return noContent();

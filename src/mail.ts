@@ -80,7 +80,7 @@ export function verificationMail(to: string, code: string, base: string): Mail {
   return {
     to,
     subject: `ore verification code: ${code}`,
-    text: [...lines, "", "--", ...footer].join("\n"),
+    text: [...lines, "", "-- ", ...footer].join("\n"),
     html: layout(lines, footer),
   };
 }
@@ -138,7 +138,7 @@ export function notificationMail(
   return {
     to,
     subject: `[${entry.owner}/${entry.name}] ${entry.title} (${entry.kind === "issue" ? "" : "PR "}#${entry.number})`,
-    text: [...lines, "", "--", ...footer].join("\n\n"),
+    text: [...lines, "-- ", ...footer].join("\n\n"),
     html: layout(lines, footer),
     headers: {
       "In-Reply-To": thread,

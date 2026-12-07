@@ -169,6 +169,54 @@ describe("an email address", () => {
       body: { code },
     });
     expect(late.status).toBe(429);
+    expect(await (await settings(user)).json()).toMatchObject({
+      pending: null,
+    });
+  });
+
+  it("limits codes, even across removing the address", async () => {
+    sending();
+    const user = await createUser();
+    const put = () =>
+      call("PUT", "/api/user/email", {
+        token: user.token,
+        body: { address: "lin@example.com" },
+      });
+    expect((await put()).status).toBe(202);
+    expect(
+      (await call("DELETE", "/api/user/email", { token: user.token })).status,
+    ).toBe(204);
+    expect((await put()).status).toBe(429);
+    // Five a day.
+    await catalog.updateEmailSettings(user.login, (current) => ({
+      ...current,
+      codes: {
+        day: new Date().toISOString().slice(0, 10),
+        count: 5,
+        lastAt: new Date(Date.now() - 120_000).toISOString(),
+      },
+    }));
+    const capped = await put();
+    expect(capped.status).toBe(429);
+    expect(await capped.text()).toContain("a day");
+  });
+
+  it("leaves no code waiting when the email cannot be sent", async () => {
+    sending();
+    vars.EMAIL = {
+      send: async () => {
+        throw new Error("refused");
+      },
+    };
+    const user = await createUser();
+    const asked = await call("PUT", "/api/user/email", {
+      token: user.token,
+      body: { address: "kim@example.com" },
+    });
+    expect(asked.status).toBe(502);
+    expect(await (await settings(user)).json()).toMatchObject({
+      pending: null,
+    });
   });
 
   it("needs an admin-scoped token to change", async () => {
