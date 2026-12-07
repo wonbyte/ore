@@ -1,0 +1,229 @@
+// Contributions: what each person did, day by day, for their profile's
+// graph. One row per person, day (UTC) and repository incarnation, with
+// counts of commits pushed to the default branch, issues and pull
+// requests opened, and reviews; in D1 (the SEARCH binding), where an
+// increment is one atomic statement. The queue's settled step writes
+// them (recordContributions); GET /api/users/:login/contributions reads
+// them, showing only repositories the viewer may read now.
+//
+// Rows older than KEEP_DAYS are pruned as their person's next row is
+// written.
+
+import type { Catalog } from "../catalog/catalog";
+import { log } from "../log";
+import type { OreEvent } from "../events/hooks";
+import { isIssueEvent } from "../events/issue";
+import { isPullRequestEvent } from "../events/pull";
+import { isPushEvent } from "../events/push";
+
+export type ContributionKind = "commits" | "issues" | "pulls" | "reviews";
+
+export const KEEP_DAYS = 400;
+// Commits counted per push at most (a first push of a long history counts
+// its newest ones).
+export const MAX_PUSH_COMMITS = 100;
+
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS contributions (
+    login TEXT NOT NULL,
+    day TEXT NOT NULL,
+    generation TEXT NOT NULL,
+    owner TEXT NOT NULL,
+    name TEXT NOT NULL,
+    commits INTEGER NOT NULL DEFAULT 0,
+    issues INTEGER NOT NULL DEFAULT 0,
+    pulls INTEGER NOT NULL DEFAULT 0,
+    reviews INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (login, day, generation)
+  )`,
+];
+
+const ready = new WeakMap<D1Database, Promise<void>>();
+
+function ensureSchema(db: D1Database): Promise<void> {
+  let made = ready.get(db);
+  if (made === undefined) {
+    made = db
+      .batch(SCHEMA.map((statement) => db.prepare(statement)))
+      .then(() => undefined);
+    made.catch(() => ready.delete(db));
+    ready.set(db, made);
+  }
+  return made;
+}
+
+export interface Contribution {
+  readonly login: string;
+  // ISO date-time; its UTC day is the row's.
+  readonly at: string;
+  readonly generation: string;
+  readonly owner: string;
+  readonly name: string;
+  readonly kind: ContributionKind;
+  readonly count: number;
+}
+
+const COLUMNS: Record<ContributionKind, string> = {
+  commits: "commits",
+  issues: "issues",
+  pulls: "pulls",
+  reviews: "reviews",
+};
+
+export function dayOf(at: string | number): string {
+  return new Date(at).toISOString().slice(0, 10);
+}
+
+// Adds contributions, each to its person's row for that day and
+// repository, and prunes what has aged out.
+export async function addContributions(
+  db: D1Database,
+  items: readonly Contribution[],
+  now: number = Date.now(),
+): Promise<void> {
+  const kept = items.filter((item) => item.count > 0 && item.login !== "");
+  if (kept.length === 0) return;
+  await ensureSchema(db);
+  const cutoff = dayOf(now - KEEP_DAYS * 86_400_000);
+  const statements = kept.map((item) => {
+    const column = COLUMNS[item.kind];
+    return db
+      .prepare(
+        `INSERT INTO contributions (login, day, generation, owner, name, ${column})
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (login, day, generation) DO UPDATE SET
+           owner = excluded.owner, name = excluded.name,
+           ${column} = contributions.${column} + excluded.${column}`,
+      )
+      .bind(
+        item.login,
+        dayOf(item.at),
+        item.generation,
+        item.owner,
+        item.name,
+        item.count,
+      );
+  });
+  for (const login of new Set(kept.map((item) => item.login)))
+    statements.push(
+      db
+        .prepare(`DELETE FROM contributions WHERE login = ?1 AND day < ?2`)
+        .bind(login, cutoff),
+    );
+  await db.batch(statements);
+}
+
+export interface ContributionRow {
+  readonly day: string;
+  readonly generation: string;
+  readonly owner: string;
+  readonly name: string;
+  readonly commits: number;
+  readonly issues: number;
+  readonly pulls: number;
+  readonly reviews: number;
+}
+
+// A person's rows from `from` (a day) on.
+export async function listContributions(
+  db: D1Database,
+  login: string,
+  from: string,
+): Promise<ContributionRow[]> {
+  await ensureSchema(db);
+  const { results } = await db
+    .prepare(
+      `SELECT day, generation, owner, name, commits, issues, pulls, reviews
+       FROM contributions WHERE login = ?1 AND day >= ?2
+       ORDER BY day`,
+    )
+    .bind(login, from)
+    .all<ContributionRow>();
+  return results;
+}
+
+// The commits a push added to a branch: from `after` back to `before`,
+// at most MAX_PUSH_COMMITS.
+async function pushedCommits(
+  env: Env,
+  artifactsName: string,
+  before: string,
+  after: string,
+): Promise<number> {
+  using artifacts = await env.ARTIFACTS.get(artifactsName);
+  const commits = await artifacts.log({
+    ref: after,
+    limit: MAX_PUSH_COMMITS + 1,
+  });
+  let count = 0;
+  for (const commit of commits) {
+    if (commit.hash === before || count >= MAX_PUSH_COMMITS) break;
+    count += 1;
+  }
+  return count;
+}
+
+const ZERO = "0".repeat(40);
+
+// The settled step: each event's contribution, if it is one. Failures
+// are logged; a lost contribution is not written again.
+export async function recordContributions(
+  env: Env,
+  catalog: Catalog,
+  events: readonly OreEvent[],
+): Promise<void> {
+  const db = env.SEARCH;
+  if (db === undefined) return;
+  const items: Contribution[] = [];
+  for (const event of events) {
+    try {
+      const base = {
+        login: event.by,
+        at: event.at,
+        generation: event.generation,
+        owner: event.owner,
+        name: event.repo,
+      };
+      if (isPushEvent(event)) {
+        if (event.kind === "delete") continue;
+        const repo = await catalog.findRepo(
+          event.owner,
+          event.repo,
+          event.generation,
+        );
+        if (
+          repo === null ||
+          repo.generation !== event.generation ||
+          event.ref !== `refs/heads/${repo.defaultBranch}`
+        )
+          continue;
+        const count = await pushedCommits(
+          env,
+          repo.artifactsName,
+          event.kind === "create" ? ZERO : event.before,
+          event.after,
+        );
+        items.push({ ...base, kind: "commits", count });
+      } else if (isIssueEvent(event) && event.action === "opened")
+        items.push({ ...base, kind: "issues", count: 1 });
+      else if (isPullRequestEvent(event) && event.action === "opened")
+        items.push({ ...base, kind: "pulls", count: 1 });
+      else if (isPullRequestEvent(event) && event.action === "reviewed")
+        items.push({ ...base, kind: "reviews", count: 1 });
+    } catch (error) {
+      log("error", "contributions.read_failed", {
+        owner: event.owner,
+        repo: event.repo,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  try {
+    await addContributions(db, items);
+  } catch (error) {
+    log("error", "contributions.write_failed", {
+      count: items.length,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+}

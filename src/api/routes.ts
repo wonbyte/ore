@@ -22,6 +22,7 @@ import * as milestones from "./milestones";
 import * as projects from "./projects";
 import * as wiki from "./wiki";
 import * as gists from "./gists";
+import * as contributions from "./contributions";
 import * as discussions from "./discussions";
 import * as forks from "./forks";
 import * as stars from "./stars";
@@ -99,6 +100,11 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("DELETE", "/api/user/tokens/:id", h.deleteToken)
     .add("GET", "/api/user/gists", gists.listMyGists)
     .add("GET", "/api/users/:login/gists", gists.listUserGists)
+    .add(
+      "GET",
+      "/api/users/:login/contributions",
+      contributions.listUserContributions,
+    )
     .add("POST", "/api/gists", gists.createGist)
     .add("GET", "/api/gists/:login/:id", gists.getGist)
     .add("PATCH", "/api/gists/:login/:id", gists.updateGist)

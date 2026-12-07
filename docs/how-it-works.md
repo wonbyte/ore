@@ -1037,6 +1037,26 @@ no name shows as "unknown"); email addresses are never part of the
 answer. Commit dates are the commits' own: a date ahead of now counts in
 no week. A `ref` that names no branch, tag or commit is a 404.
 
+## Contributions
+
+A user's profile shows a contribution graph: a square per day over the
+last year (53 weeks, Sunday at the top of each column), shaded in four
+steps by how much they did that day relative to their busiest day, with
+totals by kind and the repositories they were most active in. A
+contribution is a commit pushed to a repository's default branch (counted
+from the push, at most 100 per push, by the person who pushed), an issue
+or pull request opened, or a review submitted. The queue's settled step
+counts them into the `contributions` table in D1 (the `SEARCH` binding),
+one row per person, UTC day and repository, each increment one atomic
+statement; rows older than 400 days are pruned. Only activity from the
+day this shipped is counted: earlier history is not backfilled.
+
+`GET /api/users/:login/contributions` reads them. Each repository's rows
+count only if the viewer may read that repository now, so private work
+shows to those who can see it and to no one else, and a repository that
+was deleted (or recreated under its name) no longer counts. Repositories
+show under their current names.
+
 ## Blame
 
 `GET /api/repos/:owner/:name/blame?ref=&path=` says which commit last
