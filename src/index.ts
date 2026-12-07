@@ -16,6 +16,12 @@ import { deliverEvents } from "./events/hooks";
 import { recordTimelines } from "./events/timeline";
 import { recordWork } from "./events/work";
 import { recordSearch } from "./events/search";
+import {
+  isCodeIndexMessage,
+  recordCodeIndex,
+  requestCodeIndex,
+  runCodeIndex,
+} from "./events/codeindex";
 import { HttpError } from "./errors";
 import { startRunsForPushes } from "./ci/trigger";
 import { handleLfs, matchLfsRoute } from "./git/lfs";
@@ -162,19 +168,73 @@ export default {
   async queue(batch, env, ctx): Promise<void> {
     const catalog = catalogFor(env, "queue");
     const logger = requestLogger(crypto.randomUUID());
-    await consumePushEvents(
-      batch,
-      catalog,
-      (events) => startRunsForPushes(env, catalog, logger, events),
-      async (events) => {
-        await recordTimelines(catalog, events);
-        await recordWork(catalog, events);
-        await recordSearch(env.SEARCH, catalog, events);
-        await deliverEvents(env, catalog, events);
-        await autoMergeAfterEvents(env, catalog, logger, ctx, events);
-      },
-      mailSetup(env),
-    );
+    // The code index's own messages (src/events/codeindex.ts), by
+    // repository. One sync runs per invocation, after the events, and its
+    // messages are acknowledged only once it ends, so one killed for its
+    // limits is delivered again; the other repositories go back on the
+    // queue as fresh messages.
+    const syncs = new Map<
+      string,
+      {
+        target: { owner: string; repo: string; generation: string };
+        messages: Message<unknown>[];
+      }
+    >();
+    const others: Message<unknown>[] = [];
+    for (const message of batch.messages) {
+      if (!isCodeIndexMessage(message.body)) {
+        others.push(message);
+        continue;
+      }
+      const { owner, repo, generation } = message.body;
+      const entry = syncs.get(generation) ?? {
+        target: { owner, repo, generation },
+        messages: [],
+      };
+      entry.messages.push(message);
+      syncs.set(generation, entry);
+    }
+    if (others.length > 0)
+      await consumePushEvents(
+        {
+          queue: batch.queue,
+          metadata: batch.metadata,
+          messages: others,
+          ackAll: () => others.forEach((message) => message.ack()),
+          retryAll: (options) =>
+            others.forEach((message) => message.retry(options)),
+        },
+        catalog,
+        (events) => startRunsForPushes(env, catalog, logger, events),
+        async (events) => {
+          await recordTimelines(catalog, events);
+          await recordWork(catalog, events);
+          await recordSearch(env.SEARCH, catalog, events);
+          await recordCodeIndex(env, catalog, events);
+          await deliverEvents(env, catalog, events);
+          await autoMergeAfterEvents(env, catalog, logger, ctx, events);
+        },
+        mailSetup(env),
+      );
+    // After the events, which wait on nobody's index.
+    const [first, ...rest] = [...syncs.values()];
+    for (const entry of rest) {
+      try {
+        await requestCodeIndex(env, {
+          owner: entry.target.owner,
+          name: entry.target.repo,
+          generation: entry.target.generation,
+        });
+        entry.messages.forEach((message) => message.ack());
+      } catch {
+        // Delivered again by the queue.
+        entry.messages.forEach((message) => message.retry());
+      }
+    }
+    if (first !== undefined) {
+      await runCodeIndex(env, ctx, catalog, first.target);
+      first.messages.forEach((message) => message.ack());
+    }
   },
 
   // Every minute (wrangler.jsonc): pull requests waiting to auto-merge.

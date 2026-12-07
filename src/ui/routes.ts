@@ -145,7 +145,9 @@ export const AppRoute = Route.union({
   SiteSearch: Route.make("/search", {
     search: {
       q: Schema.optional(Schema.String),
-      type: Schema.optional(Schema.Literals(["repositories", "issues"])),
+      type: Schema.optional(
+        Schema.Literals(["repositories", "issues", "code"]),
+      ),
       before: Schema.optional(
         Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0)),
       ),

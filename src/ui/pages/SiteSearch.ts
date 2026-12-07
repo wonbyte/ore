@@ -1,6 +1,6 @@
-// Search across ore (src/api/sitesearch.ts): repositories, or issues and
-// pull requests, from the header's search box. The page says what the
-// search covered, as ore keeps no full-text index.
+// Search across ore (src/api/sitesearch.ts): repositories, issues and
+// pull requests, or code, from the header's search box. The page says
+// what the search covered.
 
 import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -8,6 +8,8 @@ import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { SearchSite } from "../api";
 import { AppRoute } from "../routes";
+import { codeText } from "../codequery";
+import { fileResult } from "./Search";
 import {
   date,
   draftBadge,
@@ -18,15 +20,22 @@ import {
   when,
 } from "../views";
 
-type SearchType = "repositories" | "issues";
+type SearchType = "repositories" | "issues" | "code";
 
 const TABS: readonly { readonly type: SearchType; readonly text: string }[] = [
   { type: "repositories", text: "Repositories" },
   { type: "issues", text: "Issues and pull requests" },
+  { type: "code", text: "Code" },
 ];
 
 // What a search covered, in words.
 function coverage(type: SearchType, scope: string): string {
+  if (type === "code")
+    return scope === "none"
+      ? "Code search is not set up here."
+      : scope === "repository-index"
+        ? "Every file of this repository's default branch, as indexed."
+        : "Every file of the default branches across ore, as indexed, best match first. repo:owner/name or owner:name narrows it.";
   if (type === "repositories")
     return scope === "owner"
       ? "All of this owner's repositories you can see."
@@ -61,7 +70,7 @@ export const SiteSearchPage = Html.component({
   name: "SiteSearchPage",
   props: Schema.Struct({
     q: Schema.optional(Schema.String),
-    type: Schema.Literals(["repositories", "issues"]),
+    type: Schema.Literals(["repositories", "issues", "code"]),
     before: Schema.optional(Schema.Number),
     offset: Schema.optional(Schema.Number),
   }),
@@ -124,7 +133,9 @@ export const SiteSearchPage = Html.component({
               placeholder:
                 type === "issues"
                   ? "Words, is:open, is:pr, repo:owner/name"
-                  : "Words, owner:name",
+                  : type === "code"
+                    ? "Text, repo:owner/name, owner:name"
+                    : "Words, owner:name",
               autocomplete: "off",
             }),
             h.button.class("primary").attr("type", "submit").children("Search"),
@@ -146,9 +157,11 @@ export const SiteSearchPage = Html.component({
           ? h.p
               .class("muted")
               .children(
-                type === "issues"
-                  ? "Search issues and pull requests by words in their titles and text. is:issue, is:pr, is:open, is:closed and is:merged narrow it; repo:owner/name searches one repository."
-                  : "Search repositories by name, description or topic. owner:name searches one owner's.",
+                type === "code"
+                  ? "Search the files of every default branch you can read for a piece of text, three characters or more, punctuation and all; case is ignored. repo:owner/name searches one repository, owner:name one owner's."
+                  : type === "issues"
+                    ? "Search issues and pull requests by words in their titles and text. is:issue, is:pr, is:open, is:closed and is:merged narrow it; repo:owner/name searches one repository."
+                    : "Search repositories by name, description or topic. owner:name searches one owner's.",
               )
           : AsyncResult.match(h.queries.results, {
               onInitial: () => loading(h, "results"),
@@ -156,10 +169,15 @@ export const SiteSearchPage = Html.component({
               onSuccess: ({ value }) => {
                 const repos = value.repositories ?? [];
                 const items = value.items ?? [];
+                const files = value.files ?? [];
                 const indexed =
                   value.scope === "index" || value.scope === "repository-index";
                 const count =
-                  value.type === "repositories" ? repos.length : items.length;
+                  value.type === "repositories"
+                    ? repos.length
+                    : value.type === "code"
+                      ? files.length
+                      : items.length;
                 return [
                   h.p
                     .class("muted small search-coverage")
@@ -184,93 +202,112 @@ export const SiteSearchPage = Html.component({
                                 : "Try other words, or fewer of them.",
                             ),
                         )
-                    : value.type === "repositories"
-                      ? h.ul.class("list explore").children(
-                          repos.map((repo) =>
-                            h.li.key(`${repo.owner}/${repo.name}`).children(
-                              h.a
-                                .class("repo-name")
-                                .attr(
-                                  "href",
-                                  AppRoute.Repo.href({
-                                    params: {
-                                      owner: repo.owner,
-                                      name: repo.name,
-                                    },
-                                  }),
-                                )
-                                .children(`${repo.owner}/${repo.name}`),
-                              repo.visibility === "private"
-                                ? h.span.class("label").children("private")
-                                : null,
-                              repo.fork
-                                ? h.span.class("label").children("fork")
-                                : null,
-                              repo.archived
-                                ? h.span.class("label").children("archived")
-                                : null,
-                              repo.description === ""
-                                ? null
-                                : h.p.class("muted").children(repo.description),
-                              topicChips(h, repo.topics),
-                              repo.lastPushAt === null
-                                ? null
-                                : h.p
-                                    .class("muted small")
-                                    .children(
-                                      `Pushed ${date(repo.lastPushAt)}`,
-                                    ),
+                    : value.type === "code"
+                      ? h.ol.class("search-results").children(
+                          files.map((file) =>
+                            fileResult(
+                              h,
+                              { owner: file.owner, name: file.name },
+                              undefined,
+                              file,
+                              true,
+                              {
+                                // The text searched for, qualifiers aside.
+                                query: codeText(q ?? ""),
+                                caseSensitive: false,
+                              },
                             ),
                           ),
                         )
-                      : h.ul.class("list work-list").children(
-                          items.map((item) => {
-                            const params = {
-                              owner: item.owner,
-                              name: item.name,
-                              number: item.number,
-                            };
-                            return h.li
-                              .key(
-                                `${item.owner}/${item.name}/${item.kind}/${item.number}`,
-                              )
-                              .children(
-                                h.div.class("work-row").children(
-                                  stateBadge(h, item.state),
-                                  draftBadge(h, item),
-                                  h.a
-                                    .class("work-title")
-                                    .attr(
-                                      "href",
-                                      item.kind === "pull"
-                                        ? AppRoute.Pull.href({ params })
-                                        : AppRoute.Issue.href({ params }),
-                                    )
-                                    .children(item.title),
-                                ),
-                                h.p.class("muted small").children(
-                                  h.a
-                                    .attr(
-                                      "href",
-                                      AppRoute.Repo.href({
-                                        params: {
-                                          owner: item.owner,
-                                          name: item.name,
-                                        },
-                                      }),
-                                    )
-                                    .children(`${item.owner}/${item.name}`),
-                                  ` ${item.kind === "pull" ? "pull request" : "issue"} #${item.number}`,
-                                  item.author === null
-                                    ? ""
-                                    : ` by ${item.author}`,
-                                  " · updated ",
-                                  when(h, item.at),
-                                ),
-                                snippet(h, item.snippet),
-                              );
-                          }),
-                        ),
+                      : value.type === "repositories"
+                        ? h.ul.class("list explore").children(
+                            repos.map((repo) =>
+                              h.li.key(`${repo.owner}/${repo.name}`).children(
+                                h.a
+                                  .class("repo-name")
+                                  .attr(
+                                    "href",
+                                    AppRoute.Repo.href({
+                                      params: {
+                                        owner: repo.owner,
+                                        name: repo.name,
+                                      },
+                                    }),
+                                  )
+                                  .children(`${repo.owner}/${repo.name}`),
+                                repo.visibility === "private"
+                                  ? h.span.class("label").children("private")
+                                  : null,
+                                repo.fork
+                                  ? h.span.class("label").children("fork")
+                                  : null,
+                                repo.archived
+                                  ? h.span.class("label").children("archived")
+                                  : null,
+                                repo.description === ""
+                                  ? null
+                                  : h.p
+                                      .class("muted")
+                                      .children(repo.description),
+                                topicChips(h, repo.topics),
+                                repo.lastPushAt === null
+                                  ? null
+                                  : h.p
+                                      .class("muted small")
+                                      .children(
+                                        `Pushed ${date(repo.lastPushAt)}`,
+                                      ),
+                              ),
+                            ),
+                          )
+                        : h.ul.class("list work-list").children(
+                            items.map((item) => {
+                              const params = {
+                                owner: item.owner,
+                                name: item.name,
+                                number: item.number,
+                              };
+                              return h.li
+                                .key(
+                                  `${item.owner}/${item.name}/${item.kind}/${item.number}`,
+                                )
+                                .children(
+                                  h.div.class("work-row").children(
+                                    stateBadge(h, item.state),
+                                    draftBadge(h, item),
+                                    h.a
+                                      .class("work-title")
+                                      .attr(
+                                        "href",
+                                        item.kind === "pull"
+                                          ? AppRoute.Pull.href({ params })
+                                          : AppRoute.Issue.href({ params }),
+                                      )
+                                      .children(item.title),
+                                  ),
+                                  h.p.class("muted small").children(
+                                    h.a
+                                      .attr(
+                                        "href",
+                                        AppRoute.Repo.href({
+                                          params: {
+                                            owner: item.owner,
+                                            name: item.name,
+                                          },
+                                        }),
+                                      )
+                                      .children(`${item.owner}/${item.name}`),
+                                    ` ${item.kind === "pull" ? "pull request" : "issue"} #${item.number}`,
+                                    item.author === null
+                                      ? ""
+                                      : ` by ${item.author}`,
+                                    " · updated ",
+                                    when(h, item.at),
+                                  ),
+                                  snippet(h, item.snippet),
+                                );
+                            }),
+                          ),
                   indexed
                     ? h.p
                         .class("pager")

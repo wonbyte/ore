@@ -1296,6 +1296,16 @@ ol.search-results p a {
   font-family: var(--mono);
   font-size: 0.85rem;
 }
+/* Across repositories: the repository, then the path. */
+ol.search-results p a.search-repo {
+  font-family: inherit;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+ol.search-results p a.search-repo::after {
+  content: " / ";
+  color: var(--subtle);
+}
 
 table.blame {
   display: block;
@@ -1437,6 +1447,10 @@ div.diff mark.ix {
   color: inherit;
   border-radius: 3px;
   padding: 0.0625rem 0;
+}
+/* A search result's match. */
+div.diff > .line:not(.add):not(.del) mark.ix {
+  background: color-mix(in srgb, #d4a72c 32%, transparent);
 }
 div.diff > .add mark.ix {
   background: var(--add-ln);

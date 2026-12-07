@@ -468,6 +468,8 @@ export const SearchResults = Schema.Struct({
   truncated: Schema.Boolean,
   skipped: Schema.Number,
   read: Schema.Number,
+  // Answered from the code index rather than by reading files.
+  indexed: Schema.optional(Schema.Boolean),
 });
 export type SearchResults = typeof SearchResults.Type;
 
@@ -1242,6 +1244,22 @@ export const SiteSearch = Schema.Struct({
         // Indexed results: the matched passage, plain and matched text
         // alternating.
         snippet: Schema.optional(Schema.Array(Schema.String)),
+      }),
+    ),
+  ),
+  // Code: files of default branches, from the code index.
+  files: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        owner: Schema.String,
+        name: Schema.String,
+        path: Schema.String,
+        pathMatch: Schema.Boolean,
+        lines: Schema.Array(
+          Schema.Struct({ line: Schema.Number, text: Schema.String }),
+        ),
+        count: Schema.Number,
+        lineCount: Schema.optional(Schema.Number),
       }),
     ),
   ),
