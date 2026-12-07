@@ -338,15 +338,23 @@ export interface AutoMerge {
   // being tested.
   readonly queuedAt?: string;
   readonly queue?: QueueBuild;
+  // While one attempt makes its test: when it started (a lease, so two
+  // attempts at once do not make two), and how many in a row failed to
+  // start one.
+  readonly building?: string;
+  readonly queueRetries?: number;
 }
 
 // A merge queue's test of one pull request: the merge commit it would
-// land, made on `base` (the branch's tip then) and held by a hidden ref;
+// land, made of `head` on `base` (the branch's tip then) and held by a
+// hidden ref;
 // `ci` when a CI run tests it (none when the pipeline runs nothing for
 // it, and the commit lands as soon as it is made).
 export interface QueueBuild {
   readonly commit: string;
   readonly base: string;
+  // The head it merged: a test of another head is no test of this one.
+  readonly head: string;
   readonly at: string;
   readonly ci: boolean;
 }

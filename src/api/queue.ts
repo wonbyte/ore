@@ -39,6 +39,12 @@ import { exactRefs, tipRuns } from "./refs";
 // How long a test may go without CI reporting before the queue gives up
 // on it: longer than any pipeline may run.
 export const QUEUE_BUILD_TIMEOUT_MS = 6 * 60 * 60 * 1000;
+// How long one attempt may take to make a test before another may.
+const BUILD_LEASE_MS = 2 * 60 * 1000;
+// Attempts in a row that fail to start a test (CI unreachable, the hidden
+// ref refused) before the pull request leaves the line, so it cannot
+// hold up everyone behind it.
+export const QUEUE_RETRIES = 10;
 
 const ZERO = "0".repeat(40);
 
@@ -86,8 +92,10 @@ export async function queueMembers(
     });
 }
 
+// "left": something blocks it again and it left the line (its auto-merge
+// stays on); the next in line may go.
 export type QueueStep =
-  | { readonly outcome: "merged" | "waiting" }
+  | { readonly outcome: "merged" | "waiting" | "left" }
   | {
       readonly outcome: "dropped";
       readonly status: number;
@@ -140,7 +148,11 @@ export async function queueStep(
   if (members[0]?.number !== pull.number) return waiting;
   const build = autoMerge.queue;
 
-  if (build !== undefined && build.base === tips.base) {
+  if (
+    build !== undefined &&
+    build.base === tips.base &&
+    build.head === tips.head
+  ) {
     if (build.ci) {
       const status = await runStatus(context, repo, pull.base, build.commit);
       if (status === "failed" || status === "cancelled")
@@ -156,11 +168,64 @@ export async function queueStep(
     return land(context, repo, role, pull, build, tips.head);
   }
 
-  // A test of the branch as it is: made now.
-  const planned = await planMerge(context, repo, role, pull, tips, {
-    method: autoMerge.method,
-    by: autoMerge.by,
-  });
+  // A test of the branch as it is, made now by one attempt at a time.
+  const lease = new Date().toISOString();
+  const leased = await context.catalog.updatePull(
+    repo,
+    pull.number,
+    (current) => {
+      const held = current.autoMerge;
+      if (
+        current.state !== "open" ||
+        held?.head !== autoMerge.head ||
+        (held.building !== undefined &&
+          Date.now() - Date.parse(held.building) < BUILD_LEASE_MS)
+      )
+        return current;
+      return { ...current, autoMerge: { ...held, building: lease } };
+    },
+    { touch: false },
+  );
+  if (leased.autoMerge?.building !== lease) return waiting;
+  // Not started this time: the lease goes, and too many in a row take it
+  // out of the line.
+  const retry = async (): Promise<QueueStep> => {
+    const after = await context.catalog.updatePull(
+      repo,
+      pull.number,
+      (current) => {
+        if (current.autoMerge?.building !== lease) return current;
+        const { building: _lease, ...rest } = current.autoMerge;
+        return {
+          ...current,
+          autoMerge: { ...rest, queueRetries: (rest.queueRetries ?? 0) + 1 },
+        };
+      },
+      { touch: false },
+    );
+    return (after.autoMerge?.queueRetries ?? 0) >= QUEUE_RETRIES
+      ? dropped("the merge queue could not start a test of it", 503)
+      : waiting;
+  };
+
+  let planned: Awaited<ReturnType<typeof planMerge>>;
+  try {
+    planned = await planMerge(context, repo, role, pull, tips, {
+      method: autoMerge.method,
+      by: autoMerge.by,
+    });
+  } catch (error) {
+    // Its head reached the branch some other way: planning recorded it
+    // as merged.
+    const now = await context.catalog.getPull(repo, pull.number);
+    if (now?.state === "merged") {
+      if (build !== undefined)
+        await release(context, repo, pull.number, build.commit);
+      return { outcome: "merged" };
+    }
+    await retry().catch(() => undefined);
+    throw error;
+  }
   if (planned.kind === "refused") {
     const answer = (await planned.response.json()) as {
       reason?: string;
@@ -170,12 +235,12 @@ export async function queueStep(
     if (answer.conflicts !== undefined)
       return dropped(answer.reason ?? "files changed on both branches", 409);
     // Blocked again: out of the line, to join it again later.
-    await leaveLine(context.catalog, repo, pull);
-    return waiting;
+    await leaveLine(context, repo, pull);
+    return { outcome: "left" };
   }
   const { plan } = planned;
   const held = await hold(context, repo, pull.number, plan.newOid, plan.pack);
-  if (!held) return waiting;
+  if (!held) return retry();
   const run = await startRun(
     context.env,
     context.catalog,
@@ -189,25 +254,34 @@ export async function queueStep(
     },
     false,
   );
-  if (run.kind === "invalid")
+  if (run.kind === "invalid") {
+    await release(context, repo, pull.number, plan.newOid);
     return dropped(
       `the merge queue's CI run could not start: ${run.record.error ?? "invalid pipeline"}`,
     );
+  }
   // ore-ci unreachable: made again on the next attempt.
-  if (run.kind === "failed") return waiting;
+  if (run.kind === "failed") return retry();
   const next: QueueBuild = {
     commit: plan.newOid,
     base: tips.base,
+    head: tips.head,
     at: new Date().toISOString(),
     ci: run.kind === "started" || run.kind === "existing",
   };
   const recorded = await context.catalog.updatePull(
     repo,
     pull.number,
-    (current) =>
-      current.state === "open" && current.autoMerge?.head === autoMerge.head
-        ? { ...current, autoMerge: { ...current.autoMerge, queue: next } }
-        : current,
+    (current) => {
+      if (current.state !== "open" || current.autoMerge?.building !== lease)
+        return current;
+      const {
+        building: _lease,
+        queueRetries: _retries,
+        ...rest
+      } = current.autoMerge;
+      return { ...current, autoMerge: { ...rest, queue: next } };
+    },
     { touch: false },
   );
   context.logger.info("pulls.queue.testing", {
@@ -251,8 +325,8 @@ async function land(
     head,
   });
   if (decided.kind === "refused") {
-    await leaveLine(context.catalog, repo, pull);
-    return waiting;
+    await leaveLine(context, repo, pull);
+    return { outcome: "left" };
   }
   try {
     await landMerge(
@@ -285,22 +359,36 @@ async function land(
 // Takes a pull request that something blocks again out of the line (its
 // test, if any, goes with it), so the next one goes ahead.
 async function leaveLine(
-  catalog: Catalog,
+  context: ApiContext,
   repo: RepoRecord,
   pull: PullRequestRecord,
 ): Promise<void> {
   const head = pull.autoMerge?.head;
-  await catalog.updatePull(
+  const build = pull.autoMerge?.queue;
+  await context.catalog.updatePull(
     repo,
     pull.number,
     (current) => {
       if (current.autoMerge === undefined || current.autoMerge.head !== head)
         return current;
-      const { queuedAt: _at, queue: _queue, ...autoMerge } = current.autoMerge;
+      const {
+        queuedAt: _at,
+        queue: _queue,
+        building: _lease,
+        queueRetries: _retries,
+        ...autoMerge
+      } = current.autoMerge;
       return { ...current, autoMerge };
     },
     { touch: false },
   );
+  context.logger.info("pulls.queue.left", {
+    owner: repo.owner,
+    repo: repo.name,
+    number: pull.number,
+  });
+  if (build !== undefined)
+    await release(context, repo, pull.number, build.commit);
 }
 
 // Points the pull request's hidden ref at `commit`, with its objects;

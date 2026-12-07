@@ -86,6 +86,7 @@ import {
 import { checkView, checksView, commitChecks, type CheckState } from "./checks";
 import { closeLinkedIssues } from "./issues";
 import { queueView } from "./queue";
+import { leftQueue } from "./automerge";
 import {
   blockers,
   describeBlocker,
@@ -1409,9 +1410,12 @@ export const updatePull: ApiHandler = async (context) => {
           }
         : {},
     );
-  // Closing it or changing its base ended auto-merge (catalog.updatePull).
-  if (pull.autoMerge !== undefined && updated.autoMerge === undefined)
+  // Closing it or changing its base ended auto-merge (catalog.updatePull),
+  // and took it out of its base's merge queue, if it was in line.
+  if (pull.autoMerge !== undefined && updated.autoMerge === undefined) {
     await emit(context, repo, updated, "auto_merge_disabled", "");
+    await leftQueue(context, repo, pull);
+  }
   return json(await liveView(context, repo, updated));
 };
 

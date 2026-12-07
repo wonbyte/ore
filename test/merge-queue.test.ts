@@ -55,12 +55,13 @@ async function commitFiles(
   files: Record<string, string>,
   message: string,
   parent: string | undefined,
-  pipeline: boolean,
+  // true: PIPELINE; a string: that text as the pipeline file.
+  pipeline: boolean | string,
 ): Promise<{ oid: string; objects: GitObject[] }> {
   const objects: GitObject[] = [];
   const entries: TreeEntry[] = [];
-  if (pipeline) {
-    const file = await blob(PIPELINE);
+  if (pipeline !== false) {
+    const file = await blob(pipeline === true ? PIPELINE : pipeline);
     const dir = await tree([
       { mode: "100644", name: "ci.json", oid: file.oid },
     ]);
@@ -444,6 +445,79 @@ describe("the merge queue", () => {
       (await view(f, a.number)).autoMerge === undefined ? true : undefined,
     );
     await testing(f, b.number);
+  });
+
+  it("keeps a pull request's place when auto-merge is asked for again", async () => {
+    const f = await fixture();
+    const a = await open(f, "topic-a", "a.txt");
+    const b = await open(f, "topic-b", "b.txt");
+    await enqueue(f, a.number);
+    await enqueue(f, b.number);
+    const first = await testing(f, a.number);
+    // Asked again with the same method: still first, same test.
+    expect((await enqueue(f, a.number)).status).toBe(200);
+    expect(await queue(f)).toMatchObject({
+      entries: [
+        { number: a.number, state: "testing", commit: first },
+        { number: b.number, state: "waiting" },
+      ],
+    });
+  });
+
+  it("starts the next at once when the first is removed", async () => {
+    const f = await fixture();
+    const a = await open(f, "topic-a", "a.txt");
+    const b = await open(f, "topic-b", "b.txt");
+    await enqueue(f, a.number);
+    await enqueue(f, b.number);
+    const first = await testing(f, a.number);
+    const removed = await call(
+      "DELETE",
+      `/api/repos/${f.repo}/pulls/${a.number}/auto-merge`,
+      { token: f.author.token },
+    );
+    expect(removed.status).toBe(200);
+    // No sweep: the removal itself moves the queue on.
+    const second = (await view(f, b.number)).autoMerge?.queue?.commit;
+    expect(second).toBeDefined();
+    expect(second).not.toBe(first);
+    expect((await queue(f)).entries).toMatchObject([
+      { number: b.number, state: "testing" },
+    ]);
+  });
+
+  it("says why when its pipeline cannot run, on the attempt that joined it", async () => {
+    const f = await fixture();
+    // The pull request breaks the pipeline file.
+    const head = await push(
+      f.author,
+      f.repo,
+      "refs/heads/topic-a",
+      await commitFiles({ ...f.files, "a.txt": "a\n" }, "topic-a", f.main, "{"),
+    );
+    void head;
+    const opened = await call("POST", `/api/repos/${f.repo}/pulls`, {
+      token: f.author.token,
+      body: { title: "topic-a", head: "topic-a", base: "main" },
+    });
+    const { number } = (await opened.json()) as { number: number };
+    const enabled = await enqueue(f, number);
+    expect(enabled.status).toBe(422);
+    expect(((await enabled.json()) as { reason: string }).reason).toMatch(
+      /merge queue's CI run could not start/,
+    );
+    const entry = await waitFor(async () => {
+      await runDurableObjectAlarm(
+        env.REPO_OBJECT.getByName(artifactsRepoName(f.owner.login, f.name)),
+      );
+      const timeline = (await (
+        await call("GET", `/api/repos/${f.repo}/pulls/${number}/timeline`, {
+          token: f.owner.token,
+        })
+      ).json()) as { events: { action: string; reason?: string }[] };
+      return timeline.events.find((event) => event.action === "dequeued");
+    });
+    expect(entry?.reason).toMatch(/could not start/);
   });
 
   it("lands at once when the pipeline runs nothing for it", async () => {

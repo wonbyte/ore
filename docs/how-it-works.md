@@ -726,10 +726,15 @@ the first in line ore:
    provided the branch has not moved since. If it has (a direct push), the
    commit is made again on the new tip and tested again.
 
-A failed or cancelled run, files changed on both branches, a fast-forward
-the branch has moved past, and a run that never reports (six hours) take
-the pull request out of the queue, and so do the reasons that end any
-auto-merge (new commits, lost access, closing). Its auto-merge ends with
+One attempt makes a test at a time (a two-minute lease on the pull
+request), and a test is reused only while both the branch and the head
+are where it was made. A failed or cancelled run, files changed on both
+branches, a fast-forward the branch has moved past, a run that never
+reports (six hours) and ten attempts in a row that could not start a test
+(CI unreachable) take the pull request out of the queue, and so do the
+reasons that end any auto-merge (new commits, lost access, closing).
+Asking for auto-merge again keeps its place; "Remove from the queue"
+turns it off. Its auto-merge ends with
 it, in a `dequeued` event with the reason: on its timeline, in the
 activity feed, to webhooks, and notified (with email) like a merge. The
 next in line then starts at once.

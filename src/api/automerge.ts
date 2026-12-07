@@ -121,7 +121,24 @@ export const enableAutoMerge: ApiHandler = async (context) => {
           "unprocessable",
           `the pull request is ${current.state}`,
         );
-      return { ...current, autoMerge };
+      // Asked again for the same head: its place in a queue's line stays,
+      // and its test too while the method is the same.
+      const earlier = current.autoMerge;
+      if (earlier?.head !== autoMerge.head || earlier.queuedAt === undefined)
+        return { ...current, autoMerge };
+      return {
+        ...current,
+        autoMerge: {
+          ...autoMerge,
+          queuedAt: earlier.queuedAt,
+          ...(earlier.queue !== undefined && earlier.method === autoMerge.method
+            ? { queue: earlier.queue }
+            : {}),
+          ...(earlier.building !== undefined
+            ? { building: earlier.building }
+            : {}),
+        },
+      };
     },
   );
   if (pull.autoMerge === undefined)
@@ -181,8 +198,32 @@ export const disableAutoMerge: ApiHandler = async (context) => {
   const updated = await stop(context.catalog, repo, pull.number);
   if (updated !== null)
     await emit(context, repo, updated, "auto_merge_disabled", by);
+  await leftQueue(context, repo, pull);
   return json(listed(updated ?? pull));
 };
+
+// After a pull request's auto-merge ended outside an attempt (turned off,
+// the pull request closed or its base changed): its test's hidden ref
+// goes, and the next in its queue goes ahead.
+export async function leftQueue(
+  context: ApiContext,
+  repo: RepoRecord,
+  before: PullRequestRecord,
+): Promise<void> {
+  const autoMerge = before.autoMerge;
+  if (autoMerge?.queuedAt === undefined) return;
+  if (autoMerge.queue !== undefined)
+    await release(context, repo, before.number, autoMerge.queue.commit);
+  await advance(
+    context.env,
+    context.catalog,
+    context.logger,
+    context.ctx,
+    repo,
+    before.base,
+    0,
+  );
+}
 
 // Drops a pull request's auto-merge and its entry; the record as it now
 // stands, or null when it is gone.
@@ -264,10 +305,15 @@ export async function attempt(
       number: pull.number,
       reason,
     });
+    // As it stands now: this attempt may have put it in line, or made its
+    // test, since `pull` was read.
+    const latest =
+      (await catalog.getPull(repo, pull.number))?.autoMerge ?? autoMerge;
     const updated = await stop(catalog, repo, pull.number);
     // Out of a queue's line: said as such, with the reason, and the next
-    // in line goes ahead.
-    const inLine = autoMerge.queuedAt !== undefined;
+    // in line goes ahead. Not when the branch has no queue any more.
+    const inLine =
+      latest.queuedAt !== undefined && (await queues(catalog, repo, pull.base));
     if (updated !== null)
       await emit(
         { env, logger },
@@ -277,12 +323,12 @@ export async function attempt(
         "",
         inLine ? { reason } : {},
       );
-    if (autoMerge.queue !== undefined)
+    if (latest.queue !== undefined)
       await release(
         { env, logger, ctx },
         repo,
         pull.number,
-        autoMerge.queue.commit,
+        latest.queue.commit,
       );
     if (inLine)
       await advance(env, catalog, logger, ctx, repo, pull.base, depth);
@@ -345,6 +391,10 @@ export async function attempt(
       return end(error.message, error.status);
     }
     if (step.outcome === "waiting") return { outcome: "waiting" };
+    if (step.outcome === "left") {
+      await advance(env, catalog, logger, ctx, repo, pull.base, depth);
+      return { outcome: "waiting" };
+    }
     if (step.outcome === "dropped") return end(step.reason, step.status);
     await catalog.indexAutoMerge(entryOf(repo, pull.number), false);
     logger.info("pulls.auto_merge.merged", {
@@ -404,7 +454,7 @@ export async function attempt(
 // After a queue's first in line landed or left: an attempt for the next,
 // which starts its test (or lands it at once, when there is nothing to
 // run). The sweep catches any this misses.
-async function advance(
+export async function advance(
   env: Env,
   catalog: Catalog,
   logger: RequestLogger,
