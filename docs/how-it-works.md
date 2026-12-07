@@ -220,18 +220,25 @@ the rule allows it.
 ### Rate limits
 
 Before a request is handled, the Worker counts it against its client
-address (`cf-connecting-ip`) with Workers rate limiting bindings, over a
-minute: sign-in and joining (a token typed into `/login`, passkeys,
-invitations, the GitHub callback) 20 times, requests carrying an
-`Authorization` header (git, LFS and the API with a token) 3,000 times,
-and everything else (pages, browser sessions, anonymous reads and
-clones) 600 times. Over the limit the answer is 429 with
-`Retry-After: 60`: JSON for the API and git, a short page for a browser.
-The counters are Cloudflare's, kept per location, so a limit is
-approximate rather than exact. Pages rendered by the Worker read the API
-in process, which does not count again. A request with no client address
-(local development and the tests) is not limited, and a limiter that
-fails lets the request through.
+with Workers rate limiting bindings, over a minute. The client is its
+address (`cf-connecting-ip`), or for IPv6 its /64, which one client
+usually holds whole. Sign-in and joining (a token typed into `/login`,
+passkeys, invitations, the GitHub callback) may happen 20 times;
+requests carrying a well-formed personal access token (git, LFS and the
+API with a token) 3,000 times; everything else (pages, browser sessions,
+anonymous reads and clones, and any other `Authorization` header) 600
+times. A token request refused with 401 also counts as a sign-in
+attempt, and once those go over 20 the Worker instance that saw it
+refuses that client's token requests for a minute, so guessing tokens is
+held to the sign-in rate.
+
+Over the limit the answer is 429 with `Retry-After: 60`: JSON for the
+API and git, a short page for a browser (a page, a form post, or a
+request asking for HTML). The counters are Cloudflare's, kept per
+location, so a limit is approximate rather than exact. Pages rendered by
+the Worker read the API in process, which does not count again. A
+request with no client address (local development and the tests) is not
+limited, and a limiter that fails lets the request through.
 
 ## Joining
 

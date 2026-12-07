@@ -1,21 +1,25 @@
-// Rate limits, per client address, checked before a request is handled
-// (Workers rate limiting bindings: counters kept by Cloudflare per
-// location, over a minute). Three tiers:
+// Rate limits, per client, checked before a request is handled (Workers
+// rate limiting bindings: counters kept by Cloudflare per location, over
+// a minute). Three tiers:
 //
 // - sign-in: password-free sign-in and joining (a token typed into /login,
 //   passkeys, invitations, the GitHub callback), the requests worth
-//   guessing at: RATE_SIGNIN, 20 a minute;
-// - token: requests that carry an Authorization header (git, LFS and the
-//   API with a token; a bad token is refused anyway): RATE_TOKEN, 3,000 a
-//   minute;
-// - everything else (pages, browser sessions, anonymous reads and clones):
-//   RATE_ANON, 600 a minute.
+//   guessing at: RATE_SIGNIN, 20 a minute. A request whose token is then
+//   refused (401) counts here too, and once that is over the limit, this
+//   Worker instance refuses the client's token requests for a minute;
+// - token: requests that carry a well-formed personal access token (git,
+//   LFS and the API with a token): RATE_TOKEN, 3,000 a minute;
+// - everything else (pages, browser sessions, anonymous reads and clones,
+//   and any other Authorization header): RATE_ANON, 600 a minute.
 //
-// A request with no client address (cf-connecting-ip is set by Cloudflare
-// on every request it delivers; local development and the tests have
-// none) is not limited, and neither is one whose binding is missing. A
-// refused request gets 429 with Retry-After.
+// The client is its address (cf-connecting-ip, set by Cloudflare on every
+// request it delivers), or for IPv6 its /64, which one client usually
+// holds whole. A request with no client address (local development and
+// the tests have none) is not limited, and neither is one whose binding
+// is missing or fails. A refused request gets 429 with Retry-After.
 
+import { credentialFrom } from "./auth/credentials";
+import { parsePat } from "./auth/pat";
 import { HttpError } from "./errors";
 
 export type RateTier = "signin" | "token" | "anonymous";
@@ -25,6 +29,7 @@ const SIGN_IN =
 const OAUTH_CALLBACK = "/login/oauth/callback";
 
 export const RETRY_AFTER_SECONDS = 60;
+const HELD_MS = RETRY_AFTER_SECONDS * 1000;
 
 export function rateTier(request: Request, url: URL): RateTier {
   if (
@@ -32,11 +37,34 @@ export function rateTier(request: Request, url: URL): RateTier {
     url.pathname === OAUTH_CALLBACK
   )
     return "signin";
-  return request.headers.has("authorization") ? "token" : "anonymous";
+  const credential = credentialFrom(request);
+  return credential !== null && parsePat(credential.token) !== null
+    ? "token"
+    : "anonymous";
+}
+
+// The client a counter is kept for: an IPv4 address as it is, an IPv6
+// address by its first four groups (its /64).
+export function clientOf(address: string): string {
+  if (!address.includes(":")) return address;
+  const [head = "", tail = ""] = address.toLowerCase().split("::");
+  const front = head === "" ? [] : head.split(":");
+  const back = tail === "" ? [] : tail.split(":");
+  const groups = address.includes("::")
+    ? [
+        ...front,
+        ...Array<string>(Math.max(0, 8 - front.length - back.length)).fill("0"),
+        ...back,
+      ]
+    : front;
+  return `${groups
+    .slice(0, 4)
+    .map((group) => group.replace(/^0+(?=.)/, ""))
+    .join(":")}::/64`;
 }
 
 function bindingFor(env: Env, tier: RateTier): RateLimit | undefined {
-  const bindings = env as unknown as Partial<
+  const bindings = env as Partial<
     Record<"RATE_SIGNIN" | "RATE_TOKEN" | "RATE_ANON", RateLimit>
   >;
   return tier === "signin"
@@ -46,8 +74,78 @@ function bindingFor(env: Env, tier: RateTier): RateLimit | undefined {
       : bindings.RATE_ANON;
 }
 
-// What a browser asking for a page sees when over the limit: the site's
-// stylesheet and a sentence, not JSON.
+// Clients whose refused tokens went over the sign-in limit, until when
+// (in this Worker instance).
+const held = new Map<string, number>();
+
+async function allowed(
+  env: Env,
+  tier: RateTier,
+  client: string,
+): Promise<boolean> {
+  const binding = bindingFor(env, tier);
+  if (binding === undefined) return true;
+  try {
+    return (await binding.limit({ key: `${tier}:${client}` })).success;
+  } catch {
+    return true;
+  }
+}
+
+function refusal(tier: RateTier): HttpError {
+  return new HttpError(
+    "rate_limited",
+    tier === "signin"
+      ? "too many sign-in attempts; try again in a minute"
+      : "too many requests; try again in a minute",
+    { "retry-after": String(RETRY_AFTER_SECONDS) },
+    `tier ${tier}`,
+  );
+}
+
+export interface RateCheck {
+  readonly tier: RateTier;
+  readonly client: string;
+}
+
+// Throws a 429 when the client is over its tier's limit; otherwise the
+// tier and client, for countRefusedToken. Null when nothing is limited.
+export async function checkRateLimit(
+  request: Request,
+  url: URL,
+  env: Env,
+  now: number = Date.now(),
+): Promise<RateCheck | null> {
+  const address = request.headers.get("cf-connecting-ip");
+  if (address === null || address === "") return null;
+  const client = clientOf(address);
+  const tier = rateTier(request, url);
+  if (tier === "token") {
+    const until = held.get(client);
+    if (until !== undefined && until > now) throw refusal("signin");
+    if (until !== undefined) held.delete(client);
+  }
+  if (!(await allowed(env, tier, client))) throw refusal(tier);
+  return { tier, client };
+}
+
+// After a token request was refused 401: counts it as a sign-in attempt,
+// and holds the client's token requests back once that is over the limit.
+export async function countRefusedToken(
+  env: Env,
+  check: RateCheck,
+  now: number = Date.now(),
+): Promise<void> {
+  if (check.tier !== "token") return;
+  if (!(await allowed(env, "signin", check.client))) {
+    held.set(check.client, now + HELD_MS);
+    // Bounded: the oldest holds go first.
+    if (held.size > 10_000) held.delete(held.keys().next().value!);
+  }
+}
+
+// What a browser sees when over the limit: the site's stylesheet and a
+// sentence, not JSON.
 export function rateLimitedPage(headers: Headers): Response {
   headers.set("retry-after", String(RETRY_AFTER_SECONDS));
   return new Response(
@@ -56,32 +154,19 @@ export function rateLimitedPage(headers: Headers): Response {
   );
 }
 
-// Throws a 429 when the client is over its tier's limit. A limiter that
-// fails lets the request through.
-export async function checkRateLimit(
+// Whether a refused request came from a browser that wants a page: a
+// page, a form post, or anything asking for HTML outside the API.
+export function wantsPage(
   request: Request,
   url: URL,
-  env: Env,
-): Promise<RateTier | null> {
-  const address = request.headers.get("cf-connecting-ip");
-  if (address === null || address === "") return null;
-  const tier = rateTier(request, url);
-  const binding = bindingFor(env, tier);
-  if (binding === undefined) return null;
-  let allowed = true;
-  try {
-    allowed = (await binding.limit({ key: `${tier}:${address}` })).success;
-  } catch {
-    return null;
-  }
-  if (!allowed)
-    throw new HttpError(
-      "rate_limited",
-      tier === "signin"
-        ? "too many sign-in attempts; try again in a minute"
-        : "too many requests; try again in a minute",
-      { "retry-after": String(RETRY_AFTER_SECONDS) },
-      `tier ${tier}`,
-    );
-  return tier;
+  isPage: boolean,
+): boolean {
+  if (isPage) return true;
+  if (url.pathname.startsWith("/api/")) return false;
+  const type = request.headers.get("content-type") ?? "";
+  return (
+    type.startsWith("application/x-www-form-urlencoded") ||
+    type.startsWith("multipart/form-data") ||
+    (request.headers.get("accept") ?? "").includes("text/html")
+  );
 }

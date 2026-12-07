@@ -17,7 +17,13 @@ import { recordTimelines } from "./events/timeline";
 import { recordWork } from "./events/work";
 import { recordSearch } from "./events/search";
 import { recordContributions } from "./stats/contributions";
-import { checkRateLimit, rateLimitedPage } from "./ratelimit";
+import {
+  checkRateLimit,
+  countRefusedToken,
+  rateLimitedPage,
+  wantsPage,
+  type RateCheck,
+} from "./ratelimit";
 import {
   isCodeIndexMessage,
   recordCodeIndex,
@@ -120,8 +126,15 @@ export default {
     const catalog = catalogFor(env, "web");
     let response: Response;
     let route = "none";
+    let limited: RateCheck | null = null;
+    let refusedForRate = false;
     try {
-      await checkRateLimit(request, url, env);
+      try {
+        limited = await checkRateLimit(request, url, env);
+      } catch (error) {
+        refusedForRate = true;
+        throw error;
+      }
       const git = matchGitRoute(url.pathname);
       const lfs = git === null ? matchLfsRoute(url.pathname) : null;
       if (lfs !== null) {
@@ -147,13 +160,22 @@ export default {
         }));
       }
     } catch (error) {
-      response =
+      if (
+        refusedForRate &&
         isHttpError(error) &&
-        error.code === "rate_limited" &&
-        isPagePath(request.method, url.pathname)
-          ? rateLimitedPage(pageHeaders())
-          : errorResponse(error, logger);
+        wantsPage(request, url, isPagePath(request.method, url.pathname))
+      ) {
+        logger.warn("request.refused", {
+          code: error.code,
+          reason: error.message,
+          detail: error.detail,
+        });
+        response = rateLimitedPage(pageHeaders());
+      } else response = errorResponse(error, logger);
     }
+    // A token refused: a sign-in attempt, for the limits.
+    if (limited !== null && response.status === 401)
+      ctx.waitUntil(countRefusedToken(env, limited));
     // The access line: the route pattern, status and duration; never the
     // concrete path, which names repositories and files.
     logger.info("request", {
