@@ -66,10 +66,11 @@ function line(value: unknown, field: string, max: number): string {
   return text;
 }
 
-function parseDescription(value: unknown): string {
-  if (value === undefined || value === "") return "";
-  if (typeof value !== "string")
+function parseDescription(given: unknown): string {
+  if (given === undefined) return "";
+  if (typeof given !== "string")
     throw new HttpError("unprocessable", "description must be a string");
+  const value = given.trim();
   if (value.length > MAX_PROJECT_DESCRIPTION || CONTROL.test(value))
     throw new HttpError(
       "unprocessable",
@@ -78,15 +79,17 @@ function parseDescription(value: unknown): string {
   return value;
 }
 
-// A note: several lines are fine, as a card shows them.
+// A note: several lines and tabs are fine, as a card shows them.
 function parseNote(value: unknown): string {
   if (typeof value !== "string" || value.trim() === "")
     throw new HttpError("unprocessable", "note is required");
   const note = value.replace(/\r\n/g, "\n").trim();
-  if (
-    note.length > MAX_PROJECT_NOTE ||
-    /[\u0000-\u0009\u000b-\u001f\u007f]/.test(note)
-  )
+  if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(note))
+    throw new HttpError(
+      "unprocessable",
+      "note must not hold control characters",
+    );
+  if (note.length > MAX_PROJECT_NOTE)
     throw new HttpError(
       "unprocessable",
       `note must be at most ${MAX_PROJECT_NOTE} characters`,
@@ -245,14 +248,19 @@ async function boardView(
   summary: ProjectSummary,
   board: ProjectBoard,
 ) {
-  const shown = await lookup(context.catalog, repo, board);
+  // A caller that only wants the change made (the board's forms, which
+  // reload the board after) skips reading what each card names.
+  const minimal = /\breturn=minimal\b/.test(
+    context.request.headers.get("prefer") ?? "",
+  );
+  const shown = minimal ? null : await lookup(context.catalog, repo, board);
   return {
     ...summary,
     columns: board.columns.map((column) => ({
       id: column.id,
       name: column.name,
       cards: column.cards.map((card) => {
-        if (card.kind === "note") return card;
+        if (card.kind === "note" || shown === null) return card;
         const found = shown.get(`${card.kind}:${card.number ?? 0}`);
         return found === undefined
           ? { ...card, missing: true }
@@ -305,10 +313,10 @@ export const createProject: ApiHandler = async (context) => {
               "columns must be a list of names",
             );
           })();
-  if (names.length > MAX_PROJECT_COLUMNS)
+  if (names.length === 0 || names.length > MAX_PROJECT_COLUMNS)
     throw new HttpError(
       "unprocessable",
-      `a board may have at most ${MAX_PROJECT_COLUMNS} columns`,
+      `a board has from 1 to ${MAX_PROJECT_COLUMNS} columns`,
     );
   const summary: ProjectSummary = {
     id: newId(),

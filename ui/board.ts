@@ -34,18 +34,49 @@ export function installBoard(): void {
     return { list, column: column.dataset["column"] ?? "", position };
   };
 
+  // Where the pointer went down: dragstart fires on the card even when
+  // the drag began on a control inside it, so that is checked instead.
+  let pressed: Element | null = null;
+  document.addEventListener(
+    "pointerdown",
+    (event) => {
+      pressed = event.target as Element | null;
+    },
+    true,
+  );
+
+  // A card with its menu open is not draggable, so the note's text can
+  // be selected; it is again once the menu closes. ("toggle" does not
+  // bubble: it is caught on its way down.)
+  document.addEventListener(
+    "toggle",
+    (event) => {
+      const card = (event.target as Element | null)?.closest<HTMLElement>(
+        "[data-board] li[data-card]",
+      );
+      if (card == null || !card.hasAttribute("draggable")) return;
+      card.draggable = card.querySelector("details[open]") === null;
+    },
+    true,
+  );
+
   document.addEventListener("dragstart", (event) => {
     const card = (event.target as Element | null)?.closest<HTMLElement>(
       "[data-board] li[data-card][draggable]",
     );
-    // A drag that starts on a link or a form control is that element's.
+    if (card == null) return;
+    // A link drags as a link.
+    if ((event.target as Element).closest("a") !== null) return;
+    // A drag begun on a control, or on a card with its menu open (where
+    // a note is being edited), selects text rather than moving the card.
     if (
-      card == null ||
-      (event.target as Element).closest(
-        "a, button, input, textarea, select, details",
-      ) !== null
-    )
+      pressed?.closest("button, input, textarea, select, summary, label") !=
+        null ||
+      card.querySelector("details[open]") !== null
+    ) {
+      event.preventDefault();
       return;
+    }
     dragged = card;
     card.classList.add("dragging");
     event.dataTransfer?.setData("text/plain", card.dataset["card"] ?? "");

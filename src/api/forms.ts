@@ -1449,15 +1449,19 @@ function onBoard(
         params,
         request: new Request(context.url.toString(), {
           method,
-          headers: { "content-type": "application/json" },
+          headers: {
+            "content-type": "application/json",
+            prefer: "return=minimal",
+          },
           body: JSON.stringify(rest),
         }),
       });
     });
 }
 
-// A board's own changes come back to it; one deleted meanwhile goes back
-// to the list of projects.
+// A board's refusals, named for its page. A board deleted meanwhile
+// comes back as "missing": its page then says it is not found, with the
+// link to all projects.
 const boardRefusal = (status: number, message: string) =>
   status === 404 && message === projects.PROJECT_NOT_FOUND
     ? ("missing" as const)

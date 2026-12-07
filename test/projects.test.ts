@@ -127,7 +127,7 @@ async function fixture() {
 
 describe("project boards", () => {
   it("lays out issues, pull requests and notes in columns", async () => {
-    const { writer, reader, api } = await fixture();
+    const { writer, reader, repo, api } = await fixture();
     const board = async (id: string, token = reader.token) =>
       (await (await api("GET", `/projects/${id}`, token)).json()) as Board;
 
@@ -140,6 +140,7 @@ describe("project boards", () => {
       { title: "two\nlines" },
       { title: "Plan", columns: "To do" },
       { title: "Plan", columns: Array.from({ length: 11 }, (_, i) => `c${i}`) },
+      { title: "Plan", columns: [] },
     ])
       expect((await api("POST", "/projects", writer.token, bad)).status).toBe(
         422,
@@ -214,11 +215,38 @@ describe("project boards", () => {
       (await move(noteCard.id, { note: "Changelog, then tag" })).status,
     ).toBe(200);
     expect((await move(issueCard.id, { note: "x" })).status).toBe(422);
+    // Tabs are text; other control characters are not.
+    expect((await move(noteCard.id, { note: "step 1:\tbuild" })).status).toBe(
+      200,
+    );
+    const refused = await move(noteCard.id, { note: "bell\u0007" });
+    expect(refused.status).toBe(422);
+    expect(await refused.text()).toContain("control characters");
+    expect(
+      (await move(noteCard.id, { note: "Changelog, then tag" })).status,
+    ).toBe(200);
+    // Asked for the change alone, the answer skips what cards name.
+    const minimal = await call(
+      "PATCH",
+      `/api/repos/${repo}/projects/${plan.id}/cards/${issueCard.id}`,
+      {
+        token: writer.token,
+        body: { position: 0 },
+        headers: { prefer: "return=minimal" },
+      },
+    );
+    expect(
+      ((await minimal.json()) as Board).columns
+        .flatMap((c) => c.cards)
+        .find((c) => c.id === issueCard.id),
+    ).not.toHaveProperty("title");
 
     // The card follows its issue's state.
     await api("PATCH", "/issues/1", writer.token, { state: "closed" });
     shown = await board(plan.id);
-    expect(shown.columns[1]!.cards[1]).toMatchObject({
+    expect(
+      shown.columns[1]!.cards.find((c) => c.id === issueCard.id),
+    ).toMatchObject({
       kind: "issue",
       state: "closed",
     });
@@ -302,7 +330,9 @@ describe("project boards", () => {
     await api("PATCH", `/projects/${plan.id}`, writer.token, {
       state: "closed",
       title: "v1 plan",
+      description: "   ",
     });
+    expect((await board(plan.id)).description).toBe("");
     expect(await listed("open")).toEqual([]);
     expect(await listed("closed")).toMatchObject([{ id: plan.id }]);
     expect((await board(plan.id)).title).toBe("v1 plan");
