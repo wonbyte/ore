@@ -20,7 +20,8 @@ import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
 import type { CiStartRequest, CiStepSpec } from "../../src/ci/contract";
 import { recordStepEnd, recordStepStart } from "./records";
 import { planSteps } from "../../src/ci/plan";
-import { openSecrets, runnerOptions } from "./steps";
+import { OUTPUTS_ALLOWANCE_MS, outputsUrl } from "./outputs";
+import { openSecrets, runnerOptions, STEP_MARGIN_MS } from "./steps";
 
 // @cloudflare/ci's runtime contract plus this Worker's own bindings. Its
 // CF_TOKEN is read only by steps that ask for Cloudflare credentials,
@@ -77,7 +78,26 @@ export class OreCI extends CIWorkflow<CloudflareArtifacts, Bindings> {
             (index) => results[index] as Promise<CiRunnerResult>,
           ),
         );
-        const options = runnerOptions(spec, secrets);
+        // Made afresh on each replay, like the secrets: a URL is never
+        // part of a step's persisted output. It outlives the step and its
+        // one retry.
+        const url =
+          spec.outputs === undefined
+            ? undefined
+            : await outputsUrl(
+                this.env,
+                event.instanceId,
+                spec.name,
+                Math.ceil(
+                  (2 *
+                    (spec.timeoutMinutes * 60_000 +
+                      OUTPUTS_ALLOWANCE_MS +
+                      STEP_MARGIN_MS)) /
+                    1000,
+                ) +
+                  15 * 60,
+              );
+        const options = runnerOptions(spec, secrets, url);
         if (stepPlan.workspaceFrom === null) return ci.runner(options);
         const parent = waited[stepPlan.waitFor.indexOf(stepPlan.workspaceFrom)];
         return (parent as CiRunnerResult).runner(options);

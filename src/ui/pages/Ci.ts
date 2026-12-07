@@ -18,6 +18,7 @@ import {
 import type { CiRun } from "../domain";
 import { AppRoute } from "../routes";
 import { failed, formError, loading, repoHeader, writeForm } from "../views";
+import { size } from "./Releases";
 
 const Props = Schema.Struct({
   owner: Schema.String,
@@ -313,6 +314,20 @@ export const CiRunPage = Html.component({
                           )
                           .attr("download", `${step.name}.log`)
                           .children("Download log"),
+                        step.output === undefined
+                          ? null
+                          : [
+                              " · ",
+                              h.a
+                                .attr(
+                                  "href",
+                                  `/api/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/ci/runs/${encodeURIComponent(value.id)}/steps/${encodeURIComponent(step.name)}/output`,
+                                )
+                                .attr("download", "")
+                                .children(
+                                  `Download outputs (${size(step.output.bytes)})`,
+                                ),
+                            ],
                         step.error === undefined
                           ? null
                           : h.p.class("muted").children(step.error),

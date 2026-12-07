@@ -243,6 +243,12 @@ it for at most that long, then it clears by itself.
   bucket's lifecycle rule removes everything under `runs/` after 14 days,
   a week after Workflows forgets the run (the API then shows it as
   `expired`).
+- CI outputs live beside the records, under `runs/<id>/outputs/`, and
+  expire with them. A step that ends with "ore: the step's outputs could
+  not be uploaded" reached R2 and was refused: check that ore-ci's
+  `R2_ACCESS_KEY_ID` token still has Object Read & Write on its bucket
+  and that `CLOUDFLARE_ACCOUNT_ID` was passed at deploy (the URL names
+  `<account>.r2.cloudflarestorage.com`).
 - CI secrets: a run's secrets are sealed into it when it starts, so a
   rerun uses the values from then; after changing a secret, push a new
   commit or start a run for a ref whose tip has not run. Changing

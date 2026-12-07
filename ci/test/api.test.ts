@@ -21,7 +21,25 @@ class FakeBucket implements RecordBucket {
   }
   async get(key: string) {
     const value = this.objects.get(key);
-    return value === undefined ? null : { text: async () => value };
+    return value === undefined
+      ? null
+      : {
+          text: async () => value,
+          body: new Response(value).body as ReadableStream,
+          size: new TextEncoder().encode(value).length,
+          etag: `"${value}"`,
+        };
+  }
+  readonly uploaded = new Map<string, Date>();
+  async head(key: string) {
+    const value = this.objects.get(key);
+    return value === undefined
+      ? null
+      : {
+          size: new TextEncoder().encode(value).length,
+          uploaded: this.uploaded.get(key) ?? new Date(),
+          etag: `"${value}"`,
+        };
   }
   // Pages of two, to exercise the cursor.
   async list({ prefix, cursor }: { prefix: string; cursor?: string }) {
@@ -360,6 +378,91 @@ describe("restarting runs", () => {
         }
       ).steps,
     ).toHaveLength(1);
+  });
+  it("serves a passed step's outputs from this attempt only", async () => {
+    const { bucket, call, instances } = setup();
+    instances.set(ID, new FakeInstance("complete"));
+    const pass = async (step: string, at: string) => {
+      await recordStepStart(bucket, ID, step, new Date(at));
+      await recordStepEnd(
+        bucket,
+        ID,
+        step,
+        "passed",
+        { cacheHit: false, durationMs: 1000, logs: { stdout: "", stderr: "" } },
+        new Date(new Date(at).getTime() + 1000),
+      );
+    };
+    const upload = (step: string, value: string, at: string) => {
+      bucket.objects.set(`runs/${ID}/outputs/${step}.tar.gz`, value);
+      bucket.uploaded.set(`runs/${ID}/outputs/${step}.tar.gz`, new Date(at));
+    };
+    // Uploaded during the pass: kept.
+    upload("build", "packed", "2026-12-02T00:00:00.500Z");
+    await pass("build", "2026-12-02T00:00:00Z");
+    // Left by an attempt before this step started: not this attempt's.
+    upload("test", "stale", "2026-12-01T00:00:00Z");
+    await pass("test", "2026-12-02T00:00:00Z");
+    // Written after its pass, through a URL that outlived the step: not
+    // what the step built.
+    upload("lint", "built", "2026-12-02T00:00:00.500Z");
+    await pass("lint", "2026-12-02T00:00:00Z");
+    upload("lint", "swapped", "2026-12-02T00:30:00Z");
+    const view = (await (await call("GET", `/runs/${ID}`)).json()) as {
+      steps: { name: string; output?: { bytes: number } }[];
+    };
+    expect(view.steps.find((step) => step.name === "build")?.output).toEqual({
+      bytes: 6,
+    });
+    expect(
+      view.steps.find((step) => step.name === "test")?.output,
+    ).toBeUndefined();
+    const output = await call("GET", `/runs/${ID}/steps/build/output`);
+    expect(output.headers.get("content-type")).toBe("application/gzip");
+    expect(await output.text()).toBe("packed");
+    expect((await call("GET", `/runs/${ID}/steps/test/output`)).status).toBe(
+      404,
+    );
+    expect((await call("GET", `/runs/${ID}/steps/lint/output`)).status).toBe(
+      404,
+    );
+    expect(
+      view.steps.find((step) => step.name === "lint")?.output,
+    ).toBeUndefined();
+    expect((await call("GET", `/runs/${ID}/steps/nope/output`)).status).toBe(
+      404,
+    );
+  });
+
+  it("refuses outputs with a cache, secrets or unsafe paths", async () => {
+    const { call } = setup();
+    const step = { name: "build", run: "make", timeoutMinutes: 5 };
+    for (const bad of [
+      { ...step, outputs: ["dist"], cache: ["package-lock.json"] },
+      { ...step, outputs: ["../etc"] },
+      { ...step, outputs: ["dist; rm -rf /"] },
+      { ...step, outputs: [] },
+      { ...step, outputs: [".*"] },
+      { ...step, outputs: ["a/..*"] },
+      { ...step, outputs: ["dist"], secrets: ["TOKEN"] },
+    ])
+      expect(
+        (
+          await call("POST", "/runs", {
+            ...request,
+            secrets: { iv: "iv", data: "data" },
+            steps: [bad],
+          })
+        ).status,
+      ).toBe(400);
+    expect(
+      (
+        await call("POST", "/runs", {
+          ...request,
+          steps: [{ ...step, outputs: ["dist", "coverage/*.json"] }],
+        })
+      ).status,
+    ).toBe(202);
   });
 });
 

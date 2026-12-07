@@ -149,6 +149,13 @@ describe("the pipeline file", () => {
         ],
       },
     });
+    const built = parseCiConfig(
+      '{"steps":[{"name":"b","run":"make","outputs":["dist","out/*.zip","dist"]}]}',
+    );
+    expect(built.ok && built.config.steps[0]?.outputs).toEqual([
+      "dist",
+      "out/*.zip",
+    ]);
     const minimal = parseCiConfig('{"steps":[{"name":"t","run":"true"}]}');
     expect(minimal.ok && minimal.config.branches).toEqual(["*"]);
     expect(minimal.ok && minimal.config.tags).toEqual([]);
@@ -177,6 +184,26 @@ describe("the pipeline file", () => {
       [
         '{"steps":[{"name":"t","run":"x","cache":["../x"]}]}',
         '"cache" paths are relative',
+      ],
+      [
+        '{"steps":[{"name":"t","run":"x","outputs":["dist"],"cache":["a"]}]}',
+        'a step with "outputs" cannot have "cache"',
+      ],
+      [
+        '{"steps":[{"name":"t","run":"x","outputs":["dist; rm -rf /"]}]}',
+        '"outputs" must be a list of 1 to 10 relative paths',
+      ],
+      [
+        '{"steps":[{"name":"t","run":"x","outputs":["d"],"secrets":["K"]}]}',
+        'a step with "outputs" cannot have "secrets"',
+      ],
+      [
+        '{"steps":[{"name":"t","run":"x","outputs":[".*"]}]}',
+        '"outputs" must be a list',
+      ],
+      [
+        '{"steps":[{"name":"t","run":"x","outputs":["../up"]}]}',
+        '"outputs" must be a list',
       ],
       [
         '{"on":{"branches":["a b"]},"steps":[{"name":"t","run":"x"}]}',
@@ -523,6 +550,46 @@ describe("the runs API", () => {
         })
       ).status,
     ).toBe(404);
+  });
+
+  it("serves a step's outputs as a download named for the commit", async () => {
+    const { owner, name, id } = await repoWithRun();
+    await control(`runs/${id}`, {
+      status: "passed",
+      steps: [
+        {
+          name: "build",
+          status: "passed",
+          startedAt: "2026-12-02T00:00:00.000Z",
+          durationMs: 1000,
+          output: { bytes: 6 },
+        },
+      ],
+      outputs: { build: "packed" },
+    });
+    const base = `/api/repos/${owner.login}/${name}/ci/runs/${id}`;
+    const view = await call("GET", base, { token: owner.token });
+    expect(await view.json()).toMatchObject({
+      steps: [{ name: "build", output: { bytes: 6 } }],
+    });
+    const output = await call("GET", `${base}/steps/build/output`, {
+      token: owner.token,
+    });
+    expect(output.status).toBe(200);
+    expect(output.headers.get("content-type")).toBe("application/gzip");
+    expect(output.headers.get("content-disposition")).toMatch(
+      new RegExp(
+        `^attachment; filename="${name}-build-[0-9a-f]{7}\\.tar\\.gz"$`,
+      ),
+    );
+    expect(output.headers.get("content-length")).toBe("6");
+    expect(await output.text()).toBe("packed");
+    expect(
+      (await call("GET", `${base}/steps/test/output`, { token: owner.token }))
+        .status,
+    ).toBe(404);
+    // Private repositories' outputs are as private as their code.
+    expect((await call("GET", `${base}/steps/build/output`)).status).toBe(401);
   });
 
   it("shows each branch tip's run in the refs API", async () => {

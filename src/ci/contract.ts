@@ -11,6 +11,8 @@
 //   POST /runs/status                  { ids } -> { runs: CiRunSummary[] }
 //   GET  /runs/:id                     -> CiRunView
 //   GET  /runs/:id/steps/:step/log     -> text/plain (tail of stdout, stderr)
+//   GET  /runs/:id/steps/:step/output  -> application/gzip (the step's
+//                                         outputs, once it passed)
 //   POST /runs/:id/restart             -> CiStartResponse; 409 while the run
 //                                         is queued or running
 
@@ -38,6 +40,11 @@ export interface CiStepSpec {
   // one's workspace. Without it, a step waits for the step before it.
   // See plan.ts.
   readonly needs?: readonly string[];
+  // Paths (shell globs with "*") packed into one .tar.gz once the step
+  // passes, kept with the run's records and downloadable from ore
+  // (ci/src/outputs.ts). Never with `cache` (a cache hit runs nothing) or
+  // `secrets` (readers of the repository download outputs, unredacted).
+  readonly outputs?: readonly string[];
 }
 
 export interface CiStartRequest {
@@ -90,6 +97,8 @@ export interface CiStepRecord {
   readonly durationMs?: number;
   readonly cacheHit?: boolean;
   readonly error?: string;
+  // The step's outputs, when it passed with some kept.
+  readonly output?: { readonly bytes: number };
 }
 
 export interface CiRunView extends CiRunSummary {
@@ -114,6 +123,30 @@ export const MAX_CI_STEPS = 20;
 export const MAX_CI_RUN_CHARS = 8 * 1024;
 export const MAX_CI_CACHE_PATHS = 10;
 export const MAX_CI_TIMEOUT_MINUTES = 60;
+export const MAX_CI_OUTPUT_PATHS = 10;
+// The largest packed outputs one step keeps.
+export const MAX_CI_OUTPUT_BYTES = 250 * 1024 * 1024;
+
+// An output path: relative, inside the repository, of characters the shell
+// takes literally except "*", which globs.
+export function isValidOutputPath(path: string): boolean {
+  return (
+    /^[A-Za-z0-9._*/-]{1,200}$/.test(path) &&
+    !path.startsWith("/") &&
+    !path.startsWith("-") &&
+    // A segment that starts with "." may not glob: ".*" and "..*" would
+    // match "." and "..".
+    path
+      .split("/")
+      .every(
+        (part) =>
+          part !== "" &&
+          part !== "." &&
+          part !== ".." &&
+          !(part.startsWith(".") && part.includes("*")),
+      )
+  );
+}
 
 // Secret names are environment variable names. Names the runner sets
 // itself, and the ORE_ prefix (kept for ore's own use), are refused.

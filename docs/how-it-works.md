@@ -1200,6 +1200,7 @@ A repository opts in with `.ore/ci.json` at the root of a commit:
   "steps": [
     { "name": "install", "run": "npm ci", "cache": ["package-lock.json"] },
     { "name": "test", "run": "npm test", "timeoutMinutes": 20 },
+    { "name": "build", "run": "npm run build", "outputs": ["dist"] },
     {
       "name": "deploy",
       "run": "npx wrangler deploy",
@@ -1218,7 +1219,8 @@ need nothing an earlier step built. `needs` lists earlier steps a step
 waits for, and it starts from the first one's workspace; steps whose needs
 are done run at the same time (at most two per run). Without `needs`, a
 step waits for the step before it. ore's own pipeline runs `check` and
-`e2e` side by side after `install`, then `deploy` after both.
+`e2e` side by side after `install`, then `deploy` after both. `outputs`
+names files a step keeps once it passes (see "CI outputs" below).
 
 1. The push queue's consumer records a push, then reads `.ore/ci.json` at
    each commit a branch or tag now points at. The file at that commit
@@ -1257,6 +1259,31 @@ step waits for the step before it. ore's own pipeline runs `check` and
    (stdout and stderr together; a step prints at most its last 250 KB) in
    R2, which the API serves. A run that could not start (an invalid
    file, `ore-ci` unreachable) is still recorded, with the reason.
+
+### CI outputs
+
+A step's `outputs` lists up to ten paths in the workspace (`dist`,
+`coverage/*.json`: relative, of letters, digits, `.`, `_`, `-`, `/`,
+and `*`, which globs). Once the step's command passes, the Sandbox packs
+them into one `.tar.gz` and uploads it straight to `ore-ci`'s R2
+bucket, through a presigned URL (`ORE_OUTPUTS_URL`) that can write that
+one object, for the step's life and its retry, and nothing else: no R2
+credential reaches the container. When the step's pass is recorded,
+ore-ci pins the object it uploaded by its etag, so anything written to
+the key later is never served. Packing and uploading get ten minutes of
+their own beyond `timeoutMinutes`. A path that matches nothing, an
+archive over 250 MB packed or a failed upload fails the step, saying why
+at the end of its log.
+
+The run's page offers each step's outputs as a download
+(`<name>-<step>-<commit>.tar.gz`), with the same access as the code.
+They are kept with the run's other records, 14 days, under
+`runs/<run id>/outputs/`. Only the current attempt's count: an output
+from before a restart shows again only once that step passes again.
+A step with `outputs` cannot have `cache`, since a cache hit runs
+nothing and would keep nothing, nor `secrets`: anyone who can read the
+repository downloads its outputs, and nothing in them is redacted. A
+path segment that starts with `.` cannot glob (`.*` would match `..`).
 
 ## Mirroring
 

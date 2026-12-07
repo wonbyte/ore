@@ -55,6 +55,19 @@ export class CiClient {
     return (await expectOk(response, "read a step log")).text();
   }
 
+  // A step's outputs, streamed through, or null when it kept none.
+  async output(id: string, step: string): Promise<Response | null> {
+    const response = await this.#call(
+      "GET",
+      `/runs/${id}/steps/${encodeURIComponent(step)}/output`,
+    );
+    if (response.status === 404) {
+      await response.body?.cancel();
+      return null;
+    }
+    return expectOk(response, "read a step's outputs");
+  }
+
   async restart(id: string): Promise<void> {
     const response = await this.#call("POST", `/runs/${id}/restart`);
     if (response.status === 409) {
