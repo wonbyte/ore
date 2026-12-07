@@ -238,6 +238,16 @@ export const AppRoute = Route.union({
       error: Schema.optional(Schema.String),
     },
   }),
+  // Uploading files to a directory (`dir`) of a branch (`ref`, the
+  // default branch when absent); `error` is a refused upload.
+  FileUpload: Route.make("/:owner/:name/upload", {
+    params: repo,
+    search: {
+      ref: Schema.optional(Schema.String),
+      dir: Schema.optional(Schema.String),
+      error: Schema.optional(Schema.String),
+    },
+  }),
   Stargazers: Route.make("/:owner/:name/stargazers", {
     params: repo,
     // An opaque cursor: the previous page's `next`.

@@ -31,7 +31,7 @@ pipeline tests and deploys every change.
 
 |                   |                                                                                                                                                                                                                         |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Code**          | Browse files with syntax highlighting, history, blame and code search. Edit, create and delete files in the browser. Branches, tags, compare views, Git LFS, imports, forks and mirrors.                                |
+| **Code**          | Browse files with syntax highlighting, history, blame and code search. Edit, create, upload and delete files in the browser. Branches, tags, compare views, Git LFS, imports, forks and mirrors.                        |
 | **Pull requests** | Line-by-line review threads, suggested changes you apply in one click, drafts, merge, squash or fast-forward, update branch and auto-merge when checks pass.                                                            |
 | **Guard rails**   | Branch rules (required reviews, passing CI, up-to-date branches, no force pushes), CODEOWNERS, review requests to people and teams, Verified badges for SSH-signed commits, and repositories you can archive read-only. |
 | **Issues**        | Labels, milestones, project boards, assignees, templates, pinned issues, @mentions, reactions, locked conversations, issue transfer and a full timeline.                                                                |

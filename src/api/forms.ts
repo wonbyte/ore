@@ -135,7 +135,10 @@ export type FormError =
   | "email-wait"
   | "email-failed"
   | "email-off"
-  | "email-none";
+  | "email-none"
+  | "upload-unchanged"
+  | "upload-blocked"
+  | "upload-too-many";
 
 function errorCode(status: number): FormError | null {
   switch (status) {
@@ -3171,6 +3174,107 @@ export const uploadReleaseAsset: ApiHandler = async (context) => {
     return redirect(withError(back, code));
   }
   return redirect(`${back}?done=uploaded`);
+};
+
+// Why an upload was refused, from the API's reason.
+function uploadRefusal(status: number, message: string): FormError | null {
+  if (status === 409) return "conflict";
+  if (status !== 422) return errorCode(status);
+  if (message.includes("unchanged")) return "upload-unchanged";
+  if (/is not a (regular file|directory)/.test(message))
+    return "upload-blocked";
+  if (/at most \d+ files|at most \d+ MB/.test(message))
+    return "upload-too-many";
+  return "invalid";
+}
+
+// POST /<owner>/<name>/upload: a multipart form with `csrf`, `branch`,
+// `dir`, `message` and one or more `files`. The checks are formRoute's;
+// the body is multipart, so it is read here, within MAX_UPLOAD_BYTES.
+export const uploadFiles: ApiHandler = async (context) => {
+  if (RESERVED_OWNER_NAMES.has(context.params["owner"] ?? ""))
+    throw new HttpError("not_found", "no such route");
+  if (!sameOrigin(context))
+    throw new HttpError("forbidden", "send the form from ore's own page");
+  const page = (branch?: string, dir?: string) => {
+    const search = new URLSearchParams();
+    if (branch) search.set("ref", branch);
+    if (dir) search.set("dir", dir);
+    const query = search.toString();
+    return `${repoPath(context.params)}/upload${query === "" ? "" : `?${query}`}`;
+  };
+  const found = await sessionAndOwner(
+    context.request,
+    context.catalog,
+    context.env.PAT_PEPPER,
+  );
+  if (found === null)
+    return redirect(`/login?next=${encodeURIComponent(page())}`);
+  // A length up front, so an oversized upload is refused before it is
+  // read.
+  const declared = Number(
+    context.request.headers.get("content-length") ?? "NaN",
+  );
+  if (!Number.isSafeInteger(declared) || declared < 0) {
+    await context.request.body?.cancel();
+    return redirect(withError(page(), "invalid"));
+  }
+  if (declared > contents.MAX_UPLOAD_BYTES + 256 * 1024) {
+    await context.request.body?.cancel();
+    return redirect(withError(page(), "too-large"));
+  }
+  let form: FormData;
+  try {
+    form = await context.request.formData();
+  } catch {
+    return redirect(withError(page(), "invalid"));
+  }
+  const text = (name: string) => {
+    const value = form.get(name);
+    return typeof value === "string" ? value.trim() : "";
+  };
+  const branch = text("branch");
+  const dir = text("dir").replace(/^\/+|\/+$/g, "");
+  const back = page(branch, dir);
+  const csrf = form.get("csrf");
+  const expected = await csrfToken(context.env.PAT_PEPPER, found.sessionId);
+  if (typeof csrf !== "string" || !safeEqual(csrf, expected))
+    return redirect(withError(back, "expired"));
+  const files = form
+    .getAll("files")
+    .filter(
+      (file): file is File => typeof file !== "string" && file.name !== "",
+    );
+  if (files.length === 0) return redirect(withError(back, "invalid"));
+  let answer: { branch: string; dir: string };
+  try {
+    const response = await contents.commitUpload(
+      { ...context, principal: found.principal },
+      {
+        files: await Promise.all(
+          files.map(async (file) => ({
+            name: file.name,
+            bytes: new Uint8Array(await file.arrayBuffer()),
+          })),
+        ),
+        ...(branch !== "" ? { branch } : {}),
+        dir,
+        message: text("message"),
+      },
+    );
+    answer = (await response.json()) as { branch: string; dir: string };
+  } catch (error) {
+    const code = isHttpError(error)
+      ? error.status === 403 && error.message === ARCHIVED_REASON
+        ? "archived"
+        : uploadRefusal(error.status, error.message)
+      : null;
+    if (code === null) throw error;
+    return redirect(withError(back, code));
+  }
+  const tree = new URLSearchParams({ ref: answer.branch });
+  if (answer.dir !== "") tree.set("path", answer.dir);
+  return redirect(`${repoPath(context.params)}/tree?${tree.toString()}`);
 };
 
 // POST /<owner>/<name>/secrets/<secret>/delete.

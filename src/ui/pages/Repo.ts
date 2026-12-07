@@ -533,6 +533,19 @@ export const TreePage = Html.component({
                                       }),
                                     )
                                     .children("New file"),
+                                  " · ",
+                                  h.a
+                                    .attr(
+                                      "href",
+                                      AppRoute.FileUpload.href({
+                                        params: { owner, name },
+                                        search: {
+                                          ref,
+                                          dir: tree.path || undefined,
+                                        },
+                                      }),
+                                    )
+                                    .children("Upload files"),
                                 ]
                               : []),
                           ],
