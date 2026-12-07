@@ -7,17 +7,21 @@
 % caller's role (`resolveRole`, `effectiveRole`, `roleAtLeast`, a
 % search's `reader`), goes through `loadRepo` or `authorizeRepo`, or is
 % for an operator (`requireOperator`) or an owner the caller may create
-% under (`authoriseOwner`). A closure counts its enclosing function's
-% check. A lookup that needs no caller (a service binding's callback) says
+% under (`authoriseOwner`). A check in a closure counts for the function
+% it is written in, and a closure counts that function's check. A lookup
+% that needs no caller (a service binding's callback) says
 % why where it is made.
 
 decides(resolveRole). decides(effectiveRole). decides(roleAtLeast).
 decides(loadRepo). decides(authorizeRepo). decides(reader).
 decides(requireOperator). decides(authoriseOwner).
 
-decided(W) :- ts:expr(_, W, call, Fn, _, _), decides(Fn).
-% A closure (`<function>~f<n>`) inside a function that decides.
-decided(W) :- ts:expr(_, W, _, _, _, _), ts:expr(_, P, call, Fn, _, _), decides(Fn), W != P, startsWith(W, P), matchesRegex(W, "~f[0-9]+$").
+% A function decides when it, or a closure written in it, makes a check.
+checks(W) :- ts:expr(_, W, call, Fn, _, _), decides(Fn).
+checks(P) :- ts:function(C, P, _, _, _), ts:function(P, _, _, _, _), checks(C).
+decided(W) :- checks(W).
+% A closure counts the checks of the functions it is written in.
+decided(W) :- ts:function(W, P, _, _, _), ts:function(P, _, _, _, _), decided(P).
 
 found(File, Line) :-
   ts:expr(_, W, call, getRepo, File, Line),

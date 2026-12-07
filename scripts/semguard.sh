@@ -60,6 +60,9 @@ else
     tar -xzf "$work/$archive" -C "$work"
     mkdir -p "$dir"
     install -m 0755 "$work/semguard-$target/semguard" "$bin"
+    # Removed now: the exec below would skip the trap.
+    rm -rf "$work"
+    trap - EXIT INT TERM
   fi
 fi
 

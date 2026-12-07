@@ -1,4 +1,5 @@
-// Examples for .semguard/rules/no-logged-secrets.dl: `bad` is caught, `good` is not.
+// Examples for .semguard/rules/no-logged-secrets.dl: a function
+// named bad... is caught, one named good... is not.
 
 declare const logger: { info(m: string, f?: object): void };
 declare const context: { logger: typeof logger; request: Request };

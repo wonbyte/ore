@@ -1,4 +1,5 @@
-// Examples for .semguard/rules/multipart-form-checks.dl: `bad` is caught, `good` is not.
+// Examples for .semguard/rules/multipart-form-checks.dl: a function
+// named bad... is caught, one named good... is not.
 
 declare function sameOrigin(c: unknown): boolean;
 declare function sessionAndOwner(

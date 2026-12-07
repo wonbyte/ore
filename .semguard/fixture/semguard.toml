@@ -1,5 +1,6 @@
-# The ore rules over small examples: scripts/semguard-fixture.sh checks
-# that each finds exactly what expected.txt lists.
+# The ore rules over small examples: scripts/semguard-fixture.mjs (run by
+# `scripts/semguard.sh check`) checks that they find exactly what
+# expected.txt lists.
 
 [rules]
 packs = []

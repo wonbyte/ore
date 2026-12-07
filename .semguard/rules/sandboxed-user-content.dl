@@ -7,15 +7,31 @@
 % to ore's origin. docs/development.md, "Security rules".
 %
 % Git's own protocol responses (src/git/proxy.ts) pass bytes through to a
-% git client and are not checked, nor is a copy of another Response (its
-% headers come with it). Headers built apart (`new Headers({...})`) count
-% when the same function sets the policy.
+% git client and are not checked, nor is a copy of another Response
+% (`new Response(response.body, response)`: its headers come with it). A
+% body or init held in a local name is followed; headers or an init built
+% apart count when the same function sets the policy.
 
 stored_member(body). stored_member(content). stored_member(text).
 
 stored_body(A) :- ts:expr(A, _, call, stream, _, _).
 stored_body(A) :- ts:expr(A, _, member, M, _, _), stored_member(M).
 stored_body(A) :- ts:expr(A, _, conditional, _, _, _), ts:operand(A, _, B), stored_body(B).
+stored_body(A) :-
+  ts:expr(A, W, name, N, _, _),
+  ts:binding(B, W, _, N, _, _),
+  ts:binding_init(B, Init),
+  stored_body(Init).
+
+% `x.body`, or a branch of a conditional that is, where x is named N.
+body_of(A, N) :- ts:expr(A, _, member, body, _, _), ts:operand(A, 0, O), ts:expr(O, _, name, N, _, _).
+body_of(A, N) :- ts:expr(A, _, conditional, _, _, _), ts:operand(A, _, B), body_of(B, N).
+
+% The function sets a sandbox policy somewhere.
+sets_policy(W) :-
+  ts:property(_, "content-security-policy", V),
+  ts:expr(V, W, string, _, _, _),
+  sandbox_policy(V).
 
 sandbox_policy(V) :- ts:expr(V, _, string, Policy, _, _), contains(Policy, "sandbox").
 
@@ -27,11 +43,15 @@ sandboxed(Init) :-
 sandboxed(Init) :-
   ts:property(Init, headers, H),
   ts:expr(H, W, name, _, _, _),
-  ts:property(_, "content-security-policy", V),
-  ts:expr(V, W, string, _, _, _),
-  sandbox_policy(V).
-% A copy of another Response.
-sandboxed(Init) :- ts:expr(Init, _, name, _, _, _).
+  sets_policy(W).
+% An init built apart in the same function.
+sandboxed(Init) :- ts:expr(Init, W, name, _, _, _), sets_policy(W).
+
+copy(New) :-
+  ts:argument(New, 0, Body),
+  ts:argument(New, 1, Init),
+  ts:expr(Init, _, name, N, _, _),
+  body_of(Body, N).
 
 found(File, Line) :-
   ts:expr(New, _, new, "Response", File, Line),
@@ -40,7 +60,8 @@ found(File, Line) :-
   ts:argument(New, 0, Body),
   stored_body(Body),
   ts:argument(New, 1, Init),
-  !sandboxed(Init).
+  !sandboxed(Init),
+  !copy(New).
 
 found(File, Line) :-
   ts:expr(New, _, new, "Response", File, Line),

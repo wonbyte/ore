@@ -1,7 +1,12 @@
-src/access.ts:8 repo-access-checked
-src/cmp.ts:7 constant-time-secret-compare
-src/form.ts:10 multipart-form-checks
-src/log.ts:6 no-logged-secrets
+src/access.ts:29 repo-access-checked
+src/access.ts:9 repo-access-checked
+src/cmp.ts:18 constant-time-secret-compare
+src/cmp.ts:23 constant-time-secret-compare
+src/cmp.ts:8 constant-time-secret-compare
+src/form.ts:11 multipart-form-checks
 src/log.ts:7 no-logged-secrets
 src/log.ts:8 no-logged-secrets
-src/serve.ts:4 sandboxed-user-content
+src/log.ts:9 no-logged-secrets
+src/serve.ts:19 sandboxed-user-content
+src/serve.ts:23 sandboxed-user-content
+src/serve.ts:5 sandboxed-user-content
