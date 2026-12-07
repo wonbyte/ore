@@ -814,7 +814,7 @@ export const Stargazers = Schema.Struct({
   count: Schema.Number,
   starred: Schema.Boolean,
   stargazers: Schema.Array(Schema.String),
-  next: Schema.NullOr(Schema.Number),
+  next: Schema.NullOr(Schema.String),
 });
 export type Stargazers = typeof Stargazers.Type;
 
@@ -1123,5 +1123,5 @@ export const Starred = Schema.Struct({
       starredAt: Schema.String,
     }),
   ),
-  next: Schema.NullOr(Schema.Number),
+  next: Schema.NullOr(Schema.String),
 });

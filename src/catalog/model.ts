@@ -987,11 +987,9 @@ export const MAX_CI_RUN_HISTORY_BYTES = 60_000;
 
 export type { PatRecord, BranchRules };
 
-// Repositories one user may star. An entry is at most about 240 bytes of
-// JSON (two 63-character names, a UUID and a timestamp), so 250 keep the
-// user's list under stratadb's value cap; setStar also checks the bytes.
-// A repository's stargazers are bounded by the value cap itself.
-export const MAX_STARS_PER_USER = 250;
+// Stars have one key per star, both under the repository (which decides
+// whether a user starred it, and counts them) and under the user (an index
+// of it, newest first), so neither side is capped.
 
 // Pull requests waiting to merge on their own, site-wide.
 export const MAX_AUTO_MERGES = 500;
@@ -1015,7 +1013,7 @@ export const MAX_EXPLORE_ENTRIES = 250;
 // moves it to the front again (so pushes do not write the list each time).
 export const EXPLORE_REFRESH_MS = 60 * 60 * 1000;
 
-// One starred repository in its user's list, newest last. The repository
+// One starred repository in its user's index. The repository
 // may since be gone or another of that name (another generation); readers
 // check.
 export interface StarEntry {
@@ -1023,6 +1021,12 @@ export interface StarEntry {
   readonly name: string;
   readonly generation: string;
   readonly at: string;
+}
+
+// A starred repository in its user's index, and its place in the listing
+// (the `before` cursor of the page after it).
+export interface ListedStar extends StarEntry {
+  readonly cursor: string;
 }
 
 // A fork as its source lists it: one key each, so there is no cap.
@@ -1252,13 +1256,31 @@ export const keys = {
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:issue:${number}:comments`,
   issueComment: (repo: RepoRef, number: number, id: string) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:issue:${number}:comment:${id}`,
+  // Before stars had their own keys: a value of logins, oldest first.
   repoStars: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:stars`,
+  // One key per stargazer (its value is its place in repoStarOrder), and
+  // the count of them.
+  repoStar: (repo: RepoRef, login: string) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:star:${login}`,
+  repoStarPrefix: (repo: RepoRef) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:star:`,
+  repoStarCount: (repo: RepoRef) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:star-count`,
+  // The stargazers newest first: forkOrder(at, login) -> login.
+  repoStarOrder: (repo: RepoRef) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:stars-by:`,
   repoForks: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:forks`,
   repoForkPrefix: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:fork:`,
+  // Before stars had their own keys: a value of StarEntry, newest last.
   userStars: (login: string) => `{ore:user:${login}}:stars`,
+  // A user's index, newest first: forkOrder(at, generation) -> StarEntry,
+  // and by generation, the place of its entry.
+  userStarOrder: (login: string) => `{ore:user:${login}}:star:`,
+  userStarred: (login: string, generation: string) =>
+    `{ore:user:${login}}:starred:${generation}`,
   autoMerges: () => "{ore:auto-merge}:pending",
   exploreRecent: () => "{ore:explore}:recent",
   topicRepos: (topic: string) => `{ore:topic:${topic}}:repos`,

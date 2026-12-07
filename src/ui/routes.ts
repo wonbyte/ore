@@ -93,7 +93,10 @@ export const AppRoute = Route.union({
     },
   }),
   // The viewer's starred repositories, newest first.
-  Stars: Route.make("/settings/stars", { search: before }),
+  Stars: Route.make("/settings/stars", {
+    // An opaque cursor: the previous page's `next`.
+    search: { before: Schema.optional(Schema.String) },
+  }),
   // The viewer's notifications.
   Notifications: Route.make("/settings/notifications"),
   // The viewer's issues and pull requests across repositories.
@@ -215,7 +218,8 @@ export const AppRoute = Route.union({
   }),
   Stargazers: Route.make("/:owner/:name/stargazers", {
     params: repo,
-    search: before,
+    // An opaque cursor: the previous page's `next`.
+    search: { before: Schema.optional(Schema.String) },
   }),
   Insights: Route.make("/:owner/:name/insights", {
     params: repo,
