@@ -39,6 +39,7 @@ import * as pulls from "./pulls";
 import * as refs from "./refs";
 import * as reviews from "./reviews";
 import * as milestones from "./milestones";
+import * as projects from "./projects";
 import * as wiki from "./wiki";
 import * as gists from "./gists";
 import { MAX_GIST_BYTES } from "../catalog/limits";
@@ -108,6 +109,9 @@ export type FormError =
   | "fork-private"
   | "fork-busy"
   | "milestone-exists"
+  | "on-board"
+  | "no-card-target"
+  | "last-column"
   | "wiki-exists"
   | "wiki-stale"
   | "wiki-stale-delete"
@@ -219,9 +223,11 @@ function formRoute(spec: FormSpec): ApiHandler {
     const passkey = context.params["passkey"];
     const page = context.params["page"];
     const gist = context.params["gist"];
+    const project = context.params["project"];
     if (
       (page !== undefined && !wiki.isWikiSlug(page)) ||
       (gist !== undefined && !gists.GIST_ID.test(gist)) ||
+      (project !== undefined && !projects.PROJECT_ID.test(project)) ||
       (passkey !== undefined && !passkeys.CREDENTIAL_ID.test(passkey)) ||
       (team !== undefined && !TEAM_SLUG.test(team)) ||
       RESERVED_OWNER_NAMES.has(context.params["owner"] ?? "") ||
@@ -1402,6 +1408,227 @@ export const deleteMilestone = formRoute({
     status === 404 && message === milestones.MILESTONE_NOT_FOUND
       ? "done"
       : undefined,
+});
+
+function projectsPath(params: RouteParams): string {
+  return `${repoPath(params)}/projects`;
+}
+
+function projectPath(params: RouteParams, id?: unknown): string {
+  return `${projectsPath(params)}/${String(id ?? params["project"] ?? "")}`;
+}
+
+// A board's form as the API's call: the project from the path, and the
+// column or card the form names (hex ids) as path parameters too.
+function onBoard(
+  handler: ApiHandler,
+  method: string,
+  ...named: readonly ("column" | "card")[]
+): ApiHandler {
+  return (context) =>
+    context.request.json().then((body) => {
+      const rest = { ...(body as Record<string, unknown>) };
+      const params: Record<string, string> = {
+        ...context.params,
+        id: context.params["project"] ?? "",
+      };
+      for (const name of named) {
+        const id = rest[name];
+        delete rest[name];
+        if (typeof id !== "string" || !projects.PROJECT_ID.test(id))
+          throw new HttpError(
+            "not_found",
+            name === "column"
+              ? projects.COLUMN_NOT_FOUND
+              : projects.CARD_NOT_FOUND,
+          );
+        params[name] = id;
+      }
+      return handler({
+        ...context,
+        params,
+        request: new Request(context.url.toString(), {
+          method,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(rest),
+        }),
+      });
+    });
+}
+
+// A board's own changes come back to it; one deleted meanwhile goes back
+// to the list of projects.
+const boardRefusal = (status: number, message: string) =>
+  status === 404 && message === projects.PROJECT_NOT_FOUND
+    ? ("missing" as const)
+    : status === 409 && message === projects.ON_BOARD
+      ? ("on-board" as const)
+      : status === 404 && message.startsWith("there is no ")
+        ? ("no-card-target" as const)
+        : status === 422 && message === projects.LAST_COLUMN
+          ? ("last-column" as const)
+          : undefined;
+
+function position(form: URLSearchParams): number | undefined {
+  const value = form.get("position");
+  return value !== null && /^(0|[1-9][0-9]{0,3})$/.test(value)
+    ? Number(value)
+    : undefined;
+}
+
+// POST /<owner>/<name>/projects: create a board (writers), then open it.
+export const createProject = formRoute({
+  handler: projects.createProject,
+  body: (form) => ({
+    title: (form.get("title") ?? "").trim(),
+    description: (form.get("description") ?? "").trim(),
+  }),
+  back: projectsPath,
+  done: (params, answer) =>
+    `${projectPath(params, (answer as { id?: unknown } | null)?.id)}?done=created`,
+});
+
+// POST /<owner>/<name>/projects/<id>/edit: its title and description,
+// only what was changed from what the page showed.
+export const updateProject = formRoute({
+  handler: onBoard(projects.updateProject, "PATCH"),
+  body: (form) => {
+    const title = (form.get("title") ?? "").trim();
+    const description = (form.get("description") ?? "").trim();
+    return {
+      ...(title !== (form.get("shownTitle") ?? "") ? { title } : {}),
+      ...(description !== (form.get("shownDescription") ?? "")
+        ? { description }
+        : {}),
+    };
+  },
+  back: (params) => projectPath(params),
+  done: (params) => `${projectPath(params)}?done=saved`,
+  refusal: boardRefusal,
+});
+
+// POST /<owner>/<name>/projects/<id>/state: close or reopen it.
+export const setProjectState = formRoute({
+  handler: onBoard(projects.updateProject, "PATCH"),
+  body: (form) => ({
+    state: form.get("state") === "open" ? "open" : "closed",
+  }),
+  back: (params) => projectPath(params),
+  done: (params, answer) =>
+    `${projectPath(params)}?done=${(answer as { state?: unknown } | null)?.state === "open" ? "reopened" : "closed"}`,
+  refusal: boardRefusal,
+});
+
+// POST /<owner>/<name>/projects/<id>/delete: delete it; one already gone
+// is what was asked.
+export const deleteProject = formRoute({
+  handler: onBoard(projects.deleteProject, "DELETE"),
+  body: () => ({}),
+  back: (params) => projectPath(params),
+  done: (params) => `${projectsPath(params)}?done=deleted`,
+  refusal: (status, message) =>
+    status === 404 && message === projects.PROJECT_NOT_FOUND
+      ? "done"
+      : undefined,
+});
+
+// POST /<owner>/<name>/projects/<id>/columns: add a column at the end.
+export const addProjectColumn = formRoute({
+  handler: onBoard(projects.addColumn, "POST"),
+  body: (form) => ({ name: (form.get("name") ?? "").trim() }),
+  back: (params) => projectPath(params),
+  done: (params) => projectPath(params),
+  refusal: boardRefusal,
+});
+
+// POST /<owner>/<name>/projects/<id>/columns/edit: rename a column and,
+// with a position, move it.
+export const updateProjectColumn = formRoute({
+  handler: onBoard(projects.updateColumn, "PATCH", "column"),
+  body: (form) => {
+    const name = form.get("name");
+    const at = position(form);
+    return {
+      column: form.get("column") ?? "",
+      ...(name !== null ? { name: name.trim() } : {}),
+      ...(at !== undefined ? { position: at } : {}),
+    };
+  },
+  back: (params) => projectPath(params),
+  done: (params) => projectPath(params),
+  refusal: boardRefusal,
+});
+
+// POST /<owner>/<name>/projects/<id>/columns/delete: a column and its
+// cards.
+export const deleteProjectColumn = formRoute({
+  handler: onBoard(projects.deleteColumn, "DELETE", "column"),
+  body: (form) => ({ column: form.get("column") ?? "" }),
+  back: (params) => projectPath(params),
+  done: (params) => projectPath(params),
+  refusal: (status, message) =>
+    status === 404 && message === projects.COLUMN_NOT_FOUND
+      ? "done"
+      : boardRefusal(status, message),
+});
+
+// POST /<owner>/<name>/projects/<id>/cards: add an issue, a pull request
+// (by number, "#12" too) or a note to a column.
+export const addProjectCard = formRoute({
+  handler: onBoard(projects.addCard, "POST"),
+  body: (form) => {
+    const kind = form.get("kind");
+    const column = form.get("column") ?? "";
+    if (kind === "note") return { column, note: field(form, "note") };
+    const number = (form.get("number") ?? "").trim().replace(/^#/, "");
+    return { column, [kind === "pull" ? "pull" : "issue"]: number };
+  },
+  back: (params) => projectPath(params),
+  done: (params) => projectPath(params),
+  refusal: boardRefusal,
+});
+
+// POST /<owner>/<name>/projects/<id>/cards/move: to a column and a place
+// in it.
+export const moveProjectCard = formRoute({
+  handler: onBoard(projects.updateCard, "PATCH", "card"),
+  body: (form) => {
+    const at = position(form);
+    const column = form.get("column");
+    return {
+      card: form.get("card") ?? "",
+      ...(column !== null && column !== "" ? { column } : {}),
+      ...(at !== undefined ? { position: at } : {}),
+    };
+  },
+  back: (params) => projectPath(params),
+  done: (params) => projectPath(params),
+  refusal: boardRefusal,
+});
+
+// POST /<owner>/<name>/projects/<id>/cards/edit: a note's text.
+export const editProjectCard = formRoute({
+  handler: onBoard(projects.updateCard, "PATCH", "card"),
+  body: (form) => ({
+    card: form.get("card") ?? "",
+    note: field(form, "note"),
+  }),
+  back: (params) => projectPath(params),
+  done: (params) => projectPath(params),
+  refusal: boardRefusal,
+});
+
+// POST /<owner>/<name>/projects/<id>/cards/delete: one already gone is
+// what was asked.
+export const deleteProjectCard = formRoute({
+  handler: onBoard(projects.deleteCard, "DELETE", "card"),
+  body: (form) => ({ card: form.get("card") ?? "" }),
+  back: (params) => projectPath(params),
+  done: (params) => projectPath(params),
+  refusal: (status, message) =>
+    status === 404 && message === projects.CARD_NOT_FOUND
+      ? "done"
+      : boardRefusal(status, message),
 });
 
 function pullPath(params: RouteParams): string {

@@ -533,6 +533,40 @@ export interface MilestoneIssue {
 
 export const MAX_MILESTONES_PER_REPO = 100;
 
+// A project board: a repository's issues, pull requests and notes laid
+// out in columns. Its summary is in the repository's index of projects
+// (keys.repoProjects); its columns and cards are one value of their own
+// (keys.project), so a board's moves never rewrite the index.
+export interface ProjectSummary {
+  readonly id: string;
+  readonly title: string;
+  readonly description: string;
+  readonly state: IssueState;
+  readonly createdAt: string;
+  readonly createdBy: string;
+  readonly closedAt?: string;
+}
+
+// A card names an issue or a pull request by number, or holds a note.
+export interface ProjectCard {
+  readonly id: string;
+  readonly kind: "issue" | "pull" | "note";
+  readonly number?: number;
+  readonly note?: string;
+  readonly addedBy: string;
+  readonly addedAt: string;
+}
+
+export interface ProjectColumn {
+  readonly id: string;
+  readonly name: string;
+  readonly cards: readonly ProjectCard[];
+}
+
+export interface ProjectBoard {
+  readonly columns: readonly ProjectColumn[];
+}
+
 // A wiki page in the wiki's index: what its list and sidebar show.
 export interface WikiEntry {
   readonly slug: string;
@@ -1424,6 +1458,10 @@ export const keys = {
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:wiki:${slug}:${version}`,
   repoMilestones: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:milestones`,
+  repoProjects: (repo: RepoRef) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:projects`,
+  project: (repo: RepoRef, id: string) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:project:${id}`,
   milestoneIssues: (repo: RepoRef, id: string) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:milestone:${id}:issues`,
   repoLabels: (repo: RepoRef) =>

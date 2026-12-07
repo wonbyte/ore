@@ -54,6 +54,8 @@ import {
   Notifications,
   Work,
   Milestones,
+  Project,
+  Projects,
   CommitChecks,
   Check,
   Feed,
@@ -1715,6 +1717,48 @@ export class ListWork extends Query.Service<ListWork>()("ore/ListWork", {
       const ore = yield* Ore;
       return ({ kind, role, state, before }) =>
         ore.get(`/user/work${query({ kind, role, state, before })}`, Work);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A repository's project boards (open, closed or all).
+export class RepoProjects extends Query.Service<RepoProjects>()(
+  "ore/RepoProjects",
+  {
+    args: { ...RepoArgs, state: Schema.String },
+    success: Projects,
+    error: ApiError,
+    staleTime: "15 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, state }) =>
+        ore.get(
+          `${repoPath(owner, name)}/projects${query({ state })}`,
+          Projects,
+        );
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// One project board, its cards with their issues' and pull requests'
+// titles and states.
+export class GetProject extends Query.Service<GetProject>()("ore/GetProject", {
+  args: { ...RepoArgs, id: Schema.String },
+  success: Project,
+  error: ApiError,
+  staleTime: "5 seconds",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, id }) =>
+        ore.get(
+          `${repoPath(owner, name)}/projects/${encodeURIComponent(id)}`,
+          Project,
+        );
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

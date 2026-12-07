@@ -919,6 +919,25 @@ events in the feed now carry those `labels`, `assignees`, `milestone`
 and `title` fields too. The issue page shows the entries among the
 comments, and the pull request page lists them under History.
 
+## Project boards
+
+Each repository has project boards (the Projects tab,
+`/<owner>/<name>/projects`): issues, pull requests and notes laid out in
+columns to plan and track work. A board starts with three columns, To do,
+In progress and Done; writers add, rename, move and delete columns (a
+board keeps at least one, and a column's cards go with it), add issues
+and pull requests to a column by number (each at most once a board) or a
+note of up to 280 characters, move cards up, down and across with the
+arrow buttons or by dragging them, edit notes, and remove cards. Cards
+show the title and state of what they name as it is now, read when the
+board is; an issue moved to another repository shows as gone. Removing a
+card or deleting a board leaves its issues and pull requests as they are.
+Boards are closed and reopened like milestones, and readers see them as
+they see the repository. A repository has at most 50 boards, each of at
+most 10 columns and 200 cards. A board's columns and cards are one catalog
+value, changed under its version, so two writers moving cards at once
+each keep the other's move; the repository's index of boards is another.
+
 ## Discussions
 
 Each repository has discussions (the Discussions tab,

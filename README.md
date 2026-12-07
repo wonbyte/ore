@@ -34,7 +34,7 @@ pipeline tests and deploys every change.
 | **Code**          | Browse files with syntax highlighting, history, blame and code search. Edit, create and delete files in the browser. Branches, tags, compare views, Git LFS, imports, forks and mirrors. |
 | **Pull requests** | Line-by-line review threads, suggested changes you apply in one click, drafts, merge, squash or fast-forward, update branch and auto-merge when checks pass.                             |
 | **Guard rails**   | Branch rules (required reviews, passing CI, up-to-date branches, no force pushes), CODEOWNERS, review requests to people and teams, and repositories you can archive read-only.          |
-| **Issues**        | Labels, milestones, assignees, templates, pinned issues, @mentions, reactions, locked conversations, issue transfer and a full timeline of what happened.                                |
+| **Issues**        | Labels, milestones, project boards, assignees, templates, pinned issues, @mentions, reactions, locked conversations, issue transfer and a full timeline.                                 |
 | **Community**     | Discussions, a wiki per repository, gists, stars, watching with an inbox of notifications, Explore with topics, and releases with downloadable assets.                                   |
 | **Automation**    | CI pipelines from a file in your repository, checks on every commit, encrypted CI secrets, webhooks, and a JSON API for everything the web UI does.                                      |
 | **Teams**         | Organizations with members and teams, per-repository access for people and teams, and a "Your work" page of everything waiting on you.                                                   |
