@@ -12,22 +12,12 @@ interface Check {
   readonly org?: string | null;
 }
 
+// Installed once; the join page may be reached later by in-page
+// navigation, so the code field is found when it is used.
 export function installJoin(): void {
-  if (location.pathname !== "/join") return;
-  const field = document.getElementById("join-token");
-  if (!(field instanceof HTMLInputElement)) return;
-  const fromLink = location.hash.slice(1);
-  if (PATTERN.test(fromLink)) {
-    field.value = fromLink;
-    history.replaceState(
-      history.state,
-      "",
-      location.pathname + location.search,
-    );
-  }
-  const status = document.querySelector<HTMLElement>("[data-invite-status]");
   let asked = "";
-  const check = async () => {
+  const check = async (field: HTMLInputElement) => {
+    const status = document.querySelector<HTMLElement>("[data-invite-status]");
     const token = field.value.trim();
     if (token === asked || !PATTERN.test(token) || status === null) return;
     asked = token;
@@ -52,6 +42,23 @@ export function installJoin(): void {
       // The form still works; the server checks the invitation again.
     }
   };
-  field.addEventListener("change", () => void check());
-  void check();
+  addEventListener("change", (event) => {
+    const field = event.target;
+    if (field instanceof HTMLInputElement && field.id === "join-token")
+      void check(field);
+  });
+  // An invitation link opens the page directly, with its code after #.
+  if (location.pathname !== "/join") return;
+  const field = document.getElementById("join-token");
+  if (!(field instanceof HTMLInputElement)) return;
+  const fromLink = location.hash.slice(1);
+  if (PATTERN.test(fromLink)) {
+    field.value = fromLink;
+    history.replaceState(
+      history.state,
+      "",
+      location.pathname + location.search,
+    );
+  }
+  void check(field);
 }

@@ -337,11 +337,51 @@ export class Catalog {
     });
   }
 
-  async deleteInvite(id: string): Promise<boolean> {
-    const current = await this.getInvite(id);
-    if (current === null) return false;
-    await this.#db.delete(keys.invite(id));
-    return true;
+  // Deletes an invitation still at `version`; false if it changed (it
+  // was used meanwhile) or is gone.
+  async deleteInvite(id: string, version: number): Promise<boolean> {
+    try {
+      await this.#db.delete(keys.invite(id), { ifMatch: version });
+      return true;
+    } catch (error) {
+      if (error instanceof StrataConflict) return false;
+      throw error;
+    }
+  }
+
+  // Records that GitHub account `githubId` joined as `login`; false if it
+  // already had.
+  async markGithubJoined(githubId: string, login: string): Promise<boolean> {
+    try {
+      await this.#db.put(
+        keys.githubJoined(githubId),
+        JSON.stringify({ login, at: new Date().toISOString() }),
+        { create: true },
+      );
+      return true;
+    } catch (error) {
+      if (error instanceof StrataConflict) return false;
+      throw error;
+    }
+  }
+
+  async githubJoined(githubId: string): Promise<boolean> {
+    return (await this.#db.get(keys.githubJoined(githubId))) !== null;
+  }
+
+  // Undoes markGithubJoined for an account that could not be made.
+  async unmarkGithubJoined(githubId: string, login: string): Promise<void> {
+    const current = parse<{ login: string }>(
+      await this.#db.get(keys.githubJoined(githubId)),
+    );
+    if (current === null || current.value.login !== login) return;
+    try {
+      await this.#db.delete(keys.githubJoined(githubId), {
+        ifMatch: current.version,
+      });
+    } catch (error) {
+      if (!(error instanceof StrataConflict)) throw error;
+    }
   }
 
   // ---- personal access tokens ------------------------------------------

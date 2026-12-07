@@ -142,7 +142,13 @@ export const githubCallback: ApiHandler = async (context) => {
   const state = url.searchParams.get("state");
   // A flow that this browser did not start, or that took too long.
   if (flow === null || state === null || state !== flow.state)
-    return redirect(302, loginError("github-expired"), [cleared]);
+    return redirect(
+      302,
+      flow?.mode === "join"
+        ? "/join?error=github-expired"
+        : loginError("github-expired"),
+      [cleared],
+    );
   const failed = (code: string) =>
     redirect(
       302,

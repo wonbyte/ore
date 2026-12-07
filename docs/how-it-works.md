@@ -226,12 +226,20 @@ with one link make one account; if creating the user then fails (the
 name was taken meanwhile), the claim is released. A new account starts
 signed in, with an admin-scoped first token shown once on
 `/settings/new-token?welcome=1`; from there the person can add a passkey
-or an SSH key. Used and expired invitations are pruned 30 days on, and
-at most 200 may be pending at once.
+or an SSH key. Used and expired invitations are pruned 30 days on. At
+most 200 may be pending, counted when one is made (two made at the same
+moment can pass it by one). If the first token cannot be made after the
+user is, the invitation is released for another username and
+`join.incomplete` names the login, which the operator can issue a token
+to.
 
 With the variable `SIGNUP` set to `github` (and GitHub sign-in set up),
 anyone with a GitHub account may join without an invitation, through
-GitHub only. It is off unless set.
+GitHub only, and each GitHub account joins this way once: ore remembers
+GitHub accounts that have joined even after they are unlinked. An
+invitation's organisation is the one that existed when it was made: if
+it is deleted and its name taken again, the new account joins neither.
+Open sign-up is off unless set.
 
 ## Passkeys and two-factor sign-in
 

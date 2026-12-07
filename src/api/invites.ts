@@ -80,7 +80,10 @@ function inviteView(invite: InviteRecord, now = Date.now()) {
     createdAt: invite.createdAt,
     expiresAt: invite.expiresAt,
     note: invite.note ?? null,
-    org: invite.org ?? null,
+    org:
+      invite.org === undefined
+        ? null
+        : { name: invite.org.name, role: invite.org.role },
     state:
       invite.used !== undefined
         ? "used"
@@ -118,12 +121,17 @@ export const createInvite: ApiHandler = async (context) => {
   if (body.org !== undefined && body.org !== null && body.org !== "") {
     if (typeof body.org !== "string" || !isValidLogin(body.org))
       throw new HttpError("unprocessable", "org must be an organisation name");
-    if ((await context.catalog.getOrg(body.org)) === null)
+    const found = await context.catalog.getOrg(body.org);
+    if (found === null)
       throw new HttpError("unprocessable", "no such organisation");
     const role = body.role ?? "member";
     if (role !== "member" && role !== "admin")
       throw new HttpError("unprocessable", "role must be member or admin");
-    org = { name: body.org, role: role as OrgRole };
+    org = {
+      name: body.org,
+      role: role as OrgRole,
+      createdAt: found.createdAt,
+    };
   } else if (body.role !== undefined) {
     throw new HttpError("unprocessable", "role needs an org");
   }
@@ -174,7 +182,9 @@ export const revokeInvite: ApiHandler = async (context) => {
     throw new HttpError("not_found", "invitation not found");
   if (current.value.used !== undefined)
     throw new HttpError("conflict", "that invitation was already used");
-  await context.catalog.deleteInvite(id);
+  // Conditional: an invitation used meanwhile stays, with who used it.
+  if (!(await context.catalog.deleteInvite(id, current.version)))
+    throw new HttpError("conflict", "that invitation was used meanwhile");
   context.logger.info("invite.revoked", { by: inviter ?? "operator" });
   return noContent();
 };
@@ -224,8 +234,12 @@ export const checkInvite: ApiHandler = async (context) => {
 // Why a join was refused: a fixed code the join page shows in its words.
 export type JoinError = "invalid" | "login" | "reserved" | "taken" | "name";
 
+// Stricter than isValidLogin, as the join page says: letters, digits and
+// single hyphens inside.
+const JOIN_LOGIN = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/;
+
 export function checkLogin(login: string): JoinError | null {
-  if (!isValidLogin(login) || login.length > 39) return "login";
+  if (!JOIN_LOGIN.test(login) || !isValidLogin(login)) return "login";
   if (RESERVED_OWNER_NAMES.has(login)) return "reserved";
   return null;
 }
@@ -234,6 +248,8 @@ export interface Joined {
   readonly user: UserRecord;
   readonly token: string;
   readonly patId: string;
+  // Whether the GitHub account (if any) was linked to it.
+  readonly linked: boolean;
 }
 
 // Creates the account an invitation (or open sign-up) allows: claims the
@@ -270,8 +286,16 @@ export async function createAccount(
   const org = invite?.value.org;
   if (org !== undefined)
     try {
-      if ((await context.catalog.getOrg(org.name)) !== null)
+      // The same organisation: not a later one that took its name.
+      const found = await context.catalog.getOrg(org.name);
+      if (found !== null && found.createdAt === org.createdAt)
         await context.catalog.setMembership(org.name, login, org.role);
+      else
+        context.logger.warn("invite.org_failed", {
+          login,
+          org: org.name,
+          message: "the organisation is gone",
+        });
     } catch (error) {
       // The account stands; an administrator can add them by hand.
       context.logger.warn("invite.org_failed", {
@@ -280,14 +304,33 @@ export async function createAccount(
         message: error instanceof Error ? error.message : String(error),
       });
     }
-  const pat = await newPat(context, login, "First token", "admin", null);
-  if (options.github !== undefined) {
-    const linked = await context.catalog.linkGithub(login, {
-      id: options.github.id,
-      login: options.github.login,
-      linkedAt: new Date().toISOString(),
-      patId: pat.record.id,
+  let pat: Awaited<ReturnType<typeof newPat>>;
+  try {
+    pat = await newPat(context, login, "First token", "admin", null);
+  } catch (error) {
+    // The account stands without a way in: the invitation works again
+    // (with another username), and the operator can issue this one a
+    // token (POST /admin/users/:login/tokens).
+    if (invite !== null)
+      await context.catalog
+        .releaseInvite(invite.value.id, login)
+        .catch(() => undefined);
+    context.logger.error("join.incomplete", {
+      login,
+      message: error instanceof Error ? error.message : String(error),
     });
+    throw error;
+  }
+  let linked = false;
+  if (options.github !== undefined) {
+    linked = await context.catalog
+      .linkGithub(login, {
+        id: options.github.id,
+        login: options.github.login,
+        linkedAt: new Date().toISOString(),
+        patId: pat.record.id,
+      })
+      .catch(() => false);
     if (!linked) context.logger.warn("join.github_taken", { login });
   }
   context.logger.info("user.joined", {
@@ -295,7 +338,7 @@ export async function createAccount(
     via: options.github === undefined ? "invite" : "github",
     invited: invite !== null,
   });
-  return { user, token: pat.token, patId: pat.record.id };
+  return { user, token: pat.token, patId: pat.record.id, linked };
 }
 
 // Signs the new user in and shows them their first token, once.
@@ -426,9 +469,13 @@ export async function finishGithubJoin(
   } else if (!signupOpen(context.env)) {
     return back("invalid");
   }
-  // One GitHub account, one ore account.
+  // One GitHub account, one ore account: a linked one cannot join again,
+  // and through open sign-up neither can one that joined before and was
+  // unlinked since (an invitation is an administrator's choice).
   if ((await context.catalog.userForGithub(account.id)) !== null)
     return back("github-taken");
+  const marked = await context.catalog.markGithubJoined(account.id, login);
+  if (!marked && invite === null) return back("github-taken");
   let joined: Joined | null;
   try {
     joined = await createAccount(context, {
@@ -438,9 +485,20 @@ export async function finishGithubJoin(
       github: account,
     });
   } catch (error) {
+    if (marked) await context.catalog.unmarkGithubJoined(account.id, login);
     if (isHttpError(error) && error.status === 409) return back("taken");
     throw error;
   }
-  if (joined === null) return back("invalid");
-  return welcome(context, joined, { githubId: account.id }, [cleared]);
+  if (joined === null) {
+    if (marked) await context.catalog.unmarkGithubJoined(account.id, login);
+    return back("invalid");
+  }
+  // Signed in through GitHub only if the link was made; else through the
+  // first token, as a plain join.
+  return welcome(
+    context,
+    joined,
+    joined.linked ? { githubId: account.id } : { patId: joined.patId },
+    [cleared],
+  );
 }

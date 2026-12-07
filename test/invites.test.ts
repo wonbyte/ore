@@ -149,6 +149,8 @@ describe("invitations", () => {
     const taken = await createUser();
     for (const [login, code] of [
       ["-bad-", "login"],
+      ["ab-", "login"],
+      ["a_b", "login"],
       ["settings", "reserved"],
       [taken.login, "taken"],
     ] as const) {
@@ -304,6 +306,26 @@ describe("joining with GitHub", () => {
       // Without GitHub, an invitation is still needed.
       const plain = await join({ login: unique("s") });
       expect(plain.headers.get("location")).toBe("/join?error=invalid");
+      // Once per GitHub account, even after it is unlinked.
+      const account = { id: nextGithubId++, login: unique("gh") };
+      const first = await viaGithub({ login: unique("s") }, account);
+      const page = await call("GET", "/settings/new-token?welcome=1", {
+        headers: { cookie: header(cookiesOf(first)) },
+      });
+      const token = /value="(ore_[^"]+)"/.exec(await page.text())?.[1] ?? "";
+      expect((await call("DELETE", "/api/user/github", { token })).status).toBe(
+        204,
+      );
+      const again = await viaGithub({ login: unique("s") }, account);
+      expect(again.headers.get("location")).toBe("/join?error=github-taken");
+      // An administrator's invitation still lets it join.
+      const invited = await viaGithub(
+        { token: (await invite("operator")).token, login: unique("s") },
+        account,
+      );
+      expect(invited.headers.get("location")).toBe(
+        "/settings/new-token?welcome=1",
+      );
     } finally {
       delete vars.SIGNUP;
     }
