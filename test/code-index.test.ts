@@ -8,9 +8,14 @@ import { describe, expect, it } from "vitest";
 import { Catalog } from "../src/catalog/catalog";
 import { StrataClient } from "../src/catalog/stratadb";
 import {
+  addPending,
+  claimLease,
   dropCodeRepo,
   getCodeState,
+  LeaseLost,
   literalQuery,
+  releaseLease,
+  takePending,
   updateCodeState,
   type CodeState,
 } from "../src/search/code";
@@ -151,6 +156,43 @@ describe("code queries", () => {
   });
 });
 
+describe("the code index's lease", () => {
+  it("lets only its holder change the index", async () => {
+    const db = env.SEARCH!;
+    const repo = { generation: unique("gen"), owner: "o", name: "n" };
+    const now = Date.now();
+    const first = await claimLease(db, repo, now, now + 1_000);
+    expect(first).not.toBeNull();
+    expect(await claimLease(db, repo, now + 500, now + 2_000)).toBeNull();
+    await updateCodeState(db, first!, { target: "c1" }, now);
+    // The first writer's lease runs out and another takes it.
+    const second = await claimLease(db, repo, now + 1_000, now + 5_000);
+    expect(second).not.toBeNull();
+    // The first writer's changes no longer land.
+    await expect(
+      updateCodeState(db, first!, { target: "c2" }, now + 1_100),
+    ).rejects.toBeInstanceOf(LeaseLost);
+    await expect(
+      addPending(db, first!, "b1", [{ path: "a.txt", oid: "1".repeat(40) }]),
+    ).rejects.toBeInstanceOf(LeaseLost);
+    expect(await takePending(db, repo.generation, "b1", 10)).toEqual([]);
+    expect((await getCodeState(db, repo.generation))?.target).toBe("c1");
+    // Nor does its release free the second writer's lease.
+    await releaseLease(db, first!, now + 1_200);
+    expect(await claimLease(db, repo, now + 1_300, now + 6_000)).toBeNull();
+    // The holder's do.
+    await addPending(db, second!, "b1", [
+      { path: "a.txt", oid: "2".repeat(40) },
+    ]);
+    expect(await takePending(db, repo.generation, "b1", 10)).toEqual([
+      { path: "a.txt", oid: "2".repeat(40) },
+    ]);
+    await releaseLease(db, second!, now + 1_400);
+    expect(await claimLease(db, repo, now + 1_500, now + 7_000)).not.toBeNull();
+    await dropCodeRepo(db, repo.generation);
+  });
+});
+
 describe("the code index", () => {
   it("follows the default branch and answers repository search", async () => {
     const owner = await createUser();
@@ -258,14 +300,57 @@ describe("the code index", () => {
     // A plan cut short (no target) is not served; once stale, a search
     // asks again and the index is planned anew.
     const generation = await repoGeneration(owner, name);
-    await updateCodeState(
-      env.SEARCH!,
-      generation,
-      { target: null },
-      Date.now() - 120_000,
-    );
+    await env
+      .SEARCH!.prepare(
+        `UPDATE code_repos SET target = NULL, updated_at = ?2
+         WHERE generation = ?1`,
+      )
+      .bind(generation, Date.now() - 120_000)
+      .run();
     expect((await repoSearch(owner.token, repo, marker)).indexed).toBe(false);
     await indexedAt(owner.token, repo, marker, commit);
+  });
+
+  it("is not searched while its build is changed in place", async () => {
+    const owner = await createUser();
+    const name = await makeRepo(owner, "public");
+    const repo = `${owner.login}/${name}`;
+    const marker = unique("zp");
+    const commit = await upload(owner, repo, [
+      { path: "a.txt", content: `${marker}\n` },
+    ]);
+    await indexedAt(owner.token, repo, marker, commit);
+    const site = async () => {
+      const response = await call(
+        "GET",
+        `/api/search?type=code&q=${encodeURIComponent(marker)}`,
+        { token: owner.token },
+      );
+      expect(response.status).toBe(200);
+      return ((await response.json()) as { files: { path: string }[] }).files;
+    };
+    expect((await site()).map((f) => f.path)).toEqual(["a.txt"]);
+    // A sync has begun changing the served build in place: its commit is
+    // cleared and its target is the next one.
+    const db = env.SEARCH!;
+    const generation = await repoGeneration(owner, name);
+    const set = (sql: string) =>
+      db
+        .prepare(`UPDATE code_repos SET ${sql} WHERE generation = ?1`)
+        .bind(generation)
+        .run();
+    await set(`commit_oid = NULL, target = 'next', updated_at = ${Date.now()}`);
+    expect((await repoSearch(owner.token, repo, marker)).indexed).toBe(false);
+    expect(await site()).toEqual([]);
+    // Written by code from before the commit was cleared: the target moved
+    // on, the commit not. Still not searched.
+    await set(`commit_oid = '${commit}'`);
+    expect((await repoSearch(owner.token, repo, marker)).indexed).toBe(false);
+    expect(await site()).toEqual([]);
+    // Complete again.
+    await set(`target = '${commit}'`);
+    expect((await repoSearch(owner.token, repo, marker)).indexed).toBe(true);
+    expect((await site()).map((f) => f.path)).toEqual(["a.txt"]);
   });
 
   it("searches code across ore, readable repositories only", async () => {

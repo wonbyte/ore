@@ -16,7 +16,15 @@
 //
 // A first index, or one whose change is too large to diff, is written as
 // a new build beside the one served, which serves until the new one is
-// complete; a push the index can diff updates the build in place.
+// complete; a push the index can diff updates the build in place, and
+// the served commit is cleared until it is complete.
+//
+// Every change a writer makes is fenced by its lease (a Lease: the
+// lease_until it claimed, which no other claim shares): it lands only
+// while that claim is still the row's, so a writer that outlived its
+// lease changes nothing once another has taken it (LeaseLost). Searches
+// read only a build that serves a commit and is not being changed. Why
+// each of these is needed: specs/codeindex.spock.
 
 export interface CodeState {
   readonly generation: string;
@@ -41,6 +49,20 @@ export interface CodeState {
 export interface CodeFile {
   readonly path: string;
   readonly oid: string;
+}
+
+// A writer's claim of a repository's lease.
+export interface Lease {
+  readonly generation: string;
+  readonly until: number;
+}
+
+// A change refused because the writer's lease is no longer its own.
+export class LeaseLost extends Error {
+  constructor() {
+    super("code index lease lost");
+    this.name = "LeaseLost";
+  }
 }
 
 export interface CodeRow {
@@ -159,13 +181,15 @@ export async function getCodeState(
 }
 
 // Takes the repository's lease until `until` unless another writer holds
-// it: true when this writer has it. Records the repository's name now.
+// it: the lease when this writer has it. Records the repository's name
+// now. `until` is later than any earlier claim's, since that one must
+// have run out, so it names this claim alone.
 export async function claimLease(
   db: D1Database,
   repo: { generation: string; owner: string; name: string },
   now: number,
   until: number,
-): Promise<boolean> {
+): Promise<Lease | null> {
   await ensureSchema(db);
   const result = await db
     .prepare(
@@ -177,27 +201,70 @@ export async function claimLease(
     )
     .bind(repo.generation, repo.owner, repo.name, until, now)
     .run();
-  return result.meta.changes > 0;
+  return result.meta.changes > 0
+    ? { generation: repo.generation, until }
+    : null;
 }
 
-// Ends a writer's turn, recording when it ended.
+// Ends a writer's turn, recording when it ended: only its own claim, not
+// one another writer took after it ran out.
 export async function releaseLease(
   db: D1Database,
-  generation: string,
+  lease: Lease,
   now: number,
 ): Promise<void> {
   await db
     .prepare(
-      `UPDATE code_repos SET lease_until = 0, updated_at = ?2
-       WHERE generation = ?1`,
+      `UPDATE code_repos SET lease_until = 0, updated_at = ?3
+       WHERE generation = ?1 AND lease_until = ?2`,
     )
-    .bind(generation, now)
+    .bind(lease.generation, lease.until, now)
     .run();
+}
+
+// A statement that fails, and so rolls back the batch it is in, unless
+// the lease is still the writer's. (json() of text that is not JSON is an
+// error in SQLite: the only way to fail a plain statement on a condition.)
+function fence(db: D1Database, lease: Lease): D1PreparedStatement {
+  return db
+    .prepare(
+      `SELECT CASE WHEN EXISTS (SELECT 1 FROM code_repos
+         WHERE generation = ?1 AND lease_until = ?2)
+       THEN 1 ELSE json('lease lost') END`,
+    )
+    .bind(lease.generation, lease.until);
+}
+
+async function holds(db: D1Database, lease: Lease): Promise<boolean> {
+  const row = await db
+    .prepare(
+      `SELECT 1 AS held FROM code_repos
+       WHERE generation = ?1 AND lease_until = ?2`,
+    )
+    .bind(lease.generation, lease.until)
+    .first<{ held: number }>();
+  return row !== null;
+}
+
+// Runs a writer's statements as one transaction behind its fence;
+// LeaseLost when the fence refused them.
+async function fenced(
+  db: D1Database,
+  lease: Lease,
+  statements: D1PreparedStatement[],
+): Promise<void> {
+  if (statements.length === 0) return;
+  try {
+    await db.batch([fence(db, lease), ...statements]);
+  } catch (error) {
+    if (!(await holds(db, lease))) throw new LeaseLost();
+    throw error;
+  }
 }
 
 export async function updateCodeState(
   db: D1Database,
-  generation: string,
+  lease: Lease,
   change: {
     readonly build?: string | null;
     readonly commit?: string | null;
@@ -209,8 +276,8 @@ export async function updateCodeState(
   },
   now: number,
 ): Promise<void> {
-  const sets: string[] = [`updated_at = ?2`];
-  const args: (string | number | null)[] = [generation, now];
+  const sets: string[] = [`updated_at = ?3`];
+  const args: (string | number | null)[] = [lease.generation, lease.until, now];
   const column = {
     build: "build",
     commit: "commit_oid",
@@ -226,19 +293,24 @@ export async function updateCodeState(
     args.push(typeof value === "boolean" ? (value ? 1 : 0) : value);
     sets.push(`${column[key]} = ?${args.length}`);
   }
-  await db
-    .prepare(`UPDATE code_repos SET ${sets.join(", ")} WHERE generation = ?1`)
+  const result = await db
+    .prepare(
+      `UPDATE code_repos SET ${sets.join(", ")}
+       WHERE generation = ?1 AND lease_until = ?2`,
+    )
     .bind(...args)
     .run();
+  if (result.meta.changes === 0) throw new LeaseLost();
 }
 
 // Files a build still has to read, replacing any listed already.
 export async function addPending(
   db: D1Database,
-  generation: string,
+  lease: Lease,
   build: string,
   files: readonly CodeFile[],
 ): Promise<void> {
+  const generation = lease.generation;
   const statements: D1PreparedStatement[] = [];
   for (let at = 0; at < files.length; at += ROWS_PER_INSERT) {
     const chunk = files.slice(at, at + ROWS_PER_INSERT);
@@ -261,7 +333,7 @@ export async function addPending(
   }
   // D1 runs a batch as one transaction; a few hundred statements at most.
   for (let at = 0; at < statements.length; at += 50)
-    await db.batch(statements.slice(at, at + 50));
+    await fenced(db, lease, statements.slice(at, at + 50));
 }
 
 export async function takePending(
@@ -285,11 +357,12 @@ export async function takePending(
 // a newer version since).
 export async function putCodeFiles(
   db: D1Database,
-  generation: string,
+  lease: Lease,
   build: string,
   files: readonly (CodeFile & { readonly content: string })[],
 ): Promise<void> {
   if (files.length === 0) return;
+  const generation = lease.generation;
   const statements = files.flatMap((file) => [
     db
       .prepare(
@@ -318,16 +391,17 @@ export async function putCodeFiles(
       )
       .bind(generation, build, file.path, file.oid),
   ]);
-  await db.batch(statements);
+  await fenced(db, lease, statements);
 }
 
 // Takes files out of a build, written or pending.
 export async function deleteCodeFiles(
   db: D1Database,
-  generation: string,
+  lease: Lease,
   build: string,
   paths: readonly string[],
 ): Promise<void> {
+  const generation = lease.generation;
   const statements = paths.flatMap((path) => [
     db
       .prepare(
@@ -349,17 +423,18 @@ export async function deleteCodeFiles(
       .bind(generation, build, path),
   ]);
   for (let at = 0; at < statements.length; at += 150)
-    await db.batch(statements.slice(at, at + 150));
+    await fenced(db, lease, statements.slice(at, at + 150));
 }
 
 // Removes a whole build: its text, its files and what it still waited for.
 export async function dropBuild(
   db: D1Database,
-  generation: string,
+  lease: Lease,
   build: string,
 ): Promise<void> {
+  const generation = lease.generation;
   await ensureSchema(db);
-  await db.batch([
+  await fenced(db, lease, [
     db
       .prepare(
         `DELETE FROM code_fts WHERE rowid IN (SELECT rowid FROM code_files
@@ -376,12 +451,15 @@ export async function dropBuild(
 }
 
 // Removes everything a repository incarnation has in the index.
+// A writer passes its lease (the repository has no branch to index); a
+// repository that is gone, or rows met by a search, need none.
 export async function dropCodeRepo(
   db: D1Database,
   generation: string,
+  lease?: Lease,
 ): Promise<void> {
   await ensureSchema(db);
-  await db.batch([
+  const statements = [
     db
       .prepare(
         `DELETE FROM code_fts WHERE rowid IN (SELECT rowid FROM code_files
@@ -393,7 +471,9 @@ export async function dropCodeRepo(
       .prepare(`DELETE FROM code_pending WHERE generation = ?1`)
       .bind(generation),
     db.prepare(`DELETE FROM code_repos WHERE generation = ?1`).bind(generation),
-  ]);
+  ];
+  if (lease === undefined) await db.batch(statements);
+  else await fenced(db, lease, statements);
 }
 
 export async function countFiles(
@@ -424,6 +504,8 @@ export async function searchCode(
   text: string,
   filter: {
     readonly generation?: string;
+    // Only while the repository's served build reflects this commit.
+    readonly commit?: string;
     // Only files under this directory.
     readonly under?: string;
     readonly owner?: string;
@@ -434,11 +516,21 @@ export async function searchCode(
   const match = literalQuery(text);
   if (match === null) return [];
   await ensureSchema(db);
-  const where = [`code_fts MATCH ?1`];
+  // Only a build that serves a commit and is not being changed in place,
+  // checked in the same statement that reads it.
+  const where = [
+    `code_fts MATCH ?1`,
+    `r.commit_oid IS NOT NULL`,
+    `(r.writing IS NOT r.build OR r.target = r.commit_oid)`,
+  ];
   const args: (string | number)[] = [match];
   if (filter.generation !== undefined) {
     args.push(filter.generation);
     where.push(`f.generation = ?${args.length}`);
+  }
+  if (filter.commit !== undefined) {
+    args.push(filter.commit);
+    where.push(`r.commit_oid = ?${args.length}`);
   }
   if (filter.owner !== undefined) {
     args.push(filter.owner);

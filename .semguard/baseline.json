@@ -4058,7 +4058,7 @@
     {
       "rule": "typescript/no-as-cast",
       "bindings": {
-        "E": "src/search/code.ts#updateCodeState~e14",
+        "E": "src/search/code.ts#updateCodeState~e17",
         "T": "src/search/code.ts#updateCodeState~t29"
       }
     },
@@ -4849,8 +4849,15 @@
     {
       "rule": "typescript/no-as-cast",
       "bindings": {
-        "E": "test/code-index.test.ts~f1~f2~f0~e28",
-        "T": "test/code-index.test.ts~f1~f2~f0~t4"
+        "E": "test/code-index.test.ts~f2~f2~f0~e19",
+        "T": "test/code-index.test.ts~f2~f2~f0~t0"
+      }
+    },
+    {
+      "rule": "typescript/no-as-cast",
+      "bindings": {
+        "E": "test/code-index.test.ts~f2~f3~f0~e28",
+        "T": "test/code-index.test.ts~f2~f3~f0~t4"
       }
     },
     {
@@ -8532,7 +8539,7 @@
     {
       "rule": "typescript/no-non-null-assertion",
       "bindings": {},
-      "count": 292
+      "count": 300
     },
     {
       "rule": "typescript/no-sleep-in-tests",
@@ -8638,7 +8645,7 @@
     {
       "rule": "typescript/sort-has-comparator",
       "bindings": {
-        "Call": "test/code-index.test.ts~f1~f2~e72"
+        "Call": "test/code-index.test.ts~f2~f3~e72"
       }
     },
     {

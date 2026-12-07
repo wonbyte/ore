@@ -76,12 +76,26 @@ warnings are reported. `.semguard/baseline.json` accepts the warnings the
 code had when semguard came in, so a check shows only new ones; one
 fixed drops out with `scripts/semguard.sh baseline`.
 
-`scripts/semguard.sh` downloads semguard's release binary for the
-platform (pinned to a version and to each archive's SHA-256) into
-`node_modules/.cache/semguard`, or uses a `semguard` on `PATH` at that
-version. Other arguments go to semguard: `scripts/semguard.sh query
+`scripts/semguard.sh` takes semguard from `scripts/tool.sh`, which
+downloads a tool's release binary for the platform (pinned to a version
+and to each archive's SHA-256) into `node_modules/.cache`, or uses one
+on `PATH` at that version. Other arguments go to semguard: `scripts/semguard.sh query
 '<datalog>'` tries a query, `scripts/semguard.sh facts --file <path>`
 shows what rules see.
+
+### Specs
+
+`npm run spock` (`scripts/spock.sh`, the step after `npm run semguard`)
+checks the specs in `specs/` with [spock](https://github.com/leostera/spock):
+each model of a spec is checked in every state it can reach, against what
+it expects. `specs/codeindex.spock` models the code index sync and the
+searches that read it (docs/how-it-works.md, "The code index"); its
+`fixed` model is the design as built and must hold, and each of its other
+models is the design without one of its safeguards and must fail on the
+invariant that safeguard keeps. A change to the sync or to how searches
+read the index changes the spec with it. `scripts/spock.sh check
+specs/codeindex.spock --model fixed` prints a shortest run to any
+violation.
 
 ## Deploying
 
