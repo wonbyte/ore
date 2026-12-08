@@ -6,7 +6,32 @@ import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Head, Router, UiSchema } from "effect/ui";
 import { Html, HtmlHead } from "effect/ui/html";
-import { CurrentUser } from "./api";
+import {
+  CommitChecksQuery,
+  CurrentSession,
+  CurrentUser,
+  GetBlob,
+  GetCommit,
+  GetIssue,
+  GetMergeQueue,
+  GetPull,
+  GetRepo,
+  GetStargazers,
+  GetSubscription,
+  GetTree,
+  IssueComments,
+  ItemTimeline,
+  ListBranches,
+  ListIssues,
+  ListPinnedIssues,
+  ListPulls,
+  PullReviews,
+  PullThreads,
+  RepoLabels,
+  RepoMilestones,
+  RepoSymbols,
+  RepoTemplates,
+} from "./api";
 import { SHORTCUTS } from "./shortcuts";
 import { ActivityPage } from "./pages/Activity";
 import { BlamePage } from "./pages/Blame";
@@ -68,6 +93,68 @@ import { RepoDeletePage, RepoSettingsPage } from "./pages/RepoSettings";
 import { TreePage } from "./pages/Repo";
 import { AppRoute } from "./routes";
 
+// The props of the pages most often opened, shared by the view and the
+// prefetch that loads their data when a link to them is hovered.
+type RouteOf<T extends AppRoute["_tag"]> = Extract<AppRoute, { _tag: T }>;
+const treeProps = (r: RouteOf<"Tree">) => ({
+  ...r.params,
+  ref: r.search.ref,
+  path: r.search.path ?? "",
+});
+const blobProps = (r: RouteOf<"Blob">) => ({
+  ...r.params,
+  ref: r.search.ref,
+  path: r.search.path ?? "",
+  symbol: r.search.symbol,
+  error: r.search.error,
+});
+const pullsProps = (r: RouteOf<"Pulls">) => ({
+  ...r.params,
+  state: r.search.state ?? "open",
+  before: r.search.before,
+  error: r.search.error,
+  // An empty filter field is no filter.
+  author: r.search.author?.trim() || undefined,
+  base: r.search.base?.trim() || undefined,
+});
+const pullProps = (r: RouteOf<"Pull">) => ({
+  ...r.params,
+  error: r.search.error,
+});
+const issuesProps = (r: RouteOf<"Issues">) => ({
+  ...r.params,
+  state: r.search.state ?? "open",
+  before: r.search.before,
+  error: r.search.error,
+  // An empty filter field is no filter.
+  // Label names as the API reads them: split on commas.
+  labels:
+    (r.search.labels ?? "")
+      .split(",")
+      .map((label) => label.trim())
+      .filter((label) => label !== "")
+      .join(",") || undefined,
+  assignee: r.search.assignee?.trim() || undefined,
+  author: r.search.author?.trim() || undefined,
+  milestone: r.search.milestone?.trim() || undefined,
+});
+const issueProps = (r: RouteOf<"Issue">) => ({
+  ...r.params,
+  error: r.search.error,
+});
+
+// Hovering, focusing or touching a link to one of these pages loads its
+// data, so following the link shows it at once.
+const PREFETCHED = AppRoute.subset([
+  "Tree",
+  "Blob",
+  "Pulls",
+  "Pull",
+  "Issues",
+  "Issue",
+  "Commit",
+]);
+
 export const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
 });
@@ -86,6 +173,15 @@ export const App = Html.component({
       Router.subscription(AppRoute, model.route, (route) =>
         AppMessage.ChangedRoute({ route }),
       ),
+      Router.prefetch(PREFETCHED, {
+        Tree: (r) => [Router.page(TreePage, treeProps(r))],
+        Blob: (r) => [Router.page(BlobPage, blobProps(r))],
+        Pulls: (r) => [Router.page(PullsPage, pullsProps(r))],
+        Pull: (r) => [Router.page(PullPage, pullProps(r))],
+        Issues: (r) => [Router.page(IssuesPage, issuesProps(r))],
+        Issue: (r) => [Router.page(IssuePage, issueProps(r))],
+        Commit: (r) => [Router.page(CommitPage, r.params)],
+      }),
     ],
     head: () => [
       Head.titleTemplate((title) => `${title} · ore`),
@@ -377,25 +473,9 @@ export const App = Html.component({
                 props: { ...r.params, ref: undefined, path: "" },
               }),
             Tree: (r) =>
-              TreePage(h, {
-                key: AppRoute.print(r),
-                props: {
-                  ...r.params,
-                  ref: r.search.ref,
-                  path: r.search.path ?? "",
-                },
-              }),
+              TreePage(h, { key: AppRoute.print(r), props: treeProps(r) }),
             Blob: (r) =>
-              BlobPage(h, {
-                key: AppRoute.print(r),
-                props: {
-                  ...r.params,
-                  ref: r.search.ref,
-                  path: r.search.path ?? "",
-                  symbol: r.search.symbol,
-                  error: r.search.error,
-                },
-              }),
+              BlobPage(h, { key: AppRoute.print(r), props: blobProps(r) }),
             Search: (r) =>
               SearchPage(h, {
                 key: AppRoute.print(r),
@@ -421,46 +501,19 @@ export const App = Html.component({
             Pulls: (r) =>
               PullsPage(h, {
                 key: AppRoute.printPath(r),
-                props: {
-                  ...r.params,
-                  state: r.search.state ?? "open",
-                  before: r.search.before,
-                  error: r.search.error,
-                  // An empty filter field is no filter.
-                  author: r.search.author?.trim() || undefined,
-                  base: r.search.base?.trim() || undefined,
-                },
+                props: pullsProps(r),
               }),
             Pull: (r) =>
-              PullPage(h, {
-                key: AppRoute.printPath(r),
-                props: { ...r.params, error: r.search.error },
-              }),
+              PullPage(h, { key: AppRoute.printPath(r), props: pullProps(r) }),
             Issues: (r) =>
               IssuesPage(h, {
                 key: AppRoute.printPath(r),
-                props: {
-                  ...r.params,
-                  state: r.search.state ?? "open",
-                  before: r.search.before,
-                  error: r.search.error,
-                  // An empty filter field is no filter.
-                  // Label names as the API reads them: split on commas.
-                  labels:
-                    (r.search.labels ?? "")
-                      .split(",")
-                      .map((label) => label.trim())
-                      .filter((label) => label !== "")
-                      .join(",") || undefined,
-                  assignee: r.search.assignee?.trim() || undefined,
-                  author: r.search.author?.trim() || undefined,
-                  milestone: r.search.milestone?.trim() || undefined,
-                },
+                props: issuesProps(r),
               }),
             Issue: (r) =>
               IssuePage(h, {
                 key: AppRoute.printPath(r),
-                props: { ...r.params, error: r.search.error },
+                props: issueProps(r),
               }),
             IssueEdit: (r) =>
               EditPage(h, {
@@ -723,7 +776,36 @@ export const App = Html.component({
         paletteDialog(h),
       ),
   })
-  .pipe(Component.provide(CurrentUser.layer));
+  .pipe(
+    Component.provide([
+      CurrentUser.layer,
+      // What the prefetched pages' queries read: a prefetch runs in the
+      // App's context, so they are provided here as well as on each page.
+      CurrentSession.layer,
+      GetBlob.layer,
+      GetRepo.layer,
+      GetStargazers.layer,
+      GetSubscription.layer,
+      GetTree.layer,
+      RepoSymbols.layer,
+      GetMergeQueue.layer,
+      GetPull.layer,
+      ItemTimeline.layer,
+      ListBranches.layer,
+      ListPulls.layer,
+      PullReviews.layer,
+      PullThreads.layer,
+      RepoTemplates.layer,
+      GetIssue.layer,
+      IssueComments.layer,
+      ListIssues.layer,
+      ListPinnedIssues.layer,
+      RepoLabels.layer,
+      RepoMilestones.layer,
+      CommitChecksQuery.layer,
+      GetCommit.layer,
+    ]),
+  );
 
 // The command palette Ctrl+K opens (ui/palette.ts), which fills the list
 // as the field is typed in. Its form keeps Enter from submitting.

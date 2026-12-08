@@ -25,6 +25,7 @@ import { credentialFrom } from "./auth/credentials";
 import { parsePat } from "./auth/pat";
 import { HttpError } from "./errors";
 import { isGatewayRequest, verifyGatewayRequest } from "./ssh/gateway";
+import { assetPath } from "./ui/assets";
 
 export type RateTier = "signin" | "token" | "anonymous";
 
@@ -175,7 +176,7 @@ export async function countRefusedToken(
 export function rateLimitedPage(headers: Headers): Response {
   headers.set("retry-after", String(RETRY_AFTER_SECONDS));
   return new Response(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Slow down · ore</title><link rel="stylesheet" href="/ui/style.css"></head><body><main><section class="blankslate"><h1>Slow down</h1><p class="muted">Too many requests came from your address in the last minute. Try again in a minute.</p></section></main></body></html>`,
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Slow down · ore</title><link rel="stylesheet" href="${assetPath("style.css")}"></head><body><main><section class="blankslate"><h1>Slow down</h1><p class="muted">Too many requests came from your address in the last minute. Try again in a minute.</p></section></main></body></html>`,
     { status: 429, headers },
   );
 }

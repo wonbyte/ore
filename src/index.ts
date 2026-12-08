@@ -37,6 +37,7 @@ import { handleGit, matchGitRoute } from "./git/proxy";
 import { errorResponse, requestIdFrom, withHeader } from "./http";
 import { requestLogger, type RequestLogger } from "./log";
 import { isPagePath, pageHeaders, renderPage } from "./ui/render";
+import { isVersionedAsset, serveVersionedAsset } from "./ui/assets";
 import { handleConnect } from "./ssh/container";
 import { siteOwner } from "./sites/host";
 import { serveSite } from "./sites/serve";
@@ -154,7 +155,11 @@ export default {
         site === null && oci === null && git === null
           ? matchLfsRoute(url.pathname)
           : null;
-      if (site !== null) {
+      if (site === null && isVersionedAsset(url.pathname)) {
+        // The UI's bundle and stylesheet under their version (src/ui/assets.ts).
+        route = "asset";
+        response = await serveVersionedAsset(request, url, env.ASSETS);
+      } else if (site !== null) {
         route = "site";
         response = await serveSite(request, url, site.owner, {
           env,

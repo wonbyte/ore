@@ -1,0 +1,5 @@
+{
+  "//": "The most bytes each file of the web UI may be, compressed as browsers fetch it (gzip -9; Brotli is smaller still). scripts/budget.mjs checks them after every build of the bundle; raise a limit only on purpose, in its own commit.",
+  "client.js": 262144,
+  "style.css": 24576
+}

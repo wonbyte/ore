@@ -9,6 +9,7 @@ import { HtmlServer } from "effect/ui/html";
 import { ApiFetch } from "./api";
 import { App } from "./App";
 import { AppRoute } from "./routes";
+import { assetPath } from "./assets";
 
 // The longest a render waits for the API. Whatever misses it renders its
 // loading state, and the browser fetches it after hydration.
@@ -152,13 +153,14 @@ export async function renderPage(
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="/ui/logo.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/ui/style.css">
+<link rel="stylesheet" href="${assetPath("style.css")}">
+<link rel="modulepreload" href="${assetPath("client.js")}">
 ${rendered.head}
 </head>
 <body ${rendered.bodyAttributes}>
 <div id="app">${rendered.html}</div>
 <script type="application/json" id="state">${HtmlServer.serializeState(rendered.state)}</script>
-<script type="module" src="/ui/client.js"></script>
+<script type="module" src="${assetPath("client.js")}"></script>
 </body>
 </html>`;
   return new Response(request.method === "HEAD" ? null : html, {
