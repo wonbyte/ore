@@ -66,7 +66,11 @@ const EXTENSIONS: Record<string, Language> = {
 function languageOf(path: string): Language {
   const dot = path.lastIndexOf(".");
   if (dot === -1 || dot < path.lastIndexOf("/")) return "other";
-  return EXTENSIONS[path.slice(dot + 1).toLowerCase()] ?? "other";
+  const extension = path.slice(dot + 1).toLowerCase();
+  // Own keys only: "constructor" is no language.
+  return Object.hasOwn(EXTENSIONS, extension)
+    ? (EXTENSIONS[extension] as Language)
+    : "other";
 }
 
 function escape(name: string): string {
@@ -80,14 +84,14 @@ type Shape = readonly [kind: string, pattern: string];
 const SHAPES: Record<Language, readonly Shape[]> = {
   js: [
     ["function", String.raw`\bfunction\s*\*?\s*§\s*[<(]`],
-    ["class", String.raw`\bclass\s+§\b`],
-    ["interface", String.raw`\binterface\s+§\b`],
+    ["class", String.raw`\bclass\s+§(?![A-Za-z0-9_$])`],
+    ["interface", String.raw`\binterface\s+§(?![A-Za-z0-9_$])`],
     ["type", String.raw`\btype\s+§\s*[=<]`],
-    ["enum", String.raw`\benum\s+§\b`],
-    ["namespace", String.raw`\b(?:namespace|module)\s+§\b`],
+    ["enum", String.raw`\benum\s+§(?![A-Za-z0-9_$])`],
+    ["namespace", String.raw`\b(?:namespace|module)\s+§(?![A-Za-z0-9_$])`],
     [
       "variable",
-      String.raw`^\s*(?:export\s+)?(?:declare\s+)?(?:const|let|var)\s+§\b`,
+      String.raw`^\s*(?:export\s+)?(?:declare\s+)?(?:const|let|var)\s+§(?![A-Za-z0-9_$])`,
     ],
     // A method or property function: `name(...) {` or `name = (...) =>`
     // at the start of a line, in a class or object literal.
@@ -102,25 +106,28 @@ const SHAPES: Record<Language, readonly Shape[]> = {
   ],
   python: [
     ["function", String.raw`^\s*(?:async\s+)?def\s+§\s*\(`],
-    ["class", String.raw`^\s*class\s+§\b`],
+    ["class", String.raw`^\s*class\s+§(?![A-Za-z0-9_$])`],
     ["variable", String.raw`^§\s*(?::[^=]+)?=(?!=)`],
   ],
   go: [
     ["function", String.raw`^func\s+(?:\([^)]*\)\s*)?§\s*[\[(]`],
-    ["type", String.raw`^\s*type\s+§\b`],
-    ["variable", String.raw`^\s*(?:var|const)\s+§\b`],
+    ["type", String.raw`^\s*type\s+§(?![A-Za-z0-9_$])`],
+    ["variable", String.raw`^\s*(?:var|const)\s+§(?![A-Za-z0-9_$])`],
   ],
   rust: [
     ["function", String.raw`\bfn\s+§\s*[<(]`],
-    ["type", String.raw`\b(?:struct|enum|union|trait|type)\s+§\b`],
-    ["module", String.raw`\bmod\s+§\b`],
+    [
+      "type",
+      String.raw`\b(?:struct|enum|union|trait|type)\s+§(?![A-Za-z0-9_$])`,
+    ],
+    ["module", String.raw`\bmod\s+§(?![A-Za-z0-9_$])`],
     ["variable", String.raw`\b(?:const|static)\s+(?:mut\s+)?§\s*:`],
-    ["macro", String.raw`\bmacro_rules!\s*§\b`],
+    ["macro", String.raw`\bmacro_rules!\s*§(?![A-Za-z0-9_$])`],
   ],
   other: [
     [
       "definition",
-      String.raw`\b(?:function|func|fn|def|defn|sub|proc|class|struct|interface|enum|trait|type|module|object|record)\s+§\b`,
+      String.raw`\b(?:function|func|fn|def|defn|sub|proc|class|struct|interface|enum|trait|type|module|object|record)\s+§(?![A-Za-z0-9_$])`,
     ],
   ],
 };
@@ -155,43 +162,69 @@ function excerpt(line: string): string {
     : trimmed;
 }
 
-// Where `name` is defined and used in `files` (each file's path and
-// text), in the order given. A use is the name as a whole word, case
-// kept: `foo` is not found in `foobar` or `Foo`.
+// Where `name` is defined and used, collected from files given a batch
+// at a time (each file's path and text), so a caller holds only the lines
+// found, not the files. A use is the name as a whole word, case kept:
+// `foo` is not found in `foobar` or `Foo`.
+export class SymbolCollector {
+  private readonly word: RegExp;
+  private readonly definitions: Definition[] = [];
+  private readonly references: SymbolLine[] = [];
+  private truncated = false;
+
+  constructor(private readonly name: string) {
+    this.word = new RegExp(
+      `(?<![A-Za-z0-9_$])${escape(name)}(?![A-Za-z0-9_$])`,
+    );
+  }
+
+  add(
+    files: Iterable<{ readonly path: string; readonly content: string }>,
+  ): void {
+    for (const { path, content } of files) {
+      if (!content.includes(this.name)) continue;
+      const shapes = compile(languageOf(path), this.name);
+      const lines = content.split("\n");
+      let inFile = 0;
+      for (let index = 0; index < lines.length; index += 1) {
+        const line = lines[index] as string;
+        if (!this.word.test(line)) continue;
+        const kind = shapes.find(([, pattern]) => pattern.test(line))?.[0];
+        const entry = { path, line: index + 1, text: excerpt(line) };
+        if (kind !== undefined) {
+          if (this.definitions.length < MAX_DEFINITIONS)
+            this.definitions.push({ ...entry, kind });
+          else this.truncated = true;
+          continue;
+        }
+        if (
+          inFile >= MAX_REFERENCES_PER_FILE ||
+          this.references.length >= MAX_REFERENCES
+        ) {
+          this.truncated = true;
+          continue;
+        }
+        inFile += 1;
+        this.references.push(entry);
+      }
+    }
+  }
+
+  // `more`: some files holding the name were not given.
+  result(more = false): SymbolMatches {
+    return {
+      definitions: [...this.definitions],
+      references: [...this.references],
+      truncated: this.truncated || more,
+    };
+  }
+}
+
 export function findSymbol(
   files: Iterable<{ readonly path: string; readonly content: string }>,
   name: string,
 ): SymbolMatches {
-  const word = new RegExp(`(?<![A-Za-z0-9_$])${escape(name)}(?![A-Za-z0-9_$])`);
-  const definitions: Definition[] = [];
-  const references: SymbolLine[] = [];
-  let truncated = false;
-  for (const { path, content } of files) {
-    if (!content.includes(name)) continue;
-    const shapes = compile(languageOf(path), name);
-    const lines = content.split("\n");
-    let inFile = 0;
-    for (let index = 0; index < lines.length; index += 1) {
-      const line = lines[index] as string;
-      if (!word.test(line)) continue;
-      const kind = shapes.find(([, pattern]) => pattern.test(line))?.[0];
-      const entry = { path, line: index + 1, text: excerpt(line) };
-      if (kind !== undefined) {
-        if (definitions.length < MAX_DEFINITIONS)
-          definitions.push({ ...entry, kind });
-        else truncated = true;
-        continue;
-      }
-      if (
-        inFile >= MAX_REFERENCES_PER_FILE ||
-        references.length >= MAX_REFERENCES
-      ) {
-        truncated = true;
-        continue;
-      }
-      inFile += 1;
-      references.push(entry);
-    }
-  }
-  return { definitions, references, truncated };
+  const collector = new SymbolCollector(name);
+  collector.add(files);
+  return collector.result();
 }

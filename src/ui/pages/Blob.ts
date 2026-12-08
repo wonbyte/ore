@@ -33,14 +33,20 @@ function navigable<Msg>(
   tokens: readonly Token[],
   symbolHref: (name: string) => string,
 ) {
-  return tokens.map((token) =>
-    (token.kind === "function" || token.kind === "type") && isSymbol(token.text)
+  return tokens.map((token) => {
+    if (token.kind !== "function" && token.kind !== "type")
+      return codeTokens(h, [token])[0];
+    // A Rust macro call is marked with its `!`; the macro is the name.
+    const symbol = token.text.endsWith("!")
+      ? token.text.slice(0, -1)
+      : token.text;
+    return isSymbol(symbol)
       ? h.a
           .class(`tok-${token.kind}`, "sym")
-          .attr("href", symbolHref(token.text))
+          .attr("href", symbolHref(symbol))
           .children(token.text)
-      : codeTokens(h, [token])[0],
-  );
+      : codeTokens(h, [token])[0];
+  });
 }
 
 // A text file's lines, each with a link to itself (#L<n>), which the

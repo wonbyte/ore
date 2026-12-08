@@ -108,6 +108,21 @@ describe("findSymbol", () => {
     expect(found.truncated).toBe(true);
   });
 
+  it("finds names ending in $ and survives odd extensions", () => {
+    expect(
+      definitionKind("a.ts", "export const state$ = new Subject();", "state$"),
+    ).toBe("variable");
+    expect(definitionKind("a.ts", "class Store$ {", "Store$")).toBe("class");
+    // An extension that is an Object.prototype key is no language.
+    expect(
+      findSymbol(
+        [{ path: "lib/x.constructor", content: "class parseRef {}\nparseRef" }],
+        "parseRef",
+      ).definitions,
+    ).toHaveLength(1);
+    expect(definitionKind("x.__proto__", "parseRef()", "parseRef")).toBeNull();
+  });
+
   it("takes identifiers of three to a hundred characters", () => {
     expect(isSymbol("abc")).toBe(true);
     expect(isSymbol("$store")).toBe(true);
@@ -165,6 +180,12 @@ describe("GET /api/repos/:owner/:name/symbols", () => {
             path: "src/load.ts",
             content: text(
               `export function ${fn}(id: string) {\n  return id;\n}\n`,
+            ),
+          },
+          {
+            path: "src/lib.rs",
+            content: text(
+              "macro_rules! shout_it { () => {} }\nfn run() { shout_it!(); }\n",
             ),
           },
           {
@@ -227,5 +248,11 @@ describe("GET /api/repos/:owner/:name/symbols", () => {
     expect(html).toContain(`symbol=${fn}`);
     expect(html).toContain("src/load.ts");
     expect(html).toContain("Definition");
+    // A Rust macro call links to the macro's name, without its `!`.
+    const rust = await (
+      await call("GET", `/${repo}/blob?path=src/lib.rs`)
+    ).text();
+    expect(rust).toContain('symbol=shout_it"');
+    expect(rust).toContain(">shout_it!</a>");
   });
 });

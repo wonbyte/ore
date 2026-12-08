@@ -10,8 +10,12 @@ import { HttpError } from "../errors";
 import { json } from "../http";
 import { requestCodeIndex } from "../events/codeindex";
 import { log } from "../log";
-import { getCodeState, searchCode, type CodeRow } from "../search/code";
-import { findSymbol, isSymbol, type SymbolMatches } from "../search/symbols";
+import { getCodeState, searchCode } from "../search/code";
+import {
+  isSymbol,
+  SymbolCollector,
+  type SymbolMatches,
+} from "../search/symbols";
 import { resolve, type Resolved } from "./browse";
 import { loadRepo, type ApiHandler } from "./handlers";
 import { withArtifacts } from "./pulls";
@@ -56,7 +60,9 @@ export const symbols: ApiHandler = async (context) => {
   try {
     const state = await getCodeState(db, repo.generation);
     if (indexServes(state, at.commit)) {
-      const rows: CodeRow[] = [];
+      // Each page is scanned and let go: only the lines found are kept.
+      const collector = new SymbolCollector(name);
+      let read = 0;
       let more = false;
       for (;;) {
         // Each page reads only while the build still serves this commit.
@@ -64,28 +70,37 @@ export const symbols: ApiHandler = async (context) => {
           db,
           name,
           { generation: repo.generation, commit: at.commit },
-          rows.length,
+          read,
           BATCH,
         );
-        rows.push(...page);
+        read += page.length;
+        collector.add(page);
         if (page.length < BATCH) break;
-        if (rows.length >= MAX_FILES) {
-          more = true;
+        if (read >= MAX_FILES) {
+          // Past the bound only if another file holds the name.
+          more =
+            (
+              await searchCode(
+                db,
+                name,
+                { generation: repo.generation, commit: at.commit },
+                read,
+                1,
+              )
+            ).length > 0;
           break;
         }
       }
       // A page cut short because a sync began changing the build may have
       // missed files: answered as not indexed rather than incomplete.
       const after = await getCodeState(db, repo.generation);
-      if (indexServes(after, at.commit)) {
-        const found = findSymbol(rows, name);
-        return answer(true, {
-          ...found,
-          truncated: found.truncated || more,
-        });
-      }
+      if (after !== null && indexServes(after, at.commit))
+        // The index itself left files out (too many, or too large to
+        // hold their text): a definition may be among them.
+        return answer(true, collector.result(more || after.truncated));
     }
     if (
+      at.branch &&
       at.ref === repo.defaultBranch &&
       indexBehind(state, at.commit, Date.now())
     )
