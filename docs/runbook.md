@@ -36,6 +36,13 @@ host of `wonbyte.dev`. Three pieces make that, besides the
    `*.wonbyte.dev` certificate covers one level, which is why an owner's
    name must be one DNS label.
 
+**Sites are off in production for now**: `SITES_DOMAIN` is unset and the
+wildcard DNS record does not exist, because a site's scripts would share
+ore's registrable domain (one could flood `wonbyte.dev` with cookies and
+lock visitors out of ore). The route and the routes with no Worker are in
+place. Turning sites on means setting `SITES_DOMAIN` and adding the record,
+or better, serving them from a domain of their own.
+
 To turn sites off in an emergency, delete the wildcard DNS record: no
 site host resolves, and nothing else changes.
 
