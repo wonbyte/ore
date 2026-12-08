@@ -45,6 +45,7 @@ import {
   type EmailSettings,
   type SshKeyClaim,
   type DeployKeyRecord,
+  type DrillReport,
   type NpmPackageRecord,
   type OciImageRecord,
   type OciUploadRecord,
@@ -330,6 +331,22 @@ export class Catalog {
       // Same kind: a previous attempt reserved it; carry on and let the
       // profile's create-only write decide.
     }
+  }
+
+  // ---- backup drill -----------------------------------------------------
+  //
+  // One record, the last drill's report, written whole by the daily
+  // maintenance (src/backup/drill.ts).
+
+  async getDrillReport(): Promise<DrillReport | null> {
+    return (
+      parse<DrillReport>(await this.#db.get(keys.backupDrill()))?.value ?? null
+    );
+  }
+
+  async putDrillReport(report: DrillReport): Promise<void> {
+    // Last writer wins: a report replaces the one before it whole.
+    await this.#db.put(keys.backupDrill(), JSON.stringify(report));
   }
 
   // ---- invitations ------------------------------------------------------

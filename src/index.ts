@@ -32,6 +32,9 @@ import {
 } from "./events/codeindex";
 import { HttpError, isHttpError } from "./errors";
 import { startRunsForPushes } from "./ci/trigger";
+import { snapshotsAfterPushes } from "./backup/git";
+import { isMaintenanceMinute, runBackupMaintenance } from "./backup/drill";
+import { isPushEvent } from "./events/push";
 import { handleLfs, matchLfsRoute } from "./git/lfs";
 import { handleGit, matchGitRoute } from "./git/proxy";
 import { errorResponse, requestIdFrom, withHeader } from "./http";
@@ -277,6 +280,12 @@ export default {
           await recordContributions(env, catalog, events);
           await deliverEvents(env, catalog, events);
           await autoMergeAfterEvents(env, catalog, logger, ctx, events);
+          await snapshotsAfterPushes(
+            env.ARTIFACTS,
+            (owner, name) => catalog.getRepo(owner, name),
+            events.filter(isPushEvent),
+            logger,
+          );
         },
         mailSetup(env),
       );
@@ -301,10 +310,14 @@ export default {
     }
   },
 
-  // Every minute (wrangler.jsonc): pull requests waiting to auto-merge.
-  async scheduled(_controller, env, ctx): Promise<void> {
+  // Every minute (wrangler.jsonc): pull requests waiting to auto-merge,
+  // and once a day the backup maintenance (src/backup/drill.ts).
+  async scheduled(controller, env, ctx): Promise<void> {
     const catalog = catalogFor(env, "cron");
     const logger = requestLogger(crypto.randomUUID());
     await sweepAutoMerges(env, catalog, logger, ctx);
+    // Once a day: old snapshots go and a restore drill runs.
+    if (isMaintenanceMinute(new Date(controller.scheduledTime)))
+      await runBackupMaintenance({ env, ctx, logger }, catalog);
   },
 } satisfies ExportedHandler<Env, unknown>;

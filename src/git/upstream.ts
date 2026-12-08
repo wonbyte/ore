@@ -13,6 +13,10 @@ import { emptyPackfile } from "./pack";
 import { parsePushReport, type RefCommand } from "./receive";
 import { isValidOid } from "./refs";
 
+// What reaching a repository's storage needs: its Artifacts name and
+// remote. A catalog repository has them, and so does a backup snapshot.
+export type RepoStorage = Pick<RepoRecord, "artifactsName" | "artifactsRemote">;
+
 export interface UpstreamDeps {
   readonly env: Env;
   readonly ctx: ExecutionContext;
@@ -36,7 +40,7 @@ export async function upstreamToken(
 export async function upstreamFetch(
   url: string,
   init: RequestInit,
-  repo: RepoRecord,
+  repo: RepoStorage,
   deps: UpstreamDeps,
 ): Promise<Response> {
   let upstream: Response;
@@ -95,7 +99,7 @@ export const MAX_LS_REFS_BYTES = 4 * 1024 * 1024;
 // "refs/tags/v1", "HEAD") with protocol v2 ls-refs, peeling annotated tags
 // and resolving symbolic refs. Sorted by name, as git sends them.
 export async function listRefs(
-  repo: RepoRecord,
+  repo: RepoStorage,
   token: string,
   prefixes: readonly string[],
   deps: UpstreamDeps,

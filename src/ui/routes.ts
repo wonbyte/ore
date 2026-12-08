@@ -141,6 +141,8 @@ export const AppRoute = Route.union({
       ),
     },
   }),
+  // ore's status (src/status.ts).
+  Status: Route.make("/status"),
   // Search across ore (src/api/sitesearch.ts).
   SiteSearch: Route.make("/search", {
     search: {

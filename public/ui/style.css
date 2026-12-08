@@ -2886,6 +2886,75 @@ kbd {
   padding: 0 1.5rem 2rem;
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  gap: 1rem;
+}
+.site-footer > a {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+/* The status page (src/ui/pages/Status.ts). */
+.status-page {
+  max-width: 48rem;
+}
+.status-operational {
+  --state: var(--open);
+}
+.status-degraded {
+  --state: var(--warn);
+}
+.status-down {
+  --state: var(--danger);
+}
+.status-pending {
+  --state: var(--subtle);
+}
+.status-dot {
+  width: 0.625rem;
+  height: 0.625rem;
+  border-radius: 50%;
+  background: var(--state);
+  flex: none;
+}
+.status-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 1rem 1.25rem;
+  margin: 1rem 0 1.5rem;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--state);
+  border-radius: var(--radius);
+  background: var(--panel);
+  font-size: 1.125rem;
+}
+.status-banner .muted {
+  margin-left: auto;
+}
+.status-parts > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.status-part p {
+  margin: 0.15rem 0 0;
+}
+.status-reading {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex: none;
+}
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--state);
 }
 /* Only with the script that handles the keys. */
 .kbd-hint {

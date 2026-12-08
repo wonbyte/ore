@@ -7,6 +7,7 @@
 import { Context, Effect, Layer, Schema } from "effect";
 import { Query } from "effect/ui";
 import {
+  StatusReport,
   ApiError,
   AuthProviders,
   Symbols,
@@ -1765,6 +1766,20 @@ export class ListExplore extends Query.Service<ListExplore>()(
           `/explore${query({ topic, page: page?.toString() })}`,
           Explored,
         );
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// ore's status: refreshed by the page every 30 seconds while open.
+export class GetStatus extends Query.Service<GetStatus>()("ore/GetStatus", {
+  success: StatusReport,
+  error: ApiError,
+  staleTime: "15 seconds",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return () => ore.get("/status", StatusReport);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

@@ -7,6 +7,7 @@
 
 import { rulesDigest } from "../ui/digest";
 import { purgeLfs } from "../git/lfs";
+import { deletedSnapshotName, snapshotBeforeDelete } from "../backup/git";
 import {
   artifactsErrorCode,
   errorMessage,
@@ -1695,13 +1696,24 @@ async function moveRepo(
 export const deleteRepo: ApiHandler = async (context) => {
   const access = await loadRepo(context, "admin", true, true);
   const { repo } = access;
-  if (repo.state !== "deleting") {
+  // A snapshot of its last state first (src/backup/git.ts), named in the
+  // tombstone, so a retried delete waits for the same one.
+  const snapshot =
+    repo.deletingSnapshot ??
+    deletedSnapshotName(repo.artifactsName, new Date());
+  if (repo.state !== "deleting" || repo.deletingSnapshot === undefined) {
     await context.catalog.updateRepo(repo, (current) => {
       if (current.generation !== repo.generation)
         throw new HttpError("not_found", "repository not found");
-      return { ...current, state: "deleting" };
+      return { ...current, state: "deleting", deletingSnapshot: snapshot };
     });
   }
+  await snapshotBeforeDelete(
+    context.env.ARTIFACTS,
+    repo.artifactsName,
+    context.logger,
+    snapshot,
+  );
   const object = context.env.REPO_OBJECT.getByName(repo.artifactsName);
   await object.clearTokens();
   // A repository re-created under the name gets the same object; it must

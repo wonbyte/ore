@@ -74,6 +74,7 @@ import {
 } from "./pages/Discussions";
 import { StargazersPage, StarsPage } from "./pages/Stars";
 import { ExplorePage } from "./pages/Explore";
+import { StatusPage } from "./pages/Status";
 import {
   GistEditPage,
   GistPage,
@@ -354,6 +355,7 @@ export const App = Html.component({
                 key: AppRoute.print(r),
                 props: { topic: r.search.topic, page: r.search.page },
               }),
+            Status: () => StatusPage(h, { key: "status", props: {} }),
             SiteSearch: (r) =>
               SiteSearchPage(h, {
                 key: AppRoute.print(r),
@@ -765,6 +767,7 @@ export const App = Html.component({
           }),
         ),
         h.footer.class("site-footer").children(
+          h.a.attr("href", AppRoute.Status.href()).children("Status"),
           // Shown once the script runs, which is what handles the keys.
           h.button
             .class("quiet", "kbd-hint")
