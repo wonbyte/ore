@@ -15,7 +15,7 @@ import { StrataClient } from "../src/catalog/stratadb";
 import { reportRunFinished } from "../src/ci/callback";
 import { parseCiConfig, queueSteps, stepsFor } from "../src/ci/config";
 import type { CiStartRequest } from "../src/ci/contract";
-import { refAllowed } from "../src/ci/environments";
+import { gate, refAllowed } from "../src/ci/environments";
 import { open, runSecretsContext } from "../src/ci/sealed";
 import { requestLogger } from "../src/log";
 import {
@@ -281,7 +281,14 @@ describe("deployments", () => {
     expect(run.error).toBe(
       "the environment production takes deployments only from main",
     );
-    expect(await deployments(owner, owner.login, name)).toEqual([]);
+    // The attempt is in the history, not started.
+    expect(await deployments(owner, owner.login, name)).toEqual([
+      expect.objectContaining({
+        state: "error",
+        error: "the environment production takes deployments only from main",
+      }),
+    ]);
+    expect(await started(head.oid)).toEqual([]);
   });
 
   it("never start once rejected", async () => {
@@ -536,5 +543,145 @@ describe("the environments page's forms", () => {
       `/${owner.login}/${name}/environments?done=approved`,
     );
     expect((await started(head.oid)).length).toBe(1);
+  });
+});
+
+describe("deployments, guarded", () => {
+  const held = async (user: TestUser, owner: string, name: string) =>
+    (
+      await waitFor(async () => {
+        const list = await deployments(user, owner, name);
+        return list.length > 0 ? list : undefined;
+      })
+    )[0]!;
+
+  it("never come from a fork pull request's head", async () => {
+    const { owner, name } = await setUp({});
+    const repo = (await catalog.getRepo(owner.login, name))!;
+    const steps = [
+      {
+        name: "deploy",
+        run: "x",
+        timeoutMinutes: 5,
+        environment: "production",
+      },
+    ];
+    expect(await gate(catalog, repo, steps, "refs/pull/3/head", true)).toEqual({
+      kind: "refused",
+      error:
+        "only branches and tags deploy to environments (production), not refs/pull/3/head",
+    });
+  });
+
+  it("may be named like an object's own members", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const head = await commitWith(
+      JSON.stringify({
+        steps: [{ name: "deploy", run: "x", environment: "constructor" }],
+      }),
+      "constructor",
+    );
+    await push(owner, owner.login, name, "refs/heads/main", head);
+    await waitFor(async () => (await started(head.oid))[0]);
+    expect((await deployments(owner, owner.login, name))[0]).toMatchObject({
+      environment: "constructor",
+      state: "started",
+    });
+  });
+
+  it("are not approved with a read-only token, nor re-run once started", async () => {
+    const { owner, writer, reviewer, name, path } = await setUp({});
+    const head = await DEPLOYING("read token");
+    await push(writer, owner.login, name, "refs/heads/main", head);
+    const deployment = await held(writer, owner.login, name);
+    const minted = await call("POST", "/api/user/tokens", {
+      token: reviewer.token,
+      body: { label: "dash", scope: "read", expiresInDays: 30 },
+    });
+    const { token } = (await minted.json()) as { token: string };
+    expect(
+      (
+        await call("POST", `${path}/deployments/${deployment.id}/approve`, {
+          token,
+        })
+      ).status,
+    ).toBe(403);
+    const approved = (await (
+      await call("POST", `${path}/deployments/${deployment.id}/approve`, {
+        token: reviewer.token,
+      })
+    ).json()) as { run: CiRunRecord };
+    const rerun = await call(
+      "POST",
+      `${path}/ci/runs/${approved.run.id}/rerun`,
+      { token: writer.token },
+    );
+    expect(rerun.status).toBe(422);
+  });
+
+  it("can be rejected by an admin who reviews nothing", async () => {
+    const { owner, writer, name, path } = await setUp({});
+    const head = await DEPLOYING("admin reject");
+    await push(writer, owner.login, name, "refs/heads/main", head);
+    const deployment = await held(writer, owner.login, name);
+    expect(
+      (
+        await call("POST", `${path}/deployments/${deployment.id}/approve`, {
+          token: owner.token,
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await call("POST", `${path}/deployments/${deployment.id}/reject`, {
+          token: owner.token,
+        })
+      ).status,
+    ).toBe(200);
+  });
+
+  it("don't ask a reviewer when the run's secrets would refuse it", async () => {
+    const { owner, writer, name } = await setUp({});
+    // An env-less step with a repository secret, on an unprotected branch.
+    const head = await commitWith(
+      JSON.stringify({
+        steps: [
+          { name: "publish", run: "x", secrets: ["NPM_TOKEN"] },
+          { name: "deploy", run: "y", environment: "production" },
+        ],
+      }),
+      "secret precheck",
+    );
+    await push(writer, owner.login, name, "refs/heads/topic", head);
+    const deployment = await held(writer, owner.login, name);
+    expect(deployment.state).toBe("error");
+    expect(deployment.error).toMatch(/^steps use secrets \(NPM_TOKEN\)/);
+  });
+
+  it("wait for at most ten runs at once, never trimmed", async () => {
+    const { owner, writer, name, path } = await setUp({});
+    const head = await DEPLOYING("many waiting");
+    await push(writer, owner.login, name, "refs/heads/main", head);
+    await held(writer, owner.login, name);
+    for (let i = 0; i < 9; i++)
+      expect(
+        (
+          await call("POST", `${path}/ci/runs`, {
+            token: writer.token,
+            body: { ref: "main" },
+          })
+        ).status,
+      ).toBe(202);
+    const full = await call("POST", `${path}/ci/runs`, {
+      token: writer.token,
+      body: { ref: "main" },
+    });
+    expect(full.status).toBe(422);
+    expect(((await full.json()) as { reason: string }).reason).toMatch(
+      /^10 runs already wait/,
+    );
+    const list = await deployments(writer, owner.login, name);
+    expect(list.filter((entry) => entry.state === "waiting").length).toBe(10);
   });
 });

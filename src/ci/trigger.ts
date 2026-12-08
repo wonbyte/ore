@@ -7,10 +7,11 @@
 
 import { httpErrorForArtifacts } from "../artifacts/errors";
 import type { Catalog } from "../catalog/catalog";
-import type {
-  CiRunRecord,
-  DeploymentRequest,
-  RepoRecord,
+import {
+  MAX_WAITING_DEPLOYMENTS,
+  type CiRunRecord,
+  type DeploymentRequest,
+  type RepoRecord,
 } from "../catalog/model";
 import type { PushEvent } from "../events/push";
 import { HttpError } from "../errors";
@@ -32,14 +33,16 @@ import {
   withInputs,
 } from "./inputs";
 import {
+  environmentsOf,
   gate,
+  hold,
   newDeployments,
   recordStarted,
   waitingRun,
 } from "./environments";
 import { startMirror } from "./mirror";
 import { planSteps } from "./plan";
-import { sealRunSecrets, secretNamesOf } from "./secrets";
+import { planRunSecrets, sealRunSecrets, secretNamesOf } from "./secrets";
 
 export interface RunRequest {
   readonly sha: string;
@@ -133,9 +136,12 @@ export async function startRun(
   } catch (error) {
     throw httpErrorForArtifacts(error, logger);
   }
-  // A push to the default branch says which schedules it now has.
+  // A push to the default branch says which schedules it now has (not an
+  // approved run of a held push: the branch may have moved on since).
   const defaultPush =
-    run.trigger === "push" && run.ref === `refs/heads/${repo.defaultBranch}`;
+    run.trigger === "push" &&
+    run.approved === undefined &&
+    run.ref === `refs/heads/${repo.defaultBranch}`;
   if (text === null) {
     if (defaultPush) await recordSchedules(catalog, logger, repo, [], run);
     return { kind: "no_config" };
@@ -235,45 +241,58 @@ export async function startRun(
     run.ref,
     run.approved !== undefined,
   );
-  if (verdict.kind === "refused") {
-    const record: CiRunRecord = {
-      ...recordBase,
-      id: null,
-      error: verdict.error,
-    };
-    await save(record);
-    return { kind: "invalid", record };
-  }
+  const names = environmentsOf(runSteps);
   const deployBase = { ref: run.ref, sha: run.sha, by: run.by };
   const request: DeploymentRequest = {
+    environments: names,
     trigger: run.trigger === "push" ? "push" : "api",
     ...(run.inputs !== undefined ? { inputs: run.inputs } : {}),
     ...(run.key !== undefined ? { key: run.key } : {}),
     ...(run.byAdmin === true ? { byAdmin: true } : {}),
   };
+  // Every attempt to deploy is in the history, started or not.
+  const deployed = (outcome: { run: string } | { error: string }) =>
+    recordStarted(
+      catalog,
+      repo,
+      run.approved,
+      names,
+      deployBase,
+      request,
+      outcome,
+    );
+  const refuse = async (error: string): Promise<RunOutcome> => {
+    const record: CiRunRecord = { ...recordBase, id: null, error };
+    await save(record);
+    await deployed({ error });
+    return { kind: "invalid", record };
+  };
+  if (verdict.kind === "refused") return refuse(verdict.error);
   if (verdict.kind === "review") {
-    const held = newDeployments(verdict.names, deployBase, "waiting", request);
-    await catalog.updateDeployments(repo, (current) => [...held, ...current]);
+    // A run its secrets would refuse never asks a reviewer.
+    const plan = await planRunSecrets(
+      catalog,
+      repo,
+      runSteps,
+      run.ref,
+      verdict.environments,
+    );
+    if (!plan.ok) return refuse(plan.error);
+    const held = newDeployments(names, deployBase, "waiting", request);
+    if (!(await hold(catalog, repo, held)))
+      return refuse(
+        `${MAX_WAITING_DEPLOYMENTS} runs already wait for a deployment's approval: approve or reject some first`,
+      );
     const record = waitingRun(recordBase, held[0]!.group);
     await catalog.recordCiRun(repo, record);
     logger.info("ci.run_waiting", {
       owner: repo.owner,
       repo: repo.name,
       ref: run.ref,
-      environments: verdict.names.join(","),
+      environments: names.join(","),
     });
     return { kind: "waiting", record };
   }
-  const deployed = (outcome: { run: string } | { error: string }) =>
-    recordStarted(
-      catalog,
-      repo,
-      run.approved,
-      verdict.names,
-      deployBase,
-      request,
-      outcome,
-    );
 
   const secrets = await sealRunSecrets(
     catalog,
@@ -284,16 +303,7 @@ export async function startRun(
     run.sha,
     verdict.environments,
   );
-  if (!secrets.ok) {
-    const record: CiRunRecord = {
-      ...recordBase,
-      id: null,
-      error: secrets.error,
-    };
-    await save(record);
-    await deployed({ error: secrets.error });
-    return { kind: "invalid", record };
-  }
+  if (!secrets.ok) return refuse(secrets.error);
 
   try {
     const started = await new CiClient(env.CI).start({

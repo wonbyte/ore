@@ -43,6 +43,8 @@ import {
   type DeploymentRecord,
   type EnvironmentConfig,
   type EnvironmentIndex,
+  environmentOf,
+  isPendingDeployment,
   type GithubLink,
   type InviteRecord,
   type EmailSettings,
@@ -2283,7 +2285,7 @@ export class Catalog {
       if (meta.value.archived !== undefined) throw archivedError();
       const index = parse<EnvironmentIndex>(rawIndex);
       const current = index?.value ?? {};
-      const existing = current[name];
+      const existing = environmentOf(current, name);
       if (
         existing === undefined &&
         Object.keys(current).length >= MAX_ENVIRONMENTS
@@ -2322,7 +2324,8 @@ export class Catalog {
     return withRetry(RETRIES, async () => {
       const indexKey = keys.repoEnvironments(repo);
       const index = parse<EnvironmentIndex>(await this.#db.get(indexKey));
-      const existing = index?.value[name];
+      const existing =
+        index === null ? undefined : environmentOf(index.value, name);
       if (index === null || existing === undefined) return false;
       const { [name]: _removed, ...rest } = index.value;
       await this.#db.commit(
@@ -2382,7 +2385,8 @@ export class Catalog {
         throw new HttpError("not_found", "repository not found");
       if (meta.value.archived !== undefined) throw archivedError();
       const index = parse<EnvironmentIndex>(rawIndex);
-      const config = index?.value[environment];
+      const config =
+        index === null ? undefined : environmentOf(index.value, environment);
       if (index === null || config === undefined)
         throw new HttpError("not_found", "environment not found");
       if (
@@ -2428,7 +2432,8 @@ export class Catalog {
     return withRetry(RETRIES, async () => {
       const indexKey = keys.repoEnvironments(repo);
       const index = parse<EnvironmentIndex>(await this.#db.get(indexKey));
-      const config = index?.value[environment];
+      const config =
+        index === null ? undefined : environmentOf(index.value, environment);
       if (
         index === null ||
         config === undefined ||
@@ -2489,12 +2494,19 @@ export class Catalog {
       const current = history?.value ?? [];
       const changed = change(current);
       if (changed === null) return current;
-      const next = changed.slice(0, MAX_DEPLOYMENT_RECORDS);
-      while (
-        next.length > 1 &&
-        byteLength(JSON.stringify(next)) > MAX_DEPLOYMENT_HISTORY_BYTES
-      )
-        next.pop();
+      // The oldest settled entries go first; a pending one (a run held for
+      // approval) never does, so no group loses part of itself.
+      const next = [...changed];
+      const tooBig = () =>
+        next.length > MAX_DEPLOYMENT_RECORDS ||
+        byteLength(JSON.stringify(next)) > MAX_DEPLOYMENT_HISTORY_BYTES;
+      while (tooBig()) {
+        const oldest = next.findLastIndex(
+          (entry) => !isPendingDeployment(entry),
+        );
+        if (oldest === -1) break;
+        next.splice(oldest, 1);
+      }
       await this.#db.commit(
         [
           { key: metaKey, version: meta.version },
@@ -2530,10 +2542,16 @@ export class Catalog {
         return;
       const existing = runs?.value ?? [];
       const at = existing.findIndex((entry) => entry.waiting === group);
-      const next =
-        at === -1
+      // A run ore-ci already had (recorded by another start of the same
+      // commit) is not listed twice: the waiting entry just goes.
+      const duplicate =
+        run.id !== null && existing.some((entry) => entry.id === run.id);
+      const next = duplicate
+        ? existing.filter((_, index) => index !== at)
+        : at === -1
           ? trimRuns([run, ...existing])
           : existing.map((entry, index) => (index === at ? run : entry));
+      if (duplicate && at === -1) return;
       await this.#db.commit(
         [
           { key: metaKey, version: meta.version },

@@ -373,8 +373,21 @@ export interface CiRunRecord {
 }
 
 // A repository's deployment environments, by name (src/ci/environments.ts).
+// Read with environmentOf: a name may be "constructor" or "toString".
 export interface EnvironmentIndex {
   readonly [name: string]: EnvironmentConfig;
+}
+
+export function environmentOf(
+  index: EnvironmentIndex,
+  name: string,
+): EnvironmentConfig | undefined {
+  return Object.hasOwn(index, name) ? index[name] : undefined;
+}
+
+// Deployments not yet decided or started: never trimmed from the history.
+export function isPendingDeployment(entry: DeploymentRecord): boolean {
+  return entry.state === "waiting" || entry.state === "approved";
 }
 
 export interface EnvironmentConfig {
@@ -424,6 +437,9 @@ export interface DeploymentRecord {
 }
 
 export interface DeploymentRequest {
+  // Every environment the run deploys to: the group must have an entry
+  // for each before it may start.
+  readonly environments: readonly string[];
   readonly trigger: "push" | "api";
   readonly inputs?: Readonly<Record<string, string>>;
   readonly key?: string;
@@ -1296,6 +1312,9 @@ export const MAX_ENVIRONMENT_REFS = 10;
 export const MAX_ENVIRONMENT_REVIEWERS = 6;
 export const MAX_ENVIRONMENT_SECRETS = 20;
 export const MAX_DEPLOYMENT_RECORDS = 100;
+// Runs held for approval at once: each is at most 10 entries, so the
+// pending ones (never trimmed) stay under the history's bounds.
+export const MAX_WAITING_DEPLOYMENTS = 10;
 export const MAX_DEPLOYMENT_HISTORY_BYTES = 60_000;
 
 // Names are at most 63 characters, so a list entry is at most 66 bytes of

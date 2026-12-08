@@ -14,7 +14,7 @@ import type {
   EnvironmentConfig,
   RepoRecord,
 } from "../catalog/model";
-import { MAX_CI_SECRET_BYTES } from "../catalog/model";
+import { environmentOf, MAX_CI_SECRET_BYTES } from "../catalog/model";
 import { CiClient } from "../ci/client";
 import { CI_ENVIRONMENT_NAME } from "../ci/contract";
 import {
@@ -82,14 +82,14 @@ export const listEnvironments: ApiHandler = async (context) => {
   const admin = roleAtLeast(role, "admin");
   const views = [...names]
     .sort((a, b) => {
-      const set = Number(environments[b] !== undefined);
-      const other = Number(environments[a] !== undefined);
+      const set = Number(environmentOf(environments, b) !== undefined);
+      const other = Number(environmentOf(environments, a) !== undefined);
       return set !== other ? set - other : a < b ? -1 : 1;
     })
     .map((name) =>
       environmentView(
         name,
-        environments[name],
+        environmentOf(environments, name),
         history.find((entry) => entry.environment === name),
         admin,
       ),
@@ -265,18 +265,27 @@ export const listDeployments: ApiHandler = async (context) => {
 };
 
 // Approving the last deployment its run waits for starts the run, as the
-// person who started it, with what it was started with.
+// person who started it, with what it was started with. Approving again a
+// group whose start failed starts it again.
 export const approveDeployment: ApiHandler = (context) => decide(context, true);
 
-// Rejecting one rejects the run's whole group: it never starts.
+// Rejecting one rejects the run's whole group: it never starts. Its
+// reviewers may, and so may an admin (clearing a run whose environment
+// went, or whose reviewers left).
 export const rejectDeployment: ApiHandler = (context) => decide(context, false);
 
 async function decide(
   context: ApiContext,
   approve: boolean,
 ): Promise<Response> {
-  const { repo, principal } = await loadRepo(context, "read");
+  const { repo, principal, role } = await loadRepo(context, "read");
   if (principal === null) throw new HttpError("unauthorized", "sign in");
+  // A decision starts runs that may get secrets: never a read-only token.
+  if (principal.pat.scope === "read")
+    throw new HttpError(
+      "forbidden",
+      "a read-only token cannot approve or reject deployments",
+    );
   if (repo.archived !== undefined)
     throw new HttpError("conflict", "the repository is archived");
   const reviewer = principal.user.login;
@@ -286,6 +295,7 @@ async function decide(
     param(context, "id"),
     reviewer,
     approve,
+    roleAtLeast(role, "admin"),
   );
   logReview(context.logger, repo, outcome);
   const { deployment } = outcome;

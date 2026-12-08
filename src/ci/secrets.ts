@@ -14,6 +14,7 @@
 
 import type { Catalog } from "../catalog/catalog";
 import {
+  environmentOf,
   repoHome,
   type EnvironmentIndex,
   type RepoRef,
@@ -92,12 +93,34 @@ export async function sealRunSecrets(
   sha: string,
   environments: EnvironmentIndex = {},
 ): Promise<RunSecrets> {
+  const plan = await planRunSecrets(catalog, repo, steps, ref, environments);
+  if (!plan.ok) return plan;
+  if (plan.wanted.length === 0) return { ok: true };
+  return openAndSeal(catalog, master, repo, plan.wanted, ref, sha);
+}
+
+// Which secrets a run's steps get and from where, or why the ref may not
+// have them: checked before a run is held for approval too, so a run its
+// secrets would refuse never asks a reviewer.
+export async function planRunSecrets(
+  catalog: Catalog,
+  repo: RepoRef,
+  steps: readonly CiStepSpec[],
+  ref: string,
+  environments: EnvironmentIndex,
+): Promise<
+  | { readonly ok: true; readonly wanted: readonly Wanted[] }
+  | { readonly ok: false; readonly error: string }
+> {
   const wanted = new Map<string, Wanted>();
   for (const step of steps)
     for (const name of step.secrets ?? []) {
+      const config =
+        step.environment === undefined
+          ? undefined
+          : environmentOf(environments, step.environment);
       const environment =
-        step.environment !== undefined &&
-        environments[step.environment]?.secrets[name] !== undefined
+        config !== undefined && Object.hasOwn(config.secrets, name)
           ? step.environment
           : undefined;
       const key = secretKey(step.environment, name);
@@ -106,13 +129,13 @@ export async function sealRunSecrets(
         environment === undefined ? { key, name } : { key, name, environment },
       );
     }
-  if (wanted.size === 0) return { ok: true };
   let rules: BranchRules | null = null;
   const refused: string[] = [];
   for (const entry of wanted.values()) {
     if (
       entry.environment !== undefined &&
-      (environments[entry.environment]?.reviewers.length ?? 0) > 0
+      (environmentOf(environments, entry.environment)?.reviewers.length ?? 0) >
+        0
     )
       continue;
     rules ??= await catalog.getBranchRules(repo);
@@ -123,7 +146,7 @@ export async function sealRunSecrets(
       ok: false,
       error: `steps use secrets (${[...new Set(refused)].sort().join(", ")}), which only runs for refs that a rule restricts to admins receive, or, from an environment, runs a reviewer approved`,
     };
-  return openAndSeal(catalog, master, repo, [...wanted.values()], ref, sha);
+  return { ok: true, wanted: [...wanted.values()] };
 }
 
 // The named repository secrets, opened from the catalog and sealed for one

@@ -282,6 +282,18 @@ export const pipelineInputs: ApiHandler = async (context) => {
 export const rerun: ApiHandler = async (context) => {
   const { repo } = await loadRepo(context, "write");
   const record = await ownedRun(context, repo);
+  // ore-ci would replay what it was sent, sealed secrets included: a
+  // deployment runs again only through a new run, which its environments'
+  // rules and reviewers decide on and the history records.
+  if (
+    (await context.catalog.listDeployments(repo)).some(
+      (entry) => entry.run === record.id,
+    )
+  )
+    throw new HttpError(
+      "unprocessable",
+      "a run that deploys to an environment is not re-run: start a new run, which its environments' reviewers approve",
+    );
   await client(context).restart(record.id);
   context.logger.info("ci.run_restarted", {
     owner: repo.owner,

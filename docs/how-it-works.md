@@ -1740,15 +1740,29 @@ ten per repository:
 
 ore sends ore-ci each secret under `<environment>/<NAME>` for a step
 with an environment, so two steps deploying to staging and production
-each get their own `DEPLOY_TOKEN` from one run. Every run that deploys
-is recorded in the deployment history (`GET …/deployments`), one entry
-per environment: `waiting`, `approved`, `rejected`, `started`, then
-`success` or `failure` from ore-ci's callback (or the run's status, when
-the callback has not come), or `error` when the run could not start.
-Approvals and environment changes go to the audit log. A step may name
-an environment nobody set up: it has no rules and no secrets, and its
-deployments are still recorded. Merge queue and scheduled runs leave
-environment steps out, as they leave out steps with secrets.
+each get their own `DEPLOY_TOKEN` from one run.
+
+Every attempt to deploy is in the deployment history (`GET …/deployments`),
+one entry per environment: `waiting`, `approved`, `rejected`, `started`,
+then `success` or `failure` from ore-ci's callback (or the run's status,
+when the callback has not come), or `error` when the run did not start
+(a ref the environment does not take, secrets the ref may not have, or
+CI unreachable). A run its secrets would refuse is refused before it asks
+anyone. At most ten runs wait for approval at once; waiting entries are
+never trimmed from the history, so a run's group stays whole. A reviewer
+may approve a run whose start failed again, which starts it again, and an
+admin may reject any waiting run (one whose environment or reviewers
+went). Read-only tokens can't approve or reject. Approvals and
+environment changes go to the audit log.
+
+Only branches and tags deploy: a fork pull request's copied head
+(`refs/pull/<n>/head`) never runs a step with an environment, whoever
+starts it. A run that deployed is not re-run (ore-ci would replay its
+sealed secrets without asking anyone): a new run deploys again, with the
+environment's rules and reviewers. A step may name an environment nobody
+set up: it has no rules and no secrets, and its deployments are still
+recorded. Merge queue and scheduled runs leave environment steps out, as
+they leave out steps with secrets.
 
 ### Scheduled CI runs
 

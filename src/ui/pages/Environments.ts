@@ -142,51 +142,105 @@ export const EnvironmentsPage = Html.component({
                 .children("run"),
             ];
 
-      const deploymentItem = (deployment: Deployment) =>
-        h.li
-          .key(deployment.id)
-          .children(
-            stateBadge(h, deployment.state),
-            " ",
-            h.strong(deployment.environment),
-            h.p
-              .class("muted")
-              .children(
-                h.code(deployment.sha.slice(0, 7)),
-                ` from ${shortRef(deployment.ref)} by ${deployment.by || "ore"} · `,
-                h.time
-                  .attr("datetime", deployment.at)
-                  .children(when(deployment.at)),
-                deployment.reviewedBy === undefined
-                  ? ""
-                  : ` · ${deployment.state === "rejected" ? "rejected" : "approved"} by ${deployment.reviewedBy}`,
-                runLink(deployment),
-              ),
-            deployment.error === undefined
-              ? null
-              : h.p.class("muted").children(deployment.error),
-            deployment.state === "waiting" && session !== null
-              ? h.div
-                  .class("form-actions")
-                  .children(
-                    writeForm(
+      // Who may decide (as the API: src/ci/environments.ts review): a
+      // reviewer of the deployment's environment approves; a reviewer of
+      // any environment of its run, or an admin, rejects.
+      const reviewersOf = new Map(
+        AsyncResult.isSuccess(h.queries.environments)
+          ? h.queries.environments.value.environments.map(
+              (environment) => [environment.name, environment] as const,
+            )
+          : [],
+      );
+      const login = session?.login.toLowerCase() ?? "";
+      const reviews = (environment: string) =>
+        reviewersOf.get(environment)?.reviewers.includes(login) === true;
+      const pending = (deployment: Deployment) =>
+        deployment.state === "waiting" || deployment.state === "approved";
+      const mayApprove = (deployment: Deployment) =>
+        pending(deployment) &&
+        reviews(deployment.environment) &&
+        !(
+          reviewersOf.get(deployment.environment)?.preventSelfReview === true &&
+          deployment.by.toLowerCase() === login
+        );
+      const mayReject = (
+        deployment: Deployment,
+        group: readonly Deployment[],
+      ) =>
+        pending(deployment) &&
+        (admin || group.some((entry) => reviews(entry.environment)));
+
+      const deploymentItem = (
+        deployment: Deployment,
+        all: readonly Deployment[],
+      ) => {
+        const group = all.filter((entry) => entry.group === deployment.group);
+        // An approved one shows its button again only when its whole run
+        // is approved and still did not start (its start failed).
+        const stuck =
+          deployment.state === "approved" &&
+          group.every(
+            (entry) =>
+              entry.state === "approved" ||
+              (entry.state === "waiting" &&
+                (reviewersOf.get(entry.environment)?.reviewers.length ?? 0) ===
+                  0),
+          );
+        const approve =
+          session !== null &&
+          (deployment.state === "waiting" || stuck) &&
+          mayApprove(deployment);
+        const reject = session !== null && mayReject(deployment, group);
+        return h.li.key(deployment.id).children(
+          stateBadge(h, deployment.state),
+          " ",
+          h.strong(deployment.environment),
+          h.p
+            .class("muted")
+            .children(
+              h.code(deployment.sha.slice(0, 7)),
+              ` from ${shortRef(deployment.ref)} by ${deployment.by || "ore"} · `,
+              h.time
+                .attr("datetime", deployment.at)
+                .children(when(deployment.at)),
+              deployment.reviewedBy === undefined
+                ? ""
+                : ` · ${deployment.state === "rejected" ? "rejected" : "approved"} by ${deployment.reviewedBy}`,
+              runLink(deployment),
+            ),
+          deployment.error === undefined
+            ? null
+            : h.p.class("muted").children(deployment.error),
+          session !== null && (approve || reject)
+            ? h.div.class("form-actions").children(
+                approve
+                  ? writeForm(
                       h,
                       `${base}/deployments/${deployment.id}/approve`,
                       session.csrf,
                       h.button
                         .class("primary")
                         .attr("type", "submit")
-                        .children("Approve"),
-                    ),
-                    writeForm(
+                        .children(
+                          deployment.state === "approved"
+                            ? "Start again"
+                            : "Approve",
+                        ),
+                    )
+                  : null,
+                reject
+                  ? writeForm(
                       h,
                       `${base}/deployments/${deployment.id}/reject`,
                       session.csrf,
                       h.button.attr("type", "submit").children("Reject"),
-                    ),
-                  )
-              : null,
-          );
+                    )
+                  : null,
+              )
+            : null,
+        );
+      };
 
       const environmentItem = (environment: Environment) =>
         h.li
@@ -387,7 +441,11 @@ export const EnvironmentsPage = Html.component({
               ? h.p.class("muted").children("No deployments yet.")
               : h.ul
                   .class("list")
-                  .children(...value.deployments.map(deploymentItem)),
+                  .children(
+                    ...value.deployments.map((deployment) =>
+                      deploymentItem(deployment, value.deployments),
+                    ),
+                  ),
         }),
       );
     },

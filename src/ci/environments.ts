@@ -31,8 +31,11 @@ import type {
   RepoRecord,
 } from "../catalog/model";
 import {
+  environmentOf,
+  isPendingDeployment,
   MAX_ENVIRONMENT_REFS,
   MAX_ENVIRONMENT_REVIEWERS,
+  MAX_WAITING_DEPLOYMENTS,
 } from "../catalog/model";
 import { HttpError } from "../errors";
 import {
@@ -131,11 +134,18 @@ export type Gate =
       readonly names: readonly string[];
     }
   | { readonly kind: "refused"; readonly error: string }
-  | { readonly kind: "review"; readonly names: readonly string[] };
+  | {
+      readonly kind: "review";
+      readonly environments: EnvironmentIndex;
+      readonly names: readonly string[];
+    };
 
 // What the environments a run deploys to say about it: refused for a ref
-// one does not take; held for review when one requires approval and the
-// run has not been approved (`approved`); otherwise it may start.
+// one does not take (and for a fork pull request's copied head, which no
+// environment takes: its code is not the repository's); held for review
+// when one requires approval and the run has not been approved
+// (`approved`); otherwise it may start. The ref rules are checked again
+// when an approved run starts.
 export async function gate(
   catalog: Catalog,
   repo: RepoRecord,
@@ -145,17 +155,25 @@ export async function gate(
 ): Promise<Gate> {
   const names = environmentsOf(steps);
   if (names.length === 0) return { kind: "go", environments: {}, names };
+  if (!ref.startsWith("refs/heads/") && !ref.startsWith("refs/tags/"))
+    return {
+      kind: "refused",
+      error: `only branches and tags deploy to environments (${names.join(", ")}), not ${ref}`,
+    };
   const environments = await catalog.listEnvironments(repo);
   for (const name of names) {
-    const config = environments[name];
+    const config = environmentOf(environments, name);
     if (config !== undefined && !refAllowed(config.refs, ref))
       return {
         kind: "refused",
         error: `the environment ${name} takes deployments only from ${config.refs.join(", ")}`,
       };
   }
-  if (!approved && names.some((name) => needsReview(environments[name])))
-    return { kind: "review", names };
+  if (
+    !approved &&
+    names.some((name) => needsReview(environmentOf(environments, name)))
+  )
+    return { kind: "review", environments, names };
   return { kind: "go", environments, names };
 }
 
@@ -179,6 +197,25 @@ export function newDeployments(
     request,
     ...(run !== undefined ? { run } : {}),
   }));
+}
+
+// Holds a run's deployments for approval; false when MAX_WAITING_DEPLOYMENTS
+// runs already wait (pending entries are never trimmed, so they must be
+// bounded).
+export async function hold(
+  catalog: Catalog,
+  repo: RepoRecord,
+  held: readonly DeploymentRecord[],
+): Promise<boolean> {
+  let full = false;
+  await catalog.updateDeployments(repo, (current) => {
+    const waiting = new Set(
+      current.filter(isPendingDeployment).map((entry) => entry.group),
+    );
+    full = waiting.size >= MAX_WAITING_DEPLOYMENTS;
+    return full ? null : [...held, ...current];
+  });
+  return !full;
 }
 
 // Records a run's deployments as started (or as not started, with the
@@ -232,86 +269,110 @@ export async function recordFinished(
 }
 
 export type Review =
-  // Approved, and the run may now start: every deployment of its group
+  // Approved, and the run may now start: every environment of its group
   // that needs approval has it.
   | { readonly kind: "ready"; readonly deployment: DeploymentRecord }
   // Approved; others in the group still wait.
   | { readonly kind: "approved"; readonly deployment: DeploymentRecord }
   | { readonly kind: "rejected"; readonly deployment: DeploymentRecord };
 
-// A reviewer's decision on a waiting deployment. Approving needs a
-// reviewer of that deployment's environment; rejecting, a reviewer of any
-// environment of its group that requires approval, and rejects the whole
-// group (the run never starts).
+// A decision on a held deployment. Approving needs a reviewer of that
+// deployment's environment; approving one already approved changes
+// nothing but answers "ready" again when the group is, so a run whose
+// start failed (ore-ci or the catalog unreachable) can be started by
+// approving again. Rejecting needs a reviewer of any environment of the
+// group that requires approval, or a repository admin (who can so clear a
+// run nobody can approve any more), and rejects the whole group: the run
+// never starts.
 export async function review(
   catalog: Catalog,
   repo: RepoRecord,
   id: string,
   reviewer: string,
   approve: boolean,
+  admin: boolean,
 ): Promise<Review> {
   const environments = await catalog.listEnvironments(repo);
   const login = reviewer.toLowerCase();
   let result: Review | undefined;
   await catalog.updateDeployments(repo, (current) => {
+    // Set afresh on each attempt: a retried change sees what the last
+    // attempt wrote.
+    result = undefined;
     const target = current.find((entry) => entry.id === id);
     if (target === undefined)
       throw new HttpError("not_found", "deployment not found");
-    if (target.state !== "waiting")
-      throw new HttpError(
-        "conflict",
-        `the deployment is ${target.state === "approved" ? "already approved" : target.state}`,
-      );
-    const group = current.filter((entry) => entry.group === target.group);
     const reviews = (entry: DeploymentRecord) =>
-      environments[entry.environment]?.reviewers.includes(login) === true;
-    if (approve ? !reviews(target) : !group.some(reviews))
-      throw new HttpError(
-        "forbidden",
-        `only a reviewer of the environment ${target.environment} may ${approve ? "approve" : "reject"} this deployment`,
+      environmentOf(environments, entry.environment)?.reviewers.includes(
+        login,
+      ) === true;
+    const group = current.filter((entry) => entry.group === target.group);
+    if (approve) {
+      if (target.state !== "waiting" && target.state !== "approved")
+        throw new HttpError("conflict", `the deployment is ${target.state}`);
+      if (!reviews(target))
+        throw new HttpError(
+          "forbidden",
+          `only a reviewer of the environment ${target.environment} may approve this deployment`,
+        );
+      if (
+        environmentOf(environments, target.environment)?.preventSelfReview ===
+          true &&
+        target.by.toLowerCase() === login
+      )
+        throw new HttpError(
+          "forbidden",
+          `the environment ${target.environment} does not let whoever started a run approve it`,
+        );
+      const deployment: DeploymentRecord =
+        target.state === "approved"
+          ? target
+          : {
+              ...target,
+              state: "approved",
+              reviewedBy: reviewer,
+              reviewedAt: new Date().toISOString(),
+            };
+      const decided = group.map((entry) =>
+        entry.id === id ? deployment : entry,
       );
-    const config = environments[target.environment];
-    if (
-      approve &&
-      config?.preventSelfReview === true &&
-      target.by.toLowerCase() === login
-    )
+      // Every environment the run deploys to must still have its entry,
+      // approved or not needing approval.
+      const ready = target.request.environments.every((name) => {
+        const entry = decided.find((each) => each.environment === name);
+        return (
+          entry !== undefined &&
+          (entry.state === "approved" ||
+            (entry.state === "waiting" &&
+              !needsReview(environmentOf(environments, name))))
+        );
+      });
+      result = { kind: ready ? "ready" : "approved", deployment };
+      return target.state === "approved"
+        ? null
+        : current.map((entry) => (entry.id === id ? deployment : entry));
+    }
+    if (!isPendingDeployment(target))
+      throw new HttpError("conflict", `the deployment is ${target.state}`);
+    if (!admin && !group.some(reviews))
       throw new HttpError(
         "forbidden",
-        `the environment ${target.environment} does not let whoever started a run approve it`,
+        `only a reviewer of the run's environments, or an admin, may reject this deployment`,
       );
     const at = new Date().toISOString();
-    const decided = (entry: DeploymentRecord): DeploymentRecord => ({
-      ...entry,
-      state: approve ? "approved" : "rejected",
-      reviewedBy: reviewer,
-      reviewedAt: at,
-    });
     const next = current.map((entry) =>
-      approve
-        ? entry.id === id
-          ? decided(entry)
-          : entry
-        : entry.group === target.group &&
-            (entry.state === "waiting" || entry.state === "approved")
-          ? decided(entry)
-          : entry,
+      entry.group === target.group && isPendingDeployment(entry)
+        ? {
+            ...entry,
+            state: "rejected" as const,
+            reviewedBy: reviewer,
+            reviewedAt: at,
+          }
+        : entry,
     );
     const deployment = next.find((entry) => entry.id === id);
     if (deployment === undefined) return null;
-    const ready =
-      approve &&
-      next
-        .filter((entry) => entry.group === target.group)
-        .every(
-          (entry) =>
-            entry.state === "approved" ||
-            !needsReview(environments[entry.environment]),
-        );
-    result = {
-      kind: !approve ? "rejected" : ready ? "ready" : "approved",
-      deployment,
-    };
+    result = { kind: "rejected", deployment };
     return next;
   });
   if (result === undefined)
