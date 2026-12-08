@@ -42,6 +42,7 @@ class FakeGithub {
   readonly repos = new Map<string, FakeRepo>();
   readonly requests: { url: string; auth: string | null }[] = [];
   rateLimited = 0;
+  secondaryLimited = 0;
 
   fetch(passThrough: typeof fetch): typeof fetch {
     return async (input, init) => {
@@ -68,6 +69,23 @@ class FakeGithub {
         return Response.json({ message: "Not Found" }, { status: 404 });
       const rest = match?.[3];
       if (rest === undefined) return Response.json({ private: !!repo.private });
+      if (this.secondaryLimited > 0) {
+        this.secondaryLimited -= 1;
+        return Response.json(
+          { message: "You have exceeded a secondary rate limit." },
+          { status: 403 },
+        );
+      }
+      const onePull = /^pulls\/(\d+)$/.exec(rest);
+      if (onePull !== null) {
+        const found = repo.pulls.find(
+          (pull) => (pull as { number: number }).number === Number(onePull[1]),
+        );
+        return found === undefined
+          ? Response.json({ message: "Not Found" }, { status: 404 })
+          : Response.json(found);
+      }
+      const issueComments = /^issues\/(\d+)\/comments$/.exec(rest);
       const all: Record<string, object[]> = {
         labels: repo.labels,
         milestones: repo.milestones,
@@ -80,12 +98,33 @@ class FakeGithub {
           { message: "Issues are disabled" },
           { status: 410 },
         );
-      let items = all[rest];
+      let items =
+        issueComments !== null
+          ? repo.comments.filter((comment) =>
+              (comment as { issue_url: string }).issue_url.endsWith(
+                `/issues/${issueComments[1]}`,
+              ),
+            )
+          : all[rest];
       if (items === undefined)
         return Response.json({ message: "Not Found" }, { status: 404 });
       const number = (item: object) =>
         (item as { number?: number }).number ?? 0;
-      if (url.searchParams.get("direction") === "desc")
+      const updated = (item: object) => {
+        const { updated_at, created_at } = item as {
+          updated_at?: string;
+          created_at?: string;
+        };
+        return updated_at ?? created_at ?? "";
+      };
+      const since = url.searchParams.get("since");
+      if (since !== null)
+        items = items.filter((item) => updated(item) >= since);
+      if (url.searchParams.get("sort") === "updated")
+        items = [...items].sort((a, b) =>
+          updated(a) < updated(b) ? -1 : updated(a) > updated(b) ? 1 : 0,
+        );
+      else if (url.searchParams.get("direction") === "desc")
         items = [...items].sort((a, b) => number(b) - number(a));
       else if (rest === "issues" || rest === "pulls")
         items = [...items].sort((a, b) => number(a) - number(b));
@@ -104,12 +143,13 @@ class FakeGithub {
 }
 
 function asIssueItem(pull: object): object {
-  const { number, title, html_url } = pull as {
+  const { number, title, html_url, updated_at } = pull as {
     number: number;
     title: string;
     html_url: string;
+    updated_at: string;
   };
-  return { number, title, html_url, pull_request: { url: "x" } };
+  return { number, title, html_url, updated_at, pull_request: { url: "x" } };
 }
 
 const fake = new FakeGithub();
@@ -580,13 +620,27 @@ describe("GitHub import", () => {
     const asked = fake.requests.length;
     await runGithubImports(env, catalog, logger);
     expect(fake.requests.length).toBe(asked);
+    // A secondary limit says so only in its message: still a wait, not
+    // a refusal.
+    fake.secondaryLimited = 1;
+    await runGithubImports(
+      env,
+      catalog,
+      logger,
+      new Date(Date.now() + 2 * 3600_000),
+    );
+    const throttled = await importView(user.login, name);
+    expect(throttled?.state).toBe("running");
+    expect(Date.parse(throttled?.notBefore ?? "")).toBeLessThan(
+      Date.now() + 2 * 3600_000,
+    );
     // Past it, the repository is gone from GitHub: the import fails.
     fake.repos.delete(source);
     await runGithubImports(
       env,
       catalog,
       logger,
-      new Date(Date.now() + 2 * 3600_000),
+      new Date(Date.now() + 3 * 3600_000),
     );
     const failed = await importView(user.login, name);
     expect(failed).toMatchObject({ state: "failed" });
@@ -604,7 +658,8 @@ describe("GitHub import", () => {
     const done = await runUntilDone(user.login, name);
     expect(done).toMatchObject({
       state: "done",
-      counts: { pulls: 2, issues: 0, comments: 0 },
+      // The pull requests' comments come one pull request at a time.
+      counts: { pulls: 2, issues: 0, comments: 1 },
     });
   });
 

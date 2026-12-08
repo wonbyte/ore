@@ -13,6 +13,7 @@ import {
   GithubRefusal,
   parseGithubSource,
   probeGithub,
+  relistGithubImport,
   startGithubImport,
 } from "../imports/github";
 import { recordRepoAudit } from "./audit";
@@ -65,7 +66,9 @@ export async function probeSource(
         "unprocessable",
         error.kind === "rate"
           ? "GitHub's rate limit ran out; give a token, or try again later"
-          : error.kind === "auth" || error.kind === "not_found"
+          : error.kind === "auth" ||
+              error.kind === "not_found" ||
+              error.kind === "forbidden"
             ? error.message
             : `GitHub could not be asked: ${error.message}`,
       );
@@ -110,6 +113,7 @@ export async function beginGithubImport(
 export const getGithubImport: ApiHandler = async (context) => {
   const { repo } = await loadRepo(context, "admin");
   const job = await context.catalog.getGithubImport(repo);
+  if (job !== null) await relistGithubImport(context.catalog, repo, job);
   return json({ import: job === null ? null : githubImportView(job) });
 };
 
@@ -126,13 +130,13 @@ export const postGithubImport: ApiHandler = async (context) => {
   const source = parseGithubSourceField(body.source);
   const token = parseGithubToken(body.token);
   // Refused here before GitHub is asked, and again where it commits.
-  const [existing, numbers] = await Promise.all([
+  const [existing, next] = await Promise.all([
     context.catalog.getGithubImport(repo),
-    context.catalog.listIssues(repo, () => true, null, 1, 1),
+    context.catalog.nextNumber(repo),
   ]);
   if (existing?.state === "running")
     throw new HttpError("conflict", "a GitHub import is already running");
-  if (numbers.issues.length > 0)
+  if (next > 1)
     throw new HttpError(
       "conflict",
       "the repository already has issues or pull requests; import them into a new repository",

@@ -3838,6 +3838,7 @@ export class Catalog {
         owner: repo.owner,
         name: repo.name,
         generation: repo.generation,
+        at: new Date().toISOString(),
       };
       await this.#db.put(
         key,
@@ -3845,6 +3846,14 @@ export class Catalog {
         writeOptions(current),
       );
     });
+  }
+
+  // The number the repository's next issue or pull request gets.
+  async nextNumber(repo: RepoRef): Promise<number> {
+    return (
+      parse<NumberCounter>(await this.#db.get(keys.repoNumbers(repo)))?.value
+        .next ?? 1
+    );
   }
 
   async getGithubImport(repo: RepoRef): Promise<GithubImportJob | null> {
@@ -3925,14 +3934,15 @@ export class Catalog {
   }
 
   // Writes an imported issue or pull request under its own number, which
-  // startGithubImport kept. False when the number is already taken (an
-  // earlier attempt at the same page wrote it).
+  // startGithubImport kept: "added", "imported" when an earlier attempt
+  // wrote the same GitHub record there, "taken" when something else
+  // holds the number.
   async importRecord(
     repo: RepoRef,
     record:
       | { readonly kind: "issue"; readonly value: IssueRecord }
       | { readonly kind: "pull"; readonly value: PullRequestRecord },
-  ): Promise<boolean> {
+  ): Promise<"added" | "imported" | "taken"> {
     return withRetry(RETRIES, async () => {
       const metaKey = keys.repoHomeMeta(repo);
       const number = record.value.number;
@@ -3951,7 +3961,15 @@ export class Catalog {
       )
         throw new HttpError("not_found", "repository not found");
       if (meta.value.archived !== undefined) throw archivedError();
-      if (rawIssue !== null || rawPull !== null) return false;
+      const existing =
+        parse<IssueRecord>(rawIssue)?.value ??
+        parse<PullRequestRecord>(rawPull)?.value;
+      if (existing !== undefined)
+        return existing.importedFrom !== undefined &&
+          existing.importedFrom.url === record.value.importedFrom?.url &&
+          (rawIssue !== null) === (record.kind === "issue")
+          ? "imported"
+          : "taken";
       await this.#db.commit(
         [
           { key: metaKey, version: meta.version },
@@ -3965,7 +3983,7 @@ export class Catalog {
           },
         ],
       );
-      return true;
+      return "added";
     });
   }
 
@@ -3973,7 +3991,8 @@ export class Catalog {
   // a pull request, under the id the import gave it. The issue's activity
   // time stays GitHub's. "exists" when an earlier attempt added it, "full"
   // past the comment or thread limit, "missing" when the number holds
-  // neither.
+  // neither, "refused" for an issue moved, or being moved, to another
+  // repository.
   async importComment(
     repo: RepoRef,
     number: number,
@@ -3981,15 +4000,29 @@ export class Catalog {
       | { readonly kind: "issue"; readonly value: IssueCommentRecord }
       // A thread on the pull request as a whole, at its head commit.
       | { readonly kind: "pull"; readonly value: Omit<ThreadRecord, "commit"> },
-  ): Promise<"added" | "exists" | "full" | "missing"> {
+  ): Promise<"added" | "exists" | "full" | "missing" | "refused"> {
     return withRetry(RETRIES, async () => {
+      const metaKey = keys.repoHomeMeta(repo);
+      const live = (raw: Parameters<typeof parse>[0]) => {
+        const meta = parse<RepoRecord>(raw);
+        if (
+          meta === null ||
+          meta.value.state !== "active" ||
+          meta.value.generation !== repo.generation
+        )
+          throw new HttpError("not_found", "repository not found");
+        if (meta.value.archived !== undefined) throw archivedError();
+        return meta;
+      };
       if (comment.kind === "pull") {
         const pullKey = keys.repoPull(repo, number);
         const threadsKey = keys.pullThreads(repo, number);
-        const [rawPull, rawThreads] = await Promise.all([
+        const [rawMeta, rawPull, rawThreads] = await Promise.all([
+          this.#db.get(metaKey),
           this.#db.get(pullKey),
           this.#db.get(threadsKey),
         ]);
+        const meta = live(rawMeta);
         const pull = parse<PullRequestRecord>(rawPull);
         if (pull === null) return "missing";
         const index = parse<ThreadIndex>(rawThreads);
@@ -3999,6 +4032,7 @@ export class Catalog {
         if (entries.length >= MAX_THREADS_PER_PULL) return "full";
         await this.#db.commit(
           [
+            { key: metaKey, version: meta.version },
             { key: pullKey, version: pull.version },
             { key: threadsKey, version: index?.version ?? null },
           ],
@@ -4023,19 +4057,28 @@ export class Catalog {
       }
       const issueKey = keys.repoIssue(repo, number);
       const indexKey = keys.issueComments(repo, number);
-      const [rawIssue, rawIndex] = await Promise.all([
+      const [rawMeta, rawIssue, rawIndex] = await Promise.all([
+        this.#db.get(metaKey),
         this.#db.get(issueKey),
         this.#db.get(indexKey),
       ]);
+      const meta = live(rawMeta);
       const issue = parse<IssueRecord>(rawIssue);
       if (issue === null) return "missing";
       const index = parse<string[]>(rawIndex);
       const ids = index?.value ?? [];
       if (ids.includes(comment.value.id)) return "exists";
+      if (
+        issue.value.transferred !== undefined ||
+        issue.value.transferring !== undefined ||
+        issue.value.pendingTransfer !== undefined
+      )
+        return "refused";
       if (ids.length >= MAX_COMMENTS_PER_ISSUE) return "full";
       const commentKey = keys.issueComment(repo, number, comment.value.id);
       await this.#db.commit(
         [
+          { key: metaKey, version: meta.version },
           { key: issueKey, version: issue.version },
           { key: indexKey, version: index?.version ?? null },
           { key: commentKey, version: null },

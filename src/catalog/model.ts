@@ -631,16 +631,26 @@ export interface ImportedFrom {
 // An import of a GitHub repository's labels, milestones, issues, pull
 // requests and their comments into a repository (src/imports/github.ts).
 // The scheduled handler works through it a few pages a minute, in this
-// order of phases, each from page 1.
+// order of phases:
+//
+//   labels, milestones  page by page
+//   items               issues and pull requests, by when GitHub last
+//                       changed them (`since`, then `page` among those
+//                       changed at that same time)
+//   comments            conversation comments, the same way; with
+//                       GitHub's issues turned off, pull request by pull
+//                       request (`page` is the number)
+//   index               the search index of issues with comments (`page`
+//                       is the number)
 export type GithubImportPhase =
-  "labels" | "milestones" | "pulls" | "issues" | "comments";
+  "labels" | "milestones" | "items" | "comments" | "index";
 
 export const GITHUB_IMPORT_PHASES: readonly GithubImportPhase[] = [
   "labels",
   "milestones",
-  "pulls",
-  "issues",
+  "items",
   "comments",
+  "index",
 ];
 
 export interface GithubImportCounts {
@@ -662,8 +672,13 @@ export interface GithubImportJob {
   readonly updatedAt: string;
   readonly state: "running" | "done" | "failed" | "cancelled";
   readonly phase: GithubImportPhase;
-  // The next page of the phase, from 1.
+  // Where the phase is: a page from 1, or a number (see above).
   readonly page: number;
+  // For items and comments: GitHub's update time the phase reached.
+  readonly since?: string;
+  // GitHub's issues are turned off: pull requests are listed on their
+  // own, and their comments fetched one pull request at a time.
+  readonly issuesOff?: true;
   // The highest issue or pull request number on GitHub when the import
   // started: numbers up to it are kept for the import, and anything
   // opened on ore meanwhile is numbered after it.
@@ -682,10 +697,13 @@ export interface GithubImportJob {
 }
 
 // Repositories with a running GitHub import, for the scheduled handler.
+// `at`: when it was listed (an entry whose import is not written yet is
+// kept for a while).
 export interface GithubImportEntry {
   readonly owner: string;
   readonly name: string;
   readonly generation: string;
+  readonly at?: string;
 }
 
 export const MAX_GITHUB_IMPORTS = 20;

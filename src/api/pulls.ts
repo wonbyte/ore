@@ -196,6 +196,9 @@ export async function pullTips(
   repo: RepoRecord,
   pull: PullRequestRecord,
 ): Promise<Tips> {
+  // Its branches stayed on GitHub: a branch here of the same name is
+  // another's.
+  if (pull.importedFrom !== undefined) return { base: null, head: null };
   if (pull.headRepo === undefined)
     return branchTips(context, repo, pull.base, pull.head);
   const baseRef = `refs/heads/${pull.base}`;
@@ -1447,6 +1450,11 @@ async function comparedTips(
       );
     return { base: pull.merge.base, head: pull.merge.head };
   }
+  if (pull.importedFrom !== undefined)
+    throw new HttpError(
+      "unprocessable",
+      "this pull request was imported from GitHub; its commits stayed there",
+    );
   const tips = await pullTips(context, repo, pull);
   if (tips.base === null || tips.head === null)
     throw new HttpError(

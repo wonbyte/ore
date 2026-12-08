@@ -28,9 +28,9 @@ const DONE: Record<string, string> = {
 const PHASES: Record<string, string> = {
   labels: "labels",
   milestones: "milestones",
-  pulls: "pull requests",
-  issues: "issues",
+  items: "issues and pull requests",
   comments: "comments",
+  index: "the search index",
 };
 
 function when(iso: string): string {
@@ -123,7 +123,7 @@ export const GithubImportPage = Html.component({
               ? h.p
                   .class("muted")
                   .children(
-                    `Now on ${PHASES[job.phase] ?? job.phase}, page ${job.page}`,
+                    `Now on ${PHASES[job.phase] ?? job.phase}`,
                     job.notBefore === undefined
                       ? ". "
                       : `, waiting for GitHub's rate limit until ${when(job.notBefore)}. `,

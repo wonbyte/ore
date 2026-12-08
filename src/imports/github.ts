@@ -8,36 +8,51 @@
 //
 //   labels      missing labels added by name
 //   milestones  missing milestones added by title
-//   pulls       pull requests, which ore keeps closed or merged, as their
-//               branches did not come with them
-//   issues      issues (GitHub's issue list also holds the pull requests;
-//               those are skipped)
+//   items       issues and pull requests; ore keeps a pull request closed
+//               or merged, as its branches did not come with it
 //   comments    conversation comments: on an issue, a comment; on a pull
 //               request, a thread on the pull request as a whole
+//   index       the search index of the issues that got comments (their
+//               text is part of what an issue is found by)
+//
+// Items and comments are read in the order GitHub last changed them,
+// from the update time the phase reached: a record deleted meanwhile
+// shifts nothing, and one changed meanwhile comes again at the end, where
+// its write finds it already there. (With GitHub's issues turned off the
+// pull requests are listed by page, and their comments fetched one pull
+// request at a time.)
 //
 // Every record keeps its GitHub number, so "#12" in a text still means the
 // same thing. startGithubImport moved the repository's next number past
 // the highest on GitHub, so issues opened on ore meanwhile are numbered
-// after them; GitHub items opened after the import started are left out.
+// after them; GitHub items numbered higher (opened after the import
+// started) are left out.
 //
 // Each write is idempotent: a record is written only where its number is
 // free, and a comment's id is derived from its GitHub id. A page that
-// fails part way is fetched and written again whole.
+// fails part way is fetched and written again whole; a record an earlier
+// attempt wrote gets its milestone and search entry again.
+//
+// A minute's work is held to a budget of subrequests (catalog calls,
+// GitHub pages, index writes), shared with the rest of the scheduled
+// handler's minute.
 //
 // Nothing an import writes notifies anyone or calls a webhook: the people
 // in a GitHub conversation are not ore users, and a thousand old issues
-// are not news. Records go into the search index as they are written.
+// are not news.
 //
 // Review comments on lines of a diff are not imported: the commits they
 // name are often not in the repository, nor the branches.
 
 import { open, seal } from "../ci/sealed";
 import type { Catalog } from "../catalog/catalog";
+import { reconcileImport } from "../catalog/imports";
 import {
   GITHUB_IMPORT_PHASES,
   MAX_COMMENT_BYTES,
   MAX_ISSUE_BODY_BYTES,
   MAX_ISSUE_TITLE,
+  MAX_ISSUES_PER_MILESTONE,
   MAX_LABEL_DESCRIPTION,
   MAX_LABEL_NAME,
   MAX_LABELS_PER_ISSUE,
@@ -62,17 +77,29 @@ import { reindexRecord } from "../events/search";
 import type { RequestLogger } from "../log";
 
 const API = "https://api.github.com";
-const PAGE_SIZE = 100;
-// Pages one import fetches in one minute, and imports worked on in one
-// minute: each page is up to a hundred records of a few catalog writes,
-// well inside one invocation's subrequests.
-export const PAGES_PER_TICK = 3;
+// Labels and milestones are small records written in one value; items
+// and comments are written one by one.
+const LIST_PAGE_SIZE = 100;
+const PAGE_SIZE = 25;
+// Subrequests one minute's imports may spend, and the most one item or
+// comment can cost (a pull request's own GitHub request, the write's
+// reads and commit, a milestone's index, the search index).
+export const TICK_BUDGET = 500;
+const ITEM_COST = 16;
+const PAGE_COST = PAGE_SIZE * ITEM_COST + 2;
 export const IMPORTS_PER_TICK = 2;
+// Issues looked at in one go of the index phase.
+const INDEX_BATCH = 50;
 // A page that keeps failing (GitHub down, a record ore cannot write) ends
 // the import after this many minutes in a row.
 export const MAX_IMPORT_RETRIES = 10;
 // How long to wait for GitHub's rate limit when it does not say.
 const RATE_LIMIT_WAIT_MS = 60_000;
+// An entry on the site-wide list with no import written yet is kept this
+// long (its import may be committing).
+const UNWRITTEN_ENTRY_MS = 5 * 60_000;
+// Comments of one pull request, with GitHub's issues turned off.
+const MAX_PULL_COMMENT_PAGES = 5;
 
 export const NO_COUNTS: GithubImportCounts = {
   labels: 0,
@@ -118,7 +145,8 @@ export function parseGithubSource(value: string): string | null {
 export class GithubRefusal extends Error {
   constructor(
     message: string,
-    readonly kind: "auth" | "not_found" | "rate" | "gone" | "other",
+    readonly kind:
+      "auth" | "not_found" | "forbidden" | "rate" | "gone" | "other",
     readonly wait?: Date,
   ) {
     super(message);
@@ -130,7 +158,7 @@ interface Page {
   readonly more: boolean;
 }
 
-async function github(
+async function githubRequest(
   path: string,
   token: string | undefined,
 ): Promise<{ readonly body: unknown; readonly more: boolean }> {
@@ -143,6 +171,7 @@ async function github(
         "user-agent": "ore-import",
         ...(token !== undefined ? { authorization: `Bearer ${token}` } : {}),
       },
+      signal: AbortSignal.timeout(20_000),
     });
   } catch (error) {
     throw new GithubRefusal(
@@ -150,25 +179,35 @@ async function github(
       "other",
     );
   }
-  const remaining = response.headers.get("x-ratelimit-remaining");
-  if (
-    response.status === 429 ||
-    (response.status === 403 &&
-      (remaining === "0" || response.headers.has("retry-after")))
-  ) {
-    await response.body?.cancel();
+  if (response.status === 403 || response.status === 429) {
+    // A primary limit says so in its headers; a secondary one may say so
+    // only in its message.
+    const message = await response.text().catch(() => "");
     const retryAfter = Number(response.headers.get("retry-after"));
     const reset = Number(response.headers.get("x-ratelimit-reset"));
-    const wait =
-      Number.isFinite(retryAfter) && retryAfter > 0
-        ? new Date(Date.now() + retryAfter * 1000)
-        : Number.isFinite(reset) && reset > 0
-          ? new Date(reset * 1000)
-          : new Date(Date.now() + RATE_LIMIT_WAIT_MS);
+    if (
+      response.status === 429 ||
+      response.headers.get("x-ratelimit-remaining") === "0" ||
+      response.headers.has("retry-after") ||
+      /rate limit|abuse/i.test(message)
+    ) {
+      const wait =
+        Number.isFinite(retryAfter) && retryAfter > 0
+          ? new Date(Date.now() + retryAfter * 1000)
+          : response.headers.get("x-ratelimit-remaining") === "0" &&
+              Number.isFinite(reset) &&
+              reset > 0
+            ? new Date(reset * 1000)
+            : new Date(Date.now() + RATE_LIMIT_WAIT_MS);
+      throw new GithubRefusal(
+        "GitHub's rate limit for this import ran out",
+        "rate",
+        wait,
+      );
+    }
     throw new GithubRefusal(
-      "GitHub's rate limit for this import ran out",
-      "rate",
-      wait,
+      "GitHub refused access; give a token that can read the repository's issues and pull requests",
+      "forbidden",
     );
   }
   if (response.status === 401) {
@@ -178,7 +217,7 @@ async function github(
       "auth",
     );
   }
-  if (response.status === 404 || response.status === 403) {
+  if (response.status === 404) {
     await response.body?.cancel();
     throw new GithubRefusal(
       "the repository was not found on GitHub; for a private one, give a token that can read it",
@@ -198,7 +237,7 @@ async function github(
 }
 
 async function page(path: string, token: string | undefined): Promise<Page> {
-  const { body, more } = await github(path, token);
+  const { body, more } = await githubRequest(path, token);
   if (!Array.isArray(body))
     throw new GithubRefusal("GitHub answered something unexpected", "other");
   return { items: body, more };
@@ -301,18 +340,17 @@ export async function importedCommentId(
 // ---- starting -------------------------------------------------------------
 
 // Checks the GitHub repository can be read and finds its highest issue or
-// pull request number (0 when it has none).
+// pull request number (0 when it has none): the newest opened, or, for an
+// issue moved in from another repository (a new number on an old issue),
+// the most recently changed.
 export async function probeGithub(
   source: string,
   token: string | undefined,
 ): Promise<number> {
-  await github(`/repos/${source}`, token);
-  const newest = async (list: "issues" | "pulls") => {
+  await githubRequest(`/repos/${source}`, token);
+  const first = async (path: string) => {
     try {
-      const { items } = await page(
-        `/repos/${source}/${list}?state=all&sort=created&direction=desc&per_page=1`,
-        token,
-      );
+      const { items } = await page(`/repos/${source}/${path}`, token);
       return integer(record(items[0])["number"]) ?? 0;
     } catch (error) {
       // Issues turned off on GitHub: only pull requests have numbers.
@@ -320,11 +358,12 @@ export async function probeGithub(
       throw error;
     }
   };
-  const [issues, pulls] = await Promise.all([
-    newest("issues"),
-    newest("pulls"),
+  const numbers = await Promise.all([
+    first("issues?state=all&sort=created&direction=desc&per_page=1"),
+    first("issues?state=all&sort=updated&direction=desc&per_page=1"),
+    first("pulls?state=all&sort=created&direction=desc&per_page=1"),
   ]);
-  return Math.max(issues, pulls);
+  return Math.max(...numbers);
 }
 
 // Records an import (refused as catalog.startGithubImport refuses) and
@@ -369,16 +408,38 @@ export async function startGithubImport(
         }
       : {}),
   };
-  // Listed first: should the job's write fail, the entry is dropped by
-  // the next minute's handler, which finds no running import.
+  // Listed first; the scheduled handler keeps an entry whose import is
+  // not written yet for a few minutes, and drops it after.
   await catalog.indexGithubImport(repo, true);
   try {
     await catalog.startGithubImport(repo, job);
   } catch (error) {
-    await catalog.indexGithubImport(repo, false).catch(() => undefined);
+    await unlist(catalog, repo);
     throw error;
   }
   return job;
+}
+
+// Takes a repository off the site-wide list, unless an import running
+// there now needs it (one started since this one ended).
+async function unlist(catalog: Catalog, repo: RepoRef): Promise<void> {
+  await catalog.indexGithubImport(repo, false);
+  if ((await catalog.getGithubImport(repo))?.state === "running")
+    await catalog.indexGithubImport(repo, true);
+}
+
+// Lists a running import that is missing from the site-wide list (a
+// crash between writes); a read of the import calls it.
+export async function relistGithubImport(
+  catalog: Catalog,
+  repo: RepoRef,
+  job: GithubImportJob,
+): Promise<void> {
+  if (job.state !== "running") return;
+  const listed = (await catalog.listGithubImports()).some(
+    (entry) => entry.generation === repo.generation,
+  );
+  if (!listed) await catalog.indexGithubImport(repo, true);
 }
 
 // Stops a running import; its records so far stay.
@@ -392,7 +453,7 @@ export async function cancelGithubImport(
   const next = await catalog.updateGithubImport(repo, current.id, (job) =>
     job.state === "running" ? ended(job, "cancelled", now) : job,
   );
-  await catalog.indexGithubImport(repo, false);
+  if (next !== null && next.state !== "running") await unlist(catalog, repo);
   return next;
 }
 
@@ -426,7 +487,32 @@ interface Run {
   readonly repo: RepoRecord;
   readonly token: string | undefined;
   readonly kind: UserKind;
+  readonly job: GithubImportJob;
+  // What the attempt has done so far, kept even when it fails part way.
+  counts: GithubImportCounts;
+  // Subrequests left in this minute's budget.
+  readonly budget: { left: number };
 }
+
+type Count = keyof GithubImportCounts;
+
+function count(run: Run, field: Count, by = 1): void {
+  run.counts = { ...run.counts, [field]: run.counts[field] + by };
+}
+
+function spend(run: Run, cost: number): void {
+  run.budget.left -= cost;
+}
+
+// Where the phase goes next: on in the same phase, or to the next one.
+type Step =
+  | {
+      readonly kind: "on";
+      readonly page: number;
+      readonly since?: string;
+      readonly issuesOff?: true;
+    }
+  | { readonly kind: "next"; readonly issuesOff?: true };
 
 // The scheduled handler's minute of imports.
 export async function runGithubImports(
@@ -435,9 +521,11 @@ export async function runGithubImports(
   logger: RequestLogger,
   now = new Date(),
 ): Promise<void> {
+  const budget = { left: TICK_BUDGET };
   let worked = 0;
   for (const entry of await catalog.listGithubImports()) {
-    if (worked >= IMPORTS_PER_TICK) break;
+    if (worked >= IMPORTS_PER_TICK || budget.left < PAGE_COST) break;
+    budget.left -= 2;
     try {
       const repo = await catalog.findRepo(
         entry.owner,
@@ -449,10 +537,17 @@ export async function runGithubImports(
           ? null
           : await catalog.getGithubImport(repo);
       if (repo === null || job === null || job.state !== "running") {
-        await catalog.indexGithubImport(entry, false);
+        // Not written yet: its start may still be committing.
+        const fresh =
+          repo !== null &&
+          job === null &&
+          entry.at !== undefined &&
+          now.getTime() - Date.parse(entry.at) < UNWRITTEN_ENTRY_MS;
+        if (!fresh) await catalog.indexGithubImport(entry, false);
         continue;
       }
-      if (await runOne(env, catalog, logger, repo, job, now)) worked += 1;
+      if (await runOne(env, catalog, logger, repo, job, now, budget))
+        worked += 1;
     } catch (error) {
       logger.error("github_import.failed", {
         owner: entry.owner,
@@ -468,17 +563,25 @@ async function runOne(
   env: Env,
   catalog: Catalog,
   logger: RequestLogger,
-  repo: RepoRecord,
+  found: RepoRecord,
   start: GithubImportJob,
   now: Date,
+  budget: { left: number },
 ): Promise<boolean> {
-  // The git import is still copying; issues wait for it.
+  // The git import may have finished with nobody reading the repository
+  // since: ask, as a read would.
+  const repo =
+    found.state === "importing"
+      ? await reconcileImport(env, catalog, found, logger)
+      : found;
+  // Still copying; issues wait for it.
   if (repo.state === "importing") return false;
   if (repo.state !== "active" || repo.archived !== undefined) {
     await finish(
       catalog,
       repo,
       start,
+      start.counts,
       "failed",
       repo.archived !== undefined
         ? "the repository was archived"
@@ -507,101 +610,63 @@ async function runOne(
       catalog,
       repo,
       start,
+      start.counts,
       "failed",
       "the token could not be opened; start the import again",
     );
     return false;
   }
-  const importer = await catalog.getUser(start.by);
-  const run: Run = {
-    env,
-    catalog,
-    logger,
-    repo,
-    token,
-    kind: importer?.kind ?? "human",
-  };
+  const kind = (await catalog.getUser(start.by))?.kind ?? "human";
   let job = start;
-  for (let pages = 0; pages < PAGES_PER_TICK; pages++) {
-    let result: { counts: GithubImportCounts; more: boolean };
+  while (budget.left >= PAGE_COST) {
+    const run: Run = {
+      env,
+      catalog,
+      logger,
+      repo,
+      token,
+      kind,
+      job,
+      counts: job.counts,
+      budget,
+    };
+    let step: Step;
     try {
-      result = await phase(run, job);
+      step = await phase(run);
     } catch (error) {
-      if (error instanceof GithubRefusal && error.kind === "rate") {
-        const wait = (
-          error.wait ?? new Date(now.getTime() + RATE_LIMIT_WAIT_MS)
-        ).toISOString();
-        await catalog.updateGithubImport(repo, job.id, (current) =>
-          current.state === "running"
-            ? {
-                ...current,
-                notBefore: wait,
-                updatedAt: new Date().toISOString(),
-              }
-            : current,
-        );
-        logger.warn("github_import.rate_limited", {
-          owner: repo.owner,
-          repo: repo.name,
-          until: wait,
-        });
-        return true;
-      }
-      if (
-        error instanceof GithubRefusal &&
-        (error.kind === "auth" || error.kind === "not_found")
-      ) {
-        await finish(catalog, repo, job, "failed", error.message);
-        return true;
-      }
-      const retries = (job.retries ?? 0) + 1;
-      logger.error("github_import.page_failed", {
-        owner: repo.owner,
-        repo: repo.name,
-        phase: job.phase,
-        page: job.page,
-        retries,
-        message: errorMessage(error),
-      });
-      if (retries >= MAX_IMPORT_RETRIES) {
-        await finish(
-          catalog,
-          repo,
-          job,
-          "failed",
-          `the ${job.phase} could not be imported: ${error instanceof GithubRefusal ? error.message : "an error in ore"}`,
-        );
-        return true;
-      }
-      await catalog.updateGithubImport(repo, job.id, (current) =>
-        current.state === "running"
-          ? { ...current, retries, updatedAt: new Date().toISOString() }
-          : current,
-      );
+      await failedPage(run, error, now);
       return true;
     }
     const index = GITHUB_IMPORT_PHASES.indexOf(job.phase);
-    const nextPhase = result.more ? job.phase : GITHUB_IMPORT_PHASES[index + 1];
+    const nextPhase =
+      step.kind === "on" ? job.phase : GITHUB_IMPORT_PHASES[index + 1];
     const at = new Date().toISOString();
-    const counted = { ...job, counts: result.counts };
+    const counts = run.counts;
+    const issuesOff = step.issuesOff === true || job.issuesOff === true;
     const next: GithubImportJob | null =
       nextPhase === undefined
-        ? await finish(catalog, repo, counted, "done")
+        ? await finish(catalog, repo, job, counts, "done")
         : await catalog.updateGithubImport(repo, job.id, (current) => {
             if (current.state !== "running") return current;
             const {
               notBefore: _notBefore,
               retries: _retries,
+              since: _since,
               ...rest
             } = current;
             return {
               ...rest,
-              counts: result.counts,
+              counts,
               phase: nextPhase,
-              page: result.more ? current.page + 1 : 1,
+              page: step.kind === "on" ? step.page : 1,
+              ...(step.kind === "on" && step.since !== undefined
+                ? { since: step.since }
+                : {}),
+              ...(issuesOff ? { issuesOff: true as const } : {}),
               updatedAt: at,
             };
           });
+    spend(run, 2);
     if (next === null || next.state !== "running") {
       if (next?.state === "done")
         logger.info("github_import.done", {
@@ -616,80 +681,191 @@ async function runOne(
   return true;
 }
 
+// A page that failed: wait out a rate limit, end on refused access, or
+// try again next minute. What it wrote before failing is counted.
+async function failedPage(run: Run, error: unknown, now: Date): Promise<void> {
+  const { catalog, repo, job, logger } = run;
+  const at = new Date().toISOString();
+  if (error instanceof GithubRefusal && error.kind === "rate") {
+    const wait = (
+      error.wait ?? new Date(now.getTime() + RATE_LIMIT_WAIT_MS)
+    ).toISOString();
+    await catalog.updateGithubImport(repo, job.id, (current) =>
+      current.state === "running"
+        ? { ...current, counts: run.counts, notBefore: wait, updatedAt: at }
+        : current,
+    );
+    logger.warn("github_import.rate_limited", {
+      owner: repo.owner,
+      repo: repo.name,
+      until: wait,
+    });
+    return;
+  }
+  if (
+    error instanceof GithubRefusal &&
+    (error.kind === "auth" ||
+      error.kind === "not_found" ||
+      error.kind === "forbidden")
+  ) {
+    await finish(catalog, repo, job, run.counts, "failed", error.message);
+    return;
+  }
+  const retries = (job.retries ?? 0) + 1;
+  logger.error("github_import.page_failed", {
+    owner: repo.owner,
+    repo: repo.name,
+    phase: job.phase,
+    page: job.page,
+    retries,
+    message: errorMessage(error),
+  });
+  if (retries >= MAX_IMPORT_RETRIES) {
+    await finish(
+      catalog,
+      repo,
+      job,
+      run.counts,
+      "failed",
+      `the ${job.phase} could not be imported: ${error instanceof GithubRefusal ? error.message : "an error in ore"}`,
+    );
+    return;
+  }
+  await catalog.updateGithubImport(repo, job.id, (current) =>
+    current.state === "running"
+      ? { ...current, counts: run.counts, retries, updatedAt: at }
+      : current,
+  );
+}
+
 async function finish(
   catalog: Catalog,
   repo: RepoRef,
   job: GithubImportJob,
+  counts: GithubImportCounts,
   state: "done" | "failed",
   error?: string,
 ): Promise<GithubImportJob | null> {
   const now = new Date().toISOString();
   const next = await catalog.updateGithubImport(repo, job.id, (current) =>
     current.state === "running"
-      ? ended({ ...current, counts: job.counts }, state, now, error)
+      ? ended({ ...current, counts }, state, now, error)
       : current,
   );
-  await catalog.indexGithubImport(repo, false);
+  // Only when this import ended here: another may be running now.
+  if (next !== null && next.state !== "running") await unlist(catalog, repo);
   return next;
 }
 
-// Fetches and writes the job's next page; the counts after it, and
-// whether the phase has more pages.
-async function phase(
-  run: Run,
-  job: GithubImportJob,
-): Promise<{ counts: GithubImportCounts; more: boolean }> {
-  const query = `per_page=${PAGE_SIZE}&page=${job.page}`;
-  const base = `/repos/${job.source}`;
-  const get = async (path: string): Promise<Page> => {
-    try {
-      return await page(path, run.token);
-    } catch (error) {
-      // Issues turned off on GitHub: nothing to import in this phase.
-      if (error instanceof GithubRefusal && error.kind === "gone")
-        return { items: [], more: false };
-      throw error;
-    }
-  };
-  switch (job.phase) {
-    case "labels": {
-      const { items, more } = await get(`${base}/labels?${query}`);
-      return { counts: await labels(run, job.counts, items), more };
-    }
-    case "milestones": {
-      const { items, more } = await get(
-        `${base}/milestones?state=all&sort=due_on&direction=asc&${query}`,
-      );
-      return { counts: await milestones(run, job.counts, items), more };
-    }
-    case "pulls": {
-      const { items, more } = await get(
-        `${base}/pulls?state=all&sort=created&direction=asc&${query}`,
-      );
-      return { counts: await pulls(run, job, items), more };
-    }
-    case "issues": {
-      const { items, more } = await get(
-        `${base}/issues?state=all&sort=created&direction=asc&${query}`,
-      );
-      return { counts: await issues(run, job, items), more };
-    }
-    case "comments": {
-      const { items, more } = await get(
-        `${base}/issues/comments?sort=created&direction=asc&${query}`,
-      );
-      return { counts: await comments(run, job, items), more };
-    }
+// GitHub's list, empty when turned off there (410).
+async function list(run: Run, path: string): Promise<Page | null> {
+  spend(run, 1);
+  try {
+    return await page(path, run.token);
+  } catch (error) {
+    if (error instanceof GithubRefusal && error.kind === "gone") return null;
+    throw error;
   }
 }
 
-async function labels(
-  run: Run,
-  counts: GithubImportCounts,
+// After a page read by update time: on from its last record's time, or
+// to the next page of records changed at that same time.
+function after(
+  job: GithubImportJob,
   items: readonly unknown[],
-): Promise<GithubImportCounts> {
+  more: boolean,
+): Step {
+  if (!more) return { kind: "next" };
+  const last = text(record(items.at(-1))["updated_at"]);
+  if (last === "" || last === job.since)
+    return {
+      kind: "on",
+      page: job.page + 1,
+      ...(job.since !== undefined ? { since: job.since } : {}),
+    };
+  return { kind: "on", page: 1, since: last };
+}
+
+// Fetches and writes the job's next page (or batch); where the phase
+// goes next.
+async function phase(run: Run): Promise<Step> {
+  const job = run.job;
+  const base = `/repos/${job.source}`;
+  const pageQuery = `page=${job.page}`;
+  const since =
+    job.since === undefined ? "" : `&since=${encodeURIComponent(job.since)}`;
+  switch (job.phase) {
+    case "labels": {
+      const got = await list(
+        run,
+        `${base}/labels?per_page=${LIST_PAGE_SIZE}&${pageQuery}`,
+      );
+      if (got === null) return { kind: "next" };
+      await labels(run, got.items);
+      return got.more ? { kind: "on", page: job.page + 1 } : { kind: "next" };
+    }
+    case "milestones": {
+      const got = await list(
+        run,
+        `${base}/milestones?state=all&per_page=${LIST_PAGE_SIZE}&${pageQuery}`,
+      );
+      if (got === null) return { kind: "next" };
+      await milestones(run, got.items);
+      return got.more ? { kind: "on", page: job.page + 1 } : { kind: "next" };
+    }
+    case "items": {
+      if (job.issuesOff !== true) {
+        const got = await list(
+          run,
+          `${base}/issues?state=all&sort=updated&direction=asc&per_page=${PAGE_SIZE}&${pageQuery}${since}`,
+        );
+        if (got !== null) {
+          await items(run, got.items);
+          return after(job, got.items, got.more);
+        }
+        // Issues turned off: the pull requests on their own, from the
+        // start.
+        const pulls = await list(
+          run,
+          `${base}/pulls?state=all&sort=created&direction=asc&per_page=${PAGE_SIZE}&page=1`,
+        );
+        await pullList(run, pulls?.items ?? []);
+        return pulls?.more === true
+          ? { kind: "on", page: 2, issuesOff: true }
+          : { kind: "next", issuesOff: true };
+      }
+      const got = await list(
+        run,
+        `${base}/pulls?state=all&sort=created&direction=asc&per_page=${PAGE_SIZE}&${pageQuery}`,
+      );
+      await pullList(run, got?.items ?? []);
+      return got?.more === true
+        ? { kind: "on", page: job.page + 1 }
+        : { kind: "next" };
+    }
+    case "comments": {
+      if (job.issuesOff !== true) {
+        const got = await list(
+          run,
+          `${base}/issues/comments?sort=updated&direction=asc&per_page=${PAGE_SIZE}&${pageQuery}${since}`,
+        );
+        if (got !== null) {
+          await comments(run, got.items);
+          return after(job, got.items, got.more);
+        }
+        return { kind: "on", page: 1, issuesOff: true };
+      }
+      return pullComments(run);
+    }
+    case "index":
+      return reindexCommented(run);
+  }
+}
+
+async function labels(run: Run, items: readonly unknown[]): Promise<void> {
   let added = 0;
   let skipped = 0;
+  spend(run, 2);
   await run.catalog.updateLabels(run.repo, (current) => {
     added = 0;
     skipped = 0;
@@ -718,21 +894,15 @@ async function labels(
     }
     return added === 0 ? [...current] : next;
   });
-  return {
-    ...counts,
-    labels: counts.labels + added,
-    skipped: counts.skipped + skipped,
-  };
+  count(run, "labels", added);
+  count(run, "skipped", skipped);
 }
 
-async function milestones(
-  run: Run,
-  counts: GithubImportCounts,
-  items: readonly unknown[],
-): Promise<GithubImportCounts> {
+async function milestones(run: Run, items: readonly unknown[]): Promise<void> {
   let added = 0;
   let skipped = 0;
   const now = new Date().toISOString();
+  spend(run, 2);
   await run.catalog.updateMilestones(run.repo, (current) => {
     added = 0;
     skipped = 0;
@@ -765,11 +935,8 @@ async function milestones(
     }
     return added === 0 ? [...current] : next;
   });
-  return {
-    ...counts,
-    milestones: counts.milestones + added,
-    skipped: counts.skipped + skipped,
-  };
+  count(run, "milestones", added);
+  count(run, "skipped", skipped);
 }
 
 async function reindex(
@@ -777,6 +944,7 @@ async function reindex(
   kind: "issue" | "pull",
   number: number,
 ): Promise<void> {
+  spend(run, 3);
   try {
     await reindexRecord(run.env.SEARCH, run.catalog, run.repo, kind, number);
   } catch (error) {
@@ -789,213 +957,328 @@ async function reindex(
   }
 }
 
-async function pulls(
-  run: Run,
-  job: GithubImportJob,
-  items: readonly unknown[],
-): Promise<GithubImportCounts> {
-  let { pulls: added, skipped } = job.counts;
-  const now = new Date().toISOString();
-  for (const item of items) {
+// One page of GitHub's issue list, which holds pull requests too: each
+// pull request's own record is asked for.
+async function items(run: Run, page: readonly unknown[]): Promise<void> {
+  const context = await issueContext(run);
+  for (const item of page) {
     const github = record(item);
     const number = integer(github["number"]);
-    if (number === null || number > job.highest) {
-      skipped += 1;
+    if (number === null || number > run.job.highest) {
+      count(run, "skipped");
       continue;
     }
-    const head = record(github["head"]);
-    const headSha = text(head["sha"]);
-    const createdAt = time(github["created_at"], now);
-    const mergedAt = text(github["merged_at"]);
-    const merged = mergedAt !== "";
-    const state: "open" | "closed" | "merged" = merged
-      ? "merged"
-      : github["state"] === "open"
-        ? "open"
-        : "closed";
-    const closedAt = time(github["closed_at"], now);
-    const mergeCommit = text(github["merge_commit_sha"]);
-    const pull: PullRequestRecord = {
-      number,
-      title:
-        cutChars(oneLine(text(github["title"])), MAX_PULL_TITLE) ||
-        `Pull request ${number}`,
-      body: cutBytes(text(github["body"]), MAX_PULL_BODY_BYTES),
-      state: merged ? "merged" : "closed",
-      author: job.by,
-      base: text(record(github["base"])["ref"]) || run.repo.defaultBranch,
-      head: text(head["ref"]) || `pull/${number}`,
-      trackedHead: headSha,
-      createdAt,
-      updatedAt: time(github["updated_at"], createdAt),
-      ...(merged
-        ? {
-            merge: {
-              at: time(mergedAt, closedAt),
-              by: null,
-              method: "external" as const,
-              commit: mergeCommit || headSha,
-              head: headSha,
-              base: null,
-            },
-          }
-        : // Open on GitHub: closed here when imported.
-          { closedAt: state === "open" ? now : closedAt }),
-      importedFrom: {
-        url: htmlUrl(github["html_url"]),
-        author: login(github["user"]),
-        state,
-      },
-    };
-    if (
-      await run.catalog.importRecord(run.repo, { kind: "pull", value: pull })
-    ) {
-      added += 1;
-      await reindex(run, "pull", number);
+    if (github["pull_request"] === undefined) {
+      await importIssue(run, context, github, number);
+      continue;
     }
+    spend(run, 1);
+    const { body } = await githubRequest(
+      `/repos/${run.job.source}/pulls/${number}`,
+      run.token,
+    );
+    await importPull(run, record(body), number);
   }
-  return { ...job.counts, pulls: added, skipped };
 }
 
-async function issues(
+async function pullList(run: Run, page: readonly unknown[]): Promise<void> {
+  for (const item of page) {
+    const github = record(item);
+    const number = integer(github["number"]);
+    if (number === null || number > run.job.highest) {
+      count(run, "skipped");
+      continue;
+    }
+    await importPull(run, github, number);
+  }
+}
+
+async function importPull(
   run: Run,
-  job: GithubImportJob,
-  items: readonly unknown[],
-): Promise<GithubImportCounts> {
-  let { issues: added, skipped } = job.counts;
+  github: Record<string, unknown>,
+  number: number,
+): Promise<void> {
   const now = new Date().toISOString();
+  const head = record(github["head"]);
+  const headSha = text(head["sha"]);
+  const createdAt = time(github["created_at"], now);
+  const mergedAt = text(github["merged_at"]);
+  const merged = mergedAt !== "";
+  const state: "open" | "closed" | "merged" = merged
+    ? "merged"
+    : github["state"] === "open"
+      ? "open"
+      : "closed";
+  const closedAt = time(github["closed_at"], now);
+  const mergeCommit = text(github["merge_commit_sha"]);
+  const pull: PullRequestRecord = {
+    number,
+    title:
+      cutChars(oneLine(text(github["title"])), MAX_PULL_TITLE) ||
+      `Pull request ${number}`,
+    body: cutBytes(text(github["body"]), MAX_PULL_BODY_BYTES),
+    state: merged ? "merged" : "closed",
+    author: run.job.by,
+    base: text(record(github["base"])["ref"]) || run.repo.defaultBranch,
+    head: text(head["ref"]) || `pull/${number}`,
+    trackedHead: headSha,
+    createdAt,
+    updatedAt: time(github["updated_at"], createdAt),
+    ...(merged
+      ? {
+          merge: {
+            at: time(mergedAt, closedAt),
+            by: null,
+            method: "external" as const,
+            commit: mergeCommit || headSha,
+            head: headSha,
+            base: null,
+          },
+        }
+      : // Open on GitHub: closed here when imported.
+        { closedAt: state === "open" ? now : closedAt }),
+    importedFrom: {
+      url: htmlUrl(github["html_url"]),
+      author: login(github["user"]),
+      state,
+    },
+  };
+  spend(run, 4);
+  const written = await run.catalog.importRecord(run.repo, {
+    kind: "pull",
+    value: pull,
+  });
+  if (written === "taken") {
+    count(run, "skipped");
+    return;
+  }
+  if (written === "added") count(run, "pulls");
+  await reindex(run, "pull", number);
+}
+
+interface IssueContext {
+  readonly labelIds: Map<string, string>;
+  readonly milestoneIds: Map<string, string>;
+  // Issues each milestone holds, as the import adds to them.
+  readonly milestoneSizes: Map<string, number>;
+}
+
+async function issueContext(run: Run): Promise<IssueContext> {
+  spend(run, 2);
   const [labelSet, milestoneSet] = await Promise.all([
     run.catalog.getLabels(run.repo),
     run.catalog.getMilestones(run.repo),
   ]);
-  const labelIds = new Map(
-    labelSet.map((label) => [label.name.toLowerCase(), label.id]),
-  );
-  const milestoneIds = new Map(
-    milestoneSet.map((each) => [each.title, each.id]),
-  );
-  for (const item of items) {
-    const github = record(item);
-    // GitHub's issue list holds pull requests too; the pulls phase took
-    // them.
-    if (github["pull_request"] !== undefined) continue;
-    const number = integer(github["number"]);
-    if (number === null || number > job.highest) {
-      skipped += 1;
-      continue;
-    }
-    const createdAt = time(github["created_at"], now);
-    const closed = github["state"] === "closed";
-    const labelsOf = Array.isArray(github["labels"]) ? github["labels"] : [];
-    const ids = [
-      ...new Set(
-        labelsOf.flatMap((label) => {
-          const id = labelIds.get(
-            labelName(record(label)["name"]).toLowerCase(),
-          );
-          return id === undefined ? [] : [id];
-        }),
-      ),
-    ].slice(0, MAX_LABELS_PER_ISSUE);
-    const milestone = milestoneIds.get(
-      milestoneTitle(record(github["milestone"])["title"]),
-    );
-    const issue: IssueRecord = {
-      number,
-      title:
-        cutChars(oneLine(text(github["title"])), MAX_ISSUE_TITLE) ||
-        `Issue ${number}`,
-      body: cutBytes(text(github["body"]), MAX_ISSUE_BODY_BYTES),
-      state: closed ? "closed" : "open",
-      author: job.by,
-      labels: ids,
-      assignees: [],
-      comments: 0,
-      createdAt,
-      updatedAt: time(github["updated_at"], createdAt),
-      ...(closed
-        ? {
-            closedAt: time(github["closed_at"], now),
-            closeReason:
-              github["state_reason"] === "not_planned"
-                ? ("not_planned" as const)
-                : ("completed" as const),
-          }
-        : {}),
-      ...(milestone !== undefined ? { milestone } : {}),
-      importedFrom: {
-        url: htmlUrl(github["html_url"]),
-        author: login(github["user"]),
-      },
-    };
-    if (
-      await run.catalog.importRecord(run.repo, { kind: "issue", value: issue })
-    ) {
-      added += 1;
-      if (milestone !== undefined)
-        await run.catalog.syncMilestoneIssue(run.repo, number, undefined);
-      await reindex(run, "issue", number);
-    }
-  }
-  return { ...job.counts, issues: added, skipped };
+  return {
+    labelIds: new Map(
+      labelSet.map((label) => [label.name.toLowerCase(), label.id]),
+    ),
+    milestoneIds: new Map(milestoneSet.map((each) => [each.title, each.id])),
+    milestoneSizes: new Map(),
+  };
 }
 
-async function comments(
+// The milestone an issue goes in, while it has room (as issues.ts holds
+// a milestone to MAX_ISSUES_PER_MILESTONE).
+async function milestoneFor(
   run: Run,
-  job: GithubImportJob,
-  items: readonly unknown[],
-): Promise<GithubImportCounts> {
-  let { comments: added, skipped } = job.counts;
+  context: IssueContext,
+  title: string,
+): Promise<string | undefined> {
+  const id = context.milestoneIds.get(title);
+  if (id === undefined) return undefined;
+  let size = context.milestoneSizes.get(id);
+  if (size === undefined) {
+    spend(run, 1);
+    size = (await run.catalog.getMilestoneIssues(run.repo, id)).length;
+  }
+  if (size >= MAX_ISSUES_PER_MILESTONE) {
+    context.milestoneSizes.set(id, size);
+    return undefined;
+  }
+  context.milestoneSizes.set(id, size + 1);
+  return id;
+}
+
+async function importIssue(
+  run: Run,
+  context: IssueContext,
+  github: Record<string, unknown>,
+  number: number,
+): Promise<void> {
   const now = new Date().toISOString();
-  const touched = new Set<number>();
-  for (const item of items) {
-    const github = record(item);
-    const id = integer(github["id"]);
-    const number = integer(
-      Number(/\/issues\/(\d+)$/.exec(text(github["issue_url"]))?.[1]),
-    );
-    if (id === null || number === null || number > job.highest) {
-      skipped += 1;
-      continue;
-    }
-    const createdAt = time(github["created_at"], now);
-    const importedFrom = {
+  const createdAt = time(github["created_at"], now);
+  const closed = github["state"] === "closed";
+  const labelsOf = Array.isArray(github["labels"]) ? github["labels"] : [];
+  const ids = [
+    ...new Set(
+      labelsOf.flatMap((label) => {
+        const id = context.labelIds.get(
+          labelName(record(label)["name"]).toLowerCase(),
+        );
+        return id === undefined ? [] : [id];
+      }),
+    ),
+  ].slice(0, MAX_LABELS_PER_ISSUE);
+  const title = milestoneTitle(record(github["milestone"])["title"]);
+  const milestone =
+    title === "" ? undefined : await milestoneFor(run, context, title);
+  const issue: IssueRecord = {
+    number,
+    title:
+      cutChars(oneLine(text(github["title"])), MAX_ISSUE_TITLE) ||
+      `Issue ${number}`,
+    body: cutBytes(text(github["body"]), MAX_ISSUE_BODY_BYTES),
+    state: closed ? "closed" : "open",
+    author: run.job.by,
+    labels: ids,
+    assignees: [],
+    comments: 0,
+    createdAt,
+    updatedAt: time(github["updated_at"], createdAt),
+    ...(closed
+      ? {
+          closedAt: time(github["closed_at"], now),
+          closeReason:
+            github["state_reason"] === "not_planned"
+              ? ("not_planned" as const)
+              : ("completed" as const),
+        }
+      : {}),
+    ...(milestone !== undefined ? { milestone } : {}),
+    importedFrom: {
       url: htmlUrl(github["html_url"]),
       author: login(github["user"]),
-    };
-    let result = await run.catalog.importComment(run.repo, number, {
-      kind: "issue",
+    },
+  };
+  spend(run, 4);
+  const written = await run.catalog.importRecord(run.repo, {
+    kind: "issue",
+    value: issue,
+  });
+  if (written === "taken") {
+    if (milestone !== undefined)
+      context.milestoneSizes.set(
+        milestone,
+        (context.milestoneSizes.get(milestone) ?? 1) - 1,
+      );
+    count(run, "skipped");
+    return;
+  }
+  if (written === "added") count(run, "issues");
+  // Again for one an earlier attempt wrote: both are idempotent.
+  if (milestone !== undefined) {
+    spend(run, 5);
+    await run.catalog.syncMilestoneIssue(run.repo, number, undefined);
+  }
+  await reindex(run, "issue", number);
+}
+
+async function importComment(
+  run: Run,
+  github: Record<string, unknown>,
+  number: number,
+): Promise<void> {
+  const id = integer(github["id"]);
+  if (id === null) {
+    count(run, "skipped");
+    return;
+  }
+  const now = new Date().toISOString();
+  const createdAt = time(github["created_at"], now);
+  const importedFrom = {
+    url: htmlUrl(github["html_url"]),
+    author: login(github["user"]),
+  };
+  const body = cutBytes(text(github["body"]), MAX_COMMENT_BYTES);
+  spend(run, 4);
+  let result = await run.catalog.importComment(run.repo, number, {
+    kind: "issue",
+    value: {
+      id: await importedCommentId(run.job.source, id, "issue", createdAt),
+      author: run.job.by,
+      authorKind: run.kind,
+      body,
+      createdAt,
+      importedFrom,
+    },
+  });
+  if (result === "missing") {
+    spend(run, 4);
+    result = await run.catalog.importComment(run.repo, number, {
+      kind: "pull",
       value: {
-        id: await importedCommentId(job.source, id, "issue", createdAt),
-        author: job.by,
+        id: await importedCommentId(run.job.source, id, "pull", createdAt),
+        author: run.job.by,
         authorKind: run.kind,
-        body: cutBytes(text(github["body"]), MAX_COMMENT_BYTES),
-        createdAt,
+        body,
+        at: createdAt,
+        resolved: false,
+        replies: [],
         importedFrom,
       },
     });
-    if (result === "missing")
-      result = await run.catalog.importComment(run.repo, number, {
-        kind: "pull",
-        value: {
-          id: await importedCommentId(job.source, id, "pull", createdAt),
-          author: job.by,
-          authorKind: run.kind,
-          body: cutBytes(text(github["body"]), MAX_COMMENT_BYTES),
-          at: createdAt,
-          resolved: false,
-          replies: [],
-          importedFrom,
-        },
-      });
-    if (result === "added") {
-      added += 1;
-      touched.add(number);
-    } else if (result !== "exists") skipped += 1;
   }
-  // An issue's index holds its comments' text.
-  for (const number of touched)
-    if ((await run.catalog.getIssue(run.repo, number)) !== null)
+  if (result === "added") count(run, "comments");
+  else if (result !== "exists") count(run, "skipped");
+}
+
+async function comments(run: Run, page: readonly unknown[]): Promise<void> {
+  for (const item of page) {
+    const github = record(item);
+    const number = integer(
+      Number(/\/issues\/(\d+)$/.exec(text(github["issue_url"]))?.[1]),
+    );
+    if (number === null || number > run.job.highest) {
+      count(run, "skipped");
+      continue;
+    }
+    await importComment(run, github, number);
+  }
+}
+
+// With GitHub's issues turned off: each imported pull request's comments,
+// from the number the phase reached.
+async function pullComments(run: Run): Promise<Step> {
+  let number = run.job.page;
+  while (number <= run.job.highest) {
+    if (run.budget.left < PAGE_COST) return { kind: "on", page: number };
+    spend(run, 1);
+    const pull = await run.catalog.getPull(run.repo, number);
+    if (pull?.importedFrom !== undefined) {
+      for (let at = 1; at <= MAX_PULL_COMMENT_PAGES; at++) {
+        const got = await list(
+          run,
+          `/repos/${run.job.source}/issues/${number}/comments?per_page=${PAGE_SIZE}&page=${at}`,
+        );
+        for (const item of got?.items ?? [])
+          await importComment(run, record(item), number);
+        if (got?.more !== true) break;
+        if (at === MAX_PULL_COMMENT_PAGES) count(run, "skipped");
+      }
+    }
+    number += 1;
+  }
+  return { kind: "next" };
+}
+
+// The search index of imported issues that got comments, from the
+// number the phase reached: an issue's comments are part of its text.
+async function reindexCommented(run: Run): Promise<Step> {
+  let number = run.job.page;
+  const end = Math.min(run.job.highest, number + INDEX_BATCH - 1);
+  while (number <= end) {
+    if (run.budget.left < PAGE_COST) return { kind: "on", page: number };
+    spend(run, 1);
+    const issue = await run.catalog.getIssue(run.repo, number);
+    if (issue?.importedFrom !== undefined && issue.comments > 0) {
+      // Reading the issue's text reads each of its comments.
+      spend(run, issue.comments);
       await reindex(run, "issue", number);
-  return { ...job.counts, comments: added, skipped };
+    }
+    number += 1;
+  }
+  return number > run.job.highest
+    ? { kind: "next" }
+    : { kind: "on", page: number };
 }

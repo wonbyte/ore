@@ -115,6 +115,7 @@ export type FormError =
   | "github-has-issues"
   | "github-running"
   | "github-busy"
+  | "github-not-started"
   | "none-checked"
   | "suggestion-outdated"
   | "too-many-suggestions"
@@ -1978,11 +1979,24 @@ export const importRepo = formRoute({
   },
   back: () => "/",
   done: (_params, answer) => {
-    const created = answer as { owner?: unknown; name?: unknown } | null;
-    return typeof created?.owner === "string" &&
-      typeof created.name === "string"
-      ? `/${encodeURIComponent(created.owner)}/${encodeURIComponent(created.name)}`
-      : "/";
+    const created = answer as {
+      owner?: unknown;
+      name?: unknown;
+      githubImport?: { error?: unknown };
+    } | null;
+    if (typeof created?.owner !== "string" || typeof created.name !== "string")
+      return "/";
+    const path = `/${encodeURIComponent(created.owner)}/${encodeURIComponent(created.name)}`;
+    // The repository was made but its issues are not coming: its import
+    // page says why and starts them again.
+    const refused = created.githubImport?.error;
+    return typeof refused === "string"
+      ? `${path}/settings/import?error=${
+          refused.includes("already running on this site")
+            ? "github-busy"
+            : "github-not-started"
+        }`
+      : path;
   },
   // The source's own problems (private, unreachable, not git, too large,
   // not https) say so, and a bad branch its own.
@@ -3963,7 +3977,11 @@ function githubRefusal(status: number, message: string): FormError | undefined {
   if (status === 422) {
     if (message.startsWith("source must be")) return "github-source";
     if (message.startsWith("token must be")) return "github-token";
-    if (message.startsWith("GitHub refused the token")) return "github-token";
+    if (
+      message.startsWith("GitHub refused the token") ||
+      message.startsWith("GitHub refused access")
+    )
+      return "github-token";
     if (message.startsWith("the repository was not found on GitHub"))
       return "github-not-found";
     if (message.startsWith("GitHub's rate limit")) return "github-rate";

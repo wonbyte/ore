@@ -417,7 +417,7 @@ const FORM_ERRORS: Record<string, string> = {
   "github-not-found":
     "GitHub did not find that repository. For a private one, give a token that can read it.",
   "github-token":
-    "GitHub refused the token, or that is not a token. Give one that can read the repository.",
+    "GitHub refused the token, or that is not a token. Give one that can read the repository's issues and pull requests.",
   "github-rate":
     "GitHub's rate limit ran out. Give a token, or try again later.",
   "github-has-issues":
@@ -425,6 +425,8 @@ const FORM_ERRORS: Record<string, string> = {
   "github-running": "A GitHub import is already running here.",
   "github-busy":
     "Too many GitHub imports are running on this site. Try again later.",
+  "github-not-started":
+    "The repository was imported, but its issues and pull requests could not be started. Start them again here.",
   "repo-exists": "A repository with that name already exists there.",
   "name-taken": "That name is taken by another repository.",
   "same-name": "The repository already has that name.",

@@ -943,8 +943,14 @@ export const IssuePage = Html.component({
                 ...(comment.importedFrom !== undefined
                   ? { imported: comment.importedFrom }
                   : {}),
+                // Imported texts compare their GitHub authors (ore's
+                // author of record is the importer on each).
                 badge:
-                  issue !== null && comment.author === issue.author
+                  issue !== null &&
+                  (comment.importedFrom?.author ?? comment.author) ===
+                    (issue.importedFrom?.author ?? issue.author) &&
+                  (comment.importedFrom === undefined) ===
+                    (issue.importedFrom === undefined)
                     ? h.span.class("role-badge").children("Author")
                     : null,
                 tools:

@@ -507,22 +507,33 @@ newest issue and pull request, and refuses a source it cannot read.
 Only a repository with no issues or pull requests can be imported into:
 every record keeps its GitHub number, so `#12` in a text still means the
 same thing. Starting the import moves the repository's next number past
-GitHub's highest, so an issue opened on ore meanwhile is numbered after
-them, and items opened on GitHub after the start are left out.
+GitHub's highest (the newest issue or pull request, or the most
+recently changed issue, for one moved in from another repository), so
+an issue opened on ore meanwhile is numbered after them, and items
+numbered higher on GitHub are left out.
 
 The import is a job record on the repository, listed site-wide (at most
-20 running at once). Each minute the scheduled handler works on two of
-them, three pages of GitHub's REST API each, in phases: labels (added by
-name where missing), milestones (by title), pull requests, issues
-(GitHub's issue list also holds the pull requests; those are skipped)
-and comments. Every write is idempotent, so a page that fails part way
-is fetched and written again whole: an issue or pull request is written
-only where its number is free, and a comment's id is derived from its
-GitHub id. A rate limit sets the time to try again; GitHub refusing the
-token, or no longer finding the repository, ends the import as failed;
-any other failure is tried again the next minute, ten times in a row at
+20 running at once). Each minute the scheduled handler works on up to two
+of them, within a budget of about 500 subrequests for the minute (25
+records a page), in phases: labels (added by name where missing),
+milestones (by title), issues and pull requests (one list, each pull
+request's own record fetched with it), comments, and last the search
+index of the issues that got comments. Issues, pull requests and
+comments are read in the order GitHub last changed them, from the time
+the phase reached, so a record deleted meanwhile shifts nothing and one
+changed meanwhile simply comes again. With GitHub's issues turned off,
+pull requests are listed on their own and their comments fetched one
+pull request at a time. Every write is idempotent, so a page that fails
+part way is fetched and written again whole: an issue or pull request
+is written only where its number is free (one an earlier attempt wrote
+gets its milestone and search entry again), and a comment's id is
+derived from its GitHub id. A rate limit, including GitHub's secondary
+limits, sets the time to try again; GitHub refusing the token or access,
+or no longer finding the repository, ends the import as failed; any
+other failure is tried again the next minute, ten times in a row at
 most. The git import runs first: issues wait while the repository is
-still `importing`.
+`importing`, and the handler moves it on as a read would. A milestone
+takes at most 1,500 issues, as it does through the API.
 
 GitHub accounts are not ore users, so the import's starter is each
 record's author and `importedFrom` keeps the GitHub author and page;
