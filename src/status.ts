@@ -29,7 +29,6 @@ export interface BackupStatus {
   // "pending" until the first drill has run.
   readonly state: PartState | "pending";
   readonly lastDrillAt: string | null;
-  readonly snapshots: number | null;
   readonly checked: number | null;
   readonly failures: number | null;
 }
@@ -118,7 +117,6 @@ export function backupStatus(
     return {
       state: "pending",
       lastDrillAt: null,
-      snapshots: null,
       checked: null,
       failures: null,
     };
@@ -127,7 +125,6 @@ export function backupStatus(
   return {
     state: report.ok && !stale ? "operational" : "degraded",
     lastDrillAt: report.at,
-    snapshots: report.snapshots,
     checked: report.checked.length,
     failures,
   };
@@ -204,10 +201,15 @@ export async function checkStatus(
 
 let cached: { readonly at: number; readonly report: StatusReport } | null =
   null;
+// When this isolate started a check that has not finished.
+let refreshing: number | null = null;
 
 // The status, checked at most once per STATUS_CACHE_MS in this isolate.
 // Only a finished answer is kept: a check still running belongs to the
-// request that started it, whose I/O another request cannot wait on.
+// request that started it, whose I/O another request cannot wait on. So
+// while one request checks, the others get the answer before it, and only
+// an isolate with no answer yet (or one whose check has hung past its
+// limits) checks again.
 export async function currentStatus(
   env: Env,
   catalog: Catalog,
@@ -216,12 +218,20 @@ export async function currentStatus(
   const now = Date.now();
   if (cached !== null && now - cached.at < STATUS_CACHE_MS)
     return cached.report;
-  const report = await checkStatus(env, catalog, logger);
-  cached = { at: Date.now(), report };
-  return report;
+  const stuck = refreshing !== null && now - refreshing > CHECK_TIMEOUT_MS * 2;
+  if (cached !== null && refreshing !== null && !stuck) return cached.report;
+  refreshing = now;
+  try {
+    const report = await checkStatus(env, catalog, logger);
+    cached = { at: Date.now(), report };
+    return report;
+  } finally {
+    refreshing = null;
+  }
 }
 
 // For tests: forget the kept answer.
 export function forgetStatus(): void {
   cached = null;
+  refreshing = null;
 }

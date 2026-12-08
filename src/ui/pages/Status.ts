@@ -45,7 +45,7 @@ function backupsLine(backups: StatusReport["backups"]): string {
       : failures === 0
         ? `${checked} of ${checked} snapshots restored and verified`
         : `${failures} of ${checked} snapshots failed to restore`;
-  return `Last restore drill ${ago(backups.lastDrillAt)}: ${drill}. ${backups.snapshots ?? 0} snapshots kept.`;
+  return `Last restore drill ${ago(backups.lastDrillAt)}: ${drill}. Snapshots are kept 14 days.`;
 }
 
 export const StatusPage = Html.component({

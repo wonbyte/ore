@@ -1493,7 +1493,6 @@ export const StatusReport = Schema.Struct({
   backups: Schema.Struct({
     state: Schema.Literals(["operational", "degraded", "down", "pending"]),
     lastDrillAt: Schema.NullOr(Schema.String),
-    snapshots: Schema.NullOr(Schema.Number),
     checked: Schema.NullOr(Schema.Number),
     failures: Schema.NullOr(Schema.Number),
   }),

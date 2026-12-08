@@ -33,7 +33,12 @@ import {
 import { HttpError, isHttpError } from "./errors";
 import { startRunsForPushes } from "./ci/trigger";
 import { snapshotsAfterPushes } from "./backup/git";
-import { isMaintenanceMinute, runBackupMaintenance } from "./backup/drill";
+import { errorMessage } from "./artifacts/errors";
+import {
+  isMaintenanceMinute,
+  maintenanceDue,
+  runBackupMaintenance,
+} from "./backup/drill";
 import { isPushEvent } from "./events/push";
 import { handleLfs, matchLfsRoute } from "./git/lfs";
 import { handleGit, matchGitRoute } from "./git/proxy";
@@ -316,9 +321,23 @@ export default {
   async scheduled(controller, env, ctx): Promise<void> {
     const catalog = catalogFor(env, "cron");
     const logger = requestLogger(crypto.randomUUID());
-    await sweepAutoMerges(env, catalog, logger, ctx);
-    // Once a day: old snapshots go and a restore drill runs.
-    if (isMaintenanceMinute(new Date(controller.scheduledTime)))
-      await runBackupMaintenance({ env, ctx, logger }, catalog);
+    try {
+      await sweepAutoMerges(env, catalog, logger, ctx);
+    } catch (error) {
+      logger.error("automerge.sweep_failed", { message: errorMessage(error) });
+    }
+    // Once a day: old snapshots go and a restore drill runs. Its own
+    // failure never stops the minute's other work, nor theirs it.
+    const now = new Date(controller.scheduledTime);
+    if (isMaintenanceMinute(now)) {
+      try {
+        if (maintenanceDue(now, await catalog.getDrillReport()))
+          await runBackupMaintenance({ env, ctx, logger }, catalog, now);
+      } catch (error) {
+        logger.error("backup.maintenance_failed", {
+          message: errorMessage(error),
+        });
+      }
+    }
   },
 } satisfies ExportedHandler<Env, unknown>;

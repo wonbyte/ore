@@ -1951,30 +1951,44 @@ src/ui/pages/Status.ts).
 a repository deleted by mistake, or history rewritten, would be final. So
 ore keeps read-only forks of every ref (src/backup/git.ts):
 
-- `bk--<storage>--<YYYYMMDD>` after a repository's first push of a UTC
-  day (from the push queue's consumer; a day's later pushes reach the next
+- `bk--<key>--<YYYYMMDD>` after a repository's first push of a UTC day
+  (from the push queue's consumer; a day's later pushes reach the next
   day's snapshot);
-- `bk--<storage>--del-<YYYYMMDDHHMMSS>` just before its storage is
-  deleted. The delete waits up to 20 s for it, and is refused (502, try
-  again) when the copy cannot be taken: deleting would lose what it keeps.
-  The snapshot's name stays in the tombstone, so a retried delete waits
-  for the same one.
+- `bk--<key>--del-<YYYYMMDDHHMMSS>` just before its storage is deleted.
+  The delete waits up to 20 s for it and is refused (502, try again) while
+  it cannot be taken; an error that would only come back (such as
+  `MEMORY_LIMIT`) is logged and the delete goes on without one, and a site
+  administrator may delete without one with `?snapshot=skip`. The
+  snapshot's name stays in the tombstone, so a retried delete waits for
+  the same one.
 
-Snapshots are kept 14 days, deleted repositories' too. No repository's
-storage can have such a name: a repository's is `<owner>--<name>`, with
-one run of hyphens, and these have three. A site administrator restores
-one as a new, private repository (`POST /api/admin/backups/restore`).
+`<key>` is 16 hex digits of a hash of the repository's storage name and
+generation, so a repository made again under a deleted one's name has
+snapshots of its own, names stay short, and no name says whose snapshot
+it is: the description does, as JSON (`{ repo, storage, generation }`).
+No repository's storage can have such a name: a repository's is
+`<owner>--<name>`, with one run of hyphens. Snapshots are kept 14 days,
+deleted repositories' too. Artifacts forks one repository at a time, so
+forks ore starts (a user's fork, a restore, the drill's) wait up to 15 s
+for a snapshot that holds their source. A site administrator restores a
+snapshot as a new, private repository (`POST /api/admin/backups/restore`).
 
 **Restore drill.** A backup no one has restored is a hope. Every day at
-03:17 UTC the minute cron deletes snapshots past their keep and restores
+03:17 UTC (and at minute 17 of any later hour while the last report is
+over a day old, so a missed run is caught up) the minute cron deletes
+snapshots past their keep and restores
 three (the newest and two at random) into scratch copies, as a real
 restore does, checking each against its snapshot: the same refs at the
 same commits, HEAD's commit and root tree readable. The copies are
-deleted after, and copies a killed drill left are deleted the next day.
+deleted after, and copies a killed drill left are deleted by the next
+run once an hour old.
 The report is kept in the catalog (`{ore:status}:drill`) for the status
 page, which shows backups degraded when the last drill failed or is over
 36 hours old; a failure is logged as `backup.drill_failed`.
-`POST /api/admin/backups/drill` runs it now (src/backup/drill.ts).
+`POST /api/admin/backups/drill` runs it now, and `?repo=` drills one
+repository's snapshots (src/backup/drill.ts). The status page's answer
+is checked once per 30 s per isolate, and while one request checks,
+others in that isolate get the answer before it.
 
 The catalog has its own backups and drill: stratadb ships every change to
 R2 and restores any shard to any point of the last 30 days (stratadb's

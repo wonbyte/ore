@@ -21,6 +21,7 @@ import type { RequestLogger } from "../log";
 import {
   BACKUP_DAYS,
   drillCopyName,
+  forkWhenFree,
   listSnapshots,
   pruneSnapshots,
   waitForFork,
@@ -31,15 +32,25 @@ import {
 export const DRILL_SAMPLES = 3;
 // How long one restore may take before it counts as failed.
 export const DRILL_FORK_WAIT_MS = 60_000;
-// When the maintenance runs: once a day, from the minute cron.
+// When the maintenance runs: daily at 03:17 UTC from the minute cron, and
+// at minute 17 of any later hour while the last report is over a day old
+// (a run that was missed or failed is caught up within the hour).
 export const MAINTENANCE_HOUR_UTC = 3;
 export const MAINTENANCE_MINUTE_UTC = 17;
+const DAY_MS = 24 * 60 * 60 * 1000;
+// A drill copy younger than this may be a running drill's.
+const DRILL_COPY_STALE_MS = 60 * 60 * 1000;
 
+// Whether this minute may run the maintenance: the cron reads the last
+// report only then.
 export function isMaintenanceMinute(now: Date): boolean {
-  return (
-    now.getUTCHours() === MAINTENANCE_HOUR_UTC &&
-    now.getUTCMinutes() === MAINTENANCE_MINUTE_UTC
-  );
+  return now.getUTCMinutes() === MAINTENANCE_MINUTE_UTC;
+}
+
+export function maintenanceDue(now: Date, last: DrillReport | null): boolean {
+  if (!isMaintenanceMinute(now)) return false;
+  if (now.getUTCHours() === MAINTENANCE_HOUR_UTC) return true;
+  return last === null || now.getTime() - Date.parse(last.at) > DAY_MS;
 }
 
 // The snapshots a drill restores: the newest, and others at random.
@@ -116,7 +127,10 @@ export async function drillOne(
       );
     try {
       using source = await artifacts.get(snapshot);
-      await source.fork(copy, { readOnly: true, defaultBranchOnly: false });
+      await forkWhenFree(source, copy, {
+        readOnly: true,
+        defaultBranchOnly: false,
+      });
     } catch (error) {
       return failed(
         `restore did not start: ${artifactsErrorCode(error) ?? errorMessage(error)}`,
@@ -161,24 +175,33 @@ export async function drillOne(
 }
 
 // The whole maintenance: prune, drill, record. Answers the report (also
-// written to the catalog when it can be).
+// written to the catalog when it can be). With `repo` ("<owner>/<name>")
+// only that repository's snapshots are drilled, nothing is pruned and the
+// report is not kept: a check an administrator asks for, not the day's.
 export async function runBackupMaintenance(
   deps: UpstreamDeps,
   catalog: Catalog,
   now = new Date(),
+  options: { readonly repo?: string } = {},
 ): Promise<DrillReport> {
   const started = Date.now();
   const artifacts = deps.env.ARTIFACTS;
   const logger: RequestLogger = deps.logger;
+  const daily = options.repo === undefined;
   const { snapshots, drillCopies } = await listSnapshots(artifacts);
-  // Copies a drill could not delete (an isolate killed mid-check).
-  for (const copy of drillCopies)
-    await artifacts.delete(copy).catch(() => undefined);
-  const pruned = await pruneSnapshots(artifacts, snapshots, logger, now);
+  let pruned = 0;
+  if (daily) {
+    // Copies a drill could not delete (an isolate killed mid-check); a
+    // young one may be a drill running now.
+    for (const copy of drillCopies)
+      if (now.getTime() - Date.parse(copy.createdAt) > DRILL_COPY_STALE_MS)
+        await artifacts.delete(copy.name).catch(() => undefined);
+    pruned = await pruneSnapshots(artifacts, snapshots, logger, now);
+  }
   const kept = snapshots.filter(
     (snapshot) =>
-      Date.parse(snapshot.takenAt) >=
-      now.getTime() - BACKUP_DAYS * 24 * 60 * 60 * 1000,
+      Date.parse(snapshot.takenAt) >= now.getTime() - BACKUP_DAYS * DAY_MS &&
+      (daily || snapshot.of?.repo === options.repo),
   );
   const checked: DrillCheck[] = [];
   for (const snapshot of drillSample(kept))
@@ -203,6 +226,7 @@ export async function runBackupMaintenance(
         .filter((check) => !check.ok)
         .map((check) => `${check.snapshot}: ${check.problem ?? ""}`),
     });
+  if (!daily) return report;
   try {
     await catalog.putDrillReport(report);
   } catch (error) {

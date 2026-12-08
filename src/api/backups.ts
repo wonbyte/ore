@@ -3,7 +3,8 @@
 //   GET  /api/admin/backups?repo=      snapshots (newest first) and the
 //                                      last drill; ?repo=<owner>/<name>
 //                                      narrows to one repository's
-//   POST /api/admin/backups/drill      runs the daily maintenance now
+//   POST /api/admin/backups/drill?repo= runs the daily maintenance now, or
+//                                      drills one repository's snapshots
 //   POST /api/admin/backups/restore    { snapshot, owner, name,
 //                                      visibility? } restores a snapshot
 //                                      as a new repository
@@ -11,10 +12,11 @@
 
 import { artifactsErrorCode, httpErrorForArtifacts } from "../artifacts/errors";
 import { runBackupMaintenance } from "../backup/drill";
-import { listSnapshots, parseSnapshot } from "../backup/git";
+import { forkWhenFree, listSnapshots, parseSnapshot } from "../backup/git";
 import {
   artifactsRepoName,
   isValidName,
+  repoHome,
   type RepoRecord,
   type Visibility,
 } from "../catalog/model";
@@ -22,25 +24,31 @@ import { HttpError } from "../errors";
 import { json, readJson } from "../http";
 import { currentStatus } from "../status";
 import { requireSiteAdmin } from "./admin";
-import { repoView, type ApiHandler } from "./handlers";
+import { repoView, type ApiContext, type ApiHandler } from "./handlers";
 
 export const getStatus: ApiHandler = async (context) =>
   json(await currentStatus(context.env, context.catalog, context.logger));
 
+function repoParam(context: ApiContext): string | null {
+  const repo = context.url.searchParams.get("repo");
+  if (repo === null) return null;
+  const [owner, name, ...rest] = repo.split("/");
+  if (!isValidName(owner) || !isValidName(name) || rest.length > 0)
+    throw new HttpError("unprocessable", "repo must be <owner>/<name>");
+  return repo;
+}
+
 export const adminBackups: ApiHandler = async (context) => {
   await requireSiteAdmin(context);
-  const repo = context.url.searchParams.get("repo");
-  let source: string | null = null;
+  const repo = repoParam(context);
+  // A repository's snapshots name it as it was then; one moved since is
+  // found by its storage too.
+  let storage: string | null = null;
   if (repo !== null) {
-    const [owner, name, ...rest] = repo.split("/");
-    if (!isValidName(owner) || !isValidName(name) || rest.length > 0)
-      throw new HttpError("unprocessable", "repo must be <owner>/<name>");
-    // A moved repository keeps the storage of the name it was created
-    // under; one deleted is found by the name it had.
-    source =
-      // semguard: -repo-access-checked -- site administrators and the operator only (requireSiteAdmin above); only the storage name is read
-      (await context.catalog.getRepo(owner, name))?.artifactsName ??
-      artifactsRepoName(owner, name);
+    const [owner = "", name = ""] = repo.split("/");
+    // semguard: -repo-access-checked -- site administrators and the operator only (requireSiteAdmin above); only the storage name is read
+    storage =
+      (await context.catalog.getRepo(owner, name))?.artifactsName ?? null;
   }
   const [{ snapshots }, report] = await Promise.all([
     listSnapshots(context.env.ARTIFACTS),
@@ -48,7 +56,10 @@ export const adminBackups: ApiHandler = async (context) => {
   ]);
   return json({
     snapshots: snapshots.filter(
-      (snapshot) => source === null || snapshot.source === source,
+      (snapshot) =>
+        repo === null ||
+        snapshot.of?.repo === repo ||
+        (storage !== null && snapshot.of?.storage === storage),
     ),
     drill: report,
   });
@@ -56,10 +67,16 @@ export const adminBackups: ApiHandler = async (context) => {
 
 export const runDrill: ApiHandler = async (context) => {
   const by = await requireSiteAdmin(context);
-  context.logger.info("backup.drill_requested", { by: by ?? "operator" });
+  const repo = repoParam(context);
+  context.logger.info("backup.drill_requested", {
+    by: by ?? "operator",
+    repo: repo ?? "all",
+  });
   const report = await runBackupMaintenance(
     { env: context.env, ctx: context.ctx, logger: context.logger },
     context.catalog,
+    new Date(),
+    repo === null ? {} : { repo },
   );
   return json(report);
 };
@@ -96,8 +113,16 @@ export const restoreSnapshot: ApiHandler = async (context) => {
     );
   if ((await context.catalog.getOwner(owner)) === null)
     throw new HttpError("not_found", `owner ${owner} not found`);
+  // As for any new repository (authoriseCreate): a name taken now, or the
+  // name a moved repository was created under, is refused; another earlier
+  // name of a moved repository may be taken.
   // semguard: -repo-access-checked -- site administrators and the operator only (requireSiteAdmin above); only whether the name is taken is read
-  if ((await context.catalog.getRepo(owner, name)) !== null)
+  const existing = await context.catalog.getRepo(owner, name);
+  if (
+    existing !== null &&
+    ((existing.owner === owner && existing.name === name) ||
+      repoHome(existing) === `${owner}/${name}`)
+  )
     throw new HttpError(
       "conflict",
       `repository ${owner}/${name} already exists`,
@@ -119,17 +144,15 @@ export const restoreSnapshot: ApiHandler = async (context) => {
     throw httpErrorForArtifacts(error, context.logger);
   }
 
-  if (!(await context.catalog.reserveRepoName(owner, name)))
-    throw new HttpError(
-      "conflict",
-      `repository ${owner}/${name} already exists`,
-    );
+  // A listed name with no record (a create that crashed) is reused, as
+  // creates do.
+  await context.catalog.reserveRepoName(owner, name);
   const artifactsName = artifactsRepoName(owner, name);
   const startedAt = new Date().toISOString();
   let created: ArtifactsCreateRepoResult;
   try {
     using source = await context.env.ARTIFACTS.get(snapshot.name);
-    created = await source.fork(artifactsName, {
+    created = await forkWhenFree(source, artifactsName, {
       readOnly: false,
       defaultBranchOnly: false,
       description: "",
@@ -165,6 +188,8 @@ export const restoreSnapshot: ApiHandler = async (context) => {
     updatedAt: startedAt,
     lastPushAt: null,
     importSource: {
+      // Readers see where a repository came from: a snapshot's name says
+      // nothing of whose it was.
       url: `snapshot:${snapshot.name}`,
       branch: null,
       depth: null,

@@ -7,7 +7,11 @@
 
 import { rulesDigest } from "../ui/digest";
 import { purgeLfs } from "../git/lfs";
-import { deletedSnapshotName, snapshotBeforeDelete } from "../backup/git";
+import {
+  deletedSnapshotName,
+  forkWhenFree,
+  snapshotBeforeDelete,
+} from "../backup/git";
 import {
   artifactsErrorCode,
   errorMessage,
@@ -1264,7 +1268,8 @@ export const forkRepo: ApiHandler = async (context) => {
   let created: ArtifactsCreateRepoResult;
   try {
     using handle = await context.env.ARTIFACTS.get(source.repo.artifactsName);
-    created = await handle.fork(artifactsName, {
+    // A snapshot ore is taking holds the source briefly (src/backup/git.ts).
+    created = await forkWhenFree(handle, artifactsName, {
       description,
       defaultBranchOnly,
     });
@@ -1697,10 +1702,24 @@ export const deleteRepo: ApiHandler = async (context) => {
   const access = await loadRepo(context, "admin", true, true);
   const { repo } = access;
   // A snapshot of its last state first (src/backup/git.ts), named in the
-  // tombstone, so a retried delete waits for the same one.
+  // tombstone, so a retried delete waits for the same one. A site
+  // administrator (or the operator) may delete without one, with
+  // ?snapshot=skip, when it keeps failing.
+  const skip = context.url.searchParams.get("snapshot") === "skip";
+  if (
+    skip &&
+    !(
+      (context.principal === undefined &&
+        isAdminRequest(context.request, context.env.ADMIN_TOKEN)) ||
+      access.principal?.user.siteAdmin === true
+    )
+  )
+    throw new HttpError(
+      "forbidden",
+      "only site administrators may delete without a snapshot",
+    );
   const snapshot =
-    repo.deletingSnapshot ??
-    deletedSnapshotName(repo.artifactsName, new Date());
+    repo.deletingSnapshot ?? (await deletedSnapshotName(repo, new Date()));
   if (repo.state !== "deleting" || repo.deletingSnapshot === undefined) {
     await context.catalog.updateRepo(repo, (current) => {
       if (current.generation !== repo.generation)
@@ -1710,9 +1729,10 @@ export const deleteRepo: ApiHandler = async (context) => {
   }
   await snapshotBeforeDelete(
     context.env.ARTIFACTS,
-    repo.artifactsName,
+    repo,
     context.logger,
     snapshot,
+    { skip },
   );
   const object = context.env.REPO_OBJECT.getByName(repo.artifactsName);
   await object.clearTokens();
