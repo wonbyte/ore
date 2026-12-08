@@ -90,9 +90,12 @@ export function parseCron(source: string): Cron {
     throw new CronError(
       `"${source}" must have five fields: minute hour day month weekday`,
     );
-  const [minute, hour, day, month, weekday] = parts.map((part, index) =>
-    parseField(part, FIELDS[index]!),
-  ) as [Set<number>, Set<number>, Set<number>, Set<number>, Set<number>];
+  const field = (index: number) => parseField(parts[index]!, FIELDS[index]!);
+  const minute = field(0);
+  const hour = field(1);
+  const day = field(2);
+  const month = field(3);
+  const weekday = field(4);
   // Sunday is 0 and 7.
   if (weekday.delete(7)) weekday.add(0);
   const sorted = [...minute].sort((a, b) => a - b);
