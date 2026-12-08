@@ -28,6 +28,7 @@ import { BranchesPage, CommitsPage } from "./pages/History";
 import { CheckPage } from "./pages/Checks";
 import { CommitPage } from "./pages/Commit";
 import { FileEditPage } from "./pages/FileEdit";
+import { WorkspacePage } from "./pages/Workspace";
 import { ComparePage } from "./pages/Compare";
 import { ForkPage, ForksPage, GeneratePage } from "./pages/Fork";
 import { MilestonesPage } from "./pages/Milestones";
@@ -617,6 +618,11 @@ export const App = Html.component({
                   editing: true,
                   error: r.search.error,
                 },
+              }),
+            Workspace: (r) =>
+              WorkspacePage(h, {
+                key: AppRoute.print(r),
+                props: { ...r.params, ...r.search },
               }),
             FileNew: (r) =>
               FileEditPage(h, {

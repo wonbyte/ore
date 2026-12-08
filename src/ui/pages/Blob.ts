@@ -336,6 +336,22 @@ export const BlobPage = Html.component({
                     }),
                   )
                   .children("Edit"),
+                " · ",
+                h.a
+                  .attr(
+                    "href",
+                    AppRoute.Workspace.href({
+                      params: { owner, name },
+                      search: {
+                        ref,
+                        dir: path.includes("/")
+                          ? path.slice(0, path.lastIndexOf("/"))
+                          : undefined,
+                        path,
+                      },
+                    }),
+                  )
+                  .children("Open in workspace"),
               ]
             : null,
         ),

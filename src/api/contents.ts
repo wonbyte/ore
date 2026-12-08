@@ -204,6 +204,237 @@ export const putContents: ApiHandler = (context) =>
 export const deleteContents: ApiHandler = (context) =>
   commitChange(context, () => null);
 
+// ---- several files ---------------------------------------------------------
+//
+// Text files written, created and deleted together as one commit: the
+// browser workspace and POST /api/repos/:owner/:name/commits. Each change
+// says which version of its file it was made to, as a single edit does,
+// so the commit lands only if none of them was changed meanwhile, whatever
+// else moved on the branch.
+
+export const MAX_COMMIT_CHANGES = 100;
+// All the changes' text together.
+export const MAX_COMMIT_TEXT_BYTES = 2 * 1024 * 1024;
+export const MAX_COMMIT_BODY_BYTES = 6 * MAX_COMMIT_TEXT_BYTES + 256 * 1024;
+
+export interface FileChange {
+  readonly path: string;
+  // The new text; absent to delete the file.
+  readonly content?: string;
+  // The version changed: required for a file that exists, absent for a
+  // new one.
+  readonly sha?: string;
+}
+
+function readChanges(value: unknown): FileChange[] {
+  if (!Array.isArray(value))
+    throw new HttpError("unprocessable", "changes must be a list");
+  if (value.length === 0)
+    throw new HttpError("unprocessable", "there are no changes to commit");
+  if (value.length > MAX_COMMIT_CHANGES)
+    throw new HttpError(
+      "unprocessable",
+      `commit at most ${MAX_COMMIT_CHANGES} files at once`,
+    );
+  return value.map((change: unknown) => {
+    if (typeof change !== "object" || change === null)
+      throw new HttpError("unprocessable", "a change must be an object");
+    const { path, content, sha } = change as Record<string, unknown>;
+    if (typeof path !== "string")
+      throw new HttpError("unprocessable", "a change's path must be text");
+    if (content !== undefined && typeof content !== "string")
+      throw new HttpError("unprocessable", `${path}: content must be text`);
+    if (sha !== undefined && (typeof sha !== "string" || !isValidOid(sha)))
+      throw new HttpError("unprocessable", `${path}: sha must be a blob id`);
+    if (content === undefined && sha === undefined)
+      throw new HttpError(
+        "unprocessable",
+        `${path}: sha is required: the version of the file to delete`,
+      );
+    return {
+      path,
+      ...(content !== undefined ? { content } : {}),
+      ...(sha !== undefined ? { sha } : {}),
+    };
+  });
+}
+
+// POST /api/repos/:owner/:name/commits
+// { changes: [{ path, content?, sha? }], branch?, message? }: one commit
+// on the branch (the default branch when none) with every change.
+export const commitFiles: ApiHandler = async (context) => {
+  const { repo, role, principal } = await loadRepo(context, "write");
+  if (principal === null)
+    throw new HttpError("unauthorized", "sign in to write files");
+  const by = principal.user.login;
+  const body = await readJson<Record<string, unknown>>(
+    context.request,
+    MAX_COMMIT_BODY_BYTES,
+  );
+  const changes = readChanges(body["changes"]);
+  const { message } = body;
+  const branch = body["branch"] ?? repo.defaultBranch;
+  if (
+    message !== undefined &&
+    (typeof message !== "string" ||
+      message.trim() === "" ||
+      new TextEncoder().encode(message).byteLength > MAX_PULL_BODY_BYTES)
+  )
+    throw new HttpError(
+      "unprocessable",
+      `message must be non-empty text of at most ${MAX_PULL_BODY_BYTES} bytes`,
+    );
+  if (typeof branch !== "string" || !isValidBranchName(branch))
+    throw new HttpError("unprocessable", "branch must be a branch name");
+
+  // Each path once, inside git's limits; and no file written where
+  // another written one needs a directory.
+  const byPath = new Map<string, FileChange & { bytes: Uint8Array | null }>();
+  let total = 0;
+  for (const change of changes) {
+    const path = parsePath(change.path);
+    if (path === "" || path !== change.path || path.split("/").some(isDotGit))
+      throw new HttpError("unprocessable", `invalid path: ${change.path}`);
+    if (byPath.has(path))
+      throw new HttpError("unprocessable", `${path} is changed twice`);
+    let bytes: Uint8Array | null = null;
+    if (change.content !== undefined) {
+      bytes = new TextEncoder().encode(change.content);
+      if (bytes.includes(0))
+        throw new HttpError(
+          "unprocessable",
+          `${path}: content must not hold NUL bytes`,
+        );
+      if (bytes.byteLength > MAX_BLOB_TEXT_BYTES)
+        throw new HttpError(
+          "unprocessable",
+          `${path}: content must be at most ${MAX_BLOB_TEXT_BYTES} bytes`,
+        );
+      total += bytes.byteLength;
+      if (total > MAX_COMMIT_TEXT_BYTES)
+        throw new HttpError(
+          "unprocessable",
+          `a commit from here carries at most ${MAX_COMMIT_TEXT_BYTES / 1024 / 1024} MB of text; push larger changes with git`,
+        );
+    }
+    byPath.set(path, { ...change, bytes });
+  }
+  for (const [path, change] of byPath) {
+    if (change.bytes === null) continue;
+    const parts = path.split("/");
+    for (let depth = 1; depth < parts.length; depth++) {
+      const above = byPath.get(parts.slice(0, depth).join("/"));
+      if (above !== undefined && above.bytes !== null)
+        throw new HttpError(
+          "unprocessable",
+          `${parts.slice(0, depth).join("/")} is written as a file and as a directory`,
+        );
+    }
+  }
+
+  const tip = (await branchTips(context, repo, branch, branch)).head;
+  if (tip === null)
+    throw new HttpError("not_found", `branch ${branch} does not exist`);
+  const now = Math.floor(Date.now() / 1000);
+  const planned = await withArtifacts(context, repo, async (artifacts) => {
+    const head = await readCommitOrFail(artifacts, tip);
+    const blobs = [];
+    const edits = new Map<string, string | null>();
+    const scanned: FileEdit[] = [];
+    let created = 0;
+    let deleted = 0;
+    for (const [path, change] of byPath) {
+      const entry = await lookup(artifacts, head.treeHash, path).catch(
+        () => null,
+      );
+      if (entry !== null && !FILE_MODES.has(entry.mode))
+        throw new HttpError(
+          "unprocessable",
+          `${path} is not a regular file on ${branch}`,
+        );
+      if (entry === null && change.sha !== undefined)
+        throw new HttpError(
+          "conflict",
+          `${path} no longer exists on ${branch}`,
+        );
+      if (entry !== null && change.sha === undefined)
+        throw new HttpError(
+          "conflict",
+          `${path} already exists on ${branch}; send the sha of the version you changed`,
+        );
+      if (entry !== null && change.sha !== entry.hash)
+        throw new HttpError(
+          "conflict",
+          `${path} was changed on ${branch} meanwhile`,
+        );
+      if (change.bytes === null) {
+        edits.set(path, null);
+        deleted++;
+        continue;
+      }
+      const blob = await gitObject("blob", change.bytes);
+      if (entry === null) created++;
+      edits.set(path, blob.oid);
+      blobs.push(blob);
+      scanned.push({ path, oldOid: entry?.hash ?? null, bytes: change.bytes });
+    }
+    await refuseSecrets(context, repo, artifacts, scanned);
+    let rewritten;
+    try {
+      rewritten = await replaceFiles(artifacts, head.treeHash, edits, true);
+    } catch (error) {
+      // A directory in the way, or a file where a directory would go.
+      throw new HttpError(
+        "unprocessable",
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+    if (rewritten.tree === head.treeHash)
+      throw new HttpError(
+        "unprocessable",
+        byPath.size === 1
+          ? "the file is unchanged"
+          : "the files are all unchanged",
+      );
+    const identity = await identityOf(context, by, now);
+    const [only] = byPath.keys();
+    const commit = await commitObject({
+      tree: rewritten.tree,
+      parents: [tip],
+      author: identity,
+      committer: identity,
+      message:
+        typeof message === "string"
+          ? message.trim()
+          : byPath.size === 1
+            ? `${deleted === 1 ? "Delete" : created === 1 ? "Create" : "Update"} ${only}`
+            : `Update ${byPath.size} files`,
+    });
+    const unique = new Map(blobs.map((blob) => [blob.oid, blob] as const));
+    return {
+      commit: commit.oid,
+      pack: await packfile([...unique.values(), ...rewritten.objects, commit]),
+    };
+  });
+  await applyAsPush(
+    context,
+    repo,
+    role,
+    by,
+    {
+      ref: `refs/heads/${branch}`,
+      oldOid: tip,
+      newOid: planned.commit,
+      kind: "update",
+    },
+    planned.pack,
+  );
+  return json(
+    { commit: planned.commit, branch, paths: [...byPath.keys()] },
+    201,
+  );
+};
+
 // ---- uploads ---------------------------------------------------------------
 //
 // Several files at once, of any kind (text or binary), into one directory

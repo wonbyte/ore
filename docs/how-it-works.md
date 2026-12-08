@@ -1444,7 +1444,17 @@ branch, through its rules. Upload files in the tree
 all, into a directory of a branch as one commit through its rules: a
 file that is there already is replaced (keeping its mode); a directory,
 link or submodule in the way refuses the upload, and so does one that
-changes nothing. Signed in with an admin-scoped session,
+changes nothing. The workspace (`/<owner>/<name>/workspace`, Workspace
+in the tree, Open in workspace on a file) changes several files at once:
+browse a branch's directories, edit text files, write new ones, rename
+and delete, and commit them together as one commit through the branch's
+rules (src/ui/pages/Workspace.ts, POST `/api/repos/:owner/:name/commits`).
+Each change names the version of its file it was made to, so the commit
+lands only if none of them changed meanwhile; then nothing commits and
+the changes stay. They are kept in the tab's session storage as they are
+made, so moving between files, a reload or a refused commit loses none,
+and are forgotten once the commit lands. Up to 100 files and 2 MB of
+text a commit. Signed in with an admin-scoped session,
 anyone who can read a repository forks it (Fork on its page,
 `/<owner>/<name>/fork`); a fork's page names its source. A repository's
 page shows its stars, linked to its stargazers
