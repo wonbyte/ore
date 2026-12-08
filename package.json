@@ -24,7 +24,7 @@
     "build:ui:cached": "node scripts/build-ui.mjs"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "1.10.1",
+    "@cloudflare/vitest-plugin": "1.10.3",
     "prettier": "3.10.1",
     "typescript": "7.0.2",
     "vite": "8.4.1",
