@@ -63,6 +63,7 @@ interface PullView {
   behindBy: number;
   blockers: { kind: string; by?: number }[];
   autoMerge?: { head: string };
+  state: string;
 }
 
 describe("update branch", () => {
@@ -191,10 +192,12 @@ describe("update branch", () => {
     expect(seen.headSha).toBe(head);
     expect(seen.behindBy).toBe(0);
     expect(seen.blockers).toEqual([]);
-    expect(seen.autoMerge?.head).toBe(head);
+    // Nothing blocks it now, so the carried auto-merge may already have
+    // landed it (which clears it); otherwise it waits at the new head.
+    if (seen.state !== "merged") expect(seen.autoMerge?.head).toBe(head);
     const blobOf = async (file: string) =>
       (await (
-        await call("GET", `${api}/blob?ref=topic&path=${file}`, {
+        await call("GET", `${api}/blob?ref=${head}&path=${file}`, {
           token: owner.token,
         })
       ).json()) as { text?: string; content?: string };

@@ -4710,3 +4710,116 @@ form.upload .dropzone input[type="file"] {
   margin: 0.5rem 0 0;
   font-size: 0.8125rem;
 }
+
+/* The browser workspace: the files, the open file, the changes. */
+form.write .workspace {
+  flex-basis: 100%;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(10rem, 14rem) minmax(0, 1fr) minmax(
+      12rem,
+      16rem
+    );
+  gap: 1rem;
+  align-items: start;
+}
+.workspace-files,
+.workspace-changes {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: 0.75rem;
+  font-size: 0.875rem;
+}
+.workspace-files ul,
+.workspace-changes ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.workspace-files li {
+  padding: 0.125rem 0.25rem;
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+}
+.workspace-files li.current {
+  background: var(--hover);
+  font-weight: 600;
+}
+.workspace-dir {
+  margin: 0 0 0.5rem;
+  color: var(--muted);
+}
+.workspace-editor {
+  min-width: 0;
+}
+.workspace-editor-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+.workspace-editor-bar h3 {
+  margin: 0;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+.workspace-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  align-items: center;
+}
+form.write .workspace-actions input {
+  flex: 0 1 12rem;
+  min-width: 0;
+}
+form.write .workspace-editor textarea {
+  width: 100%;
+  font-family: var(--mono);
+  font-size: 0.8125rem;
+  tab-size: 4;
+}
+.workspace-changes h3 {
+  margin: 0 0 0.5rem;
+  font-size: 0.9375rem;
+}
+.workspace-changes li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  align-items: baseline;
+  padding: 0.125rem 0;
+  overflow-wrap: anywhere;
+}
+form.write .workspace-changes label,
+form.write .workspace-changes input,
+form.write .workspace-changes button.primary {
+  display: block;
+  width: 100%;
+  margin-top: 0.5rem;
+}
+.badge.workspace-new {
+  color: var(--open);
+}
+.badge.workspace-deleted {
+  color: var(--danger);
+}
+.workspace-open {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0.75rem 0;
+}
+.workspace-open input {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+@media (max-width: 900px) {
+  form.write .workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

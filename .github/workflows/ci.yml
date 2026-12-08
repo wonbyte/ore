@@ -3,13 +3,24 @@
 # Artifacts local simulator), then the end-to-end run with a real git
 # client against `wrangler dev`.
 #
-# Runs on every pull request, and is called by deploy.yml before a deploy.
+# Runs on pull requests that are ready for review, and is called by
+# deploy.yml before a deploy. A draft pull request runs nothing, however
+# often it is pushed to: work happens in a draft, and the one run comes
+# when it is marked ready (and again on each push after that, a newer push
+# cancelling the run it supersedes).
 
 name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_call:
+
+# A pull request's newer push cancels its older run; a deploy's call runs
+# in its own group and is never cancelled.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # The job's GITHUB_TOKEN can only read the repository's code.
 permissions:
@@ -17,6 +28,7 @@ permissions:
 
 jobs:
   check:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     # The repository variable RUNNER holds the label of the self-hosted
     # runners ("ember"). When it is not set, the job falls back to a
     # GitHub-hosted runner, so the pipeline keeps working if ember is down:
@@ -77,6 +89,7 @@ jobs:
   # the race detector. GitHub-hosted runners ship Go; the module's go
   # line fetches a newer toolchain if theirs is older.
   ssh:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:

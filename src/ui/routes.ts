@@ -234,6 +234,19 @@ export const AppRoute = Route.union({
       error: Schema.optional(Schema.String),
     },
   }),
+  // The browser workspace on a branch (`ref`): `dir` listed, `path` open;
+  // `done` is the commit just made.
+  Workspace: Route.make("/:owner/:name/workspace", {
+    params: repo,
+    search: {
+      ref: Schema.optional(Schema.String),
+      dir: Schema.optional(Schema.String),
+      path: Schema.optional(Schema.String),
+      new: Schema.optional(Schema.String),
+      done: Schema.optional(Schema.String),
+      error: Schema.optional(Schema.String),
+    },
+  }),
   FileNew: Route.make("/:owner/:name/new", {
     params: repo,
     search: {

@@ -79,6 +79,7 @@ export type FormError =
   | "too-large"
   | "cannot-merge"
   | "update-conflict"
+  | "files-changed"
   | "branch-kept"
   | "pull-exists"
   | "key-invalid"
@@ -3712,6 +3713,50 @@ export const writeFile = formRoute({
     return `${repoPath(params)}/blob?${new URLSearchParams({
       ref: typeof branch === "string" ? branch : "",
       path: typeof path === "string" ? path : "",
+    }).toString()}`;
+  },
+});
+
+// POST /<owner>/<name>/workspace: commit the browser workspace's changes
+// (`changes`, the JSON list the contents API takes) to a branch as one
+// commit (writers); then back to the workspace, which forgets them.
+export const commitWorkspace = formRoute({
+  // The text in JSON (escaped), percent-encoded.
+  maxBytes: 3 * contents.MAX_COMMIT_BODY_BYTES,
+  handler: contents.commitFiles,
+  // A file changed meanwhile; any other 409 (the branch moved while the
+  // commit was made) is the plain conflict, which a retry may pass.
+  refusal: (status, message) =>
+    status === 409 &&
+    / (was changed on|no longer exists on|already exists on) /.test(message)
+      ? "files-changed"
+      : undefined,
+  body: (form) => {
+    const message = (form.get("message") ?? "").trim();
+    let changes: unknown = null;
+    try {
+      changes = JSON.parse(form.get("changes") ?? "null");
+    } catch {
+      // Not the list: the API refuses it.
+    }
+    return {
+      branch: form.get("branch") ?? "",
+      changes,
+      ...(message !== "" ? { message } : {}),
+    };
+  },
+  back: (params, form) => {
+    const ref = form?.get("branch") ?? "";
+    return `${repoPath(params)}/workspace${ref === "" ? "" : `?${new URLSearchParams({ ref }).toString()}`}`;
+  },
+  done: (params, answer) => {
+    const { branch, commit } = (answer ?? {}) as {
+      branch?: unknown;
+      commit?: unknown;
+    };
+    return `${repoPath(params)}/workspace?${new URLSearchParams({
+      ref: typeof branch === "string" ? branch : "",
+      done: typeof commit === "string" ? commit : "",
     }).toString()}`;
   },
 });

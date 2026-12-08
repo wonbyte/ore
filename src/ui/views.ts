@@ -371,6 +371,8 @@ const FORM_ERRORS: Record<string, string> = {
     "This cannot merge now: see what blocks it, or reload the page if the branch moved.",
   "update-conflict":
     "The base branch cannot be merged in: files changed on both branches, or the branch moved. Merge them locally.",
+  "files-changed":
+    "A file you changed was changed on the branch meanwhile, or a new one already exists there. Your changes are kept: copy what you need, revert those files, and apply your edits again.",
   "branch-kept": "Merged, but the branch could not be deleted.",
   "pull-exists": "An open pull request already proposes these branches.",
   "key-invalid":

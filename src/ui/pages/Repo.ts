@@ -562,6 +562,19 @@ export const TreePage = Html.component({
                                   h.a
                                     .attr(
                                       "href",
+                                      AppRoute.Workspace.href({
+                                        params: { owner, name },
+                                        search: {
+                                          ref,
+                                          dir: tree.path || undefined,
+                                        },
+                                      }),
+                                    )
+                                    .children("Workspace"),
+                                  " · ",
+                                  h.a
+                                    .attr(
+                                      "href",
                                       AppRoute.FileUpload.href({
                                         params: { owner, name },
                                         search: {
