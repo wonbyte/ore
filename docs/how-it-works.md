@@ -1667,6 +1667,37 @@ A step that `needs` the matrix step, or comes right after it without
 workspace. Variants keep the step's `on`, `secrets`, `outputs` and
 timeout, and the expanded pipeline still has at most 20 steps.
 
+### CI inputs
+
+```json
+{
+  "inputs": {
+    "target": {
+      "description": "Where to",
+      "options": ["staging", "production"]
+    },
+    "note": { "default": "none" }
+  }
+}
+```
+
+`inputs` declares up to five values a run started by hand may set: from
+the CI page's form (a choice for an input with options, text otherwise;
+an empty field is the default) or `POST /api/repos/:owner/:name/ci/runs`
+with `{ ref, inputs: { target: "production" } }`. Every step gets each
+input as `INPUT_<NAME>` (`INPUT_TARGET=production`), beside a matrix
+step's `MATRIX_*`. Runs not started by hand (pushes, schedules, merge
+queues) get the defaults: an input's `default`, else its first option,
+else empty. A value is at most 100 letters, digits or `._/:@+=,-` (it is
+exported in single quotes, so nothing in it reaches the shell), and must
+be one of the input's options when it has them. An input the ref's
+pipeline does not declare, or a value it does not take, is refused (422)
+and nothing is recorded. A run whose values differ from the defaults is
+its own run, even for a commit that ran (the run's identity includes a
+hash of them), and its record lists them. Starting a run needs write
+access, as before; the form reads the default branch's inputs
+(`GET /api/repos/:owner/:name/ci/inputs?ref=`).
+
 ### Scheduled CI runs
 
 ```json

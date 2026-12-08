@@ -94,6 +94,7 @@ export type FormError =
   | "ci-unavailable"
   | "run-active"
   | "ci-secrets"
+  | "ci-inputs"
   | "secret-in-use"
   | "branch-exists"
   | "tag-exists"
@@ -740,7 +741,17 @@ function ciRefusal(status: number): FormError | undefined {
 // (or find the run its commit already has).
 export const startRun = formRoute({
   handler: ci.startRunForRef,
-  body: (form) => ({ ref: form.get("ref") ?? "" }),
+  // Inputs come as input.<name> fields; an empty one is the default.
+  body: (form) => {
+    const inputs: Record<string, string> = {};
+    for (const [field, value] of form.entries())
+      if (field.startsWith("input.") && value !== "")
+        inputs[field.slice("input.".length)] = value;
+    return {
+      ref: form.get("ref") ?? "",
+      ...(Object.keys(inputs).length > 0 ? { inputs } : {}),
+    };
+  },
   back: (params) => ciPath(params),
   done: (params, answer) =>
     ciPath(params, (answer as { id?: unknown } | null)?.id ?? undefined),
@@ -751,7 +762,9 @@ export const startRun = formRoute({
       ? ciRefusal(status)
       : /\bsecrets\b/.test(message)
         ? "ci-secrets"
-        : "no-pipeline",
+        : /\binput\b/.test(message)
+          ? "ci-inputs"
+          : "no-pipeline",
 });
 
 // POST /<owner>/<name>/ci/<run>/rerun: run the same commit again.

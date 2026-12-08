@@ -9,14 +9,21 @@ import {
   type CiRunRecord,
   type RepoRecord,
 } from "../catalog/model";
+import { httpErrorForArtifacts } from "../artifacts/errors";
 import { CiClient } from "../ci/client";
 import {
   CI_RUN_ID,
   CI_STEP_NAME,
   isValidSecretName,
+  MAX_CI_INPUTS,
   MAX_STATUS_IDS,
   type CiRunSummary,
 } from "../ci/contract";
+import {
+  CI_CONFIG_PATH,
+  MAX_CI_CONFIG_BYTES,
+  parseCiConfig,
+} from "../ci/config";
 import { mirrorUrlProblem } from "../ci/mirror";
 import { open, seal, type Sealed } from "../ci/sealed";
 import { catalogContext } from "../ci/secrets";
@@ -156,9 +163,12 @@ async function pullHeadTip(
 // returned (200) instead of a new one (202).
 export const startRunForRef: ApiHandler = async (context) => {
   const { repo, principal } = await loadRepo(context, "write");
-  const { ref } = await readJson<{ ref?: unknown }>(context.request);
+  const { ref, inputs } = await readJson<{ ref?: unknown; inputs?: unknown }>(
+    context.request,
+  );
   if (typeof ref !== "string" || ref === "")
     throw new HttpError("unprocessable", "ref must be a branch or tag name");
+  const given = inputsParam(inputs);
   // refs/pull/<n>/head: the copy of a fork pull request's branch, which
   // no push to this repository runs CI for. A writer starting it is the
   // approval to run the fork's code; it gets no secrets (secretsAllowedFor).
@@ -180,6 +190,7 @@ export const startRunForRef: ApiHandler = async (context) => {
       ref: resolved.ref,
       by: principal?.user.login ?? "",
       trigger: "api",
+      ...(given !== undefined ? { inputs: given } : {}),
     },
     false,
   );
@@ -205,10 +216,63 @@ export const startRunForRef: ApiHandler = async (context) => {
         "unprocessable",
         `no step of the pipeline runs on ${resolved.ref}`,
       );
+    case "bad_inputs":
+      throw new HttpError("unprocessable", outcome.error);
     case "filtered":
       // startRun ignores "on" here, so this cannot happen.
       throw new HttpError("internal", "run filtered unexpectedly");
   }
+};
+
+// `inputs` as a request gives it: an object of strings, values checked
+// against the pipeline by startRun.
+function inputsParam(raw: unknown): Record<string, string> | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw))
+    throw new HttpError("unprocessable", "inputs must be an object");
+  const entries = Object.entries(raw);
+  if (entries.length > MAX_CI_INPUTS)
+    throw new HttpError(
+      "unprocessable",
+      `inputs may set at most ${MAX_CI_INPUTS} values`,
+    );
+  const out: Record<string, string> = {};
+  for (const [name, value] of entries) {
+    if (typeof value !== "string")
+      throw new HttpError("unprocessable", `input "${name}" must be text`);
+    out[name] = value;
+  }
+  return out;
+}
+
+// GET /api/repos/:owner/:name/ci/inputs?ref=: the inputs the pipeline at
+// a branch or tag (the default branch without ?ref) declares, for a form
+// that starts a run. A ref with no pipeline, or an invalid one, has none.
+export const pipelineInputs: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "read");
+  const ref = context.url.searchParams.get("ref") ?? repo.defaultBranch;
+  const resolved = await resolveRefName(context, repo, ref);
+  if (resolved === null)
+    throw new HttpError("unprocessable", "ref names no branch or tag");
+  let text: string | null = null;
+  try {
+    using artifacts = await context.env.ARTIFACTS.get(repo.artifactsName);
+    const file = await artifacts.readFile({
+      ref: resolved.oid,
+      path: CI_CONFIG_PATH,
+    });
+    text =
+      file === null || file.size > MAX_CI_CONFIG_BYTES
+        ? null
+        : await file.text();
+  } catch (error) {
+    throw httpErrorForArtifacts(error, context.logger);
+  }
+  const parsed = text === null ? null : parseCiConfig(text);
+  return json({
+    ref: resolved.ref,
+    inputs: parsed?.ok === true ? parsed.config.inputs : [],
+  });
 };
 
 export const rerun: ApiHandler = async (context) => {

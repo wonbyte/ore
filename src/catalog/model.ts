@@ -355,6 +355,9 @@ export interface CiRunRecord {
   // "schedule": a cron schedule of the default branch's pipeline
   // (src/ci/schedule.ts); `by` is who last pushed that pipeline.
   readonly trigger: "push" | "api" | "mirror" | "queue" | "schedule";
+  // A run started by hand with inputs other than the defaults: all of the
+  // run's inputs (src/ci/inputs.ts).
+  readonly inputs?: Readonly<Record<string, string>>;
   readonly error?: string;
 }
 

@@ -12,6 +12,8 @@ import {
   isValidOutputPath,
   isValidSecretName,
   MAX_CI_ENV_ENTRIES,
+  MAX_CI_INPUTS,
+  MAX_CI_MATRIX_KEYS,
   MAX_CI_OUTPUT_PATHS,
   MAX_CI_STEP_SECRETS,
   MAX_CI_CACHE_PATHS,
@@ -206,6 +208,10 @@ function parseStart(value: unknown): CiStartRequest {
           step.env === null ||
           Array.isArray(step.env) ||
           Object.keys(step.env).length > MAX_CI_ENV_ENTRIES ||
+          Object.keys(step.env).filter((name) => name.startsWith("MATRIX_"))
+            .length > MAX_CI_MATRIX_KEYS ||
+          Object.keys(step.env).filter((name) => name.startsWith("INPUT_"))
+            .length > MAX_CI_INPUTS ||
           !Object.entries(step.env).every(
             ([name, value]) =>
               CI_ENV_NAME.test(name) &&

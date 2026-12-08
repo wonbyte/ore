@@ -16,17 +16,17 @@
 // does a step right after it without needs.
 
 import {
-  CI_ENV_VALUE,
+  CI_MATRIX_VALUE,
   CI_STEP_NAME,
-  MAX_CI_ENV_ENTRIES,
+  MAX_CI_MATRIX_KEYS,
   MAX_CI_STEPS,
   type CiStepSpec,
 } from "./contract";
 
-export const MAX_MATRIX_KEYS = MAX_CI_ENV_ENTRIES;
+export const MAX_MATRIX_KEYS = MAX_CI_MATRIX_KEYS;
 export const MAX_MATRIX_COMBINATIONS = 8;
 export const MATRIX_KEY = /^[a-z][a-z0-9_]{0,19}$/;
-export const MATRIX_VALUE = CI_ENV_VALUE;
+export const MATRIX_VALUE = CI_MATRIX_VALUE;
 
 export type Matrix = ReadonlyArray<readonly [string, readonly string[]]>;
 

@@ -20,6 +20,13 @@ import {
   queueSteps,
   stepsFor,
 } from "./config";
+import {
+  differsFromDefaults,
+  InputError,
+  inputsKey,
+  resolveInputs,
+  withInputs,
+} from "./inputs";
 import { startMirror } from "./mirror";
 import { planSteps } from "./plan";
 import { sealRunSecrets } from "./secrets";
@@ -33,6 +40,9 @@ export interface RunRequest {
   readonly schedule?: string;
   // Extra identity for a run that is not one per commit (CiStartRequest).
   readonly key?: string;
+  // A run started by hand: values for the pipeline's inputs
+  // (src/ci/inputs.ts); every other run gets the defaults.
+  readonly inputs?: Readonly<Record<string, string>>;
 }
 
 // Keeps the site-wide list of scheduled repositories in step with a push
@@ -74,7 +84,9 @@ async function recordSchedules(
 export type RunOutcome =
   | { readonly kind: "started" | "existing"; readonly record: CiRunRecord }
   | { readonly kind: "invalid" | "failed"; readonly record: CiRunRecord }
-  | { readonly kind: "no_config" | "filtered" | "no_steps" };
+  | { readonly kind: "no_config" | "filtered" | "no_steps" }
+  // Inputs the pipeline does not declare or take: nothing is recorded.
+  | { readonly kind: "bad_inputs"; readonly error: string };
 
 // Reads the pipeline at `run.sha` and starts it. With `respectFilters`, a
 // ref the pipeline's "on" does not name is skipped (pushes); without it
@@ -168,16 +180,34 @@ export async function startRun(
     await catalog.recordCiRun(repo, record);
     return { kind: "invalid", record };
   }
+  // Every step gets the inputs; values set by hand that differ from the
+  // defaults make the run its own (a commit that ran may run again).
+  let resolved: Record<string, string>;
+  try {
+    resolved = resolveInputs(parsed.config.inputs, run.inputs);
+  } catch (error) {
+    if (error instanceof InputError)
+      return { kind: "bad_inputs", error: error.message };
+    throw error;
+  }
+  const custom = differsFromDefaults(parsed.config.inputs, resolved);
+  const key = run.key ?? (custom ? await inputsKey(resolved) : undefined);
+  const runSteps = withInputs(steps, resolved);
+  const recordBase = custom ? { ...base, inputs: resolved } : base;
   const secrets = await sealRunSecrets(
     catalog,
     env.CI_SECRETS_KEY,
     repo,
-    steps,
+    runSteps,
     run.ref,
     run.sha,
   );
   if (!secrets.ok) {
-    const record: CiRunRecord = { ...base, id: null, error: secrets.error };
+    const record: CiRunRecord = {
+      ...recordBase,
+      id: null,
+      error: secrets.error,
+    };
     await catalog.recordCiRun(repo, record);
     return { kind: "invalid", record };
   }
@@ -190,11 +220,11 @@ export async function startRun(
       sha: run.sha,
       ref: run.ref,
       by: run.by,
-      steps,
+      steps: runSteps,
       ...(secrets.sealed !== undefined ? { secrets: secrets.sealed } : {}),
-      ...(run.key !== undefined ? { key: run.key } : {}),
+      ...(key !== undefined ? { key } : {}),
     });
-    const record: CiRunRecord = { ...base, id: started.id };
+    const record: CiRunRecord = { ...recordBase, id: started.id };
     await catalog.recordCiRun(repo, record);
     logger.info("ci.run_started", {
       owner: repo.owner,
@@ -217,7 +247,7 @@ export async function startRun(
       message: error instanceof Error ? error.message : String(error),
     });
     const record: CiRunRecord = {
-      ...base,
+      ...recordBase,
       id: null,
       error: "CI could not be reached; start the run again through the API",
     };

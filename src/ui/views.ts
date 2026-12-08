@@ -488,6 +488,8 @@ const FORM_ERRORS: Record<string, string> = {
     "Too many findings are allowed already: an admin can revoke some first.",
   "secret-in-use":
     "The mirror pushes with that secret: change or remove the mirror first.",
+  "ci-inputs":
+    "An input was not one the pipeline takes: check its name and allowed values.",
   "ci-secrets":
     "The pipeline's secrets are not set, cannot be read, or are not given to runs on that ref.",
 };
