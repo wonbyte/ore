@@ -9,6 +9,7 @@
 
 import { autoMergeAfterEvents, sweepAutoMerges } from "./api/automerge";
 import { runCiSchedules } from "./ci/schedule";
+import { runGithubImports } from "./imports/github";
 import { buildFormRouter, buildRouter } from "./api/routes";
 import { Catalog } from "./catalog/catalog";
 import { StrataClient, type StrataCaller } from "./catalog/stratadb";
@@ -337,6 +338,19 @@ export default {
       );
     } catch (error) {
       logger.error("ci.schedules_failed", { message: errorMessage(error) });
+    }
+    // GitHub imports of issues and pull requests (src/imports/github.ts).
+    try {
+      await runGithubImports(
+        env,
+        catalog,
+        logger,
+        new Date(controller.scheduledTime),
+      );
+    } catch (error) {
+      logger.error("github_import.sweep_failed", {
+        message: errorMessage(error),
+      });
     }
     // Once a day: old snapshots go and a restore drill runs. Its own
     // failure never stops the minute's other work, nor theirs it.

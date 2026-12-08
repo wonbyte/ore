@@ -108,6 +108,34 @@ export type Environment = typeof Environment.Type;
 export const Environments = Schema.Struct({
   environments: Schema.Array(Environment),
 });
+// A GitHub import of issues and pull requests (src/api/githubimport.ts).
+export const GithubImport = Schema.Struct({
+  id: Schema.String,
+  source: Schema.String,
+  by: Schema.String,
+  startedAt: Schema.String,
+  updatedAt: Schema.String,
+  state: Schema.String,
+  phase: Schema.String,
+  page: Schema.Number,
+  highest: Schema.Number,
+  notBefore: Schema.optional(Schema.String),
+  token: Schema.Boolean,
+  counts: Schema.Struct({
+    labels: Schema.Number,
+    milestones: Schema.Number,
+    issues: Schema.Number,
+    pulls: Schema.Number,
+    comments: Schema.Number,
+    skipped: Schema.Number,
+  }),
+  finishedAt: Schema.optional(Schema.String),
+  error: Schema.optional(Schema.String),
+});
+export type GithubImport = typeof GithubImport.Type;
+export const GithubImportResult = Schema.Struct({
+  import: Schema.NullOr(GithubImport),
+});
 // A pipeline's inputs (src/ci/inputs.ts), for the form that starts a run.
 export const CiInputs = Schema.Struct({
   ref: Schema.String,
@@ -701,7 +729,15 @@ const IssuePlace = Schema.Struct({
   number: Schema.Number,
 });
 
+// Where a record brought over from GitHub came from (src/imports/github.ts).
+export const ImportedFrom = Schema.Struct({
+  url: Schema.String,
+  author: Schema.String,
+  state: Schema.optional(Schema.String),
+});
+export type ImportedFrom = typeof ImportedFrom.Type;
 export const Issue = Schema.Struct({
+  importedFrom: Schema.optional(ImportedFrom),
   // Moved to another repository: it takes no more writes.
   transferred: Schema.optional(Schema.Boolean),
   transferredTo: Schema.optional(IssuePlace),
@@ -843,6 +879,7 @@ export const Issues = Schema.Struct({
 export const PinnedIssues = Schema.Struct({ issues: Schema.Array(Issue) });
 
 export const Comment = Schema.Struct({
+  importedFrom: Schema.optional(ImportedFrom),
   reactions: Schema.optional(ReactionsField),
   id: Schema.String,
   author: Schema.String,
@@ -924,6 +961,7 @@ const StackPull = Schema.Struct({
 });
 
 export const Pull = Schema.Struct({
+  importedFrom: Schema.optional(ImportedFrom),
   locked: Schema.optional(
     Schema.Struct({ at: Schema.String, by: Schema.String }),
   ),
@@ -1116,6 +1154,7 @@ export const ThreadReply = Schema.Struct({
 });
 
 export const Thread = Schema.Struct({
+  importedFrom: Schema.optional(ImportedFrom),
   id: Schema.String,
   author: Schema.String,
   body: Schema.String,

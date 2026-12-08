@@ -100,6 +100,9 @@ import {
   type StarEntry,
   type AutoMergeEntry,
   type CiScheduleEntry,
+  type GithubImportEntry,
+  type GithubImportJob,
+  MAX_GITHUB_IMPORTS,
   type ExploreEntry,
   EXPLORE_REFRESH_MS,
   MAX_EXPLORE_ENTRIES,
@@ -3795,6 +3798,307 @@ export class Catalog {
           "the site's list of repositories with CI schedules is full",
         );
       await this.#db.put(key, next, writeOptions(current));
+    });
+  }
+
+  // ---- GitHub imports --------------------------------------------------------
+
+  // Repositories with a running GitHub import (src/imports/github.ts). An
+  // entry may outlive its import (a crash between the two writes); the
+  // scheduled handler drops one whose import is not running.
+  async listGithubImports(): Promise<GithubImportEntry[]> {
+    return (
+      parse<GithubImportEntry[]>(await this.#db.get(keys.githubImports()))
+        ?.value ?? []
+    );
+  }
+
+  // Adds a repository to the list (refused past MAX_GITHUB_IMPORTS) or
+  // takes it off.
+  async indexGithubImport(repo: RepoRef, running: boolean): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const key = keys.githubImports();
+      const current = parse<GithubImportEntry[]>(await this.#db.get(key));
+      const entries = current?.value ?? [];
+      const others = entries.filter(
+        (entry) => entry.generation !== repo.generation,
+      );
+      if (!running) {
+        if (others.length === entries.length) return;
+        await this.#db.put(key, JSON.stringify(others), writeOptions(current));
+        return;
+      }
+      if (others.length !== entries.length) return;
+      if (others.length >= MAX_GITHUB_IMPORTS)
+        throw new HttpError(
+          "unprocessable",
+          `${MAX_GITHUB_IMPORTS} GitHub imports are already running on this site; try again later`,
+        );
+      const entry: GithubImportEntry = {
+        owner: repo.owner,
+        name: repo.name,
+        generation: repo.generation,
+        at: new Date().toISOString(),
+      };
+      await this.#db.put(
+        key,
+        JSON.stringify([...others, entry]),
+        writeOptions(current),
+      );
+    });
+  }
+
+  // The number the repository's next issue or pull request gets.
+  async nextNumber(repo: RepoRef): Promise<number> {
+    return (
+      parse<NumberCounter>(await this.#db.get(keys.repoNumbers(repo)))?.value
+        .next ?? 1
+    );
+  }
+
+  async getGithubImport(repo: RepoRef): Promise<GithubImportJob | null> {
+    return (
+      parse<GithubImportJob>(await this.#db.get(keys.repoGithubImport(repo)))
+        ?.value ?? null
+    );
+  }
+
+  // Records a new import and keeps its numbers: the repository's next
+  // issue or pull request number moves past `job.highest`. Refused when
+  // the repository already has issues or pull requests (their numbers
+  // would collide) or an import is running.
+  async startGithubImport(repo: RepoRef, job: GithubImportJob): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const metaKey = keys.repoHomeMeta(repo);
+      const numbersKey = keys.repoNumbers(repo);
+      const jobKey = keys.repoGithubImport(repo);
+      const [rawMeta, rawNumbers, rawJob] = await Promise.all([
+        this.#db.get(metaKey),
+        this.#db.get(numbersKey),
+        this.#db.get(jobKey),
+      ]);
+      const meta = parse<RepoRecord>(rawMeta);
+      if (
+        meta === null ||
+        (meta.value.state !== "active" && meta.value.state !== "importing") ||
+        meta.value.generation !== repo.generation
+      )
+        throw new HttpError("not_found", "repository not found");
+      if (meta.value.archived !== undefined) throw archivedError();
+      const numbers = parse<NumberCounter>(rawNumbers);
+      if ((numbers?.value.next ?? 1) > 1)
+        throw new HttpError(
+          "conflict",
+          "the repository already has issues or pull requests; import them into a new repository",
+        );
+      const existing = parse<GithubImportJob>(rawJob);
+      if (existing?.value.state === "running")
+        throw new HttpError("conflict", "a GitHub import is already running");
+      await this.#db.commit(
+        [
+          { key: metaKey, version: meta.version },
+          { key: numbersKey, version: numbers?.version ?? null },
+          { key: jobKey, version: existing?.version ?? null },
+        ],
+        [
+          {
+            key: numbersKey,
+            value: JSON.stringify({
+              next: job.highest + 1,
+            } satisfies NumberCounter),
+          },
+          { key: jobKey, value: JSON.stringify(job) },
+        ],
+      );
+    });
+  }
+
+  // Changes the import named `id` (null when another, or none, is there).
+  // `change` may return the job unchanged to write nothing.
+  async updateGithubImport(
+    repo: RepoRef,
+    id: string,
+    change: (current: GithubImportJob) => GithubImportJob,
+  ): Promise<GithubImportJob | null> {
+    return withRetry(RETRIES, async () => {
+      const key = keys.repoGithubImport(repo);
+      const current = parse<GithubImportJob>(await this.#db.get(key));
+      if (current === null || current.value.id !== id) return null;
+      const next = change(current.value);
+      if (next === current.value) return next;
+      await this.#db.put(key, JSON.stringify(next), {
+        ifMatch: current.version,
+      });
+      return next;
+    });
+  }
+
+  // Writes an imported issue or pull request under its own number, which
+  // startGithubImport kept: "added", "imported" when an earlier attempt
+  // wrote the same GitHub record there, "taken" when something else
+  // holds the number.
+  async importRecord(
+    repo: RepoRef,
+    record:
+      | { readonly kind: "issue"; readonly value: IssueRecord }
+      | { readonly kind: "pull"; readonly value: PullRequestRecord },
+  ): Promise<"added" | "imported" | "taken"> {
+    return withRetry(RETRIES, async () => {
+      const metaKey = keys.repoHomeMeta(repo);
+      const number = record.value.number;
+      const issueKey = keys.repoIssue(repo, number);
+      const pullKey = keys.repoPull(repo, number);
+      const [rawMeta, rawIssue, rawPull] = await Promise.all([
+        this.#db.get(metaKey),
+        this.#db.get(issueKey),
+        this.#db.get(pullKey),
+      ]);
+      const meta = parse<RepoRecord>(rawMeta);
+      if (
+        meta === null ||
+        meta.value.state !== "active" ||
+        meta.value.generation !== repo.generation
+      )
+        throw new HttpError("not_found", "repository not found");
+      if (meta.value.archived !== undefined) throw archivedError();
+      const existing =
+        parse<IssueRecord>(rawIssue)?.value ??
+        parse<PullRequestRecord>(rawPull)?.value;
+      if (existing !== undefined)
+        return existing.importedFrom !== undefined &&
+          existing.importedFrom.url === record.value.importedFrom?.url &&
+          (rawIssue !== null) === (record.kind === "issue")
+          ? "imported"
+          : "taken";
+      await this.#db.commit(
+        [
+          { key: metaKey, version: meta.version },
+          { key: issueKey, version: null },
+          { key: pullKey, version: null },
+        ],
+        [
+          {
+            key: record.kind === "issue" ? issueKey : pullKey,
+            value: JSON.stringify(record.value),
+          },
+        ],
+      );
+      return "added";
+    });
+  }
+
+  // Adds an imported comment to an issue, or as a conversation thread to
+  // a pull request, under the id the import gave it. The issue's activity
+  // time stays GitHub's. "exists" when an earlier attempt added it, "full"
+  // past the comment or thread limit, "missing" when the number holds
+  // neither, "refused" for an issue moved, or being moved, to another
+  // repository.
+  async importComment(
+    repo: RepoRef,
+    number: number,
+    comment:
+      | { readonly kind: "issue"; readonly value: IssueCommentRecord }
+      // A thread on the pull request as a whole, at its head commit.
+      | { readonly kind: "pull"; readonly value: Omit<ThreadRecord, "commit"> },
+  ): Promise<"added" | "exists" | "full" | "missing" | "refused"> {
+    return withRetry(RETRIES, async () => {
+      const metaKey = keys.repoHomeMeta(repo);
+      const live = (raw: Parameters<typeof parse>[0]) => {
+        const meta = parse<RepoRecord>(raw);
+        if (
+          meta === null ||
+          meta.value.state !== "active" ||
+          meta.value.generation !== repo.generation
+        )
+          throw new HttpError("not_found", "repository not found");
+        if (meta.value.archived !== undefined) throw archivedError();
+        return meta;
+      };
+      if (comment.kind === "pull") {
+        const pullKey = keys.repoPull(repo, number);
+        const threadsKey = keys.pullThreads(repo, number);
+        const [rawMeta, rawPull, rawThreads] = await Promise.all([
+          this.#db.get(metaKey),
+          this.#db.get(pullKey),
+          this.#db.get(threadsKey),
+        ]);
+        const meta = live(rawMeta);
+        const pull = parse<PullRequestRecord>(rawPull);
+        if (pull === null) return "missing";
+        const index = parse<ThreadIndex>(rawThreads);
+        const entries = index?.value ?? [];
+        if (entries.some((entry) => entry.id === comment.value.id))
+          return "exists";
+        if (entries.length >= MAX_THREADS_PER_PULL) return "full";
+        await this.#db.commit(
+          [
+            { key: metaKey, version: meta.version },
+            { key: pullKey, version: pull.version },
+            { key: threadsKey, version: index?.version ?? null },
+          ],
+          [
+            {
+              key: threadsKey,
+              value: JSON.stringify([
+                ...entries,
+                { id: comment.value.id, resolved: comment.value.resolved },
+              ] satisfies ThreadIndex),
+            },
+            {
+              key: keys.pullThread(repo, number, comment.value.id),
+              value: JSON.stringify({
+                ...comment.value,
+                commit: pull.value.trackedHead,
+              } satisfies ThreadRecord),
+            },
+          ],
+        );
+        return "added";
+      }
+      const issueKey = keys.repoIssue(repo, number);
+      const indexKey = keys.issueComments(repo, number);
+      const [rawMeta, rawIssue, rawIndex] = await Promise.all([
+        this.#db.get(metaKey),
+        this.#db.get(issueKey),
+        this.#db.get(indexKey),
+      ]);
+      const meta = live(rawMeta);
+      const issue = parse<IssueRecord>(rawIssue);
+      if (issue === null) return "missing";
+      const index = parse<string[]>(rawIndex);
+      const ids = index?.value ?? [];
+      if (ids.includes(comment.value.id)) return "exists";
+      if (
+        issue.value.transferred !== undefined ||
+        issue.value.transferring !== undefined ||
+        issue.value.pendingTransfer !== undefined
+      )
+        return "refused";
+      if (ids.length >= MAX_COMMENTS_PER_ISSUE) return "full";
+      const commentKey = keys.issueComment(repo, number, comment.value.id);
+      await this.#db.commit(
+        [
+          { key: metaKey, version: meta.version },
+          { key: issueKey, version: issue.version },
+          { key: indexKey, version: index?.version ?? null },
+          { key: commentKey, version: null },
+        ],
+        [
+          {
+            key: issueKey,
+            value: JSON.stringify({
+              ...issue.value,
+              comments: ids.length + 1,
+            } satisfies IssueRecord),
+          },
+          {
+            key: indexKey,
+            value: JSON.stringify([...ids, comment.value.id]),
+          },
+          { key: commentKey, value: JSON.stringify(comment.value) },
+        ],
+      );
+      return "added";
     });
   }
 

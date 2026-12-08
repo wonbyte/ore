@@ -331,6 +331,8 @@ export function auditText(org: string, entry: AuditEntry): string {
       return detail === "" ? `created ${repo}` : `created ${repo} (${detail})`;
     case "repo.imported":
       return `imported ${repo} from ${detail}`;
+    case "repo.github_import_started":
+      return `started importing ${detail}'s issues and pull requests from GitHub into ${repo}`;
     case "repo.forked":
       return `forked ${detail} as ${repo}`;
     case "repo.deleted":

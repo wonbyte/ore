@@ -88,6 +88,7 @@ import { WorkPage } from "./pages/Work";
 import { NewReleasePage, ReleasePage, ReleasesPage } from "./pages/Releases";
 import { CiRunPage, CiRunsPage } from "./pages/Ci";
 import { EnvironmentsPage } from "./pages/Environments";
+import { GithubImportPage } from "./pages/GithubImport";
 import { EditPage } from "./pages/Edit";
 import { PullCommitsPage, PullFilesPage } from "./pages/PullChanges";
 import { SettingsPage } from "./pages/Settings";
@@ -759,6 +760,15 @@ export const App = Html.component({
               RepoDeletePage(h, {
                 key: AppRoute.printPath(r),
                 props: { ...r.params, ...r.search },
+              }),
+            GithubImport: (r) =>
+              GithubImportPage(h, {
+                key: AppRoute.printPath(r),
+                props: {
+                  ...r.params,
+                  error: r.search.error,
+                  done: r.search.done,
+                },
               }),
             RepoSettings: (r) =>
               RepoSettingsPage(h, {

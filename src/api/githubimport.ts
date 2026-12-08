@@ -1,0 +1,170 @@
+// Importing a GitHub repository's issues and pull requests
+// (src/imports/github.ts).
+//
+//   GET    /api/repos/:owner/:name/import/github   admin  { import: … | null }
+//   POST   /api/repos/:owner/:name/import/github   admin  { source, token? }
+//   DELETE /api/repos/:owner/:name/import/github   admin  (stops a running one)
+
+import type { GithubImportJob, RepoRef } from "../catalog/model";
+import { HttpError } from "../errors";
+import { json, readJson } from "../http";
+import {
+  cancelGithubImport,
+  GithubRefusal,
+  parseGithubSource,
+  probeGithub,
+  relistGithubImport,
+  startGithubImport,
+} from "../imports/github";
+import { recordRepoAudit } from "./audit";
+import { loadRepo, type ApiContext, type ApiHandler } from "./handlers";
+
+const MAX_TOKEN_CHARS = 255;
+
+// The import as the API shows it: whether a token was given, never the
+// token.
+export function githubImportView(job: GithubImportJob) {
+  const { token, ...rest } = job;
+  return { ...rest, token: token !== undefined };
+}
+
+export function parseGithubSourceField(value: unknown): string {
+  const source = typeof value === "string" ? parseGithubSource(value) : null;
+  if (source === null)
+    throw new HttpError(
+      "unprocessable",
+      "source must be a GitHub repository, as owner/name or its https://github.com URL",
+    );
+  return source;
+}
+
+export function parseGithubToken(value: unknown): string | undefined {
+  if (value === undefined || value === "") return undefined;
+  if (
+    typeof value !== "string" ||
+    value.length > MAX_TOKEN_CHARS ||
+    !/^[\x21-\x7e]+$/.test(value)
+  )
+    throw new HttpError(
+      "unprocessable",
+      "token must be a GitHub token: printable characters without spaces",
+    );
+  return value;
+}
+
+// Checks the GitHub repository can be read and finds its highest number;
+// GitHub's refusals become the caller's to fix.
+export async function probeSource(
+  source: string,
+  token: string | undefined,
+): Promise<number> {
+  try {
+    return await probeGithub(source, token);
+  } catch (error) {
+    if (error instanceof GithubRefusal)
+      throw new HttpError(
+        "unprocessable",
+        error.kind === "rate"
+          ? "GitHub's rate limit ran out; give a token, or try again later"
+          : error.kind === "auth" ||
+              error.kind === "not_found" ||
+              error.kind === "forbidden"
+            ? error.message
+            : `GitHub could not be asked: ${error.message}`,
+      );
+    throw error;
+  }
+}
+
+// Starts the import (after probeSource) and records it in the owner's
+// audit log.
+export async function beginGithubImport(
+  context: ApiContext,
+  repo: RepoRef,
+  by: string,
+  source: string,
+  token: string | undefined,
+  highest: number,
+): Promise<GithubImportJob> {
+  const job = await startGithubImport(context.env, context.catalog, repo, {
+    source,
+    by,
+    token,
+    highest,
+  });
+  context.logger.info("github_import.started", {
+    owner: repo.owner,
+    repo: repo.name,
+    source,
+    by,
+    highest,
+  });
+  await recordRepoAudit(
+    context,
+    repo.owner,
+    by,
+    "repo.github_import_started",
+    repo.name,
+    source,
+  );
+  return job;
+}
+
+export const getGithubImport: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "admin");
+  const job = await context.catalog.getGithubImport(repo);
+  if (job !== null) await relistGithubImport(context.catalog, repo, job);
+  return json({ import: job === null ? null : githubImportView(job) });
+};
+
+export const postGithubImport: ApiHandler = async (context) => {
+  const { repo, principal } = await loadRepo(context, "admin");
+  if (principal === null || principal.pat.scope === "read")
+    throw new HttpError(
+      "forbidden",
+      "a read-only token cannot start an import",
+    );
+  const body = await readJson<{ source?: unknown; token?: unknown }>(
+    context.request,
+  );
+  const source = parseGithubSourceField(body.source);
+  const token = parseGithubToken(body.token);
+  // Refused here before GitHub is asked, and again where it commits.
+  const [existing, next] = await Promise.all([
+    context.catalog.getGithubImport(repo),
+    context.catalog.nextNumber(repo),
+  ]);
+  if (existing?.state === "running")
+    throw new HttpError("conflict", "a GitHub import is already running");
+  if (next > 1)
+    throw new HttpError(
+      "conflict",
+      "the repository already has issues or pull requests; import them into a new repository",
+    );
+  const highest = await probeSource(source, token);
+  const job = await beginGithubImport(
+    context,
+    repo,
+    principal.user.login,
+    source,
+    token,
+    highest,
+  );
+  return json({ import: githubImportView(job) }, 202);
+};
+
+export const deleteGithubImport: ApiHandler = async (context) => {
+  const { repo, principal } = await loadRepo(context, "admin");
+  if (principal === null || principal.pat.scope === "read")
+    throw new HttpError("forbidden", "a read-only token cannot stop an import");
+  const job = await cancelGithubImport(context.catalog, repo);
+  if (job === null)
+    throw new HttpError("not_found", "no GitHub import was started here");
+  if (job.state === "cancelled")
+    context.logger.info("github_import.cancelled", {
+      owner: repo.owner,
+      repo: repo.name,
+      by: principal.user.login,
+    });
+  return json({ import: githubImportView(job) });
+};

@@ -46,6 +46,7 @@ import {
   CiRuns,
   Deployments,
   Environments,
+  GithubImportResult,
   History,
   CommitDetail,
   Comparison,
@@ -634,6 +635,25 @@ export class ListEnvironments extends Query.Service<ListEnvironments>()(
       const ore = yield* Ore;
       return ({ owner, name }) =>
         ore.get(`${repoPath(owner, name)}/environments`, Environments);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A repository's GitHub import of issues and pull requests, if any.
+export class GetGithubImport extends Query.Service<GetGithubImport>()(
+  "ore/GetGithubImport",
+  {
+    args: RepoArgs,
+    success: GithubImportResult,
+    error: ApiError,
+    staleTime: "5 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name }) =>
+        ore.get(`${repoPath(owner, name)}/import/github`, GithubImportResult);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

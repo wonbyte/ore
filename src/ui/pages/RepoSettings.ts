@@ -1140,6 +1140,25 @@ export const RepoSettingsPage = Html.component({
                               ),
                             ],
                     }),
+                    h.h2("Issues from GitHub"),
+                    h.p.children(
+                      h.a
+                        .attr(
+                          "href",
+                          AppRoute.GithubImport.href({
+                            params: { owner, name },
+                            search: {},
+                          }),
+                        )
+                        .children(
+                          "Import issues and pull requests from GitHub",
+                        ),
+                      h.span
+                        .class("muted")
+                        .children(
+                          ", with their labels, milestones and comments.",
+                        ),
+                    ),
                     h.h2("Mirror"),
                     h.p
                       .class("muted")

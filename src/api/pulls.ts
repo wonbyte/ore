@@ -196,6 +196,9 @@ export async function pullTips(
   repo: RepoRecord,
   pull: PullRequestRecord,
 ): Promise<Tips> {
+  // Its branches stayed on GitHub: a branch here of the same name is
+  // another's.
+  if (pull.importedFrom !== undefined) return { base: null, head: null };
   if (pull.headRepo === undefined)
     return branchTips(context, repo, pull.base, pull.head);
   const baseRef = `refs/heads/${pull.base}`;
@@ -1274,6 +1277,15 @@ export const updatePull: ApiHandler = async (context) => {
       "unprocessable",
       "a merged pull request cannot be reopened or retargeted",
     );
+  // Its branches stayed on GitHub: there is nothing here to reopen.
+  if (
+    pull.importedFrom !== undefined &&
+    (state !== undefined || base !== undefined)
+  )
+    throw new HttpError(
+      "unprocessable",
+      "a pull request imported from GitHub cannot be reopened or retargeted; open a new one",
+    );
 
   const reopening = state === "open" && pull.state === "closed";
   const targetBase = base ?? pull.base;
@@ -1438,6 +1450,11 @@ async function comparedTips(
       );
     return { base: pull.merge.base, head: pull.merge.head };
   }
+  if (pull.importedFrom !== undefined)
+    throw new HttpError(
+      "unprocessable",
+      "this pull request was imported from GitHub; its commits stayed there",
+    );
   const tips = await pullTips(context, repo, pull);
   if (tips.base === null || tips.head === null)
     throw new HttpError(

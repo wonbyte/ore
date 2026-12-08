@@ -940,8 +940,17 @@ export const IssuePage = Html.component({
               {
                 author: comment.author,
                 at: comment.createdAt,
+                ...(comment.importedFrom !== undefined
+                  ? { imported: comment.importedFrom }
+                  : {}),
+                // Imported texts compare their GitHub authors (ore's
+                // author of record is the importer on each).
                 badge:
-                  issue !== null && comment.author === issue.author
+                  issue !== null &&
+                  (comment.importedFrom?.author ?? comment.author) ===
+                    (issue.importedFrom?.author ?? issue.author) &&
+                  (comment.importedFrom === undefined) ===
+                    (issue.importedFrom === undefined)
                     ? h.span.class("role-badge").children("Author")
                     : null,
                 tools:
@@ -1093,6 +1102,9 @@ export const IssuePage = Html.component({
                       author: issue.author,
                       at: issue.createdAt,
                       verb: "opened",
+                      ...(issue.importedFrom !== undefined
+                        ? { imported: issue.importedFrom }
+                        : {}),
                       badge: h.span.class("role-badge").children("Author"),
                       tools:
                         mayChange &&

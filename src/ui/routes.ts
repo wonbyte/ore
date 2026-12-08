@@ -533,6 +533,10 @@ export const AppRoute = Route.union({
       done: Schema.optional(Schema.String),
     },
   }),
+  GithubImport: Route.make("/:owner/:name/settings/import", {
+    params: repo,
+    search: { ...formResult, done: Schema.optional(Schema.String) },
+  }),
   RepoDelete: Route.make("/:owner/:name/delete", {
     params: repo,
     search: formResult,

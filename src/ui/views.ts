@@ -412,6 +412,21 @@ const FORM_ERRORS: Record<string, string> = {
   "import-refused":
     "That could not be imported: it must be a public https git remote that ore can reach, within the repository limits.",
   "import-branch": "That is not a valid branch name.",
+  "github-source":
+    "That is not a GitHub repository: give owner/name or its https://github.com URL. Issues and pull requests come only with a whole repository, without a branch.",
+  "github-not-found":
+    "GitHub did not find that repository. For a private one, give a token that can read it.",
+  "github-token":
+    "GitHub refused the token, or that is not a token. Give one that can read the repository's issues and pull requests.",
+  "github-rate":
+    "GitHub's rate limit ran out. Give a token, or try again later.",
+  "github-has-issues":
+    "This repository already has issues or pull requests, whose numbers would collide: import into a new repository.",
+  "github-running": "A GitHub import is already running here.",
+  "github-busy":
+    "Too many GitHub imports are running on this site. Try again later.",
+  "github-not-started":
+    "The repository was imported, but its issues and pull requests could not be started. Start them again here.",
   "repo-exists": "A repository with that name already exists there.",
   "name-taken": "That name is taken by another repository.",
   "same-name": "The repository already has that name.",
@@ -1034,8 +1049,36 @@ export function avatar<Msg>(
     .children((login.slice(0, 1) || "?").toUpperCase());
 }
 
+// Who wrote a text brought over from GitHub, linked to it there, and who
+// imported it (ore's author of record).
+export function importedNote<Msg>(
+  h: Html.H<Msg>,
+  imported: { readonly url: string; readonly author: string },
+  by: string,
+): View.Content<Msg> {
+  const url = githubUrl(imported.url);
+  return h.span
+    .class("imported-note")
+    .children(
+      "imported from ",
+      url === ""
+        ? "GitHub"
+        : h.a
+            .attrs({ href: url, rel: "noopener noreferrer nofollow" })
+            .children("GitHub"),
+      ` by ${by}`,
+    );
+}
+
+// Only a GitHub page's own address is linked.
+function githubUrl(url: string): string {
+  return url.startsWith("https://github.com/") ? url : "";
+}
+
 // One text in a conversation: who wrote it and when above, the text
-// below. `tools` sit at the right of the header (an Edit link).
+// below. `tools` sit at the right of the header (an Edit link). A text
+// imported from GitHub shows its GitHub author, not linked to an ore
+// profile, and who imported it.
 export function commentCard<Msg>(
   h: Html.H<Msg>,
   card: {
@@ -1044,19 +1087,24 @@ export function commentCard<Msg>(
     readonly verb?: string;
     readonly tools?: readonly View.Content<Msg>[];
     readonly badge?: View.Content<Msg> | null;
+    readonly imported?: { readonly url: string; readonly author: string };
   },
   ...body: (View.Content<Msg> | null)[]
 ): View.Content<Msg> {
+  const imported = card.imported;
   return h.div.class("comment-card").children(
     h.div.class("comment-head").children(
-      avatar(h, card.author),
-      h.a
-        .class("comment-author")
-        .attr("href", `/${encodeURIComponent(card.author)}`)
-        .children(card.author),
+      avatar(h, imported?.author ?? card.author),
+      imported === undefined
+        ? h.a
+            .class("comment-author")
+            .attr("href", `/${encodeURIComponent(card.author)}`)
+            .children(card.author)
+        : h.span.class("comment-author").children(imported.author),
       h.span
         .class("muted")
         .children(`${card.verb ?? "commented"} `, when(h, card.at)),
+      imported === undefined ? null : importedNote(h, imported, card.author),
       card.badge ?? null,
       (card.tools ?? []).length === 0
         ? null
