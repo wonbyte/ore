@@ -282,6 +282,7 @@ export default {
           await autoMergeAfterEvents(env, catalog, logger, ctx, events);
           await snapshotsAfterPushes(
             env.ARTIFACTS,
+            // semguard: -repo-access-checked -- the queue's own push events, no caller; only the storage name is read
             (owner, name) => catalog.getRepo(owner, name),
             events.filter(isPushEvent),
             logger,

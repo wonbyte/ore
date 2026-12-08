@@ -38,6 +38,7 @@ export const adminBackups: ApiHandler = async (context) => {
     // A moved repository keeps the storage of the name it was created
     // under; one deleted is found by the name it had.
     source =
+      // semguard: -repo-access-checked -- site administrators and the operator only (requireSiteAdmin above); only the storage name is read
       (await context.catalog.getRepo(owner, name))?.artifactsName ??
       artifactsRepoName(owner, name);
   }
@@ -95,6 +96,7 @@ export const restoreSnapshot: ApiHandler = async (context) => {
     );
   if ((await context.catalog.getOwner(owner)) === null)
     throw new HttpError("not_found", `owner ${owner} not found`);
+  // semguard: -repo-access-checked -- site administrators and the operator only (requireSiteAdmin above); only whether the name is taken is read
   if ((await context.catalog.getRepo(owner, name)) !== null)
     throw new HttpError(
       "conflict",
