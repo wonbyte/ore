@@ -785,6 +785,33 @@ request from a fork is refused: its head is updated in the fork. Approvals
 of the head before the update still count for the merge commit (only the
 base came in), and an auto-merge agreed to that head carries over.
 
+### Stacked pull requests
+
+A pull request may propose into another one's head branch, so a large
+change lands as a stack of small ones, each reviewed on its own diff:
+`step-2` into `step-1`, `step-1` into `main`. The pull request page shows
+the stack while it is open (src/api/stack.ts): those stacked on it above,
+those it is stacked on below, down to the bottom, which merges first. Only
+this repository's branches stack; a head branch in a fork is no base here,
+and nor is the default branch (a pull request from `main` into a release
+branch is not one those into `main` are stacked on). The API gives it as `stack: { below, above }`, ten each way at most.
+
+When a pull request merges and its head branch is deleted with it, the
+open pull requests proposing into that branch move onto the branch it
+merged into (at most 100), as an edit by whoever merged: the stack
+carries on instead of losing its base. The merge answers with the
+numbers it moved, as `retargeted`. Each is checked as a change of base
+by hand is: one whose head has no commits the new base lacks, or that
+the catalog refuses (the same head already proposed into the new base),
+stays where it was and is logged; the merge goes on. Moving a pull
+request ends its auto-merge, as any change of base does. A branch that
+stays, kept or its deletion refused, moves nothing.
+
+After a merge commit or a fast-forward, the next pull request up shows
+only its own commits. After a squash, its branch still holds the
+squashed commits under their old ids: "Update branch" merges the new base
+in, or a rebase onto it drops them.
+
 ## Auto-merge
 
 A writer can ask for an open pull request to merge on its own once

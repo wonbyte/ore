@@ -88,6 +88,7 @@ import { checkView, checksView, commitChecks, type CheckState } from "./checks";
 import { closeLinkedIssues } from "./issues";
 import { queueView } from "./queue";
 import { leftQueue } from "./automerge";
+import { retargetStacked, stackOf } from "./stack";
 import {
   blockers,
   describeBlocker,
@@ -436,13 +437,14 @@ async function liveViewOf(
         : null;
     return { comparison, current, merge };
   });
-  const [ci, mergeQueue] = await Promise.all([
+  const [ci, mergeQueue, stack] = await Promise.all([
     tipRuns(context, repo, [{ name: headRefOf(pull), oid: head }]).then(
       (runs) => runs.get(headRefOf(pull)),
     ),
     result.current.state === "open"
       ? queueView(context.catalog, repo, result.current)
       : null,
+    stackOf(context.catalog, repo, result.current),
   ]);
   const review =
     result.current.state === "open"
@@ -473,6 +475,7 @@ async function liveViewOf(
     ...(result.merge !== null ? { mergeable: result.merge } : {}),
     ...(ci !== undefined ? { ci } : {}),
     ...(mergeQueue !== null ? { mergeQueue } : {}),
+    ...(stack !== null ? { stack } : {}),
     ...review,
   };
 }
@@ -801,7 +804,7 @@ export async function emit(
 // Checks that `head` can be proposed into `base`: both exist, they share
 // history and the head has commits the base lacks. Returns the head
 // commit.
-async function checkProposal(
+export async function checkProposal(
   context: ApiContext,
   repo: RepoRecord,
   base: string,
@@ -2210,6 +2213,7 @@ export async function landMerge(
 
   let headBranchDeleted: boolean | undefined;
   let headBranchError: string | undefined;
+  let retargeted: number[] = [];
   if (options.deleteHeadBranch === true && pull.headRepo !== undefined) {
     // The branch is the fork's to delete, not this repository's.
     headBranchDeleted = false;
@@ -2227,10 +2231,15 @@ export async function landMerge(
       headBranchDeleted = false;
       headBranchError = error instanceof Error ? error.message : String(error);
     }
+    // Pull requests stacked on this one move onto its base once the
+    // branch they proposed into is gone; a branch that stays moves none.
+    if (headBranchDeleted)
+      retargeted = await retargetStacked(context, repo, merged, by);
   }
   return json({
     ...listed(merged),
     ...(headBranchDeleted !== undefined ? { headBranchDeleted } : {}),
     ...(headBranchError !== undefined ? { headBranchError } : {}),
+    ...(retargeted.length > 0 ? { retargeted } : {}),
   });
 }
