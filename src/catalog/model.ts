@@ -181,7 +181,9 @@ export type AuditAction =
   | "repo.secret_allowed"
   | "repo.secret_revoked"
   | "repo.secret_scanning_disabled"
-  | "repo.secret_scanning_enabled";
+  | "repo.secret_scanning_enabled"
+  | "repo.deploy_key_added"
+  | "repo.deploy_key_removed";
 
 export interface AuditEntry {
   readonly id: string;
@@ -882,10 +884,27 @@ export interface SshKeyRecord {
   readonly lineageAt?: string;
 }
 
+// Who holds a key: a user (`login`), or, for a deploy key, a repository
+// (`repo`: its home, as repoHome gives it, which a rename does not change,
+// and its generation; `login` is then empty). One claim per key, so a key
+// is a user's or one repository's, never both.
 export interface SshKeyClaim {
   readonly login: string;
   readonly id: string;
+  readonly repo?: { readonly home: string; readonly generation: string };
 }
+
+// A deploy key (docs/how-it-works.md, "Deploy keys"): an SSH key that
+// fetches, and with `write` pushes, one repository and nothing else. It
+// acts for the admin who added it (`by`), never with more than that admin
+// still has there, and ends with that admin's token lineage as a user's
+// key does.
+export interface DeployKeyRecord extends SshKeyRecord {
+  readonly by: string;
+  readonly write?: true;
+}
+
+export const MAX_DEPLOY_KEYS = 50;
 
 export const MAX_SSH_KEYS_PER_USER = 50;
 
@@ -1402,6 +1421,8 @@ export const keys = {
   github: (id: string) => `{ore:github:${id}}`,
   userSshKeys: (login: string) => `{ore:user:${login}}:ssh-keys`,
   sshKey: (digest: string) => `{ore:ssh-key:${digest}}`,
+  repoDeployKeys: (repo: RepoRef) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:deploy-keys`,
   userPasskeys: (login: string) => `{ore:user:${login}}:passkeys`,
   passkey: (digest: string) => `{ore:passkey:${digest}}`,
   session: (id: string) => `{ore:session:${id}}`,

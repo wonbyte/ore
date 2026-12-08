@@ -363,6 +363,10 @@ export function auditText(org: string, entry: AuditEntry): string {
       return `turned off secret scanning for ${repo}`;
     case "repo.secret_scanning_enabled":
       return `turned on secret scanning for ${repo}`;
+    case "repo.deploy_key_added":
+      return `added the deploy key ${detail} to ${repo}`;
+    case "repo.deploy_key_removed":
+      return `removed the deploy key ${detail} from ${repo}`;
     default:
       return `${entry.action} ${entry.subject}`;
   }

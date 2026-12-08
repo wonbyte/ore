@@ -60,6 +60,7 @@ import * as totp from "./totp";
 import * as invites from "./invites";
 import * as email from "./email";
 import * as admin from "./admin";
+import * as deployKeys from "./deploykeys";
 import { readForm, redirect, sameOrigin } from "./session";
 
 // Room for an issue body (32 KiB) URL-encoded, with the other fields.
@@ -82,6 +83,8 @@ export type FormError =
   | "key-invalid"
   | "key-taken"
   | "too-many-keys"
+  | "deploy-key-taken"
+  | "too-many-deploy-keys"
   | "label-exists"
   | "no-pipeline"
   | "ci-unavailable"
@@ -3407,6 +3410,41 @@ export const deleteSecret = formRoute({
       : status === 409
         ? "secret-in-use"
         : undefined,
+});
+
+// POST /<owner>/<name>/keys: a deploy key.
+export const addDeployKey = formRoute({
+  handler: deployKeys.addDeployKey,
+  body: (form) => ({
+    key: form.get("key") ?? "",
+    title: (form.get("title") ?? "").trim(),
+    write: form.get("write") === "on",
+  }),
+  back: settingsPath,
+  done: (params) => `${settingsPath(params)}?done=deploy-keys`,
+  refusal: (status, message) =>
+    status === 422 && !/title/.test(message)
+      ? "key-invalid"
+      : status === 409 && /already in use/.test(message)
+        ? "deploy-key-taken"
+        : status === 409 && /at most/.test(message)
+          ? "too-many-deploy-keys"
+          : undefined,
+});
+
+// POST /<owner>/<name>/keys/:key/delete
+export const deleteDeployKey = formRoute({
+  handler: (context) =>
+    deployKeys.deleteDeployKey({
+      ...context,
+      params: { ...context.params, id: context.params["key"] ?? "" },
+    }),
+  body: () => ({}),
+  back: settingsPath,
+  done: (params) => `${settingsPath(params)}?done=deploy-keys`,
+  // Already gone is what was asked.
+  refusal: (status, message) =>
+    status === 404 && message === "key not found" ? "done" : undefined,
 });
 
 // POST /<owner>/<name>/mirror: copy every push to a remote.

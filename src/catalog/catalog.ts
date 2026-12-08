@@ -44,6 +44,8 @@ import {
   type InviteRecord,
   type EmailSettings,
   type SshKeyClaim,
+  type DeployKeyRecord,
+  MAX_DEPLOY_KEYS,
   type SshKeyRecord,
   MAX_SSH_KEYS_PER_USER,
   type MirrorConfig,
@@ -512,55 +514,114 @@ export class Catalog {
   }
 
   // ---- SSH keys ---------------------------------------------------------
+  //
+  // A user's keys and repositories' deploy keys share one claim per key
+  // (keys.sshKey), so a key is held once, by a user or by one repository.
 
   async listSshKeys(login: string): Promise<SshKeyRecord[]> {
-    return (
-      parse<SshKeyRecord[]>(await this.#db.get(keys.userSshKeys(login)))
-        ?.value ?? []
-    );
+    return this.#heldKeys(keys.userSshKeys(login));
   }
 
-  // The user a key belongs to, with its record, or null. Both records
-  // must agree: an add or delete that crashed between its two writes
-  // leaves one of them, which lets no one in.
+  async listDeployKeys(repo: RepoRef): Promise<DeployKeyRecord[]> {
+    return this.#heldKeys<DeployKeyRecord>(keys.repoDeployKeys(repo));
+  }
+
+  // The user a key belongs to, with its record, or null (also for a
+  // deploy key). Both records must agree: an add or delete that crashed
+  // between its two writes leaves one of them, which lets no one in.
   async sshKeyOwner(
     digest: string,
   ): Promise<{ login: string; key: SshKeyRecord } | null> {
     const claim = parse<SshKeyClaim>(await this.#db.get(keys.sshKey(digest)));
-    if (claim === null) return null;
-    const key = (await this.listSshKeys(claim.value.login)).find(
-      (entry) => entry.id === claim.value.id && entry.digest === digest,
-    );
+    if (claim === null || claim.value.repo !== undefined) return null;
+    const key = await this.#claimedKey(claim.value, digest);
     return key === undefined ? null : { login: claim.value.login, key };
   }
 
-  // Adds a key to a user. The key's claim is written first, so two users
-  // cannot both add one key; a claim left by a crash (no matching entry
-  // in its user's list) is taken over. Since a takeover can race the
-  // holder's second write, the claim is read again once the list is
-  // written, and the loser backs out, as linkGithub does.
+  // The repository a deploy key belongs to (its home and generation),
+  // with its record, or null, on the same terms as sshKeyOwner.
+  async deployKeyHolder(digest: string): Promise<{
+    repo: { readonly home: string; readonly generation: string };
+    key: DeployKeyRecord;
+  } | null> {
+    const claim = parse<SshKeyClaim>(await this.#db.get(keys.sshKey(digest)));
+    const repo = claim?.value.repo;
+    if (claim === null || repo === undefined) return null;
+    const key = await this.#claimedKey<DeployKeyRecord>(claim.value, digest);
+    return key === undefined ? null : { repo, key };
+  }
+
   async addSshKey(
     login: string,
     key: SshKeyRecord,
   ): Promise<"added" | "taken" | "full"> {
-    const listed = await this.listSshKeys(login);
+    return this.#addKey({ login, id: key.id }, key, MAX_SSH_KEYS_PER_USER);
+  }
+
+  async addDeployKey(
+    repo: RepoRef,
+    key: DeployKeyRecord,
+  ): Promise<"added" | "taken" | "full"> {
+    return this.#addKey(deployClaim(repo, key.id), key, MAX_DEPLOY_KEYS);
+  }
+
+  // Deletes one of a user's keys: the list entry goes first, so the key
+  // stops letting anyone in before its claim is released.
+  async deleteSshKey(login: string, id: string): Promise<SshKeyRecord | null> {
+    const claim: SshKeyClaim = { login, id };
+    const removed = await this.#dropKey(claim);
+    if (removed !== null) await this.#releaseSshKey(removed.digest, claim);
+    return removed;
+  }
+
+  async deleteDeployKey(
+    repo: RepoRef,
+    id: string,
+  ): Promise<DeployKeyRecord | null> {
+    const claim = deployClaim(repo, id);
+    const removed = (await this.#dropKey(claim)) as DeployKeyRecord | null;
+    if (removed !== null) await this.#releaseSshKey(removed.digest, claim);
+    return removed;
+  }
+
+  async #heldKeys<K extends SshKeyRecord = SshKeyRecord>(
+    listKey: string,
+  ): Promise<K[]> {
+    return parse<K[]>(await this.#db.get(listKey))?.value ?? [];
+  }
+
+  async #claimedKey<K extends SshKeyRecord = SshKeyRecord>(
+    claim: SshKeyClaim,
+    digest: string,
+  ): Promise<K | undefined> {
+    return (await this.#heldKeys<K>(claimList(claim))).find(
+      (entry) => entry.id === claim.id && entry.digest === digest,
+    );
+  }
+
+  // Adds a key to its holder. The key's claim is written first, so two
+  // holders cannot both add one key; a claim left by a crash (no matching
+  // entry in its holder's list) is taken over. Since a takeover can race
+  // the holder's second write, the claim is read again once the list is
+  // written, and the loser backs out, as linkGithub does.
+  async #addKey(
+    claim: SshKeyClaim,
+    key: SshKeyRecord,
+    max: number,
+  ): Promise<"added" | "taken" | "full"> {
+    const listKey = claimList(claim);
+    const listed = await this.#heldKeys(listKey);
     if (listed.some((entry) => entry.digest === key.digest)) return "taken";
-    if (listed.length >= MAX_SSH_KEYS_PER_USER) return "full";
-    const claim: SshKeyClaim = { login, id: key.id };
+    if (listed.length >= max) return "full";
     const claimed = await withRetry(RETRIES, async () => {
       const current = parse<SshKeyClaim>(
         await this.#db.get(keys.sshKey(key.digest)),
       );
-      if (current !== null) {
-        const holder = await this.listSshKeys(current.value.login);
-        if (
-          holder.some(
-            (entry) =>
-              entry.id === current.value.id && entry.digest === key.digest,
-          )
-        )
-          return false;
-      }
+      if (
+        current !== null &&
+        (await this.#claimedKey(current.value, key.digest)) !== undefined
+      )
+        return false;
       await this.#db.put(
         keys.sshKey(key.digest),
         JSON.stringify(claim),
@@ -570,14 +631,12 @@ export class Catalog {
     });
     if (!claimed) return "taken";
     const added = await withRetry(RETRIES, async () => {
-      const current = parse<SshKeyRecord[]>(
-        await this.#db.get(keys.userSshKeys(login)),
-      );
+      const current = parse<SshKeyRecord[]>(await this.#db.get(listKey));
       const list = current?.value ?? [];
       if (list.some((entry) => entry.digest === key.digest)) return "taken";
-      if (list.length >= MAX_SSH_KEYS_PER_USER) return "full";
+      if (list.length >= max) return "full";
       await this.#db.put(
-        keys.userSshKeys(login),
+        listKey,
         JSON.stringify([...list, key]),
         writeOptions(current),
       );
@@ -589,44 +648,33 @@ export class Catalog {
     }
     // Confirmed by a conditional rewrite, not just a read: a takeover that
     // read the claim before the list was written holds the old version,
-    // so its write now fails, and its retry sees this user's entry.
+    // so its write now fails, and its retry sees this holder's entry.
     const confirmed = await withRetry(RETRIES, async () => {
       const after = parse<SshKeyClaim>(
         await this.#db.get(keys.sshKey(key.digest)),
       );
-      if (after?.value.login !== login || after.value.id !== key.id)
-        return false;
+      if (after === null || !sameClaim(after.value, claim)) return false;
       await this.#db.put(keys.sshKey(key.digest), JSON.stringify(claim), {
         ifMatch: after.version,
       });
       return true;
     });
     if (!confirmed) {
-      await this.#dropSshKey(login, key.id);
+      await this.#dropKey(claim);
       return "taken";
     }
     return "added";
   }
 
-  // Deletes one of a user's keys: the list entry goes first, so the key
-  // stops letting anyone in before its claim is released.
-  async deleteSshKey(login: string, id: string): Promise<SshKeyRecord | null> {
-    const removed = await this.#dropSshKey(login, id);
-    if (removed !== null)
-      await this.#releaseSshKey(removed.digest, { login, id });
-    return removed;
-  }
-
-  async #dropSshKey(login: string, id: string): Promise<SshKeyRecord | null> {
+  async #dropKey(claim: SshKeyClaim): Promise<SshKeyRecord | null> {
+    const listKey = claimList(claim);
     return withRetry(RETRIES, async () => {
-      const current = parse<SshKeyRecord[]>(
-        await this.#db.get(keys.userSshKeys(login)),
-      );
-      const found = current?.value.find((entry) => entry.id === id);
+      const current = parse<SshKeyRecord[]>(await this.#db.get(listKey));
+      const found = current?.value.find((entry) => entry.id === claim.id);
       if (current === null || found === undefined) return null;
       await this.#db.put(
-        keys.userSshKeys(login),
-        JSON.stringify(current.value.filter((entry) => entry.id !== id)),
+        listKey,
+        JSON.stringify(current.value.filter((entry) => entry.id !== claim.id)),
         { ifMatch: current.version },
       );
       return found;
@@ -635,18 +683,23 @@ export class Catalog {
 
   async #releaseSshKey(digest: string, claim: SshKeyClaim): Promise<void> {
     const current = parse<SshKeyClaim>(await this.#db.get(keys.sshKey(digest)));
-    if (
-      current === null ||
-      current.value.login !== claim.login ||
-      current.value.id !== claim.id
-    )
-      return;
+    if (current === null || !sameClaim(current.value, claim)) return;
     try {
       await this.#db.delete(keys.sshKey(digest), { ifMatch: current.version });
     } catch (error) {
       // Claimed again meanwhile: theirs now.
       if (!(error instanceof StrataConflict)) throw error;
     }
+  }
+
+  // A deleted repository's deploy keys: their claims are released, so the
+  // keys can be added elsewhere. Failures are left: a claim whose list is
+  // gone lets no one in, and is taken over by the next add.
+  async #releaseDeployKeys(repo: RepoRef): Promise<void> {
+    for (const key of await this.listDeployKeys(repo).catch(() => []))
+      await this.#releaseSshKey(key.digest, deployClaim(repo, key.id)).catch(
+        () => undefined,
+      );
   }
 
   // ---- passkeys -----------------------------------------------------------
@@ -1812,6 +1865,9 @@ export class Catalog {
   // are then removed (a crash leaves them orphaned but unreachable, since
   // a new repository gets a new generation), and the listing last.
   async removeRepo(repo: RepoRecord): Promise<void> {
+    // Its deploy keys stop at once (their claims name a generation that
+    // is going) and are freed for another repository.
+    await this.#releaseDeployKeys(repo);
     await this.#db.delete(keys.repoHomeMeta(repo));
     await this.#db.delete(keys.repoGeneration(repo.generation));
     // The alias at its current name, if it moved; earlier aliases answer
@@ -1834,6 +1890,7 @@ export class Catalog {
       this.#deleteForks(repo),
       this.#deleteStars(repo),
       this.#db.delete(keys.repoWatchers(repo)),
+      this.#db.delete(keys.repoDeployKeys(repo)),
     ]);
     await this.releaseRepoName(repo.owner, repo.name);
   }
@@ -5237,4 +5294,35 @@ function refuseTransferred(issue: IssueRecord): void {
     throw new HttpError("not_found", "issue not found");
   const blocked = transferBlock(issue);
   if (blocked !== null) throw new HttpError("conflict", blocked);
+}
+
+// The claim of a repository's deploy key.
+function deployClaim(repo: RepoRef, id: string): SshKeyClaim {
+  return {
+    login: "",
+    id,
+    repo: { home: repoHome(repo), generation: repo.generation },
+  };
+}
+
+// The list a claim's key is in: its user's keys or its repository's
+// deploy keys.
+function claimList(claim: SshKeyClaim): string {
+  if (claim.repo === undefined) return keys.userSshKeys(claim.login);
+  const [owner = "", name = ""] = claim.repo.home.split("/");
+  return keys.repoDeployKeys({
+    owner,
+    name,
+    home: claim.repo.home,
+    generation: claim.repo.generation,
+  });
+}
+
+function sameClaim(a: SshKeyClaim, b: SshKeyClaim): boolean {
+  return (
+    a.login === b.login &&
+    a.id === b.id &&
+    a.repo?.home === b.repo?.home &&
+    a.repo?.generation === b.repo?.generation
+  );
 }
