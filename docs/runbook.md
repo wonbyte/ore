@@ -15,6 +15,29 @@ could only be verified locally.
 | Logs                        | Workers Logs, one JSON object per line; filter on `requestId`, `event`, `owner`, `repo`                                                                                     |
 | Rate limits                 | Workers rate limiting bindings `RATE_SIGNIN` (namespace 2001, 20/min), `RATE_TOKEN` (2002, 3,000/min), `RATE_ANON` (2003, 600/min), per client address (`src/ratelimit.ts`) |
 
+## Static sites
+
+Static sites (docs/how-it-works.md, "Static sites") answer at every other
+host of `wonbyte.dev`. Three pieces make that, besides the
+`SITES_DOMAIN` var:
+
+1. The route `*.wonbyte.dev/*` to `ore-production`, in `wrangler.jsonc`
+   (each deploy sets the Worker's routes from that file).
+2. Routes with no Worker for `www.wonbyte.dev/*`, `db.wonbyte.dev/*`,
+   `docs.wonbyte.dev/*` and `git.wonbyte.dev/*`, made once in the zone.
+   A route outranks a Custom Domain on the same host, and the more
+   specific pattern wins, so these keep each host with its own Worker
+   (ore's own host stays on its Custom Domain). **A new subdomain served
+   by anything else needs one too**, or ore answers it as a site (404).
+3. A proxied wildcard DNS record `*` (AAAA `100::`), so hosts without a
+   record of their own reach the route. Hosts with their own records
+   (`ssh` on Spectrum, the mail records) keep them. The zone's
+   `*.wonbyte.dev` certificate covers one level, which is why an owner's
+   name must be one DNS label.
+
+To turn sites off in an emergency, delete the wildcard DNS record: no
+site host resolves, and nothing else changes.
+
 ## Reading the logs
 
 Every request logs one `request` line with the route pattern, method,

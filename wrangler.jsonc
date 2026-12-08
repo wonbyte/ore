@@ -133,7 +133,15 @@
   "env": {
     "production": {
       "name": "ore-production",
-      "routes": [{ "pattern": "git.wonbyte.dev", "custom_domain": true }],
+      "routes": [
+        { "pattern": "git.wonbyte.dev", "custom_domain": true },
+        // Static sites (docs/how-it-works.md, "Static sites"): every other
+        // host of the domain, behind a proxied wildcard DNS record. Routes
+        // with no Worker for www, db, docs and git (made once, outside
+        // this file: docs/runbook.md) keep those hosts with their own
+        // Workers, as a route outranks a Custom Domain.
+        { "pattern": "*.wonbyte.dev/*", "zone_name": "wonbyte.dev" },
+      ],
       "workers_dev": false,
       "artifacts": [{ "binding": "ARTIFACTS", "namespace": "ore" }],
       "r2_buckets": [{ "binding": "LFS", "bucket_name": "ore-lfs-production" }],
@@ -211,6 +219,8 @@
       "vars": {
         "PUBLIC_URL": "https://git.wonbyte.dev",
         "MAIL_FROM": "notifications@wonbyte.dev",
+        // Static sites at https://<owner>.wonbyte.dev (src/sites/host.ts).
+        "SITES_DOMAIN": "wonbyte.dev",
         "ARTIFACTS_TOKEN_TTL_SECONDS": "3600",
         // Git over SSH. Also needs the SSH_GATEWAY_SECRET and SSH_HOST_KEY
         // secrets, set on the Worker (deploys keep them).

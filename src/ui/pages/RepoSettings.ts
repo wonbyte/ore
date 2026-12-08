@@ -14,6 +14,7 @@ import {
   RepoBranchRules,
   RepoCiSecrets,
   RepoDeployKeys,
+  RepoSite,
   RepoHooks,
   RepoCollaborators,
   RepoTeams,
@@ -42,6 +43,7 @@ const DONE: Record<string, string> = {
   rules: "Rules saved.",
   secrets: "Secrets updated.",
   "deploy-keys": "Deploy keys updated.",
+  site: "Site updated.",
   mirror: "Mirror updated.",
   hooks: "Webhooks updated.",
   pinged: "Ping sent; its delivery shows below.",
@@ -206,6 +208,14 @@ export const RepoSettingsPage = Html.component({
     },
     secrets: {
       query: RepoCiSecrets,
+      args: ({ props, queries }) =>
+        AsyncResult.isSuccess(queries.repo) &&
+        queries.repo.value.yourRole === "admin"
+          ? { owner: props.owner, name: props.name }
+          : undefined,
+    },
+    site: {
+      query: RepoSite,
       args: ({ props, queries }) =>
         AsyncResult.isSuccess(queries.repo) &&
         queries.repo.value.yourRole === "admin"
@@ -1021,6 +1031,115 @@ export const RepoSettingsPage = Html.component({
                           .children("Add deploy key"),
                       ),
                     ),
+                    h.h2("Site"),
+                    AsyncResult.match(h.queries.site, {
+                      onInitial: () => loading(h, "site"),
+                      onFailure: (result) => failed(h, result, "site", here),
+                      onSuccess: ({ value }) =>
+                        value.url === null
+                          ? h.p
+                              .class("muted")
+                              .children(
+                                "Sites are not available for this owner: its name must be one DNS label (letters, digits and -) that the domain does not keep for itself.",
+                              )
+                          : [
+                              h.p
+                                .class("muted")
+                                .children(
+                                  "Serve a folder of a branch as a static website, as the branch holds it now: index.html for a directory, the folder's 404.html for a missing page. Only a public repository's site is served.",
+                                ),
+                              value.site === null
+                                ? null
+                                : h.div(
+                                    h.p(
+                                      value.site.live
+                                        ? h.a
+                                            .attr("href", value.url)
+                                            .children(value.url)
+                                        : h.code(value.url),
+                                      h.span
+                                        .class("muted")
+                                        .children(
+                                          ` · from ${value.site.branch}${value.site.dir === "" ? "" : `, /${value.site.dir}`} · set by ${value.site.by} on ${value.site.at.slice(0, 10)}`,
+                                        ),
+                                      value.site.live
+                                        ? null
+                                        : [
+                                            " ",
+                                            h.span
+                                              .class("badge", "state-closed")
+                                              .children("not served"),
+                                          ],
+                                    ),
+                                    value.site.live
+                                      ? null
+                                      : h.p
+                                          .class("muted")
+                                          .children(
+                                            "The repository is private: its site is served again once it is public.",
+                                          ),
+                                    writeForm(
+                                      h,
+                                      `${base}/site/remove`,
+                                      session.csrf,
+                                      h.button
+                                        .attr("type", "submit")
+                                        .children("Take the site down"),
+                                    ),
+                                  ),
+                              writeForm(
+                                h,
+                                `${base}/site`,
+                                session.csrf,
+                                h.label
+                                  .attr("for", "site-branch")
+                                  .children("Branch"),
+                                h.input.attrs({
+                                  id: "site-branch",
+                                  name: "branch",
+                                  required: "",
+                                  autocomplete: "off",
+                                  spellcheck: "false",
+                                  value:
+                                    value.site?.branch ??
+                                    (AsyncResult.isSuccess(h.queries.repo)
+                                      ? h.queries.repo.value.defaultBranch
+                                      : ""),
+                                }),
+                                h.label
+                                  .attr("for", "site-dir")
+                                  .children("Folder"),
+                                h.select
+                                  .attrs({ id: "site-dir", name: "dir" })
+                                  .children(
+                                    h.option
+                                      .attrs({
+                                        value: "",
+                                        ...(value.site?.dir === "docs"
+                                          ? {}
+                                          : { selected: "" }),
+                                      })
+                                      .children("/ (the root)"),
+                                    h.option
+                                      .attrs({
+                                        value: "docs",
+                                        ...(value.site?.dir === "docs"
+                                          ? { selected: "" }
+                                          : {}),
+                                      })
+                                      .children("/docs"),
+                                  ),
+                                h.button
+                                  .class("primary")
+                                  .attr("type", "submit")
+                                  .children(
+                                    value.site === null
+                                      ? "Publish site"
+                                      : "Save site",
+                                  ),
+                              ),
+                            ],
+                    }),
                     h.h2("Mirror"),
                     h.p
                       .class("muted")
@@ -1290,6 +1409,7 @@ export const RepoSettingsPage = Html.component({
       RepoBranchRules.layer,
       RepoCiSecrets.layer,
       RepoDeployKeys.layer,
+      RepoSite.layer,
       RepoHooks.layer,
       RepoMirror.layer,
     ]),

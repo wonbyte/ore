@@ -59,6 +59,8 @@ const ACTIONS: readonly AuditAction[] = [
   "repo.secret_scanning_enabled",
   "repo.deploy_key_added",
   "repo.deploy_key_removed",
+  "repo.site_set",
+  "repo.site_removed",
 ];
 const GROUPS = ["org", "member", "team", "repo"];
 

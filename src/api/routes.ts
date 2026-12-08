@@ -20,6 +20,7 @@ import * as browse from "./browse";
 import * as search from "./search";
 import * as symbols from "./symbols";
 import * as deployKeys from "./deploykeys";
+import * as sites from "./sites";
 import * as npm from "./npm";
 import * as contents from "./contents";
 import * as milestones from "./milestones";
@@ -333,6 +334,9 @@ export function buildRouter(): Router<h.ApiHandler> {
       .add("PUT", "/api/npm/:scope/:name", npm.publish)
       .add("PUT", "/api/npm/:package", npm.publish)
       .add("GET", "/api/repos/:owner/:name/packages", npm.repoPackages)
+      .add("GET", "/api/repos/:owner/:name/site", sites.getSite)
+      .add("PUT", "/api/repos/:owner/:name/site", sites.setSite)
+      .add("DELETE", "/api/repos/:owner/:name/site", sites.deleteSite)
       .add("GET", "/api/repos/:owner/:name/keys", deployKeys.listDeployKeys)
       .add("POST", "/api/repos/:owner/:name/keys", deployKeys.addDeployKey)
       .add(
@@ -888,6 +892,8 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/:owner/:name/hooks/:hook/disable", forms.disableHook)
     .add("POST", "/:owner/:name/hooks/:hook/delete", forms.deleteHook)
     .add("POST", "/:owner/:name/secrets/:secret/delete", forms.deleteSecret)
+    .add("POST", "/:owner/:name/site", forms.setSite)
+    .add("POST", "/:owner/:name/site/remove", forms.deleteSite)
     .add("POST", "/:owner/:name/keys", forms.addDeployKey)
     .add("POST", "/:owner/:name/keys/:key/delete", forms.deleteDeployKey)
     .add("POST", "/:owner/:name/teams", forms.setRepoTeam)

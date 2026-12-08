@@ -238,6 +238,8 @@ export const Repo = Schema.Struct({
   topics: Schema.optional(Schema.Array(Schema.String)),
   // Issue numbers pinned above the issues list, in order.
   pinnedIssues: Schema.optional(Schema.Array(Schema.Number)),
+  // Its static site's address, while one is served.
+  site: Schema.optional(Schema.NullOr(Schema.String)),
   // Present while archived (read-only for everyone).
   archived: Schema.optional(
     Schema.Struct({ at: Schema.String, by: Schema.String }),
@@ -345,6 +347,20 @@ export const DeployKeys = Schema.Struct({
       write: Schema.Boolean,
       addedBy: Schema.String,
       createdAt: Schema.String,
+      live: Schema.Boolean,
+    }),
+  ),
+});
+
+// A repository's static site: where it would be served, and from what.
+export const RepoSiteInfo = Schema.Struct({
+  url: Schema.NullOr(Schema.String),
+  site: Schema.NullOr(
+    Schema.Struct({
+      branch: Schema.String,
+      dir: Schema.String,
+      by: Schema.String,
+      at: Schema.String,
       live: Schema.Boolean,
     }),
   ),

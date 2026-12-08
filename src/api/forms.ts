@@ -61,6 +61,7 @@ import * as invites from "./invites";
 import * as email from "./email";
 import * as admin from "./admin";
 import * as deployKeys from "./deploykeys";
+import * as sites from "./sites";
 import { readForm, redirect, sameOrigin } from "./session";
 
 // Room for an issue body (32 KiB) URL-encoded, with the other fields.
@@ -85,6 +86,7 @@ export type FormError =
   | "too-many-keys"
   | "deploy-key-taken"
   | "too-many-deploy-keys"
+  | "site-unavailable"
   | "label-exists"
   | "no-pipeline"
   | "ci-unavailable"
@@ -3430,6 +3432,29 @@ export const addDeployKey = formRoute({
         : status === 409 && /at most/.test(message)
           ? "too-many-deploy-keys"
           : undefined,
+});
+
+// POST /<owner>/<name>/site: publish the site from a branch and folder.
+export const setSite = formRoute({
+  handler: sites.setSite,
+  body: (form) => ({
+    branch: (form.get("branch") ?? "").trim(),
+    dir: form.get("dir") === "docs" ? "docs" : "",
+  }),
+  back: settingsPath,
+  done: (params) => `${settingsPath(params)}?done=site`,
+  refusal: (status, message) =>
+    status === 422 && /not available/.test(message)
+      ? "site-unavailable"
+      : undefined,
+});
+
+// POST /<owner>/<name>/site/remove: take the site down.
+export const deleteSite = formRoute({
+  handler: sites.deleteSite,
+  body: () => ({}),
+  back: settingsPath,
+  done: (params) => `${settingsPath(params)}?done=site`,
 });
 
 // POST /<owner>/<name>/keys/:key/delete
