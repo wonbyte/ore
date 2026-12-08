@@ -4,6 +4,7 @@
 import * as automerge from "./automerge";
 import * as queue from "./queue";
 import * as ci from "./ci";
+import * as secretScanning from "./secretscanning";
 import * as h from "./handlers";
 import * as sitesearch from "./sitesearch";
 import * as teams from "./teams";
@@ -279,6 +280,26 @@ export function buildRouter(): Router<h.ApiHandler> {
       "DELETE",
       "/api/repos/:owner/:name/ci/secrets/:secret",
       ci.deleteSecret,
+    )
+    .add(
+      "GET",
+      "/api/repos/:owner/:name/secret-scanning",
+      secretScanning.getSecretScanning,
+    )
+    .add(
+      "PUT",
+      "/api/repos/:owner/:name/secret-scanning",
+      secretScanning.setSecretScanning,
+    )
+    .add(
+      "POST",
+      "/api/repos/:owner/:name/secret-scanning/allowed",
+      secretScanning.allowSecret,
+    )
+    .add(
+      "DELETE",
+      "/api/repos/:owner/:name/secret-scanning/allowed/:fingerprint",
+      secretScanning.revokeSecret,
     )
     .add("GET", "/api/repos/:owner/:name/mirror", ci.getMirror)
     .add("PUT", "/api/repos/:owner/:name/mirror", ci.putMirror)
@@ -675,6 +696,9 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/:owner/:name/pulls/:number/edit", forms.editPull)
     .add("POST", "/:owner/:name/issues/:number/labels", forms.setIssueLabels)
     .add("POST", "/:owner/:name/labels", forms.createLabel)
+    .add("POST", "/:owner/:name/security/allow", forms.allowSecret)
+    .add("POST", "/:owner/:name/security/revoke", forms.revokeSecret)
+    .add("POST", "/:owner/:name/security/scanning", forms.setSecretScanning)
     .add("POST", "/:owner/:name/labels/edit", forms.updateLabel)
     .add("POST", "/:owner/:name/labels/delete", forms.deleteLabel)
     .add("POST", "/:owner/:name/settings", forms.updateRepo)

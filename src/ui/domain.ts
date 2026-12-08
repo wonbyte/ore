@@ -512,6 +512,27 @@ export const Label = Schema.Struct({
 
 export const Labels = Schema.Struct({ labels: Schema.Array(Label) });
 
+// Secret scanning's settings (src/api/secretscanning.ts).
+export const SecretScanning = Schema.Struct({
+  enabled: Schema.Boolean,
+  disabledBy: Schema.optional(Schema.String),
+  disabledAt: Schema.optional(Schema.String),
+  allowed: Schema.Array(
+    Schema.Struct({
+      fingerprint: Schema.String,
+      kind: Schema.String,
+      path: Schema.String,
+      by: Schema.String,
+      at: Schema.String,
+      reason: Schema.String,
+    }),
+  ),
+  admin: Schema.Boolean,
+  detectors: Schema.Array(
+    Schema.Struct({ kind: Schema.String, label: Schema.String }),
+  ),
+});
+
 // A repository's issue and pull request templates (src/api/templates.ts).
 const Template = Schema.Struct({ path: Schema.String, body: Schema.String });
 export const Templates = Schema.Struct({

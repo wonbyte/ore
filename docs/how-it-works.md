@@ -124,6 +124,53 @@ Tag rules (`tagRules`) are checked before forwarding: a protected tag can
 be created by the required role, and neither moved nor deleted unless
 the rule allows it.
 
+### Secret scanning
+
+A push that adds a credential is refused before anyone can fetch it for
+long. Once the push has applied, the proxy diffs each created or updated
+ref against what it pointed at before (a new branch against the default
+branch as it was), reads the files that changed, and scans only the lines
+the change adds (`src/git/secrets.ts`). Each detector matches one kind
+of credential by its documented shape: private keys, AWS access keys,
+GitHub, GitLab, Slack, Stripe, Google, npm, PyPI, SendGrid, Anthropic and
+OpenAI keys, Slack webhook URLs, and ore's own tokens. A match that is
+plainly a placeholder (fewer than 8 distinct characters after its prefix,
+or the word EXAMPLE) is passed over.
+
+A ref that adds a credential no writer allowed is reverted with the
+guarded path's other violations, and git prints why beside it:
+
+```
+remote: ore: this push adds a secret, so it was not accepted:
+remote:   GitHub token in config/app.env:2 (3f9a1c0be47d2e815a6c)
+ ! [remote rejected] main -> main (secret found: GitHub token in config/app.env:2; remove it, or allow it at https://git.wonbyte.dev/o/r/security?allow=3f9a1c0be47d2e815a6c)
+```
+
+The fingerprint is the first 20 hex digits of the credential's SHA-256
+(for a private key, of its whole block, since keys of one format share
+their first lines): it says which secret it is without saying what it
+is. ore never prints,
+logs or stores the credential itself. A finding that is not a live
+secret (a test fixture, a revoked key) can be allowed by a writer on the
+repository's Security page, with a reason; the same push then lands.
+Admins revoke allowances and can turn scanning off. Allowing, revoking
+and turning it off or on are in an organisation's audit log.
+
+Commits ore makes itself (an edit in the browser, an upload, applied
+suggestions) are scanned the same way before they are written, and
+refused with the same message.
+
+An annotated tag is scanned as the commit it names, and a private key
+block with any changed line is scanned whole, so a key swapped in under
+an old header is found. Findings already allowed are left out of the
+scan. The scan is bounded for the push as a whole (100 refs, 300 files,
+16 MiB, no file over 1 MiB, binary files skipped) and only sees the net
+change, so a credential added and removed
+within one push is not caught; one that lands is. A scan that cannot
+read storage lets the push through and logs `git.secret_scan_failed`:
+scanning is a safety net, and a push is never refused because the net
+could not be checked.
+
 ## Authentication and authorisation
 
 - Users are created by an operator (`POST /admin/users` with the

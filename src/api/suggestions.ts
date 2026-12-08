@@ -19,6 +19,8 @@ import {
   type ThreadRecord,
 } from "../catalog/model";
 import { HttpError } from "../errors";
+import { refuseSecrets } from "./secretscanning";
+import type { FileEdit } from "../git/secretscan";
 import { MAX_PATCH_FILE_BYTES } from "../git/diff";
 import { FILE_MODES, lookup, replaceFiles, replaceLines } from "../git/edit";
 import { commit as commitObject, gitObject, packfile } from "../git/objects";
@@ -141,6 +143,7 @@ export const applySuggestions: ApiHandler = async (context) => {
       byPath.set(thread.path, [...(byPath.get(thread.path) ?? []), thread]);
     const blobs = [];
     const edits = new Map<string, string>();
+    const scanned: FileEdit[] = [];
     const trees = new Map<string, string>([[head, headCommit.treeHash]]);
     const treeOf = async (oid: string): Promise<string> => {
       const known = trees.get(oid);
@@ -198,12 +201,14 @@ export const applySuggestions: ApiHandler = async (context) => {
       if (object.oid === entry.hash) continue;
       blobs.push(object);
       edits.set(path, object.oid);
+      scanned.push({ path, oldOid: entry.hash, bytes: edited });
     }
     if (edits.size === 0)
       throw new HttpError(
         "unprocessable",
         "the suggestions change nothing: the lines already read that way",
       );
+    await refuseSecrets(context, repo, artifacts, scanned);
     const rewritten = await replaceFiles(artifacts, headCommit.treeHash, edits);
     const identity = await identityOf(context, by, now);
     const trailers = await coAuthors(

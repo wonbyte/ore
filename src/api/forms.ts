@@ -53,6 +53,7 @@ import * as releases from "./releases";
 import * as suggestions from "./suggestions";
 import type { RouteParams } from "./router";
 import * as replies from "./replies";
+import * as secretScanning from "./secretscanning";
 import * as sshkeys from "./sshkeys";
 import * as passkeys from "./passkeys";
 import * as totp from "./totp";
@@ -145,7 +146,22 @@ export type FormError =
   | "upload-blocked"
   | "upload-too-many"
   | "upload-twice"
-  | "upload-path";
+  | "upload-path"
+  | "secret-found"
+  // With the finding's fingerprint, for the Security page's allow form.
+  | `secret-found-${string}`
+  | "too-many-allowed";
+
+// A commit ore would make that adds a credential (refuseSecrets in
+// src/api/secretscanning.ts): its first finding's fingerprint goes back
+// to the page, so the writer can allow it.
+function secretRefusal(status: number, message: string): FormError | null {
+  if (status !== 422 || !message.startsWith("secret found: ")) return null;
+  const fingerprint = /[?&]allow=([0-9a-f]{20})/.exec(message)?.[1];
+  return fingerprint === undefined
+    ? "secret-found"
+    : `secret-found-${fingerprint}`;
+}
 
 function errorCode(status: number): FormError | null {
   switch (status) {
@@ -291,7 +307,9 @@ function formRoute(spec: FormSpec): ApiHandler {
         ? "archived"
         : status === 403 && message === LOCKED_REASON
           ? "locked"
-          : (spec.refusal?.(status, message) ?? errorCode(status));
+          : (spec.refusal?.(status, message) ??
+            secretRefusal(status, message) ??
+            errorCode(status));
     const after = (code: FormError | "done") =>
       redirect(
         code === "done"
@@ -1009,6 +1027,60 @@ export const deleteLabel = formRoute({
   done: (params) => `${labelsPath(params)}?done=deleted`,
   refusal: (status, message) =>
     status === 404 && message === issues.LABEL_NOT_FOUND ? "done" : undefined,
+});
+
+function securityPath(params: RouteParams): string {
+  return `${repoPath(params)}/security`;
+}
+
+// POST /<owner>/<name>/security/allow: allow a finding (writers).
+export const allowSecret = formRoute({
+  handler: secretScanning.allowSecret,
+  body: (form) => ({
+    fingerprint: form.get("fingerprint") ?? "",
+    reason: field(form, "reason"),
+    kind: form.get("kind") ?? "",
+    path: form.get("path") ?? "",
+  }),
+  back: (params, form) => {
+    const fingerprint = form?.get("fingerprint") ?? "";
+    return /^[0-9a-f]{20}$/.test(fingerprint)
+      ? `${securityPath(params)}?allow=${fingerprint}`
+      : securityPath(params);
+  },
+  done: (params) => `${securityPath(params)}?done=allowed`,
+  refusal: (status, message) =>
+    status === 422 && message.startsWith("at most")
+      ? "too-many-allowed"
+      : undefined,
+});
+
+// POST /<owner>/<name>/security/revoke: revoke an allowed finding
+// (admins); one already gone is what was asked.
+export const revokeSecret = formRoute({
+  handler: (context) =>
+    context.request.json().then((body) => {
+      const { fingerprint } = body as { fingerprint: string };
+      return secretScanning.revokeSecret({
+        ...context,
+        params: { ...context.params, fingerprint },
+        request: new Request(context.url.toString(), { method: "DELETE" }),
+      });
+    }),
+  body: (form) => ({ fingerprint: form.get("fingerprint") ?? "" }),
+  back: securityPath,
+  done: (params) => `${securityPath(params)}?done=revoked`,
+  refusal: (status) => (status === 404 ? "done" : undefined),
+});
+
+// POST /<owner>/<name>/security/scanning: turn scanning on or off
+// (admins).
+export const setSecretScanning = formRoute({
+  handler: secretScanning.setSecretScanning,
+  body: (form) => ({ enabled: form.get("enabled") === "true" }),
+  back: securityPath,
+  done: (params, _answer, form) =>
+    `${securityPath(params)}?done=${form?.get("enabled") === "true" ? "on" : "off"}`,
 });
 
 function milestonesPath(params: RouteParams): string {
@@ -3219,6 +3291,8 @@ export const uploadReleaseAsset: ApiHandler = async (context) => {
 function uploadRefusal(status: number, message: string): FormError | null {
   if (status === 409) return "conflict";
   if (status !== 422) return errorCode(status);
+  const secret = secretRefusal(status, message);
+  if (secret !== null) return secret;
   if (message.includes("unchanged")) return "upload-unchanged";
   if (/is not a (regular file|directory)/.test(message))
     return "upload-blocked";

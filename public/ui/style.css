@@ -526,14 +526,27 @@ form.write textarea {
 .error {
   color: var(--closed);
 }
-/* Under an archived repository's tabs: it is read-only. */
-.archived-banner {
+/* Under an archived repository's tabs: it is read-only. And secret
+   scanning turned off. */
+.archived-banner,
+.warning-banner {
   margin: 0 0 1rem;
   padding: 0.75rem 1rem;
   border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
   border-radius: var(--radius);
   background: color-mix(in srgb, var(--warn) 10%, transparent);
   color: var(--fg);
+}
+/* A refused push's finding, to allow (Security page). */
+.security-allow {
+  margin: 0 0 1.5rem;
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.security-allow > h3 {
+  margin-top: 0;
 }
 /* A refused form's message, and any alert, as a callout. */
 p[role="alert"] {

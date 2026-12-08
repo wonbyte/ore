@@ -10,6 +10,7 @@ import {
   createRepo,
   createUser,
   type TestUser,
+  waitFor,
 } from "./helpers/api";
 import { blob, commit, tree, type GitObject } from "./helpers/git-objects";
 import { pushBody, ZERO } from "./helpers/push";
@@ -199,10 +200,21 @@ describe("update branch", () => {
       ).json()) as { text?: string; content?: string };
     expect(JSON.stringify(await blobOf("a.txt"))).toContain("a2");
     expect(JSON.stringify(await blobOf("b.txt"))).toContain("b2");
+    // Nothing blocks it now, so auto-merge may land it first, or be
+    // landing it (409): either way it ends merged.
+    const merge = await call("PUT", `${path}/merge`, {
+      token: owner.token,
+      body: {},
+    });
+    expect([200, 409, 422]).toContain(merge.status);
     expect(
-      (await call("PUT", `${path}/merge`, { token: owner.token, body: {} }))
-        .status,
-    ).toBe(200);
+      await waitFor(async () => {
+        const { state } = (await (
+          await call("GET", path, { token: owner.token })
+        ).json()) as { state: string };
+        return state === "merged" ? state : undefined;
+      }),
+    ).toBe("merged");
   });
 
   it("refuses conflicts and answers the form", async () => {
