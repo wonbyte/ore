@@ -117,6 +117,7 @@ ore was built in numbered steps; each row is one shipped piece.
 | 6cm  | Browser workspace: edit, create, rename and delete several files and commit them together                         | done  |
 | 6cn  | Web UI speed: versioned assets cached a year, data prefetched on link hover, a gzipped size budget in the check   | done  |
 | 6co  | Status page, daily git snapshots kept 14 days, a daily restore drill, restoring a snapshot as a repository        | done  |
+| 6cp  | CI: test halves split by measured time per file, the web UI built once per run and cached across runs             | done  |
 | 6ck  | Static sites: a public repository's branch folder served at `<owner>.wonbyte.dev/<repo>/`                         | done  |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)

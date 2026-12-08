@@ -14,7 +14,7 @@ development.
 npm ci
 npm run check                    # types, formatting, tests and security rules
 cp .dev.vars.example .dev.vars   # local secrets, ignored by git
-npm run build:ui                 # the web UI's browser bundle
+npm run build:ui:cached          # the web UI's browser bundle, when changed
 npx wrangler dev -c wrangler.jsonc -c ../stratadb/wrangler.jsonc
 ```
 
@@ -196,12 +196,29 @@ read for the ore-ci deploy.
 ## ore on ore
 
 ore's own pipeline is `.ore/ci.json` in this repository. Every branch runs
-install (cached on both lockfiles), then `npm run check:static` beside
+install (cached on both lockfiles), then the web UI build (`ui`, cached
+on `ui/`, `src/` and the manifests) beside `npm run check:static`, then
 `scripts/e2e.sh`, then the test suite in two halves side by side (a matrix
 over `--shard=1/2` and `--shard=2/2`). A run holds at most two steps at
 once, and splitting the suite keeps each step near ten minutes: the whole
 suite as one step ran over twenty, long enough that a Workflow reset
 while it ran (ore-ci logs `ci.run_failed`) failed the run as it ended.
+
+The halves are split by time, not by file count (`test/sequencer.ts`):
+`test/durations.json` records how long each test file takes, and each
+file goes, longest first, to the half with less time so far. A new test
+file counts as the median until the record is refreshed with
+`npm run test:durations`, which runs the whole suite and rewrites it; do
+that when a half runs noticeably longer than the other.
+
+The UI bundle is built once per run. `npm run build:ui:cached`
+(`scripts/build-ui.mjs`) skips Vite when `public/ui/client.js` was built
+from the same inputs (their hash is kept in `node_modules/.cache/`), so
+`e2e` and the test halves, which start from the `ui` step's workspace,
+find it built, and a run whose UI inputs match an earlier run's reuses
+that run's `ui` workspace without building at all. `npm test`, `npm run
+dev` and `scripts/e2e.sh` use the cached build; `npm run build:ui` and
+`scripts/deploy.sh` always build.
 `main` then runs `scripts/deploy.sh production --ore-only` and the smoke
 test. The smoke test is read-only; with `ADMIN_TOKEN` it also asks
 `GET /admin/reserved-owners` whether an account holds a name the site

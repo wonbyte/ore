@@ -1503,7 +1503,8 @@ allows scripts and styles from ore only.
 
 The browser bundle is built by `npm run build:ui` (Vite, `ui/`) into
 `public/ui/`, which Workers static assets serve; `check`, `test`, `dev`,
-`scripts/deploy.sh` and `scripts/e2e.sh` build it first.
+`scripts/deploy.sh` and `scripts/e2e.sh` build it first (all but the
+deploy skip the build when its inputs are unchanged, `scripts/build-ui.mjs`).
 
 Speed is held three ways (src/ui/assets.ts, `ui/budget.json`):
 
@@ -1581,8 +1582,9 @@ a clean checkout instead of the previous step's workspace, for steps that
 need nothing an earlier step built. `needs` lists earlier steps a step
 waits for, and it starts from the first one's workspace; steps whose needs
 are done run at the same time (at most two per run). Without `needs`, a
-step waits for the step before it. ore's own pipeline runs `check` and
-`e2e` side by side after `install`, then `deploy` after both. `outputs`
+step waits for the step before it. ore's own pipeline runs `check` beside
+the web UI build after `install`, then `e2e`, the test suite's two halves
+and `deploy` (docs/development.md, "ore on ore"). `outputs`
 names files a step keeps once it passes (see "CI outputs" below), and
 `matrix` runs a step once per combination of values ("CI matrix").
 

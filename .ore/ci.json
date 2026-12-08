@@ -10,6 +10,19 @@
       "timeoutMinutes": 15
     },
     {
+      "name": "ui",
+      "run": "npm run build:ui:cached",
+      "cache": [
+        "ui/**",
+        "src/**",
+        "package.json",
+        "package-lock.json",
+        "ci/package-lock.json"
+      ],
+      "timeoutMinutes": 10,
+      "needs": ["install"]
+    },
+    {
       "name": "check",
       "run": "node --version && npm run check:static",
       "timeoutMinutes": 15,
@@ -19,14 +32,14 @@
       "name": "e2e",
       "run": "scripts/e2e.sh",
       "timeoutMinutes": 20,
-      "needs": ["install"]
+      "needs": ["ui"]
     },
     {
       "name": "test",
       "run": "npm test -- --shard=$MATRIX_SHARD/2",
       "matrix": { "shard": ["1", "2"] },
       "timeoutMinutes": 20,
-      "needs": ["check", "e2e"]
+      "needs": ["e2e", "check"]
     },
     {
       "name": "deploy",
