@@ -64,8 +64,22 @@ export const CiRun = Schema.Struct({
   status: Schema.String,
   error: Schema.optional(Schema.String),
   failure: Schema.optional(Schema.String),
+  inputs: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });
 export type CiRun = typeof CiRun.Type;
+// A pipeline's inputs (src/ci/inputs.ts), for the form that starts a run.
+export const CiInputs = Schema.Struct({
+  ref: Schema.String,
+  inputs: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      description: Schema.String,
+      default: Schema.String,
+      options: Schema.optional(Schema.Array(Schema.String)),
+    }),
+  ),
+});
+export type CiInputs = typeof CiInputs.Type;
 export const CiRuns = Schema.Struct({ runs: Schema.Array(CiRun) });
 export const CiStep = Schema.Struct({
   name: Schema.String,

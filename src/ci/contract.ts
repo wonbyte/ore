@@ -143,11 +143,18 @@ export const MAX_CI_CACHE_PATHS = 10;
 export const MAX_CI_TIMEOUT_MINUTES = 60;
 export const MAX_CI_OUTPUT_PATHS = 10;
 
-// A step's env: matrix values only, of characters the shell takes
-// literally (ci/src/steps.ts exports them in the command).
-export const CI_ENV_NAME = /^MATRIX_[A-Z0-9_]{1,20}$/;
-export const CI_ENV_VALUE = /^[A-Za-z0-9._-]{1,32}$/;
-export const MAX_CI_ENV_ENTRIES = 3;
+// A step's env: matrix values (MATRIX_<KEY>) and the run's inputs
+// (INPUT_<NAME>), of characters the shell takes literally inside single
+// quotes (ci/src/steps.ts exports them in the command).
+export const CI_ENV_NAME = /^(MATRIX|INPUT)_[A-Z0-9_]{1,20}$/;
+export const CI_ENV_VALUE = /^[A-Za-z0-9._/:@+=,-]{0,100}$/;
+// A matrix value: a short word, as it also names the step.
+export const CI_MATRIX_VALUE = /^[A-Za-z0-9._-]{1,32}$/;
+// An input's value (src/ci/inputs.ts).
+export const CI_INPUT_VALUE = CI_ENV_VALUE;
+export const MAX_CI_MATRIX_KEYS = 3;
+export const MAX_CI_INPUTS = 5;
+export const MAX_CI_ENV_ENTRIES = MAX_CI_MATRIX_KEYS + MAX_CI_INPUTS;
 // The largest packed outputs one step keeps.
 export const MAX_CI_OUTPUT_BYTES = 250 * 1024 * 1024;
 

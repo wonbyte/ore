@@ -9,13 +9,14 @@ import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
   CurrentSession,
+  GetCiInputs,
   GetCiRun,
   GetRepo,
   ListBranches,
   ListCiRuns,
   ListTags,
 } from "../api";
-import type { CiRun } from "../domain";
+import type { CiInputs, CiRun } from "../domain";
 import { AppRoute } from "../routes";
 import { failed, formError, loading, repoHeader, writeForm } from "../views";
 import { size } from "./Releases";
@@ -64,9 +65,55 @@ function canWrite(
 function runSummary<Msg>(h: Html.H<Msg>, run: CiRun) {
   return [
     h.code(run.sha.slice(0, 7)),
-    ` on ${shortRef(run.ref)} · ${run.trigger} by ${run.by || "ore"} · `,
+    ` on ${shortRef(run.ref)} · ${run.trigger} by ${run.by || "ore"}${
+      run.inputs === undefined
+        ? ""
+        : ` with ${Object.entries(run.inputs)
+            .map(([name, value]) => `${name}=${value}`)
+            .join(", ")}`
+    } · `,
     h.time.attr("datetime", run.at).children(when(run.at)),
   ];
+}
+
+// One input of the run form: a choice among its options, or text that
+// starts as its default. Beside it, the default it started from: only a
+// field the user changed is sent (src/api/forms.ts), so an untouched form
+// runs with the defaults of whichever ref is picked, and a text field
+// cleared on purpose sends "".
+function inputField<Msg>(h: Html.H<Msg>, input: CiInputs["inputs"][number]) {
+  const label = input.description === "" ? input.name : input.description;
+  const field =
+    input.options === undefined
+      ? h.input.attrs({
+          name: `input.${input.name}`,
+          "aria-label": label,
+          placeholder: input.name,
+          value: input.default,
+          maxlength: "100",
+        })
+      : h.select
+          .attrs({ name: `input.${input.name}`, "aria-label": label })
+          .children(
+            ...input.options.map((option) =>
+              h.option
+                .key(option)
+                .attrs({
+                  value: option,
+                  ...(option === input.default ? { selected: "" } : {}),
+                })
+                .children(`${input.name}: ${option}`),
+            ),
+          );
+  const started = h.input.attrs({
+    type: "hidden",
+    name: `default.${input.name}`,
+    value: input.default,
+  });
+  return h.span
+    .key(`input-${input.name}`)
+    .attr("title", label)
+    .children(field, started);
 }
 
 export const CiRunsPage = Html.component({
@@ -94,6 +141,14 @@ export const CiRunsPage = Html.component({
     },
     tags: {
       query: ListTags,
+      args: ({ props, queries }) =>
+        canWrite(queries.session, queries.repo)
+          ? { owner: props.owner, name: props.name }
+          : undefined,
+    },
+    // The default branch's pipeline's inputs, as fields of the run form.
+    inputs: {
+      query: GetCiInputs,
       args: ({ props, queries }) =>
         canWrite(queries.session, queries.repo)
           ? { owner: props.owner, name: props.name }
@@ -162,6 +217,11 @@ export const CiRunsPage = Html.component({
                                 )
                             : null,
                         ),
+                      ...(AsyncResult.isSuccess(h.queries.inputs)
+                        ? h.queries.inputs.value.inputs.map((input) =>
+                            inputField(h, input),
+                          )
+                        : []),
                       h.button
                         .class("primary")
                         .attr("type", "submit")
@@ -214,6 +274,7 @@ export const CiRunsPage = Html.component({
       ListCiRuns.layer,
       ListBranches.layer,
       ListTags.layer,
+      GetCiInputs.layer,
     ]),
   );
 

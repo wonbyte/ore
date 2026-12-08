@@ -284,6 +284,7 @@ export function buildRouter(): Router<h.ApiHandler> {
       .add("DELETE", "/api/repos/:owner/:name/tags/*tag", refs.deleteTag)
       .add("GET", "/api/repos/:owner/:name/ci/runs", ci.listRuns)
       .add("POST", "/api/repos/:owner/:name/ci/runs", ci.startRunForRef)
+      .add("GET", "/api/repos/:owner/:name/ci/inputs", ci.pipelineInputs)
       .add("GET", "/api/repos/:owner/:name/ci/runs/:run", ci.getRun)
       .add("POST", "/api/repos/:owner/:name/ci/runs/:run/rerun", ci.rerun)
       .add(

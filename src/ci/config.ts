@@ -27,7 +27,8 @@
 // lists earlier steps it waits for (plan.ts): steps whose needs are done
 // run at the same time. "outputs" names paths kept after the step passes,
 // downloadable from the run's page (ci/src/outputs.ts), and "matrix" runs
-// a step once per combination of values (matrix.ts). Unknown fields
+// a step once per combination of values (matrix.ts). "inputs" declares
+// values a run started by hand may set (inputs.ts). Unknown fields
 // are refused, so
 // a typo ("step", "timeout") is an error rather than silently ignored.
 
@@ -52,6 +53,7 @@ import {
   type Matrix,
 } from "./matrix";
 import { CronError, MAX_CI_SCHEDULES, parseCron } from "./cron";
+import { InputError, parseInputs, type CiInput } from "./inputs";
 import { planSteps } from "./plan";
 
 export {
@@ -84,6 +86,9 @@ export interface CiConfig {
   readonly tags: readonly string[];
   // Cron schedules, each as written (trimmed); empty for none.
   readonly schedule: readonly string[];
+  // Values a run started by hand may set (src/ci/inputs.ts); empty for
+  // none.
+  readonly inputs: readonly CiInput[];
   readonly steps: readonly CiConfigStep[];
 }
 
@@ -104,7 +109,7 @@ export function parseCiConfig(text: string): CiConfigResult {
   }
   try {
     const root = object(value, "the file");
-    only(root, ["on", "steps"], "the file");
+    only(root, ["on", "inputs", "steps"], "the file");
     const on = root["on"] === undefined ? {} : object(root["on"], '"on"');
     only(on, ["branches", "tags", "schedule"], '"on"');
     const branches =
@@ -114,6 +119,8 @@ export function parseCiConfig(text: string): CiConfigResult {
     const tags = on["tags"] === undefined ? [] : patterns(on["tags"], "tags");
     const schedule =
       on["schedule"] === undefined ? [] : schedules(on["schedule"]);
+    const inputs =
+      root["inputs"] === undefined ? [] : parseInputs(root["inputs"]);
     const steps = parseSteps(root["steps"]);
     // Checked with every step and every variant: what any ref runs is a
     // part of it.
@@ -124,9 +131,13 @@ export function parseCiConfig(text: string): CiConfigResult {
           ? `${plan.error} (a matrix runs two variants at once, which is all the run's parallel steps)`
           : plan.error,
       );
-    return { ok: true, config: { branches, tags, schedule, steps } };
+    return { ok: true, config: { branches, tags, schedule, inputs, steps } };
   } catch (error) {
-    if (error instanceof Invalid || error instanceof MatrixError)
+    if (
+      error instanceof Invalid ||
+      error instanceof MatrixError ||
+      error instanceof InputError
+    )
       return invalid(error.message);
     throw error;
   }

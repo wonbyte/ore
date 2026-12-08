@@ -42,6 +42,7 @@ import {
   Release,
   Mirror,
   CiRunDetail,
+  CiInputs,
   CiRuns,
   History,
   CommitDetail,
@@ -574,6 +575,25 @@ export class SearchCode extends Query.Service<SearchCode>()("ore/SearchCode", {
           `${repoPath(owner, name)}/search${query({ q, ref, path, case: mode })}`,
           SearchResults,
         );
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// The inputs the default branch's pipeline declares (writers' run form).
+export class GetCiInputs extends Query.Service<GetCiInputs>()(
+  "ore/GetCiInputs",
+  {
+    args: RepoArgs,
+    success: CiInputs,
+    error: ApiError,
+    staleTime: "15 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name }) =>
+        ore.get(`${repoPath(owner, name)}/ci/inputs`, CiInputs);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

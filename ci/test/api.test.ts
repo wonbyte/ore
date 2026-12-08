@@ -582,6 +582,18 @@ describe("restarting runs", () => {
       { ...step, env: { MATRIX_V: 1 } },
       { ...step, env: ["MATRIX_V"] },
       { ...step, env: { MATRIX_V: "a'; rm -rf /" } },
+      { ...step, env: { MATRIX_V: "" } },
+      { ...step, env: { MATRIX_V: "a/b" } },
+      { ...step, env: { INPUT_V: "a'; rm -rf /" } },
+      { ...step, env: { INPUT_V: "$(id)" } },
+      { ...step, env: { INPUT_V: "x".repeat(101) } },
+      { ...step, env: { OTHER_V: "x" } },
+      {
+        ...step,
+        env: Object.fromEntries(
+          ["A", "B", "C", "D", "E", "F"].map((k) => [`INPUT_${k}`, "1"]),
+        ),
+      },
       {
         ...step,
         env: { MATRIX_A: "1", MATRIX_B: "1", MATRIX_C: "1", MATRIX_D: "1" },
