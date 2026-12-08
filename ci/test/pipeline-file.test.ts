@@ -18,11 +18,12 @@ describe("ore's own .ore/ci.json", () => {
     expect(config.branches).toEqual(["*"]);
     expect(
       stepsFor(config, "refs/heads/topic").map((step) => step.name),
-    ).toEqual(["install", "check", "e2e", "test-1", "test-2"]);
+    ).toEqual(["install", "ui", "check", "e2e", "test-1", "test-2"]);
     expect(
       stepsFor(config, "refs/heads/main").map((step) => step.name),
     ).toEqual([
       "install",
+      "ui",
       "check",
       "e2e",
       "test-1",
@@ -32,11 +33,18 @@ describe("ore's own .ore/ci.json", () => {
     ]);
   });
 
-  it("runs check beside e2e, then the tests in two halves, and deploys after all", () => {
+  it("builds the UI beside check, then e2e, then the tests in two halves, and deploys after all", () => {
     const byName = new Map(config.steps.map((step) => [step.name, step]));
     expect(byName.get("check")?.needs).toEqual(["install"]);
     expect(byName.get("check")?.run).toContain("npm run check:static");
-    expect(byName.get("e2e")?.needs).toEqual(["install"]);
+    // The UI is built once, cached on what it is built from; e2e and the
+    // test halves start from its workspace and find it built.
+    expect(byName.get("ui")?.needs).toEqual(["install"]);
+    expect(byName.get("ui")?.run).toBe("npm run build:ui:cached");
+    expect(byName.get("ui")?.cache).toEqual(
+      expect.arrayContaining(["ui/**", "src/**", "package-lock.json"]),
+    );
+    expect(byName.get("e2e")?.needs).toEqual(["ui"]);
     expect(byName.get("deploy")?.needs).toEqual(["test"]);
     expect(byName.get("smoke")?.needs).toEqual(["deploy"]);
     const main = new Map(
@@ -46,7 +54,7 @@ describe("ore's own .ore/ci.json", () => {
     // as the whole suite did.
     for (const shard of ["1", "2"]) {
       const test = main.get(`test-${shard}`);
-      expect(test?.needs).toEqual(["check", "e2e"]);
+      expect(test?.needs).toEqual(["e2e", "check"]);
       expect(test?.env).toEqual({ MATRIX_SHARD: shard });
       expect(test?.run).toBe("npm test -- --shard=$MATRIX_SHARD/2");
     }
@@ -55,6 +63,7 @@ describe("ore's own .ore/ci.json", () => {
     const topic = stepsFor(config, "refs/heads/topic");
     expect(topic.map((step) => step.name)).toEqual([
       "install",
+      "ui",
       "check",
       "e2e",
       "test-1",
