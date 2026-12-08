@@ -61,6 +61,7 @@ import * as invites from "./invites";
 import * as email from "./email";
 import * as admin from "./admin";
 import * as deployKeys from "./deploykeys";
+import * as sites from "./sites";
 import { readForm, redirect, sameOrigin } from "./session";
 
 // Room for an issue body (32 KiB) URL-encoded, with the other fields.
@@ -85,6 +86,7 @@ export type FormError =
   | "too-many-keys"
   | "deploy-key-taken"
   | "too-many-deploy-keys"
+  | "site-unavailable"
   | "label-exists"
   | "no-pipeline"
   | "ci-unavailable"
@@ -2117,9 +2119,22 @@ function fromBase64Url(text: string): Uint8Array {
   return Uint8Array.from(plain, (c) => c.charCodeAt(0));
 }
 
+// Over https a "__Host-" cookie, which no other host of the domain (a
+// static site's, src/sites/serve.ts) can set or shadow; that prefix
+// requires Path=/, and the cookie lives only minutes and is sealed to the
+// session either way. Over plain http (local development) it keeps to
+// its page.
+function flashName(url: URL, name: string): string {
+  return url.protocol === "https:" ? `__Host-${name}` : name;
+}
+
+function flashScope(url: URL, path: string): string {
+  return url.protocol === "https:" ? "Path=/" : `Path=${path}`;
+}
+
 function flashCookie(url: URL, value: string, maxAge: number): string {
   const secure = url.protocol === "https:" ? "; Secure" : "";
-  return `${NEW_TOKEN_COOKIE}=${value}; Path=${NEW_TOKEN_PATH}; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
+  return `${flashName(url, NEW_TOKEN_COOKIE)}=${value}; ${flashScope(url, NEW_TOKEN_PATH)}; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
 }
 
 // A sealed "minted" secret that is an invitation link, not a token.
@@ -2229,7 +2244,10 @@ export const showNewToken: ApiHandler = async (context) => {
     response.headers.set("set-cookie", cleared);
     return response;
   }
-  const value = readCookie(context.request, NEW_TOKEN_COOKIE);
+  const value = readCookie(
+    context.request,
+    flashName(context.url, NEW_TOKEN_COOKIE),
+  );
   const minted =
     value === null
       ? null
@@ -2523,7 +2541,7 @@ const RECOVERY_COOKIE = "ore_recovery";
 
 function recoveryCookie(url: URL, value: string, maxAge: number): string {
   const secure = url.protocol === "https:" ? "; Secure" : "";
-  return `${RECOVERY_COOKIE}=${value}; Path=${RECOVERY_PATH}; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
+  return `${flashName(url, RECOVERY_COOKIE)}=${value}; ${flashScope(url, RECOVERY_PATH)}; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
 }
 
 async function sealCodes(
@@ -2602,7 +2620,10 @@ export const showRecoveryCodes: ApiHandler = async (context) => {
     response.headers.set("set-cookie", cleared);
     return response;
   }
-  const value = readCookie(context.request, RECOVERY_COOKIE);
+  const value = readCookie(
+    context.request,
+    flashName(context.url, RECOVERY_COOKIE),
+  );
   const codes =
     value === null
       ? null
@@ -3430,6 +3451,29 @@ export const addDeployKey = formRoute({
         : status === 409 && /at most/.test(message)
           ? "too-many-deploy-keys"
           : undefined,
+});
+
+// POST /<owner>/<name>/site: publish the site from a branch and folder.
+export const setSite = formRoute({
+  handler: sites.setSite,
+  body: (form) => ({
+    branch: (form.get("branch") ?? "").trim(),
+    dir: form.get("dir") === "docs" ? "docs" : "",
+  }),
+  back: settingsPath,
+  done: (params) => `${settingsPath(params)}?done=site`,
+  refusal: (status, message) =>
+    status === 422 && /not available/.test(message)
+      ? "site-unavailable"
+      : undefined,
+});
+
+// POST /<owner>/<name>/site/remove: take the site down.
+export const deleteSite = formRoute({
+  handler: sites.deleteSite,
+  body: () => ({}),
+  back: settingsPath,
+  done: (params) => `${settingsPath(params)}?done=site`,
 });
 
 // POST /<owner>/<name>/keys/:key/delete

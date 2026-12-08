@@ -183,7 +183,9 @@ export type AuditAction =
   | "repo.secret_scanning_disabled"
   | "repo.secret_scanning_enabled"
   | "repo.deploy_key_added"
-  | "repo.deploy_key_removed";
+  | "repo.deploy_key_removed"
+  | "repo.site_set"
+  | "repo.site_removed";
 
 export interface AuditEntry {
   readonly id: string;
@@ -266,6 +268,18 @@ export interface RepoRecord {
   // Issues shown above the issues list, in the order pinned, at most
   // MAX_PINNED_ISSUES (src/catalog/limits.ts).
   readonly pinnedIssues?: readonly number[];
+  // Present while it has a static site (src/sites/serve.ts): served only
+  // while the repository is public.
+  readonly site?: RepoSite;
+}
+
+// The folder of a branch a repository's site is served from: the root
+// ("") or "docs", as the branch holds it now.
+export interface RepoSite {
+  readonly branch: string;
+  readonly dir: "" | "docs";
+  readonly by: string;
+  readonly at: string;
 }
 
 export type CollaboratorRole = Exclude<Role, "none">;

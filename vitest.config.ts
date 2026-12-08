@@ -56,6 +56,8 @@ export default defineConfig({
         bindings: {
           OAUTH_CLIENT_ID: "test-oauth-client",
           OAUTH_CLIENT_SECRET: "test-oauth-secret",
+          // Static sites answer at <owner>.sites.test (src/sites/serve.ts).
+          SITES_DOMAIN: "sites.test",
         },
         serviceBindings: {
           STRATADB: (request: Request) => fake.fetch(request),

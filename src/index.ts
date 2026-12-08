@@ -38,6 +38,8 @@ import { errorResponse, requestIdFrom, withHeader } from "./http";
 import { requestLogger, type RequestLogger } from "./log";
 import { isPagePath, pageHeaders, renderPage } from "./ui/render";
 import { handleConnect } from "./ssh/container";
+import { siteOwner } from "./sites/host";
+import { serveSite } from "./sites/serve";
 import { mailerFor } from "./mail";
 import type { MailSetup } from "./events/notify";
 
@@ -130,14 +132,31 @@ export default {
     let refusedForRate = false;
     try {
       try {
-        limited = await checkRateLimit(request, url, env);
+        limited = await checkRateLimit(
+          request,
+          url,
+          env,
+          siteOwner(url, env) !== null,
+        );
       } catch (error) {
         refusedForRate = true;
         throw error;
       }
-      const git = matchGitRoute(url.pathname);
-      const lfs = git === null ? matchLfsRoute(url.pathname) : null;
-      if (lfs !== null) {
+      // A static site's host answers with its files and nothing else
+      // (src/sites/serve.ts): none of ore's routes answer there.
+      const site = siteOwner(url, env);
+      const git = site === null ? matchGitRoute(url.pathname) : null;
+      const lfs =
+        site === null && git === null ? matchLfsRoute(url.pathname) : null;
+      if (site !== null) {
+        route = "site";
+        response = await serveSite(request, url, site.owner, {
+          env,
+          ctx,
+          catalog,
+          logger,
+        });
+      } else if (lfs !== null) {
         route = `lfs:${lfs.endpoint}`;
         response = await handleLfs(request, lfs, { env, ctx, catalog, logger });
       } else if (git !== null) {

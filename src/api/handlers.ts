@@ -56,6 +56,7 @@ import { withVerifications } from "./signatures";
 import { recordAudit, recordRepoAudit } from "./audit";
 import type { RequestLogger } from "../log";
 import type { RouteParams } from "./router";
+import { siteUrl } from "../sites/host";
 
 // Whoever creates a repository watches it. Best effort: the repository
 // stands without it, and they can watch it themselves.
@@ -271,6 +272,11 @@ export function repoView(
     ...(repo.archived !== undefined ? { archived: repo.archived } : {}),
     topics: repo.topics ?? [],
     pinnedIssues: repo.pinnedIssues ?? [],
+    // The site's address while it is served (src/sites/serve.ts).
+    site:
+      repo.site !== undefined && repo.visibility === "public"
+        ? siteUrl(env, repo)
+        : null,
     yourRole: role,
   };
 }

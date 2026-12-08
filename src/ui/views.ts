@@ -379,6 +379,8 @@ const FORM_ERRORS: Record<string, string> = {
   "too-many-keys": "You have as many SSH keys as you may: delete one first.",
   "deploy-key-taken":
     "That key is already in use, as someone's SSH key or another deploy key. Make a key for this repository alone.",
+  "site-unavailable":
+    "Sites are not available for this owner: its name must be one DNS label (letters, digits and -) that the domain does not keep for itself.",
   "too-many-deploy-keys":
     "This repository has as many deploy keys as it may: delete one first.",
   "passkey-invalid":

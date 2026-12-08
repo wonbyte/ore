@@ -119,9 +119,17 @@ export async function checkRateLimit(
   request: Request,
   url: URL,
   env: Env,
+  // A static site's host (src/sites/serve.ts): counted apart, so a site's
+  // many assets do not spend a visitor's budget for ore itself.
+  site = false,
   now: number = Date.now(),
 ): Promise<RateCheck | null> {
   const address = request.headers.get("cf-connecting-ip");
+  if (site && address !== null && address !== "") {
+    const client = `site:${clientOf(address)}`;
+    if (!(await allowed(env, "anonymous", client))) throw refusal("anonymous");
+    return { tier: "anonymous", client };
+  }
   if (address === null || address === "") return null;
   if (isGatewayRequest(request)) {
     let digest: string | null = null;

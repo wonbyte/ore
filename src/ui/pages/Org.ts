@@ -367,6 +367,10 @@ export function auditText(org: string, entry: AuditEntry): string {
       return `added the deploy key ${detail} to ${repo}`;
     case "repo.deploy_key_removed":
       return `removed the deploy key ${detail} from ${repo}`;
+    case "repo.site_set":
+      return `published ${repo}'s site from ${detail}`;
+    case "repo.site_removed":
+      return `took down ${repo}'s site`;
     default:
       return `${entry.action} ${entry.subject}`;
   }

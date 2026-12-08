@@ -34,6 +34,7 @@ import {
   Branches,
   CiSecrets,
   DeployKeys,
+  RepoSiteInfo,
   RepoPackages,
   Hooks,
   Releases,
@@ -1149,6 +1150,22 @@ export class RepoCiSecrets extends Query.Service<RepoCiSecrets>()(
       const ore = yield* Ore;
       return ({ owner, name }) =>
         ore.get(`${repoPath(owner, name)}/ci/secrets`, CiSecrets);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A repository's static site, for its admins.
+export class RepoSite extends Query.Service<RepoSite>()("ore/RepoSite", {
+  args: RepoArgs,
+  success: RepoSiteInfo,
+  error: ApiError,
+  staleTime: "0 millis",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name }) =>
+        ore.get(`${repoPath(owner, name)}/site`, RepoSiteInfo);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

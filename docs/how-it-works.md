@@ -1728,6 +1728,39 @@ and the latest version's readme is shown with the package. The
 repository's Packages tab lists its packages, their versions and tags,
 and how to install them.
 
+## Static sites
+
+A public repository can serve a folder of one branch as a website
+(src/sites/serve.ts), at `https://<owner>.wonbyte.dev/<repo>/`; a
+repository named `<owner>.wonbyte.dev` is served at that host's root. Its
+admins choose the branch and the folder (the root or `docs/`) in the
+repository's settings, or with `PUT /api/repos/:owner/:name/site`. There
+is no build step: the files are served as the branch holds them now, so
+a push shows within a minute (pages are cached for 60 seconds, and
+revalidated by the file's blob id). A directory serves its `index.html`,
+reached with a trailing `/` (ore redirects to it, so relative links
+resolve inside the directory); a missing page serves the folder's
+`404.html`, with status 404. Content types come from the file's
+extension; symlinks and submodules are not followed. A private
+repository's site is not served until it is public again, and a renamed
+repository's old address redirects to the new one. A repository's own
+site wins over a root site's folder of the same name.
+
+A site host is answered before anything else: none of ore's routes (the
+API, git, the web UI) answer there, and a request's cookies and
+credentials are never read. Sites share ore's registrable domain, so ore
+keeps nothing a page there could reach: its cookies are `__Host-` (no
+other host can set or widen them), a session authorizes only reads of
+the API, every write needs a CSRF token or ore's own origin, and ore
+sends no CORS headers. An owner whose name is not one DNS label (it
+holds `.` or `_`), or is one the domain keeps for its other services
+(`www`, `git`, `db`, `docs`, `ssh`, `mail`, `api`, `status`), has no
+site host; such a host, like any other of the domain, answers 404 and
+never ore's own routes. Site requests have their own per-address rate
+counter, apart from ore's. Sites are off unless `SITES_DOMAIN` is set; production serves
+them behind a proxied wildcard DNS record and the `*.wonbyte.dev/*`
+route (docs/runbook.md, "Static sites").
+
 ## Webhooks
 
 A repository's admins can add up to 10 webhooks (on its settings page or
