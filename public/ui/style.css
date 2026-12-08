@@ -950,6 +950,7 @@ a.label:hover {
 .ci-failed,
 .ci-not_started,
 .ci-queued,
+.ci-waiting,
 .ci-running {
   --tone: var(--muted);
   color: var(--tone);
@@ -964,6 +965,7 @@ a.label:hover {
 .ci-failed::before,
 .ci-running::before,
 .ci-queued::before,
+.ci-waiting::before,
 .check-success::before,
 .check-failure::before {
   content: "";
@@ -977,7 +979,8 @@ a.label:hover {
 .ci-passed {
   --tone: var(--open);
 }
-.state-merged {
+.state-merged,
+.ci-waiting {
   --tone: var(--merged);
 }
 .state-closed,

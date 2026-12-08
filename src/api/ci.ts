@@ -72,6 +72,7 @@ export const listRuns: ApiHandler = async (context) => {
   }
   return json({
     runs: records.map((record) => {
+      if (record.waiting !== undefined) return { ...record, status: "waiting" };
       if (record.id === null) return { ...record, status: "not_started" };
       const summary = statuses.get(record.id);
       return {
@@ -197,6 +198,8 @@ export const startRunForRef: ApiHandler = async (context) => {
   );
   switch (outcome.kind) {
     case "started":
+    // Held for a deployment's approval: accepted, not yet running.
+    case "waiting":
       return json(outcome.record, 202);
     case "existing":
       return json(outcome.record, 200);
@@ -290,7 +293,7 @@ export const rerun: ApiHandler = async (context) => {
 
 // ---- secrets ----------------------------------------------------------------
 
-function secretParam(context: ApiContext): string {
+export function secretParam(context: ApiContext): string {
   const name = param(context, "secret");
   if (!isValidSecretName(name))
     throw new HttpError(
@@ -364,7 +367,7 @@ export const putSecret: ApiHandler = async (context) => {
 
 // The plaintext of a stored secret, or null when it cannot be opened (it
 // was sealed under an earlier CI_SECRETS_KEY): then it is simply replaced.
-async function openOrNull(
+export async function openOrNull(
   context: ApiContext,
   sealed: Sealed,
   additionalData: string,

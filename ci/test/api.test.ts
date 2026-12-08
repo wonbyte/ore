@@ -171,6 +171,12 @@ describe("starting runs", () => {
       {
         ...request,
         steps: [
+          { name: "ok", run: "x", timeoutMinutes: 1, environment: "a/b" },
+        ],
+      },
+      {
+        ...request,
+        steps: [
           { name: "ok", run: "x", timeoutMinutes: 1, sourceControl: "yes" },
         ],
       },
@@ -681,6 +687,19 @@ describe("run ids", () => {
       { ...test[0]!, fresh: true },
     ]);
     expect(fresh).not.toBe(chained);
+  });
+
+  it("differ when a step deploys to an environment", async () => {
+    const plain = await runId("ore", "greg--hello", SHA, "branch", test);
+    const staging = await runId("ore", "greg--hello", SHA, "branch", [
+      { ...test[0]!, environment: "staging" },
+    ]);
+    expect(staging).not.toBe(plain);
+    expect(staging).not.toBe(
+      await runId("ore", "greg--hello", SHA, "branch", [
+        { ...test[0]!, environment: "production" },
+      ]),
+    );
   });
 
   it("differ when the steps differ, so main's deploy is never skipped", async () => {

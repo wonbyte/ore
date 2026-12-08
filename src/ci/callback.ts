@@ -14,6 +14,7 @@ import { StrataClient } from "../catalog/stratadb";
 import type { CheckEvent } from "../events/check";
 import { requestLogger, type RequestLogger } from "../log";
 import { CI_RUN_ID, type CiRunFinished } from "./contract";
+import { recordFinished } from "./environments";
 
 export class CiCallback extends WorkerEntrypoint<Env> {
   async runFinished(run: CiRunFinished): Promise<boolean> {
@@ -77,6 +78,17 @@ export async function reportRunFinished(
       trigger: "schedule",
     });
     return true;
+  }
+  // Its deployments, if it deploys, passed or failed with it.
+  try {
+    await recordFinished(catalog, repo, run.id, run.status === "passed");
+  } catch (error) {
+    logger.error("ci.deployments_not_recorded", {
+      owner: repo.owner,
+      repo: repo.name,
+      run: run.id,
+      message: error instanceof Error ? error.message : String(error),
+    });
   }
   const event: CheckEvent = {
     type: "check",

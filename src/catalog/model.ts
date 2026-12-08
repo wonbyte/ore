@@ -33,6 +33,9 @@
 //   {ore:repo:<owner>/<name>}:<generation>:ci-runs        CiRunRecord[] (newest first, bounded)
 //   {ore:repo:<owner>/<name>}:<generation>:ci-secrets     CiSecretIndex (name -> metadata)
 //   {ore:repo:<owner>/<name>}:<generation>:ci-secret:<n>  Sealed (AES-GCM, src/ci/sealed.ts)
+//   {ore:repo:<owner>/<name>}:<generation>:environments   EnvironmentIndex
+//   {ore:repo:<owner>/<name>}:<generation>:environment:<e>:secret:<n>  Sealed
+//   {ore:repo:<owner>/<name>}:<generation>:deployments    DeploymentRecord[], newest first
 //   {ore:repo:<owner>/<name>}:<generation>:mirror         MirrorConfig
 //   {ore:repo:<owner>/<name>}:<generation>:numbers        NumberCounter (pull requests and issues share it)
 //   {ore:repo:<owner>/<name>}:<generation>:pull:<n>       PullRequestRecord
@@ -186,7 +189,11 @@ export type AuditAction =
   | "repo.deploy_key_added"
   | "repo.deploy_key_removed"
   | "repo.site_set"
-  | "repo.site_removed";
+  | "repo.site_removed"
+  | "repo.environment_set"
+  | "repo.environment_removed"
+  | "repo.deployment_approved"
+  | "repo.deployment_rejected";
 
 export interface AuditEntry {
   readonly id: string;
@@ -358,7 +365,69 @@ export interface CiRunRecord {
   // A run started by hand with inputs other than the defaults: all of the
   // run's inputs (src/ci/inputs.ts).
   readonly inputs?: Readonly<Record<string, string>>;
+  // A run held for a deployment's approval (src/ci/environments.ts): the
+  // id of its deployments' group. Replaced by the started run, or by an
+  // error when a reviewer rejects it.
+  readonly waiting?: string;
   readonly error?: string;
+}
+
+// A repository's deployment environments, by name (src/ci/environments.ts).
+export interface EnvironmentIndex {
+  readonly [name: string]: EnvironmentConfig;
+}
+
+export interface EnvironmentConfig {
+  // Which refs may deploy: branch patterns ("main", "release/*") and tag
+  // patterns written "tags/<pattern>". Empty: any ref.
+  readonly refs: readonly string[];
+  // Who must approve a run before it deploys here; empty: no approval.
+  readonly reviewers: readonly string[];
+  // Whoever started a run may not approve it.
+  readonly preventSelfReview: boolean;
+  // The environment's secrets' names; the values are sealed records.
+  readonly secrets: CiSecretIndex;
+  readonly updatedAt: string;
+  readonly updatedBy: string;
+}
+
+export type DeploymentState =
+  | "waiting"
+  | "approved"
+  | "rejected"
+  | "started"
+  | "success"
+  | "failure"
+  | "error";
+
+// One run's deployment to one environment, newest first in a repository's
+// history. A run deploying to several environments has one per
+// environment, sharing `group`.
+export interface DeploymentRecord {
+  readonly id: string;
+  readonly group: string;
+  readonly environment: string;
+  readonly ref: string;
+  readonly sha: string;
+  readonly by: string;
+  readonly at: string;
+  readonly state: DeploymentState;
+  // The run, once started.
+  readonly run?: string;
+  // Who approved or rejected it, and when.
+  readonly reviewedBy?: string;
+  readonly reviewedAt?: string;
+  readonly error?: string;
+  // What starts the run again once every deployment of the group is
+  // approved.
+  readonly request: DeploymentRequest;
+}
+
+export interface DeploymentRequest {
+  readonly trigger: "push" | "api";
+  readonly inputs?: Readonly<Record<string, string>>;
+  readonly key?: string;
+  readonly byAdmin?: boolean;
 }
 
 // The names of a repository's CI secrets, with who set each and when. The
@@ -1220,6 +1289,14 @@ export const MAX_OPEN_PULLS = 1000;
 
 export const MAX_CI_SECRETS = 50;
 export const MAX_CI_SECRET_BYTES = 16 * 1024;
+// Environments: bounded so a repository's index stays far below
+// stratadb's value cap (10 x (10 x 100 + 6 x 40 + 20 x 80) bytes).
+export const MAX_ENVIRONMENTS = 10;
+export const MAX_ENVIRONMENT_REFS = 10;
+export const MAX_ENVIRONMENT_REVIEWERS = 6;
+export const MAX_ENVIRONMENT_SECRETS = 20;
+export const MAX_DEPLOYMENT_RECORDS = 100;
+export const MAX_DEPLOYMENT_HISTORY_BYTES = 60_000;
 
 // Names are at most 63 characters, so a list entry is at most 66 bytes of
 // JSON and a map entry at most 76: these bounds keep every record under
@@ -1620,6 +1697,12 @@ export const keys = {
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:ci-secrets`,
   repoCiSecret: (repo: RepoRef, secret: string) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:ci-secret:${secret}`,
+  repoEnvironments: (repo: RepoRef) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:environments`,
+  repoEnvironmentSecret: (repo: RepoRef, environment: string, secret: string) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:environment:${environment}:secret:${secret}`,
+  repoDeployments: (repo: RepoRef) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:deployments`,
   repoMirror: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:mirror`,
   repoNumbers: (repo: RepoRef) =>

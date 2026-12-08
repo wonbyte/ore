@@ -8,13 +8,19 @@
 // runs for a branch or tag that a rule restricts to admins (requiredRole
 // "admin"): the people who can change that code are the people who can
 // read and change the secrets anyway. A run for any other ref that has a
-// step naming a secret is not started, and says why.
+// step naming a secret is not started, and says why. A deployment
+// environment that requires approval is the one other way: see
+// sealRunSecrets.
 
 import type { Catalog } from "../catalog/catalog";
-import { repoHome, type RepoRef } from "../catalog/model";
+import {
+  repoHome,
+  type EnvironmentIndex,
+  type RepoRef,
+} from "../catalog/model";
 import type { BranchRules } from "../git/policy";
 import { branchPatternMatches, tagPatternMatches } from "../git/refs";
-import type { CiStepSpec } from "./contract";
+import { secretKey, type CiStepSpec } from "./contract";
 import { open, runSecretsContext, seal, type Sealed } from "./sealed";
 
 // The additional data for a secret at rest: its repository incarnation and
@@ -49,9 +55,34 @@ export type RunSecrets =
   | { readonly ok: true; readonly sealed?: Sealed }
   | { readonly ok: false; readonly error: string };
 
+// The additional data for an environment's secret at rest.
+export function environmentContext(
+  repo: RepoRef,
+  environment: string,
+  name: string,
+): string {
+  return `environment\n${repoHome(repo)}\n${repo.generation}\n${environment}\n${name}`;
+}
+
+// One secret a run's step receives: where it goes in the run's opened
+// secrets (secretKey) and where it is stored.
+interface Wanted {
+  readonly key: string;
+  readonly name: string;
+  readonly environment?: string;
+}
+
 // The secrets a run's steps name, opened from the catalog and sealed for
 // ore-ci. Refused, with the reason recorded on the run, when the ref may
-// not have secrets or a named secret is not set.
+// not have them or a named secret is not set.
+//
+// A step deploying to an environment gets each secret from the
+// environment when it has one of that name, else from the repository.
+// The repository's go only to refs that a rule restricts to admins. An
+// environment's go there too, and also to any ref the environment takes
+// when it requires approval: a reviewer then decides, for this commit,
+// that its code may have them (the run waits for that before it gets
+// here; src/ci/environments.ts).
 export async function sealRunSecrets(
   catalog: Catalog,
   master: string,
@@ -59,21 +90,45 @@ export async function sealRunSecrets(
   steps: readonly CiStepSpec[],
   ref: string,
   sha: string,
+  environments: EnvironmentIndex = {},
 ): Promise<RunSecrets> {
-  const names = secretNamesOf(steps);
-  if (names.length === 0) return { ok: true };
-  const rules = await catalog.getBranchRules(repo);
-  if (!secretsAllowedFor(rules, ref))
+  const wanted = new Map<string, Wanted>();
+  for (const step of steps)
+    for (const name of step.secrets ?? []) {
+      const environment =
+        step.environment !== undefined &&
+        environments[step.environment]?.secrets[name] !== undefined
+          ? step.environment
+          : undefined;
+      const key = secretKey(step.environment, name);
+      wanted.set(
+        key,
+        environment === undefined ? { key, name } : { key, name, environment },
+      );
+    }
+  if (wanted.size === 0) return { ok: true };
+  let rules: BranchRules | null = null;
+  const refused: string[] = [];
+  for (const entry of wanted.values()) {
+    if (
+      entry.environment !== undefined &&
+      (environments[entry.environment]?.reviewers.length ?? 0) > 0
+    )
+      continue;
+    rules ??= await catalog.getBranchRules(repo);
+    if (!secretsAllowedFor(rules, ref)) refused.push(entry.name);
+  }
+  if (refused.length > 0)
     return {
       ok: false,
-      error: `steps use secrets (${names.join(", ")}), which only runs for refs that a rule restricts to admins receive`,
+      error: `steps use secrets (${[...new Set(refused)].sort().join(", ")}), which only runs for refs that a rule restricts to admins receive, or, from an environment, runs a reviewer approved`,
     };
-  return sealSecrets(catalog, master, repo, names, ref, sha);
+  return openAndSeal(catalog, master, repo, [...wanted.values()], ref, sha);
 }
 
-// The named secrets, opened from the catalog and sealed for one run, with
-// no check of which ref may have them. Only for steps ore writes itself
-// (the mirror), whose command no pushed commit can change.
+// The named repository secrets, opened from the catalog and sealed for one
+// run, with no check of which ref may have them. Only for steps ore writes
+// itself (the mirror), whose command no pushed commit can change.
 export async function sealSecrets(
   catalog: Catalog,
   master: string,
@@ -82,33 +137,80 @@ export async function sealSecrets(
   ref: string,
   sha: string,
 ): Promise<RunSecrets> {
-  const stored = await catalog.readCiSecrets(repo, names);
-  const missing = names.filter((name) => !stored.has(name));
-  if (missing.length > 0)
-    return {
-      ok: false,
-      error: `secrets not set for this repository: ${missing.join(", ")}`,
-    };
-  const values: Record<string, string> = {};
+  return openAndSeal(
+    catalog,
+    master,
+    repo,
+    names.map((name) => ({ key: name, name })),
+    ref,
+    sha,
+  );
+}
+
+async function openAndSeal(
+  catalog: Catalog,
+  master: string,
+  repo: RepoRef & { readonly artifactsName: string },
+  wanted: readonly Wanted[],
+  ref: string,
+  sha: string,
+): Promise<RunSecrets> {
+  const fromRepo = wanted.filter((entry) => entry.environment === undefined);
+  const stored = await catalog.readCiSecrets(repo, [
+    ...new Set(fromRepo.map((entry) => entry.name)),
+  ]);
+  const byEnvironment = new Map<string, Map<string, Sealed>>();
+  for (const environment of new Set(
+    wanted.flatMap((entry) =>
+      entry.environment === undefined ? [] : [entry.environment],
+    ),
+  ))
+    byEnvironment.set(
+      environment,
+      await catalog.readEnvironmentSecrets(
+        repo,
+        environment,
+        wanted
+          .filter((entry) => entry.environment === environment)
+          .map((entry) => entry.name),
+      ),
+    );
+  const missing: string[] = [];
   const unreadable: string[] = [];
-  for (const name of names) {
+  const values: Record<string, string> = {};
+  for (const entry of wanted) {
+    const sealed =
+      entry.environment === undefined
+        ? stored.get(entry.name)
+        : byEnvironment.get(entry.environment)?.get(entry.name);
+    if (sealed === undefined) {
+      missing.push(entry.key);
+      continue;
+    }
     try {
-      values[name] = await open(
+      values[entry.key] = await open(
         master,
         "catalog",
-        stored.get(name) as Sealed,
-        catalogContext(repo, name),
+        sealed,
+        entry.environment === undefined
+          ? catalogContext(repo, entry.name)
+          : environmentContext(repo, entry.environment, entry.name),
       );
     } catch {
       // Sealed under another CI_SECRETS_KEY, or damaged: the run is not
       // started and says which secrets to set again.
-      unreadable.push(name);
+      unreadable.push(entry.key);
     }
   }
+  if (missing.length > 0)
+    return {
+      ok: false,
+      error: `secrets not set for this repository: ${[...new Set(missing)].sort().join(", ")}`,
+    };
   if (unreadable.length > 0)
     return {
       ok: false,
-      error: `secrets could not be decrypted (was CI_SECRETS_KEY changed?); set them again: ${unreadable.join(", ")}`,
+      error: `secrets could not be decrypted (was CI_SECRETS_KEY changed?); set them again: ${unreadable.sort().join(", ")}`,
     };
   return {
     ok: true,

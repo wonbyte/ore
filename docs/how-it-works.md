@@ -1702,6 +1702,54 @@ values that differ from the defaults when a step of the run uses
 secrets: those runs are on refs only admins may push to, and an input
 must not let a writer steer a step that holds them.
 
+### Deployment environments
+
+```json
+{
+  "name": "deploy",
+  "run": "npx wrangler deploy",
+  "environment": "production",
+  "secrets": ["CLOUDFLARE_API_TOKEN"]
+}
+```
+
+A step's `environment` names where it deploys. Admins set an
+environment up on the repository's Environments page (or
+`PUT /api/repos/:owner/:name/environments/:environment`), with up to
+ten per repository:
+
+- **refs**: which refs may deploy there: branch patterns (`main`,
+  `release/*`) and tag patterns written `tags/<pattern>` (`tags/*`). A
+  run on any other ref is not started, and its record says why. Empty:
+  any ref.
+- **reviewers**: up to six people who approve a run before it deploys.
+  A run with a step for such an environment is held (`waiting` in the run
+  list, nothing sent to ore-ci) until one reviewer of each such
+  environment approves it; it then starts as the person who started it,
+  with the same inputs, in the waiting entry's place. One rejection
+  rejects the whole run. With **preventSelfReview**, whoever started the
+  run may not approve it.
+- **secrets**: values its steps receive in place of repository secrets of
+  the same name (up to 20, sealed like repository secrets, under a key
+  bound to the environment). A repository secret goes only to runs for
+  refs a rule restricts to admins; an environment's secret goes there
+  too, and also to any run its reviewers approved, on any ref the
+  environment takes: the reviewer decides, for that commit, that its code
+  may have them. Without reviewers, an environment's secrets follow the
+  repository's rule.
+
+ore sends ore-ci each secret under `<environment>/<NAME>` for a step
+with an environment, so two steps deploying to staging and production
+each get their own `DEPLOY_TOKEN` from one run. Every run that deploys
+is recorded in the deployment history (`GET …/deployments`), one entry
+per environment: `waiting`, `approved`, `rejected`, `started`, then
+`success` or `failure` from ore-ci's callback (or the run's status, when
+the callback has not come), or `error` when the run could not start.
+Approvals and environment changes go to the audit log. A step may name
+an environment nobody set up: it has no rules and no secrets, and its
+deployments are still recorded. Merge queue and scheduled runs leave
+environment steps out, as they leave out steps with secrets.
+
 ### Scheduled CI runs
 
 ```json

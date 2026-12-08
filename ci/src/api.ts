@@ -6,6 +6,7 @@
 import {
   CI_ENV_NAME,
   CI_ENV_VALUE,
+  CI_ENVIRONMENT_NAME,
   CI_MATRIX_VALUE,
   CI_RUN_ID,
   CI_RUN_KEY,
@@ -201,6 +202,9 @@ function parseStart(value: unknown): CiStartRequest {
       (step.sourceControl !== undefined &&
         typeof step.sourceControl !== "boolean") ||
       (step.fresh !== undefined && typeof step.fresh !== "boolean") ||
+      (step.environment !== undefined &&
+        (typeof step.environment !== "string" ||
+          !CI_ENVIRONMENT_NAME.test(step.environment))) ||
       (step.needs !== undefined &&
         (!Array.isArray(step.needs) ||
           !step.needs.every((need: unknown) => typeof need === "string"))) ||

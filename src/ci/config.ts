@@ -27,7 +27,9 @@
 // lists earlier steps it waits for (plan.ts): steps whose needs are done
 // run at the same time. "outputs" names paths kept after the step passes,
 // downloadable from the run's page (ci/src/outputs.ts), and "matrix" runs
-// a step once per combination of values (matrix.ts). "inputs" declares
+// a step once per combination of values (matrix.ts). "environment" names
+// the deployment environment a step deploys to (environments.ts): its
+// rules, approvals, secrets and history. "inputs" declares
 // values a run started by hand may set (inputs.ts). Unknown fields
 // are refused, so
 // a typo ("step", "timeout") is an error rather than silently ignored.
@@ -35,6 +37,7 @@
 import { isValidBranchPattern, tagPatternMatches } from "../git/refs";
 import { branchPatternMatches } from "../git/refs";
 import {
+  CI_ENVIRONMENT_NAME,
   CI_STEP_NAME,
   isValidOutputPath,
   isValidSecretName,
@@ -171,13 +174,17 @@ export function stepsFor(config: CiConfig, ref: string): CiStepSpec[] {
 }
 
 // The steps a merge queue's run executes: the base branch's steps less
-// those that hold credentials (secrets, source control). The commit is not
-// on the branch yet, so nothing it runs may deploy, publish or push; those
-// steps run when the branch's own push does. Needs on a left-out step are
+// those that hold credentials (secrets, source control) or deploy to an
+// environment. The commit is not on the branch yet, so nothing it runs may
+// deploy, publish or push; those steps run when the branch's own push
+// does. Needs on a left-out step are
 // dropped, as stepsFor drops them.
 export function queueSteps(steps: readonly CiStepSpec[]): CiStepSpec[] {
   const kept = steps.filter(
-    (step) => (step.secrets ?? []).length === 0 && step.sourceControl !== true,
+    (step) =>
+      (step.secrets ?? []).length === 0 &&
+      step.sourceControl !== true &&
+      step.environment === undefined,
   );
   const names = new Set(kept.map((step) => step.name));
   return kept.map((step) => {
@@ -289,6 +296,7 @@ function parseSteps(value: unknown): CiConfigStep[] {
         "needs",
         "outputs",
         "matrix",
+        "environment",
       ],
       what,
     );
@@ -341,6 +349,17 @@ function parseSteps(value: unknown): CiConfigStep[] {
     }
     if (step["secrets"] !== undefined)
       spec = { ...spec, secrets: secretNames(step["secrets"], what) };
+    if (step["environment"] !== undefined) {
+      const environment = step["environment"];
+      if (
+        typeof environment !== "string" ||
+        !CI_ENVIRONMENT_NAME.test(environment)
+      )
+        throw new Invalid(
+          `${what}: "environment" must be 1 to 40 letters, digits, ".", "-" or "_", starting with a letter or digit`,
+        );
+      spec = { ...spec, environment };
+    }
     if (step["outputs"] !== undefined) {
       if (spec.cache !== undefined)
         throw new Invalid(

@@ -4,6 +4,7 @@
 import * as automerge from "./automerge";
 import * as queue from "./queue";
 import * as ci from "./ci";
+import * as environments from "./environments";
 import * as secretScanning from "./secretscanning";
 import * as h from "./handlers";
 import * as sitesearch from "./sitesearch";
@@ -296,6 +297,46 @@ export function buildRouter(): Router<h.ApiHandler> {
         "GET",
         "/api/repos/:owner/:name/ci/runs/:run/steps/:step/output",
         ci.getStepOutput,
+      )
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/environments",
+        environments.listEnvironments,
+      )
+      .add(
+        "PUT",
+        "/api/repos/:owner/:name/environments/:environment",
+        environments.putEnvironment,
+      )
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/environments/:environment",
+        environments.deleteEnvironment,
+      )
+      .add(
+        "PUT",
+        "/api/repos/:owner/:name/environments/:environment/secrets/:secret",
+        environments.putEnvironmentSecret,
+      )
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/environments/:environment/secrets/:secret",
+        environments.deleteEnvironmentSecret,
+      )
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/deployments",
+        environments.listDeployments,
+      )
+      .add(
+        "POST",
+        "/api/repos/:owner/:name/deployments/:id/approve",
+        environments.approveDeployment,
+      )
+      .add(
+        "POST",
+        "/api/repos/:owner/:name/deployments/:id/reject",
+        environments.rejectDeployment,
       )
       .add("GET", "/api/repos/:owner/:name/ci/secrets", ci.listSecrets)
       .add("PUT", "/api/repos/:owner/:name/ci/secrets/:secret", ci.putSecret)
@@ -909,6 +950,32 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/:owner/:name/mirror", forms.setMirror)
     .add("POST", "/:owner/:name/mirror/remove", forms.removeMirror)
     .add("POST", "/:owner/:name/ci", forms.startRun)
+    .add("POST", "/:owner/:name/environments", forms.setEnvironment)
+    .add(
+      "POST",
+      "/:owner/:name/environments/:environment/delete",
+      forms.deleteEnvironment,
+    )
+    .add(
+      "POST",
+      "/:owner/:name/environments/:environment/secrets",
+      forms.setEnvironmentSecret,
+    )
+    .add(
+      "POST",
+      "/:owner/:name/environments/:environment/secrets/:secret/delete",
+      forms.deleteEnvironmentSecret,
+    )
+    .add(
+      "POST",
+      "/:owner/:name/deployments/:deployment/approve",
+      forms.approveDeployment,
+    )
+    .add(
+      "POST",
+      "/:owner/:name/deployments/:deployment/reject",
+      forms.rejectDeployment,
+    )
     .add("POST", "/:owner/:name/ci/:run/rerun", forms.rerunRun)
     .add("POST", "/:owner/:name/branches", forms.createBranch)
     .add("POST", "/:owner/:name/branches/delete", forms.deleteBranch)

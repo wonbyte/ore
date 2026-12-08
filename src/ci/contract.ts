@@ -50,6 +50,19 @@ export interface CiStepSpec {
   // Environment variables the step's command runs with: a matrix step's
   // values (MATRIX_<KEY>, src/ci/matrix.ts).
   readonly env?: Readonly<Record<string, string>>;
+  // The deployment environment the step deploys to (src/ci/environments.ts).
+  // Its secrets come from that environment first: in the run's sealed
+  // secrets each is under secretKey(environment, name), the repository's
+  // under the bare name.
+  readonly environment?: string;
+}
+
+// A deployment environment's name: no "/", so secretKey is unambiguous.
+export const CI_ENVIRONMENT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
+
+// Where a step's secret `name` is in a run's opened secrets.
+export function secretKey(environment: string | undefined, name: string) {
+  return environment === undefined ? name : `${environment}/${name}`;
 }
 
 export interface CiStartRequest {

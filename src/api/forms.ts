@@ -22,10 +22,11 @@ import { json } from "../http";
 import { editedDigest, rulesDigest } from "../ui/digest";
 import { pageHeaders } from "../ui/render";
 import { assetPath } from "../ui/assets";
-import { CI_RUN_ID, CI_SECRET_NAME } from "../ci/contract";
+import { CI_ENVIRONMENT_NAME, CI_RUN_ID, CI_SECRET_NAME } from "../ci/contract";
 import { CI_CONFIG_PATH } from "../ci/config";
 import { isValidBranchName, isValidTagName } from "../git/refs";
 import * as ci from "./ci";
+import * as environments from "./environments";
 import { MAX_BLOB_TEXT_BYTES } from "./browse";
 import * as contents from "./contents";
 import * as generate from "./generate";
@@ -253,7 +254,14 @@ function formRoute(spec: FormSpec): ApiHandler {
     const page = context.params["page"];
     const gist = context.params["gist"];
     const project = context.params["project"];
+    const environment = context.params["environment"];
+    const deployment = context.params["deployment"];
     if (
+      (environment !== undefined && !CI_ENVIRONMENT_NAME.test(environment)) ||
+      (deployment !== undefined &&
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
+          deployment,
+        )) ||
       (page !== undefined && !wiki.isWikiSlug(page)) ||
       (gist !== undefined && !gists.GIST_ID.test(gist)) ||
       (project !== undefined && !projects.PROJECT_ID.test(project)) ||
@@ -3843,3 +3851,86 @@ export const deleteFile = formRoute({
     return `${repoPath(params)}/tree${search === "" ? "" : `?${search}`}`;
   },
 });
+
+// ---- deployment environments --------------------------------------------
+
+function environmentsPath(params: RouteParams): string {
+  return `${repoPath(params)}/environments`;
+}
+
+// Names written with commas, spaces or line breaks between them.
+function listField(form: URLSearchParams, name: string): string[] {
+  return (form.get(name) ?? "").split(/[\s,]+/).filter((item) => item !== "");
+}
+
+// POST /<owner>/<name>/environments: set up an environment, or change
+// one's rules.
+export const setEnvironment = formRoute({
+  handler: withParams(
+    environments.putEnvironment,
+    "PUT",
+    (body) => ({ environment: String(body["name"] ?? "") }),
+    ({ name: _name, ...rules }) => rules,
+  ),
+  body: (form) => ({
+    name: (form.get("name") ?? "").trim(),
+    refs: listField(form, "refs"),
+    reviewers: listField(form, "reviewers"),
+    preventSelfReview: form.get("preventSelfReview") === "1",
+  }),
+  back: environmentsPath,
+  done: (params) => `${environmentsPath(params)}?done=environment`,
+});
+
+// POST /<owner>/<name>/environments/<environment>/delete.
+export const deleteEnvironment = formRoute({
+  handler: environments.deleteEnvironment,
+  body: () => ({}),
+  back: environmentsPath,
+  done: (params) => `${environmentsPath(params)}?done=removed`,
+});
+
+// POST /<owner>/<name>/environments/<environment>/secrets: set one of its
+// secrets. The value goes to the API to seal and is never echoed.
+export const setEnvironmentSecret = formRoute({
+  handler: withParams(
+    environments.putEnvironmentSecret,
+    "PUT",
+    (body) => ({ secret: String(body["name"] ?? "") }),
+    (body) => ({ value: body["value"] }),
+  ),
+  body: (form) => ({
+    name: (form.get("name") ?? "").trim(),
+    value: field(form, "value").replace(/[\r\n]+$/, ""),
+  }),
+  back: environmentsPath,
+  done: (params) => `${environmentsPath(params)}?done=secrets`,
+});
+
+// POST /<owner>/<name>/environments/<environment>/secrets/<secret>/delete.
+export const deleteEnvironmentSecret = formRoute({
+  handler: environments.deleteEnvironmentSecret,
+  body: () => ({}),
+  back: environmentsPath,
+  done: (params) => `${environmentsPath(params)}?done=secrets`,
+});
+
+// POST /<owner>/<name>/deployments/<deployment>/approve and /reject.
+function decideDeployment(approve: boolean) {
+  return formRoute({
+    // The API takes the deployment as :id.
+    handler: (context) =>
+      (approve
+        ? environments.approveDeployment
+        : environments.rejectDeployment)({
+        ...context,
+        params: { ...context.params, id: context.params["deployment"] ?? "" },
+      }),
+    body: () => ({}),
+    back: environmentsPath,
+    done: (params) =>
+      `${environmentsPath(params)}?done=${approve ? "approved" : "rejected"}`,
+  });
+}
+export const approveDeployment = decideDeployment(true);
+export const rejectDeployment = decideDeployment(false);

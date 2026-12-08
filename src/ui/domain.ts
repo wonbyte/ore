@@ -65,8 +65,49 @@ export const CiRun = Schema.Struct({
   error: Schema.optional(Schema.String),
   failure: Schema.optional(Schema.String),
   inputs: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  waiting: Schema.optional(Schema.String),
 });
 export type CiRun = typeof CiRun.Type;
+// Deployment environments and their history (src/api/environments.ts).
+export const Deployment = Schema.Struct({
+  id: Schema.String,
+  group: Schema.String,
+  environment: Schema.String,
+  ref: Schema.String,
+  sha: Schema.String,
+  by: Schema.String,
+  at: Schema.String,
+  state: Schema.String,
+  run: Schema.optional(Schema.String),
+  reviewedBy: Schema.optional(Schema.String),
+  reviewedAt: Schema.optional(Schema.String),
+  error: Schema.optional(Schema.String),
+});
+export type Deployment = typeof Deployment.Type;
+export const Deployments = Schema.Struct({
+  deployments: Schema.Array(Deployment),
+});
+export const Environment = Schema.Struct({
+  name: Schema.String,
+  configured: Schema.Boolean,
+  refs: Schema.Array(Schema.String),
+  reviewers: Schema.Array(Schema.String),
+  preventSelfReview: Schema.Boolean,
+  secrets: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        updatedAt: Schema.String,
+        updatedBy: Schema.String,
+      }),
+    ),
+  ),
+  latest: Schema.optional(Deployment),
+});
+export type Environment = typeof Environment.Type;
+export const Environments = Schema.Struct({
+  environments: Schema.Array(Environment),
+});
 // A pipeline's inputs (src/ci/inputs.ts), for the form that starts a run.
 export const CiInputs = Schema.Struct({
   ref: Schema.String,

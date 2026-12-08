@@ -44,6 +44,8 @@ import {
   CiRunDetail,
   CiInputs,
   CiRuns,
+  Deployments,
+  Environments,
   History,
   CommitDetail,
   Comparison,
@@ -613,6 +615,44 @@ export class ListBranches extends Query.Service<ListBranches>()(
       const ore = yield* Ore;
       return ({ owner, name }) =>
         ore.get(`${repoPath(owner, name)}/branches`, Branches);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A repository's deployment environments, each with its latest deployment.
+export class ListEnvironments extends Query.Service<ListEnvironments>()(
+  "ore/ListEnvironments",
+  {
+    args: RepoArgs,
+    success: Environments,
+    error: ApiError,
+    staleTime: "5 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name }) =>
+        ore.get(`${repoPath(owner, name)}/environments`, Environments);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A repository's deployments, newest first.
+export class ListDeployments extends Query.Service<ListDeployments>()(
+  "ore/ListDeployments",
+  {
+    args: RepoArgs,
+    success: Deployments,
+    error: ApiError,
+    staleTime: "5 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name }) =>
+        ore.get(`${repoPath(owner, name)}/deployments`, Deployments);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }
