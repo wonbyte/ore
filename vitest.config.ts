@@ -75,6 +75,9 @@ export default defineConfig({
     // push of 900 refs took longer than 30 on half a vCPU.
     testTimeout: 60_000,
     // --shard splits by each file's measured time (test/durations.json).
-    sequence: { sequencer: DurationSequencer },
+    // Only then: a sequencer of its own turns off --sequence.shuffle.
+    ...(process.argv.some((arg) => arg.startsWith("--shard"))
+      ? { sequence: { sequencer: DurationSequencer } }
+      : {}),
   },
 });

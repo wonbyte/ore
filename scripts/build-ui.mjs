@@ -7,11 +7,12 @@
 //
 // The inputs are everything the bundle can be built from: ui/ and src/
 // (the UI imports shared modules from src/), the package manifests and
-// lockfile, and the Node version. Their hash is kept beside the build in
-// node_modules/.cache/, so a fresh install or a cleaned node_modules
-// rebuilds. ore's CI keeps the bundle and the hash in its "ui" step's
-// cached workspace (.ore/ci.json), and every later step finds the bundle
-// up to date. A deploy always builds (scripts/deploy.sh).
+// lockfile, the root tsconfig.json, this script and the Node version.
+// Their hash is kept beside the build in node_modules/.cache/, so a fresh
+// install or a cleaned node_modules rebuilds. In ore's CI the e2e step
+// builds the bundle and both test halves start from its workspace
+// (.ore/ci.json), so they find it up to date. A deploy always builds
+// (scripts/deploy.sh).
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -31,7 +32,14 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const bundle = join(root, "public", "ui", "client.js");
 const stamp = join(root, "node_modules", ".cache", "ore-ui-build.hash");
 const DIRS = ["ui", "src"];
-const FILES = ["package.json", "package-lock.json"];
+// tsconfig.json: ui/tsconfig.json extends it, and Vite compiles with it.
+// This script: it holds the build command.
+const FILES = [
+  "package.json",
+  "package-lock.json",
+  "tsconfig.json",
+  "scripts/build-ui.mjs",
+];
 
 async function filesUnder(dir) {
   const found = [];
