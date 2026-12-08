@@ -46,9 +46,10 @@ export const adminBackups: ApiHandler = async (context) => {
   let storage: string | null = null;
   if (repo !== null) {
     const [owner = "", name = ""] = repo.split("/");
-    // semguard: -repo-access-checked -- site administrators and the operator only (requireSiteAdmin above); only the storage name is read
-    storage =
-      (await context.catalog.getRepo(owner, name))?.artifactsName ?? null;
+    const found =
+      // semguard: -repo-access-checked -- site administrators and the operator only (requireSiteAdmin above); only the storage name is read
+      await context.catalog.getRepo(owner, name);
+    storage = found?.artifactsName ?? null;
   }
   const [{ snapshots }, report] = await Promise.all([
     listSnapshots(context.env.ARTIFACTS),
