@@ -219,8 +219,10 @@
       "vars": {
         "PUBLIC_URL": "https://git.wonbyte.dev",
         "MAIL_FROM": "notifications@wonbyte.dev",
-        // Static sites at https://<owner>.wonbyte.dev (src/sites/host.ts).
-        "SITES_DOMAIN": "wonbyte.dev",
+        // Static sites (src/sites/host.ts) are off: "SITES_DOMAIN":
+        // "wonbyte.dev" turns them on, with the wildcard DNS record
+        // (docs/runbook.md, "Static sites"). Held back while sites would
+        // share ore's registrable domain.
         "ARTIFACTS_TOKEN_TTL_SECONDS": "3600",
         // Git over SSH. Also needs the SSH_GATEWAY_SECRET and SSH_HOST_KEY
         // secrets, set on the Worker (deploys keep them).
