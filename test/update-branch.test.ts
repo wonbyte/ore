@@ -199,10 +199,25 @@ describe("update branch", () => {
       ).json()) as { text?: string; content?: string };
     expect(JSON.stringify(await blobOf("a.txt"))).toContain("a2");
     expect(JSON.stringify(await blobOf("b.txt"))).toContain("b2");
+    // Nothing blocks it now, so auto-merge may land it first: either way
+    // it ends merged.
+    const merge = await call("PUT", `${path}/merge`, {
+      token: owner.token,
+      body: {},
+    });
+    if (merge.status !== 200) {
+      expect(merge.status).toBe(422);
+      expect(await merge.json()).toMatchObject({
+        reason: "the pull request is merged",
+      });
+    }
     expect(
-      (await call("PUT", `${path}/merge`, { token: owner.token, body: {} }))
-        .status,
-    ).toBe(200);
+      (
+        (await (await call("GET", path, { token: owner.token })).json()) as {
+          state: string;
+        }
+      ).state,
+    ).toBe("merged");
   });
 
   it("refuses conflicts and answers the form", async () => {
