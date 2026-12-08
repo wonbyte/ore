@@ -242,6 +242,7 @@ export const AppRoute = Route.union({
       ref: Schema.optional(Schema.String),
       dir: Schema.optional(Schema.String),
       path: Schema.optional(Schema.String),
+      new: Schema.optional(Schema.String),
       done: Schema.optional(Schema.String),
       error: Schema.optional(Schema.String),
     },

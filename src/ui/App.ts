@@ -621,7 +621,9 @@ export const App = Html.component({
               }),
             Workspace: (r) =>
               WorkspacePage(h, {
-                key: AppRoute.print(r),
+                // One instance per branch: moving between its files keeps
+                // the changes in the page's model.
+                key: `workspace:${r.params.owner}/${r.params.name}:${r.search.ref ?? ""}:${r.search.done ?? ""}`,
                 props: { ...r.params, ...r.search },
               }),
             FileNew: (r) =>

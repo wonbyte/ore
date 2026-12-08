@@ -3,7 +3,7 @@
 // checked against the version it was made to.
 
 import { describe, expect, it } from "vitest";
-import { changesFrom, commitList } from "../src/ui/pages/Workspace";
+import { changesFrom, commitList, normalPath } from "../src/ui/pages/Workspace";
 import {
   BASE,
   basic,
@@ -152,6 +152,65 @@ describe("browser workspace", () => {
       ).status,
     ).toBe(422);
 
+    // A directory whose every file goes may become a file of its name;
+    // one that keeps a file may not.
+    const kept = await commit({
+      changes: [
+        { path: "src/a.ts", sha: await shaOf(owner, repo, "src/a.ts") },
+        { path: "src", content: "now a file\n" },
+      ],
+    });
+    expect(kept.status, await kept.clone().text()).toBe(201);
+    expect(await textOf(owner, repo, "src")).toBe("now a file\n");
+    expect(
+      (await commit({ changes: [{ path: "docs", content: "x\n" }] })).status,
+    ).toBe(201);
+    await commit({
+      changes: [
+        { path: "lib/one.ts", content: "1\n" },
+        { path: "lib/two.ts", content: "2\n" },
+      ],
+    });
+    expect(
+      (
+        await commit({
+          changes: [
+            { path: "lib/one.ts", sha: await shaOf(owner, repo, "lib/one.ts") },
+            { path: "lib", content: "x\n" },
+          ],
+        })
+      ).status,
+    ).toBe(422);
+
+    // A credential is refused, as from any editor, and nothing commits.
+    const aws = ["AK", "IA", "QW3ER5TY7UI2OP4A"].join("");
+    const leaked = await commit({
+      changes: [
+        { path: "ok.txt", content: "fine\n" },
+        { path: "config.env", content: `KEY=${aws}\n` },
+      ],
+    });
+    expect(leaked.status).toBe(422);
+    expect(((await leaked.json()) as { reason: string }).reason).toMatch(
+      /^secret found: AWS access key in config\.env:1/,
+    );
+    expect(await textOf(owner, repo, "ok.txt")).toBeNull();
+
+    // The branch's rules hold: a writer cannot commit to an admin's branch.
+    const writer = await createUser();
+    await call("PUT", `/api/repos/${repo}/collaborators/${writer.login}`, {
+      token: owner.token,
+      body: { role: "write" },
+    });
+    await call("PUT", `/api/repos/${repo}/branch-rules`, {
+      token: owner.token,
+      body: { rules: [{ pattern: "main", requiredRole: "admin" }] },
+    });
+    expect(
+      (await commit({ changes: [{ path: "w.txt", content: "w" }] }, writer))
+        .status,
+    ).toBe(403);
+
     // Readers do not write.
     const reader = await createUser();
     await call("PUT", `/api/repos/${repo}/collaborators/${reader.login}`, {
@@ -240,6 +299,15 @@ describe("browser workspace", () => {
     ).toEqual({ a: { sha: "x", crlf: false } });
     for (const bad of ["[]", "null", "{", '{"a":{"crlf":false}}', '{"a":1}'])
       expect(changesFrom(bad)).toBeNull();
+    // More than a commit takes is kept, so some can be reverted.
+    const many = Object.fromEntries(
+      Array.from({ length: 150 }, (_, i) => [
+        `f${i}`,
+        { text: "", crlf: false },
+      ]),
+    );
+    expect(Object.keys(changesFrom(JSON.stringify(many))!)).toHaveLength(150);
+    expect(normalPath("  /docs//notes.md/ ")).toBe("docs/notes.md");
     expect(
       commitList({
         b: { text: "x\n", crlf: true, sha: "s" },

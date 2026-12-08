@@ -7,7 +7,12 @@
 import { MAX_PULL_BODY_BYTES } from "../catalog/model";
 import { HttpError } from "../errors";
 import { FILE_MODES, lookup, replaceFiles } from "../git/edit";
-import { commit as commitObject, gitObject, packfile } from "../git/objects";
+import {
+  commit as commitObject,
+  gitObject,
+  packfile,
+  TREE_MODE,
+} from "../git/objects";
 import { isValidBranchName, isValidOid } from "../git/refs";
 import { json, readJson } from "../http";
 import { MAX_BLOB_TEXT_BYTES, parsePath } from "./browse";
@@ -344,9 +349,18 @@ export const commitFiles: ApiHandler = async (context) => {
     let created = 0;
     let deleted = 0;
     for (const [path, change] of byPath) {
-      const entry = await lookup(artifacts, head.treeHash, path).catch(
-        () => null,
-      );
+      // Null when nothing (or a file above it) is there; a tree storage
+      // cannot read is ore's failure, not a missing file.
+      const found = await lookup(artifacts, head.treeHash, path);
+      // A new file where a directory is: only if this commit deletes
+      // every file in it, which writing the tree checks.
+      const entry =
+        found !== null &&
+        found.mode === TREE_MODE &&
+        change.bytes !== null &&
+        change.sha === undefined
+          ? null
+          : found;
       if (entry !== null && !FILE_MODES.has(entry.mode))
         throw new HttpError(
           "unprocessable",
@@ -383,11 +397,12 @@ export const commitFiles: ApiHandler = async (context) => {
     try {
       rewritten = await replaceFiles(artifacts, head.treeHash, edits, true);
     } catch (error) {
-      // A directory in the way, or a file where a directory would go.
-      throw new HttpError(
-        "unprocessable",
-        error instanceof Error ? error.message : String(error),
-      );
+      // A directory in the way, or a file where a directory would go;
+      // anything else (a tree storage cannot read) is ore's failure.
+      const reason = error instanceof Error ? error.message : String(error);
+      if (/ is not a (regular file|directory)$/.test(reason))
+        throw new HttpError("unprocessable", reason);
+      throw error;
     }
     if (rewritten.tree === head.treeHash)
       throw new HttpError(

@@ -3724,7 +3724,13 @@ export const commitWorkspace = formRoute({
   // The text in JSON (escaped), percent-encoded.
   maxBytes: 3 * contents.MAX_COMMIT_BODY_BYTES,
   handler: contents.commitFiles,
-  refusal: (status) => (status === 409 ? "files-changed" : undefined),
+  // A file changed meanwhile; any other 409 (the branch moved while the
+  // commit was made) is the plain conflict, which a retry may pass.
+  refusal: (status, message) =>
+    status === 409 &&
+    / (was changed on|no longer exists on|already exists on) /.test(message)
+      ? "files-changed"
+      : undefined,
   body: (form) => {
     const message = (form.get("message") ?? "").trim();
     let changes: unknown = null;

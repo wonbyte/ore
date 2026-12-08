@@ -90,6 +90,26 @@ export async function replaceFiles(
     for (const entry of current) {
       const group = below.get(entry.name);
       if (here.has(entry.name)) {
+        // A directory every file of which goes in this same edit may
+        // become a file of that name.
+        if (
+          create &&
+          entry.mode === TREE_MODE &&
+          group !== undefined &&
+          here.get(entry.name) !== null
+        ) {
+          const oid = await rewrite(
+            entry.hash,
+            group,
+            `${prefix}${entry.name}/`,
+          );
+          if (oid !== null)
+            throw new Error(`${prefix}${entry.name} is not a regular file`);
+          dropped.push(`${prefix}${entry.name}`);
+          below.delete(entry.name);
+          // Left in `here`: created as a file below.
+          continue;
+        }
         if (!FILE_MODES.has(entry.mode))
           throw new Error(`${prefix}${entry.name} is not a regular file`);
         const blob = here.get(entry.name) ?? null;
