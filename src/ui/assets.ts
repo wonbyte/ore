@@ -31,10 +31,12 @@ export function isVersionedAsset(pathname: string): boolean {
   return VERSIONED.test(pathname);
 }
 
-// The file a versioned address names, from the static assets: kept a
-// year when it is the version deployed. Another version (a page from
-// before a deploy) gets the current file, but kept by no one, so nothing
-// caches today's bytes under yesterday's name.
+// The file a versioned address names, from the static assets, kept a year.
+// Only the version deployed is served: another (a page from before a
+// deploy, or one from a newer version that reached this older isolate
+// first) is not found, so a page never runs a bundle built for different
+// server state, and stays a plain server-rendered page instead. Not found
+// is cheap, too: no file is read for a made-up version.
 export async function serveVersionedAsset(
   request: Request,
   url: URL,
@@ -42,17 +44,21 @@ export async function serveVersionedAsset(
   version: string | null = stamped(),
 ): Promise<Response> {
   const match = VERSIONED.exec(url.pathname);
-  if (match === null || (request.method !== "GET" && request.method !== "HEAD"))
-    return new Response("Not found\n", { status: 404 });
+  if (
+    match === null ||
+    match[1] !== version ||
+    (request.method !== "GET" && request.method !== "HEAD")
+  )
+    return new Response("Not found\n", {
+      status: 404,
+      headers: { "cache-control": "no-store" },
+    });
   const file = await assets.fetch(new URL(`/ui/${match[2]}`, url.origin), {
     method: request.method,
   });
   if (!file.ok) return file;
   const headers = new Headers(file.headers);
-  headers.set(
-    "cache-control",
-    match[1] === version ? "public, max-age=31536000, immutable" : "no-store",
-  );
+  headers.set("cache-control", "public, max-age=31536000, immutable");
   headers.delete("etag");
   // semguard: -sandboxed-user-content -- ore's own bundle and stylesheet from its static assets, never repository or user bytes
   return new Response(request.method === "HEAD" ? null : file.body, {

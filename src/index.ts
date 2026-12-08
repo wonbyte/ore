@@ -132,9 +132,6 @@ export default {
     let route = "none";
     let limited: RateCheck | null = null;
     let refusedForRate = false;
-    // The UI's versioned files, as static assets are: before any limit.
-    if (isVersionedAsset(url.pathname))
-      return serveVersionedAsset(request, url, env.ASSETS);
     try {
       try {
         limited = await checkRateLimit(
@@ -158,7 +155,11 @@ export default {
         site === null && oci === null && git === null
           ? matchLfsRoute(url.pathname)
           : null;
-      if (site !== null) {
+      if (site === null && isVersionedAsset(url.pathname)) {
+        // The UI's bundle and stylesheet under their version (src/ui/assets.ts).
+        route = "asset";
+        response = await serveVersionedAsset(request, url, env.ASSETS);
+      } else if (site !== null) {
         route = "site";
         response = await serveSite(request, url, site.owner, {
           env,

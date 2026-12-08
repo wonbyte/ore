@@ -69,15 +69,24 @@ describe("versioned assets", () => {
     );
     expect(current.headers.get("content-type")).toBe("text/javascript");
     expect(await current.text()).toBe("console.log(1)");
-    // A page from before a deploy names the old version: today's file,
-    // cached by no one.
+    // A page from another deploy names another version: not found, and
+    // no file is read for it.
+    let reads = 0;
+    const counted = {
+      fetch: (input: RequestInfo | URL, init?: RequestInit) => {
+        reads++;
+        return assets.fetch(input as Request, init);
+      },
+    } as unknown as Fetcher;
     const stale = await serveVersionedAsset(
       get(path),
       new URL(`https://ore.test${path}`),
-      assets,
+      counted,
       "ffffffffffffffff",
     );
+    expect(stale.status).toBe(404);
     expect(stale.headers.get("cache-control")).toBe("no-store");
+    expect(reads).toBe(0);
     const head = await serveVersionedAsset(
       get(path, "HEAD"),
       new URL(`https://ore.test${path}`),
@@ -95,11 +104,12 @@ describe("versioned assets", () => {
     expect(post.status).toBe(404);
   });
 
-  it("is answered by the Worker from its static assets", async () => {
+  it("is answered by the Worker, as any route is", async () => {
     expect(env.ASSETS).toBeDefined();
+    // No version is deployed in tests, so every version is another one.
     const response = await call("GET", `/ui/v/${VERSION}/style.css`);
-    expect(response.status).toBe(200);
-    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.status).toBe(404);
+    expect(response.headers.get("x-request-id")).not.toBeNull();
   });
 
   it("is named by every page, with the bundle preloaded", async () => {

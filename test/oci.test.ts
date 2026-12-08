@@ -235,8 +235,10 @@ describe("container registry", () => {
     // One chunk at a time: an upload another request holds is busy.
     const busy = await v2("POST", `${name}/blobs/uploads/`, owner);
     const busyAt = busy.headers.get("location")!;
-    // The first request reads its body only once it holds the upload: the
-    // second is sent then, and the first finishes after it.
+    // The first request holds the upload while it reads its body: once
+    // the handler asks for a second chunk (it has the first, so it holds
+    // the upload), the second request is sent, and the first finishes
+    // after it. No chunk is pulled before it is asked for.
     let reading!: () => void;
     const holding = new Promise<void>((resolve) => (reading = resolve));
     let release!: () => void;
@@ -244,18 +246,20 @@ describe("container registry", () => {
     let sent = 0;
     const first = call("PATCH", busyAt, {
       headers: auth(owner),
-      rawBody: new ReadableStream({
-        async pull(controller) {
-          sent++;
-          if (sent === 1) {
-            reading();
-            controller.enqueue(new Uint8Array(10));
-          } else if (sent === 2) {
-            await released;
-            controller.enqueue(new Uint8Array(10));
-          } else controller.close();
+      rawBody: new ReadableStream(
+        {
+          async pull(controller) {
+            sent++;
+            if (sent === 1) controller.enqueue(new Uint8Array(10));
+            else if (sent === 2) {
+              reading();
+              await released;
+              controller.enqueue(new Uint8Array(10));
+            } else controller.close();
+          },
         },
-      }),
+        { highWaterMark: 0 },
+      ),
     });
     await holding;
     const second = await call("PATCH", busyAt, {
