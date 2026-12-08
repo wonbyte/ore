@@ -3,7 +3,11 @@
 // pipeline.ts so the unit tests can run them in Node.
 
 import type { RunnerOptions } from "@cloudflare/ci/worker";
-import type { CiStartRequest, CiStepSpec } from "../../src/ci/contract";
+import {
+  secretKey,
+  type CiStartRequest,
+  type CiStepSpec,
+} from "../../src/ci/contract";
 import { open, runSecretsContext } from "../../src/ci/sealed";
 import { OUTPUTS_ALLOWANCE_MS, outputsCommand } from "./outputs";
 
@@ -138,7 +142,7 @@ export function runnerOptions(
     spec.sourceControl !== true;
   if (live) env["ORE_LIVE_URL"] = liveUrl;
   for (const name of spec.secrets ?? []) {
-    const value = secrets[name];
+    const value = secrets[secretKey(spec.environment, name)];
     if (value === undefined)
       throw new Error(`step ${spec.name}: secret ${name} was not sent`);
     env[name] = value;

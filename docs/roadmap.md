@@ -120,6 +120,7 @@ ore was built in numbered steps; each row is one shipped piece.
 | 6cp  | CI: test halves split by measured time per file, the web UI built once per run, skipped when unchanged            | done  |
 | 6cq  | Scheduled CI runs: cron schedules in `.ore/ci.json` run the default branch, without secrets                       | done  |
 | 6cr  | CI inputs: values a run started by hand sets, given to every step as `INPUT_<NAME>`                               | done  |
+| 6cs  | Deployment environments: refs that may deploy, reviewers who approve, secrets of their own, deployment history    | done  |
 | 6ck  | Static sites: a public repository's branch folder served at `<owner>.wonbyte.dev/<repo>/`                         | done  |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)

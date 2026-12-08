@@ -371,6 +371,14 @@ export function auditText(org: string, entry: AuditEntry): string {
       return `published ${repo}'s site from ${detail}`;
     case "repo.site_removed":
       return `took down ${repo}'s site`;
+    case "repo.environment_set":
+      return `set up the environment ${detail} of ${repo}`;
+    case "repo.environment_removed":
+      return `removed the environment ${detail} of ${repo}`;
+    case "repo.deployment_approved":
+      return `approved a deployment of ${repo} to ${detail}`;
+    case "repo.deployment_rejected":
+      return `rejected a deployment of ${repo} to ${detail}`;
     default:
       return `${entry.action} ${entry.subject}`;
   }

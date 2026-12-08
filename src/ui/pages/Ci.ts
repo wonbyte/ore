@@ -173,6 +173,17 @@ export const CiRunsPage = Html.component({
       return h.section(
         repoHeader(h, owner, name, "ci", h.queries.repo),
         formError(h, h.props.error),
+        h.p.children(
+          h.a
+            .attr(
+              "href",
+              AppRoute.Environments.href({
+                params: { owner, name },
+                search: {},
+              }),
+            )
+            .children("Environments and deployments"),
+        ),
         session === null || !canWrite(h.queries.session, h.queries.repo)
           ? null
           : AsyncResult.match(h.queries.branches, {
@@ -243,23 +254,41 @@ export const CiRunsPage = Html.component({
                     h.li.key(run.id ?? `unstarted-${i}`).children(
                       statusBadge(h, run.status),
                       " ",
-                      run.id === null
-                        ? h.strong(shortRef(run.ref))
-                        : h.a
+                      // Held for a deployment's approval: its reviewers
+                      // decide on the environments page.
+                      run.waiting !== undefined
+                        ? h.a
                             .attr(
                               "href",
-                              AppRoute.CiRun.href({
-                                params: { owner, name, run: run.id },
+                              AppRoute.Environments.href({
+                                params: { owner, name },
                                 search: {},
                               }),
                             )
-                            .children(shortRef(run.ref)),
+                            .children(shortRef(run.ref))
+                        : run.id === null
+                          ? h.strong(shortRef(run.ref))
+                          : h.a
+                              .attr(
+                                "href",
+                                AppRoute.CiRun.href({
+                                  params: { owner, name, run: run.id },
+                                  search: {},
+                                }),
+                              )
+                              .children(shortRef(run.ref)),
                       h.p.class("muted").children(...runSummary(h, run)),
-                      run.error === undefined && run.failure === undefined
-                        ? null
-                        : h.p
+                      run.waiting !== undefined
+                        ? h.p
                             .class("muted")
-                            .children(run.error ?? run.failure ?? ""),
+                            .children(
+                              "Waiting for a reviewer to approve its deployment.",
+                            )
+                        : run.error === undefined && run.failure === undefined
+                          ? null
+                          : h.p
+                              .class("muted")
+                              .children(run.error ?? run.failure ?? ""),
                     ),
                   ),
                 ),

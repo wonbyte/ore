@@ -40,6 +40,11 @@ import {
   type OwnerRecord,
   type CiRunRecord,
   type CiSecretIndex,
+  type DeploymentRecord,
+  type EnvironmentConfig,
+  type EnvironmentIndex,
+  environmentOf,
+  isPendingDeployment,
   type GithubLink,
   type InviteRecord,
   type EmailSettings,
@@ -56,6 +61,10 @@ import {
   MAX_SSH_KEYS_PER_USER,
   type MirrorConfig,
   MAX_CI_SECRETS,
+  MAX_DEPLOYMENT_HISTORY_BYTES,
+  MAX_DEPLOYMENT_RECORDS,
+  MAX_ENVIRONMENT_SECRETS,
+  MAX_ENVIRONMENTS,
   MAX_OPEN_PULLS,
   type NumberCounter,
   type OpenPull,
@@ -2244,6 +2253,312 @@ export class Catalog {
         ],
       );
       return true;
+    });
+  }
+
+  // ---- deployment environments -------------------------------------------
+
+  async listEnvironments(repo: RepoRef): Promise<EnvironmentIndex> {
+    return (
+      parse<EnvironmentIndex>(await this.#db.get(keys.repoEnvironments(repo)))
+        ?.value ?? {}
+    );
+  }
+
+  // Creates or changes an environment's rules (its secrets are kept).
+  async putEnvironment(
+    repo: RepoRef,
+    name: string,
+    rules: Pick<EnvironmentConfig, "refs" | "reviewers" | "preventSelfReview">,
+    by: string,
+  ): Promise<EnvironmentConfig> {
+    return withRetry(RETRIES, async () => {
+      const metaKey = keys.repoHomeMeta(repo);
+      const indexKey = keys.repoEnvironments(repo);
+      const [rawMeta, rawIndex] = await Promise.all([
+        this.#db.get(metaKey),
+        this.#db.get(indexKey),
+      ]);
+      const meta = parse<RepoRecord>(rawMeta);
+      if (meta === null || meta.value.generation !== repo.generation)
+        throw new HttpError("not_found", "repository not found");
+      if (meta.value.archived !== undefined) throw archivedError();
+      const index = parse<EnvironmentIndex>(rawIndex);
+      const current = index?.value ?? {};
+      const existing = environmentOf(current, name);
+      if (
+        existing === undefined &&
+        Object.keys(current).length >= MAX_ENVIRONMENTS
+      )
+        throw new HttpError(
+          "unprocessable",
+          `a repository has at most ${MAX_ENVIRONMENTS} environments`,
+        );
+      const config: EnvironmentConfig = {
+        refs: [...rules.refs],
+        reviewers: [...rules.reviewers],
+        preventSelfReview: rules.preventSelfReview,
+        secrets: existing?.secrets ?? {},
+        updatedAt: new Date().toISOString(),
+        updatedBy: by,
+      };
+      await this.#db.commit(
+        [
+          { key: metaKey, version: meta.version },
+          { key: indexKey, version: index?.version ?? null },
+        ],
+        [
+          {
+            key: indexKey,
+            value: JSON.stringify({ ...current, [name]: config }),
+          },
+        ],
+      );
+      return config;
+    });
+  }
+
+  // Removes an environment and its secrets; false when it did not exist.
+  // Its deployments stay in the history.
+  async deleteEnvironment(repo: RepoRef, name: string): Promise<boolean> {
+    return withRetry(RETRIES, async () => {
+      const indexKey = keys.repoEnvironments(repo);
+      const index = parse<EnvironmentIndex>(await this.#db.get(indexKey));
+      const existing =
+        index === null ? undefined : environmentOf(index.value, name);
+      if (index === null || existing === undefined) return false;
+      const { [name]: _removed, ...rest } = index.value;
+      await this.#db.commit(
+        [{ key: indexKey, version: index.version }],
+        [
+          { key: indexKey, value: JSON.stringify(rest) },
+          ...Object.keys(existing.secrets).map((secret) => ({
+            key: keys.repoEnvironmentSecret(repo, name, secret),
+            delete: true as const,
+          })),
+        ],
+      );
+      return true;
+    });
+  }
+
+  // The sealed values of an environment's named secrets that exist.
+  async readEnvironmentSecrets(
+    repo: RepoRef,
+    environment: string,
+    names: readonly string[],
+  ): Promise<Map<string, Sealed>> {
+    const values = await Promise.all(
+      names.map(async (name) => {
+        const sealed = parse<Sealed>(
+          await this.#db.get(
+            keys.repoEnvironmentSecret(repo, environment, name),
+          ),
+        );
+        return [name, sealed?.value] as const;
+      }),
+    );
+    return new Map(
+      values.filter(
+        (entry): entry is readonly [string, Sealed] => entry[1] !== undefined,
+      ),
+    );
+  }
+
+  // Sets one of an environment's secrets, which must exist.
+  async putEnvironmentSecret(
+    repo: RepoRef,
+    environment: string,
+    name: string,
+    sealed: Sealed,
+    by: string,
+  ): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const metaKey = keys.repoHomeMeta(repo);
+      const indexKey = keys.repoEnvironments(repo);
+      const [rawMeta, rawIndex] = await Promise.all([
+        this.#db.get(metaKey),
+        this.#db.get(indexKey),
+      ]);
+      const meta = parse<RepoRecord>(rawMeta);
+      if (meta === null || meta.value.generation !== repo.generation)
+        throw new HttpError("not_found", "repository not found");
+      if (meta.value.archived !== undefined) throw archivedError();
+      const index = parse<EnvironmentIndex>(rawIndex);
+      const config =
+        index === null ? undefined : environmentOf(index.value, environment);
+      if (index === null || config === undefined)
+        throw new HttpError("not_found", "environment not found");
+      if (
+        config.secrets[name] === undefined &&
+        Object.keys(config.secrets).length >= MAX_ENVIRONMENT_SECRETS
+      )
+        throw new HttpError(
+          "unprocessable",
+          `an environment holds at most ${MAX_ENVIRONMENT_SECRETS} secrets`,
+        );
+      const next: EnvironmentConfig = {
+        ...config,
+        secrets: {
+          ...config.secrets,
+          [name]: { updatedAt: new Date().toISOString(), updatedBy: by },
+        },
+      };
+      await this.#db.commit(
+        [
+          { key: metaKey, version: meta.version },
+          { key: indexKey, version: index.version },
+        ],
+        [
+          {
+            key: indexKey,
+            value: JSON.stringify({ ...index.value, [environment]: next }),
+          },
+          {
+            key: keys.repoEnvironmentSecret(repo, environment, name),
+            value: JSON.stringify(sealed),
+          },
+        ],
+      );
+    });
+  }
+
+  // Removes one of an environment's secrets; false when it did not exist.
+  async deleteEnvironmentSecret(
+    repo: RepoRef,
+    environment: string,
+    name: string,
+  ): Promise<boolean> {
+    return withRetry(RETRIES, async () => {
+      const indexKey = keys.repoEnvironments(repo);
+      const index = parse<EnvironmentIndex>(await this.#db.get(indexKey));
+      const config =
+        index === null ? undefined : environmentOf(index.value, environment);
+      if (
+        index === null ||
+        config === undefined ||
+        config.secrets[name] === undefined
+      )
+        return false;
+      const { [name]: _removed, ...secrets } = config.secrets;
+      await this.#db.commit(
+        [{ key: indexKey, version: index.version }],
+        [
+          {
+            key: indexKey,
+            value: JSON.stringify({
+              ...index.value,
+              [environment]: { ...config, secrets },
+            }),
+          },
+          {
+            key: keys.repoEnvironmentSecret(repo, environment, name),
+            delete: true,
+          },
+        ],
+      );
+      return true;
+    });
+  }
+
+  async listDeployments(repo: RepoRef): Promise<DeploymentRecord[]> {
+    return (
+      parse<DeploymentRecord[]>(await this.#db.get(keys.repoDeployments(repo)))
+        ?.value ?? []
+    );
+  }
+
+  // Changes the deployment history: `change` gets it newest first and
+  // returns the next one, or null to leave it as it is. Kept to
+  // MAX_DEPLOYMENT_RECORDS and MAX_DEPLOYMENT_HISTORY_BYTES, dropping the
+  // oldest. Returns the history as written (or as found).
+  async updateDeployments(
+    repo: RepoRef,
+    change: (current: readonly DeploymentRecord[]) => DeploymentRecord[] | null,
+  ): Promise<DeploymentRecord[]> {
+    return withRetry(RETRIES, async () => {
+      const metaKey = keys.repoHomeMeta(repo);
+      const historyKey = keys.repoDeployments(repo);
+      const [rawMeta, rawHistory] = await Promise.all([
+        this.#db.get(metaKey),
+        this.#db.get(historyKey),
+      ]);
+      const meta = parse<RepoRecord>(rawMeta);
+      if (
+        meta === null ||
+        meta.value.state !== "active" ||
+        meta.value.generation !== repo.generation
+      )
+        throw new HttpError("not_found", "repository not found");
+      const history = parse<DeploymentRecord[]>(rawHistory);
+      const current = history?.value ?? [];
+      const changed = change(current);
+      if (changed === null) return current;
+      // The oldest settled entries go first; a pending one (a run held for
+      // approval) never does, so no group loses part of itself.
+      const next = [...changed];
+      const tooBig = () =>
+        next.length > MAX_DEPLOYMENT_RECORDS ||
+        byteLength(JSON.stringify(next)) > MAX_DEPLOYMENT_HISTORY_BYTES;
+      while (tooBig()) {
+        const oldest = next.findLastIndex(
+          (entry) => !isPendingDeployment(entry),
+        );
+        if (oldest === -1) break;
+        next.splice(oldest, 1);
+      }
+      await this.#db.commit(
+        [
+          { key: metaKey, version: meta.version },
+          { key: historyKey, version: history?.version ?? null },
+        ],
+        [{ key: historyKey, value: JSON.stringify(next) }],
+      );
+      return next;
+    });
+  }
+
+  // Puts `run` in place of the run held for deployment group `group`, or
+  // at the top when that entry has gone.
+  async replaceWaitingCiRun(
+    repo: RepoRef,
+    group: string,
+    run: CiRunRecord,
+  ): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const metaKey = keys.repoHomeMeta(repo);
+      const runsKey = keys.repoCiRuns(repo);
+      const [rawMeta, rawRuns] = await Promise.all([
+        this.#db.get(metaKey),
+        this.#db.get(runsKey),
+      ]);
+      const meta = parse<RepoRecord>(rawMeta);
+      const runs = parse<CiRunRecord[]>(rawRuns);
+      if (
+        meta === null ||
+        meta.value.state !== "active" ||
+        meta.value.generation !== repo.generation
+      )
+        return;
+      const existing = runs?.value ?? [];
+      const at = existing.findIndex((entry) => entry.waiting === group);
+      // A run ore-ci already had (recorded by another start of the same
+      // commit) is not listed twice: the waiting entry just goes.
+      const duplicate =
+        run.id !== null && existing.some((entry) => entry.id === run.id);
+      const next = duplicate
+        ? existing.filter((_, index) => index !== at)
+        : at === -1
+          ? trimRuns([run, ...existing])
+          : existing.map((entry, index) => (index === at ? run : entry));
+      if (duplicate && at === -1) return;
+      await this.#db.commit(
+        [
+          { key: metaKey, version: meta.version },
+          { key: runsKey, version: runs?.version ?? null },
+        ],
+        [{ key: runsKey, value: JSON.stringify(next) }],
+      );
     });
   }
 

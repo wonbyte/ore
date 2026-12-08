@@ -88,6 +88,23 @@ describe("a run's secrets", () => {
     ).toThrow(/MISSING was not sent/);
   });
 
+  it("come from the step's environment when it names one", () => {
+    const secrets = { TOKEN: "repo", "production/TOKEN": "prod" };
+    const step = {
+      name: "deploy",
+      run: "deploy",
+      timeoutMinutes: 5,
+      secrets: ["TOKEN"],
+    };
+    expect(runnerOptions(step, secrets).env).toMatchObject({ TOKEN: "repo" });
+    expect(
+      runnerOptions({ ...step, environment: "production" }, secrets).env,
+    ).toMatchObject({ TOKEN: "prod" });
+    expect(() =>
+      runnerOptions({ ...step, environment: "staging" }, secrets),
+    ).toThrow(/TOKEN was not sent/);
+  });
+
   it("give source credentials only to steps that ask for them", () => {
     expect(
       runnerOptions({

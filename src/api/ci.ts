@@ -72,6 +72,7 @@ export const listRuns: ApiHandler = async (context) => {
   }
   return json({
     runs: records.map((record) => {
+      if (record.waiting !== undefined) return { ...record, status: "waiting" };
       if (record.id === null) return { ...record, status: "not_started" };
       const summary = statuses.get(record.id);
       return {
@@ -197,6 +198,8 @@ export const startRunForRef: ApiHandler = async (context) => {
   );
   switch (outcome.kind) {
     case "started":
+    // Held for a deployment's approval: accepted, not yet running.
+    case "waiting":
       return json(outcome.record, 202);
     case "existing":
       return json(outcome.record, 200);
@@ -279,6 +282,18 @@ export const pipelineInputs: ApiHandler = async (context) => {
 export const rerun: ApiHandler = async (context) => {
   const { repo } = await loadRepo(context, "write");
   const record = await ownedRun(context, repo);
+  // ore-ci would replay what it was sent, sealed secrets included: a
+  // deployment runs again only through a new run, which its environments'
+  // rules and reviewers decide on and the history records.
+  if (
+    (await context.catalog.listDeployments(repo)).some(
+      (entry) => entry.run === record.id,
+    )
+  )
+    throw new HttpError(
+      "unprocessable",
+      "a run that deploys to an environment is not re-run: start a new run, which its environments' reviewers approve",
+    );
   await client(context).restart(record.id);
   context.logger.info("ci.run_restarted", {
     owner: repo.owner,
@@ -290,7 +305,7 @@ export const rerun: ApiHandler = async (context) => {
 
 // ---- secrets ----------------------------------------------------------------
 
-function secretParam(context: ApiContext): string {
+export function secretParam(context: ApiContext): string {
   const name = param(context, "secret");
   if (!isValidSecretName(name))
     throw new HttpError(
@@ -364,7 +379,7 @@ export const putSecret: ApiHandler = async (context) => {
 
 // The plaintext of a stored secret, or null when it cannot be opened (it
 // was sealed under an earlier CI_SECRETS_KEY): then it is simply replaced.
-async function openOrNull(
+export async function openOrNull(
   context: ApiContext,
   sealed: Sealed,
   additionalData: string,

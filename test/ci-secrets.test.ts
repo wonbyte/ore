@@ -428,7 +428,7 @@ describe("secrets in runs", () => {
       id: null,
       status: "not_started",
       error:
-        "steps use secrets (DEPLOY_TOKEN), which only runs for refs that a rule restricts to admins receive",
+        "steps use secrets (DEPLOY_TOKEN), which only runs for refs that a rule restricts to admins receive, or, from an environment, runs a reviewer approved",
     });
     expect(await started(head.oid)).toEqual([]);
   });

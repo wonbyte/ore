@@ -43,6 +43,11 @@ export async function runId(
     ...(step.env === undefined
       ? []
       : [Object.entries(step.env).sort(([a], [b]) => (a < b ? -1 : 1))]),
+    // An object, unlike the arrays before it, so it is told apart from
+    // them.
+    ...(step.environment === undefined
+      ? []
+      : [{ environment: step.environment }]),
   ]);
   const digest = await crypto.subtle.digest(
     "SHA-256",

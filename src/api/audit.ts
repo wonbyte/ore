@@ -61,6 +61,10 @@ const ACTIONS: readonly AuditAction[] = [
   "repo.deploy_key_removed",
   "repo.site_set",
   "repo.site_removed",
+  "repo.environment_set",
+  "repo.environment_removed",
+  "repo.deployment_approved",
+  "repo.deployment_rejected",
 ];
 const GROUPS = ["org", "member", "team", "repo"];
 
