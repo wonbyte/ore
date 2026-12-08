@@ -37,6 +37,7 @@ import { handleGit, matchGitRoute } from "./git/proxy";
 import { errorResponse, requestIdFrom, withHeader } from "./http";
 import { requestLogger, type RequestLogger } from "./log";
 import { isPagePath, pageHeaders, renderPage } from "./ui/render";
+import { isVersionedAsset, serveVersionedAsset } from "./ui/assets";
 import { handleConnect } from "./ssh/container";
 import { siteOwner } from "./sites/host";
 import { serveSite } from "./sites/serve";
@@ -131,6 +132,9 @@ export default {
     let route = "none";
     let limited: RateCheck | null = null;
     let refusedForRate = false;
+    // The UI's versioned files, as static assets are: before any limit.
+    if (isVersionedAsset(url.pathname))
+      return serveVersionedAsset(request, url, env.ASSETS);
     try {
       try {
         limited = await checkRateLimit(

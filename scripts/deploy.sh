@@ -124,10 +124,14 @@ else
   echo "deploy: --ore-only, leaving ore-ci as it is"
 fi
 
-# The web UI's browser bundle ships as static assets with the Worker.
+# The web UI's browser bundle ships as static assets with the Worker,
+# named by a hash of its bytes so browsers keep it until it changes
+# (src/ui/assets.ts).
 npm run --silent build:ui
+asset_version="$(cat public/ui/client.js public/ui/style.css | sha256sum | cut -c1-16)"
 
 # Always `wrangler deploy`: the configuration declares the Durable Object
 # class in `exports`, which `wrangler versions upload` and gradual rollouts
 # reject.
-npx wrangler deploy --env "${environment}" --secrets-file "${secrets_file}"
+npx wrangler deploy --env "${environment}" --secrets-file "${secrets_file}" \
+  --define "ASSET_VERSION:'${asset_version}'"

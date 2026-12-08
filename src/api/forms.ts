@@ -21,6 +21,7 @@ import { ARCHIVED_REASON, HttpError, isHttpError } from "../errors";
 import { json } from "../http";
 import { editedDigest, rulesDigest } from "../ui/digest";
 import { pageHeaders } from "../ui/render";
+import { assetPath } from "../ui/assets";
 import { CI_RUN_ID, CI_SECRET_NAME } from "../ci/contract";
 import { isValidBranchName, isValidTagName } from "../git/refs";
 import * as ci from "./ci";
@@ -2200,7 +2201,7 @@ function tokenPage(
 <meta name="referrer" content="no-referrer">
 <title>${title}</title>
 <link rel="icon" href="/ui/logo.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/ui/style.css">
+<link rel="stylesheet" href="${assetPath("style.css")}">
 </head>
 <body>
 <main><section class="narrow">

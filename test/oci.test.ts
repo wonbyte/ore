@@ -235,23 +235,35 @@ describe("container registry", () => {
     // One chunk at a time: an upload another request holds is busy.
     const busy = await v2("POST", `${name}/blobs/uploads/`, owner);
     const busyAt = busy.headers.get("location")!;
+    // The first request reads its body only once it holds the upload: the
+    // second is sent then, and the first finishes after it.
+    let reading!: () => void;
+    const holding = new Promise<void>((resolve) => (reading = resolve));
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let sent = 0;
     const first = call("PATCH", busyAt, {
       headers: auth(owner),
       rawBody: new ReadableStream({
-        async start(controller) {
-          controller.enqueue(new Uint8Array(10));
-          await new Promise((resolve) => setTimeout(resolve, 200));
-          controller.enqueue(new Uint8Array(10));
-          controller.close();
+        async pull(controller) {
+          sent++;
+          if (sent === 1) {
+            reading();
+            controller.enqueue(new Uint8Array(10));
+          } else if (sent === 2) {
+            await released;
+            controller.enqueue(new Uint8Array(10));
+          } else controller.close();
         },
       }),
     });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await holding;
     const second = await call("PATCH", busyAt, {
       headers: auth(owner),
       rawBody: new Uint8Array(5),
     });
     expect(second.status).toBe(409);
+    release();
     expect((await first).status).toBe(202);
     const after = await call("GET", busyAt, { headers: auth(owner) });
     expect(after.headers.get("range")).toBe("0-19");

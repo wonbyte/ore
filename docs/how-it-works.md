@@ -1505,6 +1505,27 @@ The browser bundle is built by `npm run build:ui` (Vite, `ui/`) into
 `public/ui/`, which Workers static assets serve; `check`, `test`, `dev`,
 `scripts/deploy.sh` and `scripts/e2e.sh` build it first.
 
+Speed is held three ways (src/ui/assets.ts, `ui/budget.json`):
+
+- **Assets cached until they change.** `scripts/deploy.sh` stamps a hash
+  of the bundle and stylesheet into the Worker (`wrangler deploy
+--define ASSET_VERSION`), and pages name them as
+  `/ui/v/<hash>/client.js` and `/ui/v/<hash>/style.css`, which the
+  Worker answers from its static assets (the `ASSETS` binding) with a
+  year's `immutable` caching: a returning browser loads a page with no
+  asset requests at all, and the bundle is preloaded. A page from before
+  a deploy names the old hash and gets today's file, cached by no one.
+  Without the stamp (dev and tests) pages name the plain files, which
+  browsers check on each load.
+- **Data loaded before the click.** Hovering, focusing or touching a
+  link to a repository's tree, a file, the issue and pull request lists,
+  an issue, a pull request or a commit fetches that page's queries
+  (`Router.prefetch` in src/ui/App.ts, at most once per page per 30
+  seconds), so following it shows the page from data already in hand.
+- **A size budget.** `npm test` checks the built bundle and stylesheet,
+  gzipped, against `ui/budget.json` (`npm run budget`) and fails over
+  it; a limit is raised only on purpose, in its own commit.
+
 ## Event feed
 
 Everything that happens in a repository is also an event in its feed:
