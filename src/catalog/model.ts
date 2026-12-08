@@ -713,7 +713,8 @@ export const MAX_GITHUB_IMPORTS = 20;
 // Known vulnerabilities in a repository's npm dependencies, from its
 // package-lock.json on the default branch and the OSV database
 // (src/security/dependencies.ts).
-export type AlertSeverity = "critical" | "high" | "moderate" | "low" | "unknown";
+export type AlertSeverity =
+  "critical" | "high" | "moderate" | "low" | "unknown";
 
 export interface DependencyAlert {
   // The advisory: a GHSA id where OSV has one, else OSV's own.
