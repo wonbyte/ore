@@ -28,7 +28,8 @@ host of `wonbyte.dev`. Three pieces make that, besides the
    A route outranks a Custom Domain on the same host, and the more
    specific pattern wins, so these keep each host with its own Worker
    (ore's own host stays on its Custom Domain). **A new subdomain served
-   by anything else needs one too**, or ore answers it as a site (404).
+   by anything else needs one too**, made before the record or Worker that
+   serves it, or ore answers it as a site that does not exist (404).
 3. A proxied wildcard DNS record `*` (AAAA `100::`), so hosts without a
    record of their own reach the route. Hosts with their own records
    (`ssh` on Spectrum, the mail records) keep them. The zone's

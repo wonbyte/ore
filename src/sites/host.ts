@@ -47,13 +47,22 @@ export function siteUrl(env: Env, repo: RepoRecord): string | null {
     : `https://${host}/${encodeURIComponent(repo.name)}/`;
 }
 
-// The owner a request's host is the site host of, or null when it is not
-// a site host.
-export function siteOwner(url: URL, env: Env): string | null {
+// Whether a request's host is a static-site host, and whose: null when it
+// is ore's own host or outside the domain, else { owner }, with a null
+// owner for a host under the domain that is no one's site (a reserved
+// name, or not one DNS label). Such a host is answered as a site that
+// does not exist, never by ore's own routes: every host of the domain
+// reaches ore through the wildcard route.
+export function siteOwner(
+  url: URL,
+  env: Env,
+): { readonly owner: string | null } | null {
   const domain = sitesDomain(env);
   if (domain === null) return null;
-  const host = url.hostname.toLowerCase();
-  if (!host.endsWith(`.${domain}`)) return null;
-  const label = host.slice(0, -domain.length - 1);
-  return siteLabelFor(env, label);
+  // "alice.wonbyte.dev." is the same host as "alice.wonbyte.dev".
+  const host = url.hostname.toLowerCase().replace(/\.$/, "");
+  if (host === new URL(env.PUBLIC_URL).hostname) return null;
+  if (host !== domain && !host.endsWith(`.${domain}`)) return null;
+  if (host === domain) return { owner: null };
+  return { owner: siteLabelFor(env, host.slice(0, -domain.length - 1)) };
 }

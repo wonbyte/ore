@@ -132,7 +132,12 @@ export default {
     let refusedForRate = false;
     try {
       try {
-        limited = await checkRateLimit(request, url, env);
+        limited = await checkRateLimit(
+          request,
+          url,
+          env,
+          siteOwner(url, env) !== null,
+        );
       } catch (error) {
         refusedForRate = true;
         throw error;
@@ -145,7 +150,7 @@ export default {
         site === null && git === null ? matchLfsRoute(url.pathname) : null;
       if (site !== null) {
         route = "site";
-        response = await serveSite(request, url, site, {
+        response = await serveSite(request, url, site.owner, {
           env,
           ctx,
           catalog,

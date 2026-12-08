@@ -164,6 +164,14 @@ describe("static sites", () => {
     expect(
       (await site(host, `/${repo}/app.js`, { "if-none-match": etag })).status,
     ).toBe(304);
+    // Weakened by compression on the way, and in a list: the same blob.
+    expect(
+      (
+        await site(host, `/${repo}/app.js`, {
+          "if-none-match": `"other", W/${etag}`,
+        })
+      ).status,
+    ).toBe(304);
     // Outside the folder, or missing: the site's 404 page.
     const missing = await site(host, `/${repo}/README.md`);
     expect(missing.status).toBe(404);
@@ -177,6 +185,20 @@ describe("static sites", () => {
     });
     expect(api.status).toBe(404);
     expect(await api.text()).not.toContain(owner.login);
+
+    // A host of the domain that is no one's site is not ore either.
+    for (const other of [
+      "api.sites.test",
+      "a_b.sites.test",
+      "sites.test",
+      `${host}.`,
+    ]) {
+      const answer = await site(other, "/login");
+      expect(answer.status).toBe(404);
+      expect(await answer.text()).toBe("Not found\n");
+    }
+    // The trailing-dot form of a site host is that site.
+    expect((await site(`${host}.`, `/${repo}/`)).status).toBe(200);
 
     // The repository's view links its site.
     const repoView = (await (
@@ -302,5 +324,20 @@ describe("static sites", () => {
     const page = await settings();
     expect(page).toContain(`href="https://${host}/${repo}/"`);
     expect(page).toContain("Take the site down");
+
+    // Archived, the site stays up, and can still be taken down.
+    await call("PUT", `/api/repos/${owner.login}/${repo}/archive`, {
+      token: owner.token,
+    });
+    expect(await (await site(host, `/${repo}/`)).text()).toBe("now");
+    expect((await setSite(owner, repo, { branch: "main" })).status).toBe(403);
+    expect(
+      (
+        await call("DELETE", `/api/repos/${owner.login}/${repo}/site`, {
+          token: owner.token,
+        })
+      ).status,
+    ).toBe(204);
+    expect((await site(host, `/${repo}/`)).status).toBe(404);
   });
 });

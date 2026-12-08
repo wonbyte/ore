@@ -44,8 +44,11 @@ export const getSite: ApiHandler = async (context) => {
 async function change(
   context: ApiContext,
   next: (login: string) => RepoSite | null,
+  removing = false,
 ): Promise<RepoRecord> {
-  const { repo, principal } = await loadRepo(context, "admin");
+  // Taking a site down works on an archived repository, whose site stays
+  // up otherwise; publishing one is a change it does not take.
+  const { repo, principal } = await loadRepo(context, "admin", false, removing);
   if (principal === null) throw new HttpError("unauthorized", "sign in");
   const login = principal.user.login;
   const site = next(login);
@@ -104,6 +107,6 @@ export const setSite: ApiHandler = async (context) => {
 
 // DELETE /api/repos/:owner/:name/site
 export const deleteSite: ApiHandler = async (context) => {
-  await change(context, () => null);
+  await change(context, () => null, true);
   return noContent();
 };

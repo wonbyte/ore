@@ -14,7 +14,7 @@
 
 import { artifactsErrorCode } from "../artifacts/errors";
 import type { Catalog } from "../catalog/catalog";
-import type { RepoRecord, RepoSite } from "../catalog/model";
+import { isValidName, type RepoRecord, type RepoSite } from "../catalog/model";
 import { HttpError } from "../errors";
 import { entryType, walk } from "../api/browse";
 import type { ApiContext } from "../api/handlers";
@@ -130,24 +130,38 @@ function segments(pathname: string): string[] | null {
   return out;
 }
 
+// Whether a revalidation names this blob: If-None-Match is a list, and
+// compared weakly (RFC 9110, 13.1.2), as Cloudflare weakens an ETag when it
+// compresses a response.
+function matches(request: Request, oid: string): boolean {
+  const header = request.headers.get("if-none-match");
+  if (header === null) return false;
+  return header
+    .split(",")
+    .map((tag) => tag.trim().replace(/^W\//, ""))
+    .some((tag) => tag === "*" || tag === `"${oid}"`);
+}
+
 // Answers a request to a site host.
 export async function serveSite(
   request: Request,
   url: URL,
-  owner: string,
+  // Null for a host under the domain that is no one's site.
+  owner: string | null,
   services: Services,
 ): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD")
     return plain(405, "Method not allowed\n", { allow: "GET, HEAD" });
   const parts = segments(url.pathname);
-  if (parts === null) return plain(404, "Not found\n");
+  if (parts === null || owner === null) return plain(404, "Not found\n");
   const domain = sitesDomain(services.env)!;
   const { catalog } = services;
   const context: ApiContext = { ...services, request, url, params: {} };
 
   // A repository's own site wins over a root site's folder of that name.
   const first = parts[0];
-  if (first !== undefined) {
+  if (first !== undefined && isValidName(first)) {
+    // semguard: -repo-access-checked -- a site is public by definition: serving() refuses any repository that is not public, active and the host's owner's, and nothing else of it is read
     const repo = await catalog.getRepo(owner, first);
     if (serving(repo, owner) && repo.name !== `${owner}.${domain}`) {
       const rest = parts.slice(1);
@@ -160,6 +174,7 @@ export async function serveSite(
       return serveFile(context, repo, rest, trailing, url);
     }
   }
+  // semguard: -repo-access-checked -- as above: only a public repository's site is served
   const root = await catalog.getRepo(owner, `${owner}.${domain}`);
   if (serving(root, owner) && root.name === `${owner}.${domain}`)
     return serveFile(context, root, parts, url.pathname.endsWith("/"), url);
@@ -211,7 +226,7 @@ async function serveFile(
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
     });
-    if (status === 200 && context.request.headers.get("if-none-match") === etag)
+    if (status === 200 && matches(context.request, found.oid))
       return new Response(null, { status: 304, headers });
     let blob: Blob | null;
     try {
@@ -231,6 +246,7 @@ async function serveFile(
     if (blob.size > MAX_SITE_FILE_BYTES)
       return plain(413, "This file is too large to serve\n");
     headers.set("content-length", String(blob.size));
+    // semguard: -sandboxed-user-content -- a site's pages are meant to run as pages, on the owner's own host: a different origin from ore's, which answers none of ore's routes and reads no credentials (the file's comment says what ore keeps out of a sibling host's reach)
     return new Response(
       context.request.method === "HEAD" ? null : blob.stream(),
       {

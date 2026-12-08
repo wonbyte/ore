@@ -1755,7 +1755,9 @@ the API, every write needs a CSRF token or ore's own origin, and ore
 sends no CORS headers. An owner whose name is not one DNS label (it
 holds `.` or `_`), or is one the domain keeps for its other services
 (`www`, `git`, `db`, `docs`, `ssh`, `mail`, `api`, `status`), has no
-site host. Sites are off unless `SITES_DOMAIN` is set; production serves
+site host; such a host, like any other of the domain, answers 404 and
+never ore's own routes. Site requests have their own per-address rate
+counter, apart from ore's. Sites are off unless `SITES_DOMAIN` is set; production serves
 them behind a proxied wildcard DNS record and the `*.wonbyte.dev/*`
 route (docs/runbook.md, "Static sites").
 

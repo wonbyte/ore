@@ -2119,9 +2119,22 @@ function fromBase64Url(text: string): Uint8Array {
   return Uint8Array.from(plain, (c) => c.charCodeAt(0));
 }
 
+// Over https a "__Host-" cookie, which no other host of the domain (a
+// static site's, src/sites/serve.ts) can set or shadow; that prefix
+// requires Path=/, and the cookie lives only minutes and is sealed to the
+// session either way. Over plain http (local development) it keeps to
+// its page.
+function flashName(url: URL, name: string): string {
+  return url.protocol === "https:" ? `__Host-${name}` : name;
+}
+
+function flashScope(url: URL, path: string): string {
+  return url.protocol === "https:" ? "Path=/" : `Path=${path}`;
+}
+
 function flashCookie(url: URL, value: string, maxAge: number): string {
   const secure = url.protocol === "https:" ? "; Secure" : "";
-  return `${NEW_TOKEN_COOKIE}=${value}; Path=${NEW_TOKEN_PATH}; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
+  return `${flashName(url, NEW_TOKEN_COOKIE)}=${value}; ${flashScope(url, NEW_TOKEN_PATH)}; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
 }
 
 // A sealed "minted" secret that is an invitation link, not a token.
@@ -2231,7 +2244,10 @@ export const showNewToken: ApiHandler = async (context) => {
     response.headers.set("set-cookie", cleared);
     return response;
   }
-  const value = readCookie(context.request, NEW_TOKEN_COOKIE);
+  const value = readCookie(
+    context.request,
+    flashName(context.url, NEW_TOKEN_COOKIE),
+  );
   const minted =
     value === null
       ? null
@@ -2525,7 +2541,7 @@ const RECOVERY_COOKIE = "ore_recovery";
 
 function recoveryCookie(url: URL, value: string, maxAge: number): string {
   const secure = url.protocol === "https:" ? "; Secure" : "";
-  return `${RECOVERY_COOKIE}=${value}; Path=${RECOVERY_PATH}; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
+  return `${flashName(url, RECOVERY_COOKIE)}=${value}; ${flashScope(url, RECOVERY_PATH)}; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
 }
 
 async function sealCodes(
@@ -2604,7 +2620,10 @@ export const showRecoveryCodes: ApiHandler = async (context) => {
     response.headers.set("set-cookie", cleared);
     return response;
   }
-  const value = readCookie(context.request, RECOVERY_COOKIE);
+  const value = readCookie(
+    context.request,
+    flashName(context.url, RECOVERY_COOKIE),
+  );
   const codes =
     value === null
       ? null
