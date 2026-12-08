@@ -1249,6 +1249,35 @@ what the caller may read now (40 a page). `repo:<owner>/<name>` and
 `owner:<name>` narrow it. The `/search` page's Code tab shows it, the
 match marked in each line.
 
+## Code navigation
+
+In a file's view, each function and type name the highlighter marks is a
+link: it opens a panel above the file listing where that name is
+defined and where else it is used, each a link to its line.
+
+`GET /api/repos/:owner/:name/symbols?name=&ref=` answers it from the
+code index (`src/search/symbols.ts`), so it covers the commit the index
+holds: the default branch's latest, or any ref naming that same commit.
+It asks the index for the files holding the name (at most 500, in path
+order), then reads each line where the name stands as a whole word,
+case kept. A line is a definition when its shape in the file's language
+says so: `function name(`, `class name`, `const name =`, a method's
+`name(...) {` for TypeScript and JavaScript; `def name(`, `class name`
+and a top-level `name =` for Python; `func name(`, `func (r T) name(`,
+`type name` and `var`/`const` for Go; `fn`, `struct`, `enum`, `trait`,
+`type`, `mod`, `const`, `static` and `macro_rules!` for Rust; and a
+generic `function|def|class|struct|... name` elsewhere. Every other line
+is a use. At most 50 definitions and 200 uses are listed (20 per file),
+and `truncated` says when more were found.
+
+This is navigation by name, not by type: two things with one name show
+as each other's definitions, and a use shaped like a definition shows as
+one. A ref whose commit the index does not hold (another branch, an
+older commit, or the default branch while the index catches up) answers
+`indexed: false` with nothing found, and the panel offers a code search
+for the name instead. Names of one or two characters are not navigated:
+the index finds only texts of three or more.
+
 ## Search across ore
 
 The header's search box (`s` focuses it) opens `/search`, which finds

@@ -2770,6 +2770,87 @@ a.counter:hover {
 .tok-function {
   color: var(--tok-function);
 }
+/* Code navigation: a function or type name that shows where it is
+   defined and used. Plain until hovered, so the code still reads as
+   code. */
+a.sym {
+  text-decoration: none;
+  border-radius: 3px;
+}
+a.sym:hover,
+a.sym:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  background: var(--hover);
+}
+.symbols {
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem 0.25rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.symbols-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.symbols-head h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+.symbols h3 {
+  margin: 0.75rem 0 0.25rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.symbols-close {
+  font-size: 1.25rem;
+  line-height: 1;
+  color: var(--muted);
+  text-decoration: none;
+  padding: 0 0.25rem;
+}
+.symbols-close:hover {
+  color: var(--fg);
+}
+.symbol-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 18rem;
+  overflow-y: auto;
+}
+.symbol-list li {
+  padding: 0.25rem 0;
+  border-top: 1px solid var(--line-soft);
+  min-width: 0;
+}
+.symbol-list li:first-child {
+  border-top: 0;
+}
+.symbol-path {
+  font-family: var(--mono);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+.symbol-line {
+  font-family: var(--mono);
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.symbol-text {
+  display: block;
+  font-size: 0.8rem;
+  color: var(--muted);
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.symbols-note {
+  font-size: 0.8rem;
+}
 .tok-tag {
   color: var(--tok-tag);
 }

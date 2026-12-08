@@ -9,6 +9,7 @@ import { Query } from "effect/ui";
 import {
   ApiError,
   AuthProviders,
+  Symbols,
   Invites,
   AdminStatus,
   AdminUsers,
@@ -520,6 +521,31 @@ export class GetBlame extends Query.Service<GetBlame>()("ore/GetBlame", {
       const ore = yield* Ore;
       return ({ owner, name, ref, path }) =>
         ore.get(`${repoPath(owner, name)}/blame${query({ ref, path })}`, Blame);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+export class RepoSymbols extends Query.Service<RepoSymbols>()(
+  "ore/RepoSymbols",
+  {
+    args: {
+      ...RepoArgs,
+      symbol: Schema.String,
+      ref: Schema.optional(Schema.String),
+    },
+    success: Symbols,
+    error: ApiError,
+    staleTime: "30 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, symbol, ref }) =>
+        ore.get(
+          `${repoPath(owner, name)}/symbols${query({ name: symbol, ref })}`,
+          Symbols,
+        );
     }),
   ).pipe(Layer.provide(Ore.layer));
 }
