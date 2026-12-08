@@ -14,7 +14,7 @@ development.
 npm ci
 npm run check                    # types, formatting, tests and security rules
 cp .dev.vars.example .dev.vars   # local secrets, ignored by git
-npm run build:ui                 # the web UI's browser bundle
+npm run build:ui:cached          # the web UI's browser bundle, when changed
 npx wrangler dev -c wrangler.jsonc -c ../stratadb/wrangler.jsonc
 ```
 
@@ -212,6 +212,23 @@ ore-ci keeps deploying from GitHub Actions. The runner image
 (`ci/Dockerfile`) adds Node.js 26 to Cloudflare's Sandbox image, which
 ships Node.js 22; step commands run with it first on `PATH`, while the
 Sandbox's own processes keep the base image's Node.js.
+
+The halves are split by time, not by file count (`test/sequencer.ts`,
+used for `--shard` runs only): `test/durations.json` records how long
+each test file takes, setup included, and each file goes, longest first,
+to the half with less time so far. A new test file counts as the median
+until the record is refreshed with `npm run test:durations`, which runs
+the whole suite and rewrites it when the suite passes; do that when a
+half runs noticeably longer than the other.
+
+The web UI bundle is built once per run. `npm run build:ui:cached`
+(`scripts/build-ui.mjs`) skips Vite when `public/ui/client.js` was built
+from the same inputs (`ui/`, `src/`, the manifests, `tsconfig.json`, the
+script itself and the Node version; their hash is kept in
+`node_modules/.cache/`). `e2e` builds it, and the test halves start from
+`e2e`'s workspace and find it up to date. `npm test`, `npm run dev` and
+`scripts/e2e.sh` use the cached build; `npm run build:ui` and
+`scripts/deploy.sh` always build.
 
 The deploy step holds every production secret of the ore Worker, the
 catalog token and `CI_SECRETS_KEY` included, so it can read any

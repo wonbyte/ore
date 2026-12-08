@@ -46,7 +46,9 @@ describe("ore's own .ore/ci.json", () => {
     // as the whole suite did.
     for (const shard of ["1", "2"]) {
       const test = main.get(`test-${shard}`);
-      expect(test?.needs).toEqual(["check", "e2e"]);
+      // From e2e's workspace: it built the web UI, which the halves'
+      // `npm test` then finds up to date (scripts/build-ui.mjs).
+      expect(test?.needs).toEqual(["e2e", "check"]);
       expect(test?.env).toEqual({ MATRIX_SHARD: shard });
       expect(test?.run).toBe("npm test -- --shard=$MATRIX_SHARD/2");
     }

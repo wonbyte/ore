@@ -80,7 +80,7 @@ say "starting wrangler dev on port ${port}"
 # to a temporary copy of the project so the checkout stays clean.
 ore_dir="${work}/ore"
 mkdir -p "${ore_dir}"
-npm run --silent build:ui
+npm run --silent build:ui:cached
 cp -r "$(pwd)/src" "$(pwd)/public" "$(pwd)/wrangler.jsonc" "$(pwd)/package.json" "$(pwd)/worker-configuration.d.ts" "${ore_dir}/"
 ln -s "$(pwd)/node_modules" "${ore_dir}/node_modules"
 cp "${ore_vars}" "${ore_dir}/.dev.vars"

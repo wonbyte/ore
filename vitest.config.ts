@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { defineConfig, type Plugin } from "vitest/config";
 import { FakeCi } from "./test/helpers/fake-ci.ts";
 import { FakeStrataDb } from "./test/helpers/fake-stratadb.ts";
+import DurationSequencer from "./test/sequencer.ts";
 
 // Tests run inside workerd (the real Workers runtime) through the Cloudflare
 // Vitest plugin: the Artifacts local simulator, the Durable Object and the
@@ -73,5 +74,10 @@ export default defineConfig({
     // 60 seconds: the suite also runs in ore's own CI containers, where a
     // push of 900 refs took longer than 30 on half a vCPU.
     testTimeout: 60_000,
+    // --shard splits by each file's measured time (test/durations.json).
+    // Only then: a sequencer of its own turns off --sequence.shuffle.
+    ...(process.argv.some((arg) => arg.startsWith("--shard"))
+      ? { sequence: { sequencer: DurationSequencer } }
+      : {}),
   },
 });
