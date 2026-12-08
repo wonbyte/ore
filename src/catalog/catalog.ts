@@ -46,6 +46,9 @@ import {
   type SshKeyClaim,
   type DeployKeyRecord,
   type NpmPackageRecord,
+  type OciImageRecord,
+  type OciUploadRecord,
+  MAX_REPO_IMAGES,
   MAX_DEPLOY_KEYS,
   type SshKeyRecord,
   MAX_SSH_KEYS_PER_USER,
@@ -3889,6 +3892,92 @@ export class Catalog {
         writeOptions(current),
       );
     });
+  }
+
+  // ---- container images ------------------------------------------------------
+
+  async listRepoImages(repo: RepoRef): Promise<string[]> {
+    return (
+      parse<string[]>(await this.#db.get(keys.repoImages(repo)))?.value ?? []
+    );
+  }
+
+  async getImage(repo: RepoRef, image: string): Promise<OciImageRecord | null> {
+    return (
+      parse<OciImageRecord>(await this.#db.get(keys.repoImage(repo, image)))
+        ?.value ?? null
+    );
+  }
+
+  // Changes an image's record (null for a new one), listing a new image
+  // first; `change` may throw an HttpError to refuse, or answer null to
+  // drop the image.
+  async updateImage(
+    repo: RepoRef,
+    image: string,
+    change: (current: OciImageRecord | null) => OciImageRecord | null,
+  ): Promise<OciImageRecord | null> {
+    return withRetry(RETRIES, async () => {
+      const key = keys.repoImage(repo, image);
+      const current = parse<OciImageRecord>(await this.#db.get(key));
+      const next = change(current?.value ?? null);
+      if (next === (current?.value ?? null)) return next;
+      if (next === null) {
+        await this.#db.delete(key, { ifMatch: current!.version });
+        await this.#setRepoImage(repo, image, false);
+        return null;
+      }
+      if (current === null) await this.#setRepoImage(repo, image, true);
+      await this.#db.put(key, JSON.stringify(next), writeOptions(current));
+      return next;
+    });
+  }
+
+  async #setRepoImage(
+    repo: RepoRef,
+    image: string,
+    listed: boolean,
+  ): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const key = keys.repoImages(repo);
+      const current = parse<string[]>(await this.#db.get(key));
+      const list = current?.value ?? [];
+      if (list.includes(image) === listed) return;
+      if (listed && list.length >= MAX_REPO_IMAGES)
+        throw new HttpError(
+          "conflict",
+          `a repository may have at most ${MAX_REPO_IMAGES} images`,
+        );
+      const next = listed
+        ? [...list, image].sort()
+        : list.filter((entry) => entry !== image);
+      await this.#db.put(key, JSON.stringify(next), writeOptions(current));
+    });
+  }
+
+  async getUpload(
+    repo: RepoRef,
+    id: string,
+  ): Promise<Versioned<OciUploadRecord> | null> {
+    return parse<OciUploadRecord>(await this.#db.get(keys.ociUpload(repo, id)));
+  }
+
+  // Writes an upload's state: a new one (version null) or over the version
+  // read, so of two requests to one upload at once only one goes on.
+  async putUpload(
+    repo: RepoRef,
+    upload: OciUploadRecord,
+    version: number | null,
+  ): Promise<void> {
+    await this.#db.put(
+      keys.ociUpload(repo, upload.id),
+      JSON.stringify(upload),
+      version === null ? { create: true } : { ifMatch: version },
+    );
+  }
+
+  async deleteUpload(repo: RepoRef, id: string): Promise<void> {
+    await this.#db.delete(keys.ociUpload(repo, id));
   }
 
   // ---- releases --------------------------------------------------------------

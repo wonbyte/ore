@@ -1728,6 +1728,36 @@ and the latest version's readme is shown with the package. The
 repository's Packages tab lists its packages, their versions and tags,
 and how to install them.
 
+## Container images
+
+ore is a container registry (src/oci/registry.ts): the OCI Distribution
+API at `/v2/`, which `docker`, `podman`, `buildx`, `crane` and `oras`
+speak. An image is named after the repository it belongs to,
+`git.wonbyte.dev/<owner>/<repo>`, or a path below it,
+`git.wonbyte.dev/<owner>/<repo>/<image>` (up to 20 images per repository),
+and takes that repository's access as git does: anyone who can read it
+pulls (a public repository's images pull without signing in), its writers
+push and delete, and a deploy key reaches its own repository's images.
+`docker login git.wonbyte.dev` takes a token as the password; `/v2/`
+answers only for working credentials. Registry names are lowercase, so a
+repository whose name has capitals has no images.
+
+Blobs (layers and configs) are kept in the LFS bucket under the
+repository, by digest, shared by its images; a blob the repository has
+is mounted rather than uploaded again. An upload comes in one request or
+in chunks, each where the last ended: ore cuts the bytes into 8 MiB parts
+of an R2 multipart upload, keeps the remainder aside until more come, and
+at the end writes the whole blob to its digest's key, which R2 refuses
+unless its SHA-256 is that digest. An unfinished upload is forgotten
+after a day. A request carries at most what the zone's plan lets a Worker
+take (100 MB on Pro), so a larger layer needs a client that uploads it in
+chunks. Manifests (image manifests and indexes, OCI or Docker, up to
+4 MiB) are kept per image: everything one names must have been pushed
+first. Up to 500 manifests and 500 tags per image; deleting a tag keeps
+its manifest, and deleting a manifest by digest takes its tags. Blobs
+stay until the repository is deleted. The repository's Packages tab
+lists its images, their tags and the pull command.
+
 ## Static sites
 
 A public repository can serve a folder of one branch as a website

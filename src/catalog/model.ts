@@ -1017,6 +1017,8 @@ export const RESERVED_OWNER_NAMES: ReadonlySet<string> = new Set([
   "search",
   "settings",
   "ui",
+  // The container registry's API (src/oci/registry.ts).
+  "v2",
   "work",
 ]);
 
@@ -1434,6 +1436,55 @@ export const MAX_NPM_TARBALL_BYTES = 20 * 1000 * 1000;
 export const MAX_NPM_MANIFEST_BYTES = 64 * 1024;
 export const MAX_NPM_README_BYTES = 64 * 1024;
 export const MAX_REPO_PACKAGES = 50;
+
+// ---- container images (src/oci/registry.ts) --------------------------------
+
+// A manifest an image holds: its bytes are in the LFS bucket, under the
+// repository, by digest.
+export interface OciManifestSummary {
+  readonly mediaType: string;
+  readonly size: number;
+  readonly pushedAt: string;
+  readonly by: string;
+}
+
+// One image of a repository: "" for the repository's own name, else the
+// path below it ("api" for <owner>/<repo>/api). Tags point at manifests
+// it holds; a manifest stays until it is deleted, tagged or not.
+export interface OciImageRecord {
+  readonly image: string;
+  readonly tags: Readonly<Record<string, string>>;
+  readonly manifests: Readonly<Record<string, OciManifestSummary>>;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+// A blob upload in progress: an R2 multipart upload of uniform parts,
+// with the bytes short of a part kept aside until more come or it ends.
+export interface OciUploadRecord {
+  readonly id: string;
+  readonly image: string;
+  readonly by: string;
+  readonly createdAt: string;
+  // Bytes received so far.
+  readonly offset: number;
+  // The multipart upload, once a whole part has been sent.
+  readonly multipart?: {
+    readonly key: string;
+    readonly uploadId: string;
+    readonly parts: readonly {
+      readonly partNumber: number;
+      readonly etag: string;
+    }[];
+  };
+  // Bytes short of a part, kept as an object of this many bytes.
+  readonly carry: number;
+}
+
+export const MAX_REPO_IMAGES = 20;
+export const MAX_IMAGE_MANIFESTS = 500;
+export const MAX_IMAGE_TAGS = 500;
+export const MAX_OCI_MANIFEST_BYTES = 4 * 1024 * 1024;
 export const MAX_RELEASE_BODY_BYTES = 32 * 1024;
 
 export interface ReleaseSummary {
@@ -1582,6 +1633,12 @@ export const keys = {
   npmPackage: (owner: string, name: string) => `{ore:npm:${owner}/${name}}`,
   npmManifest: (owner: string, name: string, version: string, id: string) =>
     `{ore:npm:${owner}/${name}}:v:${version}:${id}`,
+  repoImages: (repo: RepoRef) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:images`,
+  repoImage: (repo: RepoRef, image: string) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:image:${image}`,
+  ociUpload: (repo: RepoRef, id: string) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:upload:${id}`,
   repoPackages: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:packages`,
   repoReleases: (repo: RepoRef) =>

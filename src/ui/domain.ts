@@ -317,6 +317,23 @@ export const BranchRules = Schema.Struct({
 // The npm packages linked to a repository.
 export const RepoPackages = Schema.Struct({
   registry: Schema.String,
+  // The host `docker pull` names, and the repository's images.
+  containerRegistry: Schema.String,
+  containers: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      tags: Schema.Array(
+        Schema.Struct({
+          tag: Schema.String,
+          digest: Schema.String,
+          pushedAt: Schema.String,
+        }),
+      ),
+      tagCount: Schema.Number,
+      manifestCount: Schema.Number,
+      updatedAt: Schema.String,
+    }),
+  ),
   packages: Schema.Array(
     Schema.Struct({
       name: Schema.String,
