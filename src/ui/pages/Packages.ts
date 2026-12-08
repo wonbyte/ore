@@ -93,9 +93,7 @@ export const PackagesPage = Html.component({
                 )
               : h.ul.class("list", "packages").children(
                   value.containers.map((image) => {
-                    const latest =
-                      image.tags.find((tag) => tag.tag === "latest") ??
-                      image.tags[0];
+                    const latest = image.latest ?? image.tags[0]?.tag;
                     return h.li
                       .key(image.name)
                       .children(
@@ -110,7 +108,7 @@ export const PackagesPage = Html.component({
                           .class("text")
                           .children(
                             h.code(
-                              `docker pull ${host}/${image.name}${latest === undefined ? "" : `:${latest.tag}`}`,
+                              `docker pull ${host}/${image.name}${latest === undefined ? "" : `:${latest}`}`,
                             ),
                           ),
                         image.tags.length === 0

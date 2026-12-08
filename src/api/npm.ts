@@ -708,6 +708,8 @@ export const repoPackages: ApiHandler = async (context) => {
         }))
         .sort((a, b) => b.pushedAt.localeCompare(a.pushedAt))
         .slice(0, 20),
+      // "latest" whenever it is a tag, recent or not: the pull command.
+      latest: record.tags["latest"] !== undefined ? "latest" : null,
       tagCount: Object.keys(record.tags).length,
       manifestCount: Object.keys(record.manifests).length,
       updatedAt: record.updatedAt,

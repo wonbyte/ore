@@ -90,8 +90,23 @@ describe("container registry", () => {
     expect(signed.headers.get("docker-distribution-api-version")).toBe(
       "registry/2.0",
     );
-    // Uppercase is not a registry name.
-    expect((await v2("GET", "Alice/Repo/tags/list", user)).status).toBe(404);
+    // Uppercase is not a registry name, nor is one too long.
+    const upper = await v2("GET", "Alice/Repo/tags/list", user);
+    expect(upper.status).toBe(404);
+    expect(
+      ((await upper.json()) as { errors: { code: string }[] }).errors[0]!.code,
+    ).toBe("NAME_INVALID");
+    const long = await v2(
+      "GET",
+      `${user.login}/r/${"a".repeat(129)}/tags/list`,
+      user,
+    );
+    expect(
+      ((await long.json()) as { errors: { code: string }[] }).errors[0]!.code,
+    ).toBe("NAME_INVALID");
+    // A /v2/ path that is no registry endpoint is not the registry's.
+    const other = await v2("GET", "anything", user);
+    expect(other.headers.get("docker-distribution-api-version")).toBeNull();
   });
 
   it("pushes and pulls an image", async () => {
@@ -172,6 +187,8 @@ describe("container registry", () => {
     ]);
 
     const page = await (await call("GET", `/${name}/packages`)).text();
+    // "latest" is the pull command's tag whenever there is one.
+    expect(page).toContain(`docker pull ore.test/${name}/api:latest`);
     expect(page).toContain(`docker pull ore.test/${name}:`);
     expect(page).toContain(`${name}/api`);
 
@@ -215,6 +232,29 @@ describe("container registry", () => {
       expect(sent.headers.get("range")).toBe(`0-${cuts[i + 1]! - 1}`);
       location = sent.headers.get("location")!;
     }
+    // One chunk at a time: an upload another request holds is busy.
+    const busy = await v2("POST", `${name}/blobs/uploads/`, owner);
+    const busyAt = busy.headers.get("location")!;
+    const first = call("PATCH", busyAt, {
+      headers: auth(owner),
+      rawBody: new ReadableStream({
+        async start(controller) {
+          controller.enqueue(new Uint8Array(10));
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          controller.enqueue(new Uint8Array(10));
+          controller.close();
+        },
+      }),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const second = await call("PATCH", busyAt, {
+      headers: auth(owner),
+      rawBody: new Uint8Array(5),
+    });
+    expect(second.status).toBe(409);
+    expect((await first).status).toBe(202);
+    const after = await call("GET", busyAt, { headers: auth(owner) });
+    expect(after.headers.get("range")).toBe("0-19");
     // A chunk out of place is refused.
     const misplaced = await call("PATCH", location, {
       headers: { ...auth(owner), "content-range": "5-9" },

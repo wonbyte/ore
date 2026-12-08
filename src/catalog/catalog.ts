@@ -49,6 +49,7 @@ import {
   type OciImageRecord,
   type OciUploadRecord,
   MAX_REPO_IMAGES,
+  type OciUploadEntry,
   MAX_DEPLOY_KEYS,
   type SshKeyRecord,
   MAX_SSH_KEYS_PER_USER,
@@ -3925,10 +3926,16 @@ export class Catalog {
       if (next === null) {
         await this.#db.delete(key, { ifMatch: current!.version });
         await this.#setRepoImage(repo, image, false);
+        // A first push of the same image between the two writes keeps it
+        // listed.
+        if ((await this.#db.get(key)) !== null)
+          await this.#setRepoImage(repo, image, true);
         return null;
       }
       if (current === null) await this.#setRepoImage(repo, image, true);
       await this.#db.put(key, JSON.stringify(next), writeOptions(current));
+      // Listed even if a delete of the image unlisted it meanwhile.
+      if (current === null) await this.#setRepoImage(repo, image, true);
       return next;
     });
   }
@@ -3943,14 +3950,23 @@ export class Catalog {
       const current = parse<string[]>(await this.#db.get(key));
       const list = current?.value ?? [];
       if (list.includes(image) === listed) return;
-      if (listed && list.length >= MAX_REPO_IMAGES)
-        throw new HttpError(
-          "conflict",
-          `a repository may have at most ${MAX_REPO_IMAGES} images`,
+      let kept = list;
+      if (listed && list.length >= MAX_REPO_IMAGES) {
+        // Names whose record is gone (a write that failed half way) free
+        // their place.
+        const records = await Promise.all(
+          list.map((entry) => this.#db.get(keys.repoImage(repo, entry))),
         );
+        kept = list.filter((_, index) => records[index] !== null);
+        if (kept.length >= MAX_REPO_IMAGES)
+          throw new HttpError(
+            "conflict",
+            `a repository may have at most ${MAX_REPO_IMAGES} images`,
+          );
+      }
       const next = listed
-        ? [...list, image].sort()
-        : list.filter((entry) => entry !== image);
+        ? [...kept, image].sort()
+        : kept.filter((entry) => entry !== image);
       await this.#db.put(key, JSON.stringify(next), writeOptions(current));
     });
   }
@@ -3963,21 +3979,56 @@ export class Catalog {
   }
 
   // Writes an upload's state: a new one (version null) or over the version
-  // read, so of two requests to one upload at once only one goes on.
+  // read, so of two requests to one upload at once only one goes on. A
+  // lost race is a 409. Answers the new version.
   async putUpload(
     repo: RepoRef,
     upload: OciUploadRecord,
     version: number | null,
-  ): Promise<void> {
-    await this.#db.put(
-      keys.ociUpload(repo, upload.id),
-      JSON.stringify(upload),
-      version === null ? { create: true } : { ifMatch: version },
-    );
+  ): Promise<number> {
+    try {
+      return await this.#db.put(
+        keys.ociUpload(repo, upload.id),
+        JSON.stringify(upload),
+        version === null ? { create: true } : { ifMatch: version },
+      );
+    } catch (error) {
+      if (error instanceof StrataConflict)
+        throw new HttpError("conflict", "the upload changed meanwhile");
+      throw error;
+    }
   }
 
   async deleteUpload(repo: RepoRef, id: string): Promise<void> {
     await this.#db.delete(keys.ociUpload(repo, id));
+    await this.changeOpenUploads(repo, (list) =>
+      list.filter((entry) => entry.id !== id),
+    );
+  }
+
+  async getOpenUploads(repo: RepoRef): Promise<OciUploadEntry[]> {
+    return (
+      parse<OciUploadEntry[]>(await this.#db.get(keys.ociUploads(repo)))
+        ?.value ?? []
+    );
+  }
+
+  async changeOpenUploads(
+    repo: RepoRef,
+    change: (list: OciUploadEntry[]) => OciUploadEntry[],
+  ): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const key = keys.ociUploads(repo);
+      const current = parse<OciUploadEntry[]>(await this.#db.get(key));
+      const list = current?.value ?? [];
+      const next = change(list);
+      if (
+        next.length === list.length &&
+        next.every((entry, index) => entry.id === list[index]?.id)
+      )
+        return;
+      await this.#db.put(key, JSON.stringify(next), writeOptions(current));
+    });
   }
 
   // ---- releases --------------------------------------------------------------

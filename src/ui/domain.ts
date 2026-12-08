@@ -329,6 +329,7 @@ export const RepoPackages = Schema.Struct({
           pushedAt: Schema.String,
         }),
       ),
+      latest: Schema.NullOr(Schema.String),
       tagCount: Schema.Number,
       manifestCount: Schema.Number,
       updatedAt: Schema.String,

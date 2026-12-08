@@ -1737,7 +1737,7 @@ speak. An image is named after the repository it belongs to,
 `git.wonbyte.dev/<owner>/<repo>/<image>` (up to 20 images per repository),
 and takes that repository's access as git does: anyone who can read it
 pulls (a public repository's images pull without signing in), its writers
-push and delete, and a deploy key reaches its own repository's images.
+push and delete. Deploy keys are SSH keys, so they do not reach images.
 `docker login git.wonbyte.dev` takes a token as the password; `/v2/`
 answers only for working credentials. Registry names are lowercase, so a
 repository whose name has capitals has no images.
@@ -1749,13 +1749,17 @@ in chunks, each where the last ended: ore cuts the bytes into 8 MiB parts
 of an R2 multipart upload, keeps the remainder aside until more come, and
 at the end writes the whole blob to its digest's key, which R2 refuses
 unless its SHA-256 is that digest. An unfinished upload is forgotten
-after a day. A request carries at most what the zone's plan lets a Worker
+after a day: a repository has at most 100 unfinished, and each new one
+sweeps the expired away. Chunks go one at a time: a request sending to an
+upload another is still sending to is refused with 409. A request carries at most what the zone's plan lets a Worker
 take (100 MB on Pro), so a larger layer needs a client that uploads it in
 chunks. Manifests (image manifests and indexes, OCI or Docker, up to
 4 MiB) are kept per image: everything one names must have been pushed
 first. Up to 500 manifests and 500 tags per image; deleting a tag keeps
 its manifest, and deleting a manifest by digest takes its tags. Blobs
-stay until the repository is deleted. The repository's Packages tab
+and manifests' bytes stay until the repository is deleted. Names are at
+most 255 characters, the path below the repository at most 128; a blob
+is at most 5 GiB less 1 MiB, what R2 writes in one put. The repository's Packages tab
 lists its images, their tags and the pull command.
 
 ## Static sites

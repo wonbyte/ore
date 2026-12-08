@@ -1477,9 +1477,25 @@ export interface OciUploadRecord {
       readonly etag: string;
     }[];
   };
-  // Bytes short of a part, kept as an object of this many bytes.
+  // Bytes short of a part, kept as an object of this many bytes, under a
+  // key of its own for each request (so a request whose state is not
+  // saved leaves the saved one's bytes alone).
   readonly carry: number;
+  readonly carryKey?: string;
+  // Set while a request is taking bytes in: one at a time.
+  readonly claimedAt?: string;
+  // The multipart upload is complete, its whole object at multipart.key,
+  // waiting to be written to its digest's key.
+  readonly assembled?: true;
 }
+
+// A repository's unfinished uploads, for sweeping the abandoned ones.
+export interface OciUploadEntry {
+  readonly id: string;
+  readonly createdAt: string;
+}
+
+export const MAX_OPEN_UPLOADS = 100;
 
 export const MAX_REPO_IMAGES = 20;
 export const MAX_IMAGE_MANIFESTS = 500;
@@ -1637,6 +1653,8 @@ export const keys = {
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:images`,
   repoImage: (repo: RepoRef, image: string) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:image:${image}`,
+  ociUploads: (repo: RepoRef) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:uploads`,
   ociUpload: (repo: RepoRef, id: string) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:upload:${id}`,
   repoPackages: (repo: RepoRef) =>

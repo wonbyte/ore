@@ -32,6 +32,7 @@ import type { Catalog } from "../catalog/catalog";
 import {
   MAX_IMAGE_MANIFESTS,
   MAX_IMAGE_TAGS,
+  MAX_OPEN_UPLOADS,
   MAX_OCI_MANIFEST_BYTES,
   type OciImageRecord,
   type OciUploadRecord,
@@ -47,14 +48,24 @@ const COMPONENT = "[a-z0-9]+(?:(?:\\.|_|__|-+)[a-z0-9]+)*";
 const ROUTE = new RegExp(
   `^/v2/(${COMPONENT}(?:/${COMPONENT})+)/(tags/list|manifests/([^/]+)|blobs/uploads/?|blobs/uploads/([0-9a-f-]{36})|blobs/([^/]+))$`,
 );
+// The shape of a registry endpoint, whatever the name: a path that has it
+// with a name that is not one is refused as such; any other /v2/ path is
+// not the registry's.
+const ENDPOINT =
+  /^\/v2\/.+\/(?:tags\/list|manifests\/[^/]+|blobs\/uploads\/?|blobs\/uploads\/[^/]+|blobs\/[^/]+)$/;
+// The Distribution spec's bound on a whole name, and ore's on the path
+// below the repository.
+const MAX_NAME = 255;
+const MAX_IMAGE_PATH = 128;
 const TAG = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 
 // Every part of an upload but its last is this size (R2 takes 5 MiB at
 // least, and the same size for all but the last).
 export const OCI_PART_BYTES = 8 * 1024 * 1024;
-// The largest blob: well past any layer a Worker request carries.
-const MAX_BLOB_BYTES = 10 * 1024 * 1024 * 1024;
+// R2 writes one object of at most 5 GiB in one put, which the end of an
+// upload is.
+const MAX_BLOB_BYTES = 5 * 1024 * 1024 * 1024 - 1024 * 1024;
 // An upload not finished within a day is forgotten.
 const UPLOAD_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -88,8 +99,14 @@ export function matchOciRoute(pathname: string): OciRoute | null {
   if (pathname === "/v2" || pathname === "/v2/") return { endpoint: "base" };
   if (!pathname.startsWith("/v2/")) return null;
   const match = ROUTE.exec(pathname);
-  if (match === null) return { endpoint: "invalid" };
+  if (match === null)
+    return ENDPOINT.test(pathname) ? { endpoint: "invalid" } : null;
   const parts = (match[1] as string).split("/");
+  if (
+    (match[1] as string).length > MAX_NAME ||
+    parts.slice(2).join("/").length > MAX_IMAGE_PATH
+  )
+    return { endpoint: "invalid" };
   const named = {
     owner: parts[0] as string,
     repo: parts[1] as string,
@@ -215,7 +232,7 @@ async function dispatch(
     throw new OciError(
       404,
       "NAME_INVALID",
-      "not a registry path: images are named <owner>/<repository>[/<path>], in lowercase",
+      `not an image name: images are named <owner>/<repository>[/<path>], in lowercase, at most ${MAX_NAME} characters (the path at most ${MAX_IMAGE_PATH})`,
     );
   const read = method === "GET" || method === "HEAD";
   const access = (required: Role) =>
@@ -328,6 +345,42 @@ function uploadHeaders(
   };
 }
 
+function expired(createdAt: string, now = Date.now()): boolean {
+  return now - Date.parse(createdAt) > UPLOAD_TTL_MS;
+}
+
+// Drops the repository's abandoned uploads (older than a day), their
+// records and their bytes, and lists a new one. Bounded: a repository has
+// at most MAX_OPEN_UPLOADS unfinished uploads.
+async function openUpload(
+  repo: RepoRecord,
+  upload: OciUploadRecord,
+  deps: OciDeps,
+): Promise<void> {
+  const open = await deps.catalog.getOpenUploads(repo);
+  const stale = open.filter((entry) => expired(entry.createdAt));
+  for (const entry of stale) {
+    const found = await deps.catalog.getUpload(repo, entry.id);
+    if (found !== null) await discard(repo, found.value, deps);
+    await deps.catalog.deleteUpload(repo, entry.id);
+  }
+  let full = false;
+  await deps.catalog.changeOpenUploads(repo, (list) => {
+    const live = list.filter((entry) => !expired(entry.createdAt));
+    full = live.length >= MAX_OPEN_UPLOADS;
+    return full
+      ? live
+      : [...live, { id: upload.id, createdAt: upload.createdAt }];
+  });
+  if (full)
+    throw new OciError(
+      429,
+      "TOOMANYREQUESTS",
+      `a repository has at most ${MAX_OPEN_UPLOADS} unfinished uploads: finish or cancel some`,
+    );
+  await deps.catalog.putUpload(repo, upload, null);
+}
+
 async function startUpload(
   request: Request,
   repo: RepoRecord,
@@ -356,12 +409,18 @@ async function startUpload(
     carry: 0,
   };
   const digest = search.get("digest");
-  // The whole blob in this one request.
+  // The whole blob in this one request: nothing is kept if it fails.
   if (digest !== null) {
-    const appended = await append(repo, upload, request.body, deps);
+    let appended: OciUploadRecord;
+    try {
+      appended = await append(repo, upload, request.body, deps);
+    } catch (error) {
+      await discard(repo, upload, deps, true);
+      throw error;
+    }
     return finish(repo, route, appended, digest, null, deps);
   }
-  await deps.catalog.putUpload(repo, upload, null);
+  await openUpload(repo, upload, deps);
   return answer(202, uploadHeaders(route, upload));
 }
 
@@ -371,13 +430,70 @@ async function loadUpload(
   deps: OciDeps,
 ) {
   const found = await deps.catalog.getUpload(repo, route.reference);
-  if (
-    found === null ||
-    found.value.image !== route.image ||
-    Date.now() - Date.parse(found.value.createdAt) > UPLOAD_TTL_MS
-  )
+  if (found === null || found.value.image !== route.image)
     throw new OciError(404, "BLOB_UPLOAD_UNKNOWN", "no such upload");
+  if (expired(found.value.createdAt)) {
+    await discard(repo, found.value, deps);
+    await deps.catalog.deleteUpload(repo, found.value.id);
+    throw new OciError(404, "BLOB_UPLOAD_UNKNOWN", "the upload expired");
+  }
   return found;
+}
+
+// How long a request may hold an upload: past this, another may take it
+// (the first must have failed without letting go).
+const CLAIM_MS = 10 * 60 * 1000;
+
+// Takes the upload for this request, so no other takes bytes into it
+// meanwhile. Answers the claimed record's version.
+async function claim(
+  repo: RepoRecord,
+  route: { owner: string; repo: string; image: string },
+  upload: OciUploadRecord,
+  version: number,
+  deps: OciDeps,
+): Promise<number> {
+  if (
+    upload.claimedAt !== undefined &&
+    Date.now() - Date.parse(upload.claimedAt) < CLAIM_MS
+  )
+    throw busy(route, upload);
+  try {
+    return await deps.catalog.putUpload(
+      repo,
+      { ...upload, claimedAt: new Date().toISOString() },
+      version,
+    );
+  } catch (error) {
+    if (isHttpError(error) && error.status === 409) throw busy(route, upload);
+    throw error;
+  }
+}
+
+function busy(
+  route: { owner: string; repo: string; image: string },
+  upload: OciUploadRecord,
+): OciError {
+  return new OciError(
+    409,
+    "BLOB_UPLOAD_INVALID",
+    "another request is sending to this upload: chunks go one at a time",
+    uploadHeaders(route, upload),
+  );
+}
+
+// Lets go of a claim after a failure, leaving the upload as it was saved.
+async function release(
+  repo: RepoRecord,
+  upload: OciUploadRecord,
+  version: number,
+  deps: OciDeps,
+): Promise<void> {
+  try {
+    await deps.catalog.putUpload(repo, upload, version);
+  } catch {
+    // The claim lapses by itself.
+  }
 }
 
 async function continueUpload(
@@ -393,6 +509,7 @@ async function continueUpload(
     case "HEAD":
       return answer(204, uploadHeaders(route, upload));
     case "DELETE":
+      await claim(repo, route, upload, found.version, deps);
       await discard(repo, upload, deps);
       await deps.catalog.deleteUpload(repo, upload.id);
       return answer(204);
@@ -409,44 +526,46 @@ async function continueUpload(
             uploadHeaders(route, upload),
           );
       }
-      const next = await append(repo, upload, request.body, deps);
-      await save(repo, next, found.version, deps);
+      const version = await claim(repo, route, upload, found.version, deps);
+      let next: OciUploadRecord;
+      try {
+        next = await append(repo, upload, request.body, deps);
+        await deps.catalog.putUpload(repo, next, version);
+      } catch (error) {
+        await release(repo, upload, version, deps);
+        throw error;
+      }
+      // The saved state no longer names the carry it replaced.
+      if (upload.carryKey !== undefined && upload.carryKey !== next.carryKey)
+        await deps.env.LFS.delete(upload.carryKey);
       return answer(202, uploadHeaders(route, next));
     }
     case "PUT": {
       const digest = new URL(request.url).searchParams.get("digest");
       if (digest === null)
         throw new OciError(400, "DIGEST_INVALID", "the digest is required");
-      const next = await append(repo, upload, request.body, deps);
-      return finish(repo, route, next, digest, found.version, deps);
+      const version = await claim(repo, route, upload, found.version, deps);
+      let next: OciUploadRecord;
+      try {
+        next = await append(repo, upload, request.body, deps);
+      } catch (error) {
+        await release(repo, upload, version, deps);
+        throw error;
+      }
+      if (upload.carryKey !== undefined && upload.carryKey !== next.carryKey)
+        await deps.env.LFS.delete(upload.carryKey);
+      return finish(repo, route, next, digest, version, deps);
     }
     default:
       throw new OciError(405, "UNSUPPORTED", "GET, PATCH, PUT or DELETE");
   }
 }
 
-async function save(
-  repo: RepoRecord,
-  upload: OciUploadRecord,
-  version: number | null,
-  deps: OciDeps,
-): Promise<void> {
-  try {
-    await deps.catalog.putUpload(repo, upload, version);
-  } catch (error) {
-    // Another request to the same upload went first: chunks go in order.
-    if (isHttpError(error) && error.status === 409)
-      throw new OciError(
-        409,
-        "BLOB_UPLOAD_INVALID",
-        "the upload changed meanwhile: chunks are sent one at a time",
-      );
-    throw error;
-  }
-}
-
 // Takes in a request's bytes: whole parts go to the multipart upload, and
-// what is short of a part (with what was kept aside before) is kept aside.
+// what is short of a part (with what was kept aside before) is kept aside
+// under a new key. On failure, what this request wrote of its own is
+// removed; parts it sent are numbered after the saved ones, and a retry
+// sends the same parts again.
 async function append(
   repo: RepoRecord,
   upload: OciUploadRecord,
@@ -454,12 +573,15 @@ async function append(
   deps: OciDeps,
 ): Promise<OciUploadRecord> {
   if (body === null) return upload;
+  if (upload.assembled === true)
+    throw new OciError(400, "BLOB_UPLOAD_INVALID", "the upload has ended");
   const bucket = deps.env.LFS;
   const prefix = uploadPrefix(repo, upload.id);
   let buffer = new Uint8Array(OCI_PART_BYTES);
   let fill = 0;
   if (upload.carry > 0) {
-    const kept = await bucket.get(`${prefix}carry`);
+    const kept =
+      upload.carryKey === undefined ? null : await bucket.get(upload.carryKey);
     if (kept === null || kept.size !== upload.carry)
       throw new OciError(
         404,
@@ -481,8 +603,11 @@ async function append(
     const { done, value } = await reader.read();
     if (done) break;
     received += value.byteLength;
-    if (upload.offset + received > MAX_BLOB_BYTES)
+    if (upload.offset + received > MAX_BLOB_BYTES) {
+      if (multipart !== null && upload.multipart === undefined)
+        await multipart.abort().catch(() => undefined);
       throw new OciError(413, "SIZE_INVALID", "the blob is too large");
+    }
     let at = 0;
     while (at < value.byteLength) {
       const take = Math.min(OCI_PART_BYTES - fill, value.byteLength - at);
@@ -498,29 +623,38 @@ async function append(
       }
     }
   }
-  if (fill > 0) await bucket.put(`${prefix}carry`, buffer.subarray(0, fill));
-  else if (upload.carry > 0) await bucket.delete(`${prefix}carry`);
+  const carryKey =
+    fill === 0
+      ? undefined
+      : fill === upload.carry && received === 0
+        ? upload.carryKey
+        : `${prefix}carry-${crypto.randomUUID()}`;
+  if (fill > 0 && carryKey !== upload.carryKey)
+    await bucket.put(carryKey!, buffer.subarray(0, fill));
+  const { carryKey: _, multipart: __, claimedAt: ___, ...rest } = upload;
   return {
-    ...upload,
+    ...rest,
     offset: upload.offset + received,
     carry: fill,
+    ...(carryKey !== undefined ? { carryKey } : {}),
     ...(multipart !== null
-      ? {
-          multipart: { key, uploadId: multipart.uploadId, parts },
-        }
+      ? { multipart: { key, uploadId: multipart.uploadId, parts } }
       : {}),
   };
 }
 
-// Drops an upload's bytes.
+// Drops an upload's bytes: its multipart upload, its whole object and the
+// carry its state names (with `all`, every carry under it, for one that
+// was never saved).
 async function discard(
   repo: RepoRecord,
   upload: OciUploadRecord,
   deps: OciDeps,
+  all = false,
 ): Promise<void> {
   const bucket = deps.env.LFS;
   const prefix = uploadPrefix(repo, upload.id);
-  if (upload.multipart !== undefined) {
+  if (upload.multipart !== undefined && upload.assembled !== true) {
     try {
       await bucket
         .resumeMultipartUpload(upload.multipart.key, upload.multipart.uploadId)
@@ -529,11 +663,19 @@ async function discard(
       // Completed already, or gone: the object below goes either way.
     }
   }
-  await bucket.delete([`${prefix}carry`, `${prefix}blob`]);
+  const keys = [`${prefix}blob`];
+  if (upload.carryKey !== undefined) keys.push(upload.carryKey);
+  if (all) {
+    const listed = await bucket.list({ prefix, limit: 1000 });
+    keys.push(...listed.objects.map((object) => object.key));
+  }
+  await bucket.delete(keys);
 }
 
-// Ends an upload: the whole blob is written to its digest's key, which R2
-// accepts only if its SHA-256 is the digest.
+// Ends an upload: the whole blob is written to its digest's key, hashed on
+// the way, and R2 checks the SHA-256 too. A blob that does not match is
+// dropped; a write that fails otherwise keeps the upload, so the client
+// can send the PUT again.
 async function finish(
   repo: RepoRecord,
   route: { owner: string; repo: string; image: string },
@@ -543,48 +685,67 @@ async function finish(
   deps: OciDeps,
 ): Promise<Response> {
   const bucket = deps.env.LFS;
-  const prefix = uploadPrefix(repo, upload.id);
-  const done = async () => {
-    await discard(repo, upload, deps);
+  const end = async () => {
+    await discard(repo, upload, deps, version === null);
     if (version !== null) await deps.catalog.deleteUpload(repo, upload.id);
   };
+  // A saved upload is saved again as it stands, unclaimed, when this
+  // request fails for any reason but a mismatch.
+  let state = upload;
+  const keep = async () => {
+    if (version === null) await discard(repo, upload, deps, true);
+    else await release(repo, state, version, deps);
+  };
   if (!DIGEST.test(digest)) {
-    await done();
+    await end();
     throw new OciError(400, "DIGEST_INVALID", "only sha256 digests are kept");
   }
   const sha256 = digest.slice("sha256:".length);
   const key = blobKey(repo, digest);
+  const mismatch = async () => {
+    await end();
+    return new OciError(
+      400,
+      "DIGEST_INVALID",
+      "the blob does not match its digest",
+    );
+  };
   try {
     if (upload.multipart === undefined) {
-      const kept = upload.carry > 0 ? await bucket.get(`${prefix}carry`) : null;
+      const kept =
+        upload.carryKey === undefined
+          ? null
+          : await bucket.get(upload.carryKey);
       const bytes =
         kept === null ? new ArrayBuffer(0) : await kept.arrayBuffer();
       if (hex(await crypto.subtle.digest("SHA-256", bytes)) !== sha256)
-        throw new OciError(
-          400,
-          "DIGEST_INVALID",
-          "the blob does not match its digest",
-        );
+        throw await mismatch();
       await bucket.put(key, bytes, { sha256 });
     } else {
       const { key: partsKey, uploadId } = upload.multipart;
-      const multipart = bucket.resumeMultipartUpload(partsKey, uploadId);
-      const parts = [...upload.multipart.parts];
-      if (upload.carry > 0) {
-        const kept = await bucket.get(`${prefix}carry`);
-        if (kept === null)
-          throw new OciError(
-            404,
-            "BLOB_UPLOAD_UNKNOWN",
-            "the upload's bytes are gone",
+      if (upload.assembled !== true) {
+        const multipart = bucket.resumeMultipartUpload(partsKey, uploadId);
+        const parts = [...upload.multipart.parts];
+        if (upload.carry > 0) {
+          const kept =
+            upload.carryKey === undefined
+              ? null
+              : await bucket.get(upload.carryKey);
+          if (kept === null)
+            throw new OciError(
+              404,
+              "BLOB_UPLOAD_UNKNOWN",
+              "the upload's bytes are gone",
+            );
+          const last = await multipart.uploadPart(
+            parts.length + 1,
+            await kept.arrayBuffer(),
           );
-        const last = await multipart.uploadPart(
-          parts.length + 1,
-          await kept.arrayBuffer(),
-        );
-        parts.push({ partNumber: last.partNumber, etag: last.etag });
+          parts.push({ partNumber: last.partNumber, etag: last.etag });
+        }
+        await multipart.complete(parts);
+        state = { ...upload, assembled: true };
       }
-      await multipart.complete(parts);
       const whole = await bucket.get(partsKey);
       if (whole === null)
         throw new OciError(
@@ -592,24 +753,28 @@ async function finish(
           "BLOB_UPLOAD_UNKNOWN",
           "the upload's bytes are gone",
         );
+      // Hashed as it is copied: a mismatch is told apart from a failed
+      // write.
+      const [forHash, forCopy] = whole.body.tee();
+      const hasher = new crypto.DigestStream("SHA-256");
+      const hashed = forHash.pipeTo(hasher).then(() => hasher.digest);
       const sized = new FixedLengthStream(whole.size);
-      const copied = whole.body.pipeTo(sized.writable);
-      try {
-        await Promise.all([
-          bucket.put(key, sized.readable, { sha256 }),
-          copied,
-        ]);
-      } catch {
-        throw new OciError(
-          400,
-          "DIGEST_INVALID",
-          "the blob does not match its digest",
-        );
+      const copied = forCopy.pipeTo(sized.writable);
+      const written = bucket.put(key, sized.readable, { sha256 });
+      const actual = hex(await hashed);
+      if (actual !== sha256) {
+        await Promise.allSettled([written, copied]);
+        await bucket.delete(key);
+        throw await mismatch();
       }
+      await Promise.all([written, copied]);
     }
-  } finally {
-    await done();
+  } catch (error) {
+    if (!(error instanceof OciError && error.code === "DIGEST_INVALID"))
+      await keep();
+    throw error;
   }
+  await end();
   return answer(201, {
     location: `/v2/${nameOf(route)}/blobs/${digest}`,
     "docker-content-digest": digest,
@@ -811,7 +976,6 @@ async function deleteManifest(
 ): Promise<Response> {
   const reference = route.reference;
   const byDigest = DIGEST.test(reference);
-  let removed: string | null = null;
   await deps.catalog.updateImage(repo, route.image, (current) => {
     if (current === null)
       throw new OciError(404, "MANIFEST_UNKNOWN", "no such manifest");
@@ -824,7 +988,6 @@ async function deleteManifest(
       // Its tags go with it.
       for (const [tag, digest] of Object.entries(tags))
         if (digest === reference) delete tags[tag];
-      removed = reference;
     } else {
       if (tags[reference] === undefined)
         throw new OciError(404, "MANIFEST_UNKNOWN", "no such tag");
@@ -834,8 +997,8 @@ async function deleteManifest(
       return null;
     return { ...current, tags, manifests, updatedAt: new Date().toISOString() };
   });
-  if (removed !== null)
-    await deps.env.LFS.delete(manifestKey(repo, route.image, removed));
+  // The manifest's bytes stay, as blobs do, until the repository goes: a
+  // push of the same manifest meanwhile may be naming them again.
   return answer(202);
 }
 
