@@ -29,6 +29,7 @@ export type Tab =
   | "wiki"
   | "insights"
   | "security"
+  | "packages"
   | "settings";
 
 // Hydration adopts the server's textarea, finds its controlled value
@@ -181,6 +182,11 @@ export function repoHeader<Msg>(
                 params: { owner, name, page: "home" },
                 search: {},
               }),
+            ),
+            tab(
+              "packages",
+              "Packages",
+              AppRoute.Packages.href({ params: { owner, name } }),
             ),
             tab(
               "insights",

@@ -1379,6 +1379,47 @@ export interface HookDelivery {
 export const MAX_RELEASES_PER_REPO = 100;
 export const MAX_ASSETS_PER_RELEASE = 20;
 export const MAX_RELEASE_ASSET_BYTES = 100 * 1000 * 1000;
+
+// npm packages (docs/how-it-works.md, "Packages"): `@<owner>/<name>`,
+// linked to one of the owner's repositories, whose access they take.
+export interface NpmVersionSummary {
+  readonly publishedAt: string;
+  readonly by: string;
+  readonly size: number;
+  // The tarball's SHA-1 (hex) and SHA-512 (npm's "sha512-<base64>").
+  readonly shasum: string;
+  readonly integrity: string;
+  // Where the tarball is in the LFS bucket.
+  readonly key: string;
+  // The id its manifest is kept under (catalog.getNpmManifest).
+  readonly manifest: string;
+  readonly deprecated?: string;
+}
+
+export interface NpmPackageRecord {
+  readonly name: string;
+  // The repository it is linked to, as last seen (catalog.findRepo).
+  readonly repo: {
+    readonly owner: string;
+    readonly name: string;
+    readonly generation: string;
+  };
+  readonly distTags: Readonly<Record<string, string>>;
+  readonly versions: Readonly<Record<string, NpmVersionSummary>>;
+  // The latest publish's description and readme, for the page.
+  readonly description?: string;
+  readonly readme?: string;
+  // The version the readme came with.
+  readonly readmeVersion?: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export const MAX_NPM_VERSIONS = 200;
+export const MAX_NPM_TARBALL_BYTES = 20 * 1000 * 1000;
+export const MAX_NPM_MANIFEST_BYTES = 64 * 1024;
+export const MAX_NPM_README_BYTES = 64 * 1024;
+export const MAX_REPO_PACKAGES = 50;
 export const MAX_RELEASE_BODY_BYTES = 32 * 1024;
 
 export interface ReleaseSummary {
@@ -1524,6 +1565,11 @@ export const keys = {
   gist: (login: string, id: string) => `{ore:user:${login}}:gist:${id}`,
   gistRevision: (login: string, id: string, version: number) =>
     `{ore:user:${login}}:gist:${id}:${version}`,
+  npmPackage: (owner: string, name: string) => `{ore:npm:${owner}/${name}}`,
+  npmManifest: (owner: string, name: string, version: string, id: string) =>
+    `{ore:npm:${owner}/${name}}:v:${version}:${id}`,
+  repoPackages: (repo: RepoRef) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:packages`,
   repoReleases: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:releases`,
   repoRelease: (repo: RepoRef, id: string) =>

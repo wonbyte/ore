@@ -312,6 +312,28 @@ export const BranchRules = Schema.Struct({
   tagRules: Schema.optional(Schema.Array(Schema.Unknown)),
 });
 
+// The npm packages linked to a repository.
+export const RepoPackages = Schema.Struct({
+  registry: Schema.String,
+  packages: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      description: Schema.optional(Schema.String),
+      distTags: Schema.Record(Schema.String, Schema.String),
+      versionCount: Schema.Number,
+      versions: Schema.Array(
+        Schema.Struct({
+          version: Schema.String,
+          publishedAt: Schema.String,
+          by: Schema.String,
+          size: Schema.Number,
+        }),
+      ),
+      updatedAt: Schema.String,
+    }),
+  ),
+});
+
 // A repository's deploy keys (admins).
 export const DeployKeys = Schema.Struct({
   keys: Schema.Array(

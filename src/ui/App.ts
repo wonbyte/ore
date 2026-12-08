@@ -34,6 +34,7 @@ import { MilestonesPage } from "./pages/Milestones";
 import { ProjectPage, ProjectsPage } from "./pages/Projects";
 import { SavedRepliesPage } from "./pages/SavedReplies";
 import { InsightsPage } from "./pages/Insights";
+import { PackagesPage } from "./pages/Packages";
 import {
   WikiEditPage,
   WikiHistoryPage,
@@ -580,6 +581,11 @@ export const App = Html.component({
               DiscussionFormPage(h, {
                 key: AppRoute.print(r),
                 props: { ...r.params, ...r.search },
+              }),
+            Packages: (r) =>
+              PackagesPage(h, {
+                key: AppRoute.print(r),
+                props: r.params,
               }),
             Insights: (r) =>
               InsightsPage(h, {
