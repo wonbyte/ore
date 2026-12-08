@@ -579,7 +579,6 @@ export class SearchCode extends Query.Service<SearchCode>()("ore/SearchCode", {
   ).pipe(Layer.provide(Ore.layer));
 }
 
-// A repository's branches, for choosing what a pull request merges.
 // The inputs the default branch's pipeline declares (writers' run form).
 export class GetCiInputs extends Query.Service<GetCiInputs>()(
   "ore/GetCiInputs",
@@ -599,6 +598,7 @@ export class GetCiInputs extends Query.Service<GetCiInputs>()(
   ).pipe(Layer.provide(Ore.layer));
 }
 
+// A repository's branches, for choosing what a pull request merges.
 export class ListBranches extends Query.Service<ListBranches>()(
   "ore/ListBranches",
   {

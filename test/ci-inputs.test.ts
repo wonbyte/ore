@@ -238,10 +238,14 @@ describe("runs with inputs", () => {
         }).toString(),
       });
 
-    // An empty field is the default.
+    // As the page sends them: each field beside the value it started
+    // from. Only a changed field is sent, so an untouched one is the
+    // picked ref's default.
     const ran = await post({
       "input.target": "production",
-      "input.note": "",
+      "default.target": "staging",
+      "input.note": "none",
+      "default.note": "none",
     });
     expect(ran.status).toBe(303);
     expect(ran.headers.get("location")).toMatch(
@@ -254,8 +258,68 @@ describe("runs with inputs", () => {
       INPUT_TARGET: "production",
       INPUT_NOTE: "none",
     });
-    const refused = await post({ "input.target": "dev" });
+    // A text field cleared on purpose sends "".
+    await post({
+      "input.target": "staging",
+      "default.target": "staging",
+      "input.note": "",
+      "default.note": "none",
+    });
+    expect(
+      (await started(head.oid))
+        .map((entry) => envOf(entry, "test"))
+        .some((vars) => vars?.["INPUT_NOTE"] === ""),
+    ).toBe(true);
+    const refused = await post({
+      "input.target": "dev",
+      "default.target": "staging",
+    });
     expect(refused.status).toBe(303);
     expect(refused.headers.get("location")).toContain("error=ci-inputs");
+  });
+
+  it("are an admin's to set when a step uses secrets", async () => {
+    const owner = await createUser();
+    const writer = await createUser();
+    const name = await createRepo(owner);
+    const path = `/api/repos/${owner.login}/${name}`;
+    expect(
+      (
+        await call("PUT", `${path}/collaborators/${writer.login}`, {
+          token: owner.token,
+          body: { role: "write" },
+        })
+      ).status,
+    ).toBe(200);
+    const head = await commitWith(
+      JSON.stringify({
+        inputs: { target: { options: ["staging", "production"] } },
+        steps: [{ name: "deploy", run: "make deploy", secrets: ["TOKEN"] }],
+      }),
+      "secret inputs",
+    );
+    await pushMain(owner, name, head);
+    const start = (user: TestUser, body: unknown) =>
+      call("POST", `${path}/ci/runs`, { token: user.token, body });
+    const message = async (response: Response) =>
+      ((await response.json()) as { reason?: string }).reason ??
+      String(response.status);
+
+    const byWriter = await start(writer, {
+      ref: "main",
+      inputs: { target: "production" },
+    });
+    expect(byWriter.status).toBe(422);
+    expect(await message(byWriter)).toMatch(/only an admin may set them/);
+    // The defaults are not refused for this (main has no admin rule, so
+    // the secrets themselves are refused, as before), and neither is an
+    // admin's choice.
+    for (const [user, inputs] of [
+      [writer, undefined],
+      [owner, { target: "production" }],
+    ] as const) {
+      const response = await start(user, { ref: "main", inputs });
+      expect(await message(response)).not.toMatch(/only an admin/);
+    }
   });
 });

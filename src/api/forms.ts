@@ -23,6 +23,7 @@ import { editedDigest, rulesDigest } from "../ui/digest";
 import { pageHeaders } from "../ui/render";
 import { assetPath } from "../ui/assets";
 import { CI_RUN_ID, CI_SECRET_NAME } from "../ci/contract";
+import { CI_CONFIG_PATH } from "../ci/config";
 import { isValidBranchName, isValidTagName } from "../git/refs";
 import * as ci from "./ci";
 import { MAX_BLOB_TEXT_BYTES } from "./browse";
@@ -737,16 +738,28 @@ function ciRefusal(status: number): FormError | undefined {
   return status === 502 || status === 503 ? "ci-unavailable" : undefined;
 }
 
+// The API's refusals of the inputs a run was started with (src/api/ci.ts
+// inputsParam, src/ci/inputs.ts resolveInputs, src/ci/trigger.ts).
+const CI_INPUTS_REFUSAL = /^(inputs |input "|the pipeline has no input )/;
+
 // POST /<owner>/<name>/ci: run the pipeline at a branch's or tag's tip
 // (or find the run its commit already has).
 export const startRun = formRoute({
   handler: ci.startRunForRef,
-  // Inputs come as input.<name> fields; an empty one is the default.
+  // Inputs come as input.<name> fields, each beside default.<name>, the
+  // value the field started from (the default branch's default). Only a
+  // field the user changed is sent: an untouched one leaves the input to
+  // the picked ref's own default. Without default.<name>, an empty field
+  // is the default.
   body: (form) => {
     const inputs: Record<string, string> = {};
-    for (const [field, value] of form.entries())
-      if (field.startsWith("input.") && value !== "")
-        inputs[field.slice("input.".length)] = value;
+    for (const [field, value] of form.entries()) {
+      if (!field.startsWith("input.")) continue;
+      const name = field.slice("input.".length);
+      const started = form.get(`default.${name}`);
+      if (started === null ? value !== "" : value !== started)
+        inputs[name] = value;
+    }
     return {
       ref: form.get("ref") ?? "",
       ...(Object.keys(inputs).length > 0 ? { inputs } : {}),
@@ -755,16 +768,18 @@ export const startRun = formRoute({
   back: (params) => ciPath(params),
   done: (params, answer) =>
     ciPath(params, (answer as { id?: unknown } | null)?.id ?? undefined),
-  // Past a bad ref, a 422 is about the pipeline: none, invalid, or no
-  // step for that ref.
+  // Past a bad ref, a 422 is about the pipeline (none, invalid, or no
+  // step for that ref), the inputs given, or the secrets its steps use.
   refusal: (status, message) =>
     status !== 422 || /^ref /.test(message)
       ? ciRefusal(status)
-      : /\bsecrets\b/.test(message)
-        ? "ci-secrets"
-        : /\binput\b/.test(message)
+      : message.startsWith(CI_CONFIG_PATH)
+        ? "no-pipeline"
+        : CI_INPUTS_REFUSAL.test(message)
           ? "ci-inputs"
-          : "no-pipeline",
+          : /\bsecrets\b/.test(message)
+            ? "ci-secrets"
+            : "no-pipeline",
 });
 
 // POST /<owner>/<name>/ci/<run>/rerun: run the same commit again.

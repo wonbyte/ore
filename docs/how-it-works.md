@@ -1682,8 +1682,9 @@ timeout, and the expanded pipeline still has at most 20 steps.
 ```
 
 `inputs` declares up to five values a run started by hand may set: from
-the CI page's form (a choice for an input with options, text otherwise;
-an empty field is the default) or `POST /api/repos/:owner/:name/ci/runs`
+the CI page's form (a choice for an input with options, text otherwise,
+each starting at its default; only fields you change are sent, so an
+untouched form runs with the picked ref's own defaults) or `POST /api/repos/:owner/:name/ci/runs`
 with `{ ref, inputs: { target: "production" } }`. Every step gets each
 input as `INPUT_<NAME>` (`INPUT_TARGET=production`), beside a matrix
 step's `MATRIX_*`. Runs not started by hand (pushes, schedules, merge
@@ -1696,7 +1697,10 @@ and nothing is recorded. A run whose values differ from the defaults is
 its own run, even for a commit that ran (the run's identity includes a
 hash of them), and its record lists them. Starting a run needs write
 access, as before; the form reads the default branch's inputs
-(`GET /api/repos/:owner/:name/ci/inputs?ref=`).
+(`GET /api/repos/:owner/:name/ci/inputs?ref=`). Only an admin may set
+values that differ from the defaults when a step of the run uses
+secrets: those runs are on refs only admins may push to, and an input
+must not let a writer steer a step that holds them.
 
 ### Scheduled CI runs
 

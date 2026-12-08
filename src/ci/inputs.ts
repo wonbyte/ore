@@ -10,9 +10,11 @@
 // Up to MAX_CI_INPUTS, each named like a matrix key. A value is up to 100
 // characters the shell takes literally inside single quotes (letters,
 // digits and `._/:@+=,-`; it may be empty). Runs that are not started by
-// hand (pushes, schedules, merge queues) get each input's default, or ""
-// (the first option, when it has options) for an input without one. A run whose inputs differ from the defaults
-// is its own run, even for a commit that already ran.
+// hand (pushes, schedules, merge queues) get each input's default: for an
+// input without one, its first option, or "" when it has no options. A
+// run whose inputs differ from the defaults is its own run, even for a
+// commit that already ran. Only an admin may set inputs for a run whose
+// steps use secrets.
 
 import { CI_INPUT_VALUE, MAX_CI_INPUTS, type CiStepSpec } from "./contract";
 

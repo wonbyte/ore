@@ -162,7 +162,7 @@ async function pullHeadTip(
 // says. One run per commit: if the commit already ran, that run is
 // returned (200) instead of a new one (202).
 export const startRunForRef: ApiHandler = async (context) => {
-  const { repo, principal } = await loadRepo(context, "write");
+  const { repo, principal, role } = await loadRepo(context, "write");
   const { ref, inputs } = await readJson<{ ref?: unknown; inputs?: unknown }>(
     context.request,
   );
@@ -191,6 +191,7 @@ export const startRunForRef: ApiHandler = async (context) => {
       by: principal?.user.login ?? "",
       trigger: "api",
       ...(given !== undefined ? { inputs: given } : {}),
+      byAdmin: role === "admin",
     },
     false,
   );

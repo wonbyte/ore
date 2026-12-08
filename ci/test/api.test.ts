@@ -582,6 +582,8 @@ describe("restarting runs", () => {
       { ...step, env: { MATRIX_V: 1 } },
       { ...step, env: ["MATRIX_V"] },
       { ...step, env: { MATRIX_V: "a'; rm -rf /" } },
+      { ...step, env: { MATRIX_V: "" } },
+      { ...step, env: { MATRIX_V: "a/b" } },
       { ...step, env: { INPUT_V: "a'; rm -rf /" } },
       { ...step, env: { INPUT_V: "$(id)" } },
       { ...step, env: { INPUT_V: "x".repeat(101) } },

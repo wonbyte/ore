@@ -29,7 +29,7 @@ import {
 } from "./inputs";
 import { startMirror } from "./mirror";
 import { planSteps } from "./plan";
-import { sealRunSecrets } from "./secrets";
+import { sealRunSecrets, secretNamesOf } from "./secrets";
 
 export interface RunRequest {
   readonly sha: string;
@@ -43,6 +43,10 @@ export interface RunRequest {
   // A run started by hand: values for the pipeline's inputs
   // (src/ci/inputs.ts); every other run gets the defaults.
   readonly inputs?: Readonly<Record<string, string>>;
+  // Whoever started it is an admin of the repository: only an admin may
+  // set inputs that reach steps holding secrets, as only admins may push
+  // to the refs whose runs receive them (secretsAllowedFor).
+  readonly byAdmin?: boolean;
 }
 
 // Keeps the site-wide list of scheduled repositories in step with a push
@@ -191,6 +195,12 @@ export async function startRun(
     throw error;
   }
   const custom = differsFromDefaults(parsed.config.inputs, resolved);
+  const secretNames = secretNamesOf(steps);
+  if (custom && secretNames.length > 0 && run.byAdmin !== true)
+    return {
+      kind: "bad_inputs",
+      error: `inputs set by hand would reach steps that use secrets (${secretNames.join(", ")}); only an admin may set them`,
+    };
   const key = run.key ?? (custom ? await inputsKey(resolved) : undefined);
   const runSteps = withInputs(steps, resolved);
   const recordBase = custom ? { ...base, inputs: resolved } : base;

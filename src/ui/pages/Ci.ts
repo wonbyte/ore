@@ -76,8 +76,11 @@ function runSummary<Msg>(h: Html.H<Msg>, run: CiRun) {
   ];
 }
 
-// One input of the run form: a choice among its options, or text with its
-// default as the placeholder (left empty, the default is used).
+// One input of the run form: a choice among its options, or text that
+// starts as its default. Beside it, the default it started from: only a
+// field the user changed is sent (src/api/forms.ts), so an untouched form
+// runs with the defaults of whichever ref is picked, and a text field
+// cleared on purpose sends "".
 function inputField<Msg>(h: Html.H<Msg>, input: CiInputs["inputs"][number]) {
   const label = input.description === "" ? input.name : input.description;
   const field =
@@ -85,7 +88,8 @@ function inputField<Msg>(h: Html.H<Msg>, input: CiInputs["inputs"][number]) {
       ? h.input.attrs({
           name: `input.${input.name}`,
           "aria-label": label,
-          placeholder: `${input.name}: ${input.default}`,
+          placeholder: input.name,
+          value: input.default,
           maxlength: "100",
         })
       : h.select
@@ -101,7 +105,15 @@ function inputField<Msg>(h: Html.H<Msg>, input: CiInputs["inputs"][number]) {
                 .children(`${input.name}: ${option}`),
             ),
           );
-  return h.span.key(`input-${input.name}`).attr("title", label).children(field);
+  const started = h.input.attrs({
+    type: "hidden",
+    name: `default.${input.name}`,
+    value: input.default,
+  });
+  return h.span
+    .key(`input-${input.name}`)
+    .attr("title", label)
+    .children(field, started);
 }
 
 export const CiRunsPage = Html.component({

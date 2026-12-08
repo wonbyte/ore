@@ -6,6 +6,7 @@
 import {
   CI_ENV_NAME,
   CI_ENV_VALUE,
+  CI_MATRIX_VALUE,
   CI_RUN_ID,
   CI_RUN_KEY,
   CI_STEP_NAME,
@@ -216,7 +217,8 @@ function parseStart(value: unknown): CiStartRequest {
             ([name, value]) =>
               CI_ENV_NAME.test(name) &&
               typeof value === "string" &&
-              CI_ENV_VALUE.test(value),
+              CI_ENV_VALUE.test(value) &&
+              (!name.startsWith("MATRIX_") || CI_MATRIX_VALUE.test(value)),
           ))) ||
       (step.outputs !== undefined &&
         (!Array.isArray(step.outputs) ||
