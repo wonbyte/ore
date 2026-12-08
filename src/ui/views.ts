@@ -371,6 +371,10 @@ const FORM_ERRORS: Record<string, string> = {
     "That is not a public key ore accepts: paste one line of a .pub file (Ed25519, ECDSA, a security key, or RSA of 2048 bits or more), never the private key.",
   "key-taken": "That key is already in use, by you or by someone else.",
   "too-many-keys": "You have as many SSH keys as you may: delete one first.",
+  "deploy-key-taken":
+    "That key is already in use, as someone's SSH key or another deploy key. Make a key for this repository alone.",
+  "too-many-deploy-keys":
+    "This repository has as many deploy keys as it may: delete one first.",
   "passkey-invalid":
     "That passkey was not accepted: the request expired or the device answered something ore does not take. Try again.",
   "passkey-taken": "That passkey is already added.",

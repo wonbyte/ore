@@ -1737,6 +1737,31 @@ minting a token does. An operator's revoke-all
 (`POST /admin/users/:login/tokens` with `revokeExisting`) deletes the
 user's keys along with their tokens.
 
+### Deploy keys
+
+A deploy key is an SSH key for one repository: a server that deploys it,
+or a CI box that mirrors it, fetches with it, and pushes too if the key
+allows writes, without anyone's own key (src/api/deploykeys.ts). A
+repository's admins add them in Settings or with
+`POST /api/repos/:owner/:name/keys` (`{ key, title?, write? }`), with an
+admin-scoped token as for their own keys; up to 50 per repository. A
+key is held once: a user's key cannot be a deploy key, nor one
+repository's deploy key another's, since the gateway must know from the
+key alone what it opens. Adding and deleting one is in an
+organisation's audit log.
+
+Over the SSH gateway, a deploy key acts for the admin who added it, but
+only on its repository: any other, even a public one, answers as if it
+did not exist, and the gateway's credential still opens no API. Its
+access is read, or write for a key that pushes, and never more than the
+admin still has there, so it never acts as an admin (it cannot bypass
+branch rules). Pushes it makes are recorded as that admin's. It stops
+when the admin's account is deleted or suspended, or their tokens are
+revoked (the list shows it as inactive). A rename keeps it; after a
+transfer it works while its admin still has access there. Deleting the
+repository frees it. A deploy key verifies no commits:
+only a user's own keys do.
+
 ## Verified commits
 
 A user's SSH keys also verify the commits they sign with them (git's SSH

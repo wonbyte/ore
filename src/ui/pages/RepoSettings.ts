@@ -13,6 +13,7 @@ import {
   GetRepo,
   RepoBranchRules,
   RepoCiSecrets,
+  RepoDeployKeys,
   RepoHooks,
   RepoCollaborators,
   RepoTeams,
@@ -40,6 +41,7 @@ const DONE: Record<string, string> = {
   teams: "Team access updated.",
   rules: "Rules saved.",
   secrets: "Secrets updated.",
+  "deploy-keys": "Deploy keys updated.",
   mirror: "Mirror updated.",
   hooks: "Webhooks updated.",
   pinged: "Ping sent; its delivery shows below.",
@@ -204,6 +206,14 @@ export const RepoSettingsPage = Html.component({
     },
     secrets: {
       query: RepoCiSecrets,
+      args: ({ props, queries }) =>
+        AsyncResult.isSuccess(queries.repo) &&
+        queries.repo.value.yourRole === "admin"
+          ? { owner: props.owner, name: props.name }
+          : undefined,
+    },
+    deployKeys: {
+      query: RepoDeployKeys,
       args: ({ props, queries }) =>
         AsyncResult.isSuccess(queries.repo) &&
         queries.repo.value.yourRole === "admin"
@@ -909,6 +919,108 @@ export const RepoSettingsPage = Html.component({
                         .attr("type", "submit")
                         .children("Save secret"),
                     ),
+                    h.h2("Deploy keys"),
+                    h.p
+                      .class("muted")
+                      .children(
+                        "SSH keys for a server or a CI box: each fetches this repository over SSH, and pushes to it if allowed, and reaches nothing else. A key acts for the admin who added it, never with more than they have here, and stops if they leave or revoke their tokens. Adding one takes a session from an admin-scoped token.",
+                      ),
+                    AsyncResult.match(h.queries.deployKeys, {
+                      onInitial: () => loading(h, "deploy keys"),
+                      onFailure: (result) =>
+                        failed(h, result, "deploy keys", here),
+                      onSuccess: ({ value }) =>
+                        value.keys.length === 0
+                          ? h.p.class("muted").children("No deploy keys.")
+                          : h.ul.class("list").children(
+                              value.keys.map((key) =>
+                                h.li.key(key.id).children(
+                                  h.p(
+                                    h.strong(key.title),
+                                    " ",
+                                    h.span
+                                      .class("badge")
+                                      .children(
+                                        key.write
+                                          ? "read and write"
+                                          : "read only",
+                                      ),
+                                    key.live
+                                      ? null
+                                      : [
+                                          " ",
+                                          h.span
+                                            .class("badge", "state-closed")
+                                            .children("inactive"),
+                                        ],
+                                  ),
+                                  h.p(h.code(key.fingerprint)),
+                                  h.p
+                                    .class("muted")
+                                    .children(
+                                      `Added by ${key.addedBy} on ${key.createdAt.slice(0, 10)}`,
+                                      key.live
+                                        ? ""
+                                        : `. It lets no one in: ${key.addedBy} left, was suspended or revoked their tokens. Add it again to use it.`,
+                                    ),
+                                  writeForm(
+                                    h,
+                                    `${base}/keys/${encodeURIComponent(key.id)}/delete`,
+                                    session.csrf,
+                                    h.button
+                                      .attrs({
+                                        type: "submit",
+                                        "aria-label": `Delete deploy key ${key.title}`,
+                                      })
+                                      .children("Delete"),
+                                  ),
+                                ),
+                              ),
+                            ),
+                    }),
+                    h.details.children(
+                      h.summary("Add a deploy key…"),
+                      writeForm(
+                        h,
+                        `${base}/keys`,
+                        session.csrf,
+                        h.label.attr("for", "deploy-title").children("Title"),
+                        h.input.attrs({
+                          id: "deploy-title",
+                          name: "title",
+                          maxlength: "100",
+                          autocomplete: "off",
+                          placeholder: "Production web server",
+                        }),
+                        h.label.attr("for", "deploy-key").children("Key"),
+                        h.textarea.attrs({
+                          id: "deploy-key",
+                          name: "key",
+                          rows: "3",
+                          required: "",
+                          autocomplete: "off",
+                          spellcheck: "false",
+                          placeholder: "ssh-ed25519 AAAA… deploy@server",
+                          "aria-describedby": "deploy-key-hint",
+                        }),
+                        h.p
+                          .id("deploy-key-hint")
+                          .class("muted")
+                          .children(
+                            "One line of the key's .pub file. Make a key for this repository alone: one already in use, as anyone's key or another deploy key, is refused.",
+                          ),
+                        h.label
+                          .class("check")
+                          .children(
+                            h.input.attrs({ type: "checkbox", name: "write" }),
+                            " Allow pushes",
+                          ),
+                        h.button
+                          .class("primary")
+                          .attr("type", "submit")
+                          .children("Add deploy key"),
+                      ),
+                    ),
                     h.h2("Mirror"),
                     h.p
                       .class("muted")
@@ -1177,6 +1289,7 @@ export const RepoSettingsPage = Html.component({
       RepoTeams.layer,
       RepoBranchRules.layer,
       RepoCiSecrets.layer,
+      RepoDeployKeys.layer,
       RepoHooks.layer,
       RepoMirror.layer,
     ]),

@@ -119,7 +119,12 @@ export async function authorizeRepo(
   // A repository that is not active is invisible, like a missing one, with
   // one exception: its admins get a 503 while an import is still running,
   // so a clone started early simply retries.
-  if (found !== null && found.state === "importing" && principal !== null) {
+  if (
+    found !== null &&
+    found.state === "importing" &&
+    principal !== null &&
+    principal.repo === undefined
+  ) {
     const asActive: RepoRecord = { ...found, state: "active" };
     const adminRole = effectiveRole(
       principal,
@@ -133,7 +138,12 @@ export async function authorizeRepo(
       );
     }
   }
-  const repo = found?.state === "active" ? found : null;
+  // A deploy key sees its own repository only.
+  const repo =
+    found?.state === "active" &&
+    (principal?.repo === undefined || principal.repo === found.generation)
+      ? found
+      : null;
 
   // Existence is only revealed to callers who may read the repository.
   // An anonymous caller is challenged, so git retries with credentials.

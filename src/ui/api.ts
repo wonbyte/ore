@@ -33,6 +33,7 @@ import {
   BranchRules,
   Branches,
   CiSecrets,
+  DeployKeys,
   Hooks,
   Releases,
   Release,
@@ -1147,6 +1148,25 @@ export class RepoCiSecrets extends Query.Service<RepoCiSecrets>()(
       const ore = yield* Ore;
       return ({ owner, name }) =>
         ore.get(`${repoPath(owner, name)}/ci/secrets`, CiSecrets);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A repository's deploy keys, for its admins.
+export class RepoDeployKeys extends Query.Service<RepoDeployKeys>()(
+  "ore/RepoDeployKeys",
+  {
+    args: RepoArgs,
+    success: DeployKeys,
+    error: ApiError,
+    staleTime: "0 millis",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name }) =>
+        ore.get(`${repoPath(owner, name)}/keys`, DeployKeys);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

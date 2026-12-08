@@ -22,7 +22,7 @@
 // service.
 
 import type { Catalog } from "../catalog/catalog";
-import type { SshKeyRecord } from "../catalog/model";
+import type { DeployKeyRecord, SshKeyRecord } from "../catalog/model";
 import { unauthorized } from "../errors";
 import type { PatRecord } from "../auth/pat";
 import type { Principal } from "../auth/principal";
@@ -160,8 +160,27 @@ function sshKeyPat(login: string, key: SshKeyRecord): PatRecord {
   };
 }
 
+// The token a deploy key acts through: read scope, or write for a key
+// that pushes; never more (admin), so a deploy key cannot change branch
+// rules or bypass them as its adder could.
+function deployKeyPat(key: DeployKeyRecord): PatRecord {
+  return {
+    id: `deploy-${key.id}`,
+    login: key.by,
+    label: `Deploy key ${key.fingerprint}`,
+    scope: key.write === true ? "write" : "read",
+    hash: "",
+    createdAt: key.createdAt,
+    expiresAt: null,
+    lineageAt: key.lineageAt ?? key.createdAt,
+  };
+}
+
 // The principal behind a gateway request: the owner of the key it speaks
-// for, while that key is theirs and live.
+// for, while that key is theirs and live; or, for a deploy key, the admin
+// who added it, confined to that key's repository (Principal.repo) and
+// to the key's access, while that admin's account and token lineage
+// live.
 export async function gatewayPrincipal(
   request: Request,
   env: Env,
@@ -170,7 +189,19 @@ export async function gatewayPrincipal(
 ): Promise<Principal> {
   const digest = await verifyGatewayRequest(request, env, now);
   const owner = await catalog.sshKeyOwner(digest);
-  if (owner === null) throw unauthorized("unknown SSH key");
+  if (owner === null) {
+    const deploy = await catalog.deployKeyHolder(digest);
+    if (deploy === null) throw unauthorized("unknown SSH key");
+    const adder = await catalog.getUser(deploy.key.by);
+    if (adder === null)
+      throw unauthorized("deploy key added by a deleted user");
+    if (!keyIsLive(deploy.key, adder)) throw unauthorized("revoked SSH key");
+    return {
+      user: adder,
+      pat: deployKeyPat(deploy.key),
+      repo: deploy.repo.generation,
+    };
+  }
   const user = await catalog.getUser(owner.login);
   if (user === null) throw unauthorized("SSH key belongs to a deleted user");
   if (!keyIsLive(owner.key, user)) throw unauthorized("revoked SSH key");

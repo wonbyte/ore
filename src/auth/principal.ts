@@ -35,6 +35,10 @@ import {
 export interface Principal {
   readonly user: UserRecord;
   readonly pat: PatRecord;
+  // A deploy key's principal (src/ssh/gateway.ts) acts on this one
+  // repository (its generation) and no other: authorizeRepo refuses the
+  // rest as if they did not exist. Only git reaches it.
+  readonly repo?: string;
 }
 
 export async function authenticate(

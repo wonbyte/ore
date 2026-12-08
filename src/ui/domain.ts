@@ -313,6 +313,22 @@ export const BranchRules = Schema.Struct({
 });
 
 // A repository's CI secrets: names and who set them, never a value.
+// A repository's deploy keys (admins).
+export const DeployKeys = Schema.Struct({
+  keys: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      title: Schema.String,
+      type: Schema.String,
+      fingerprint: Schema.String,
+      write: Schema.Boolean,
+      addedBy: Schema.String,
+      createdAt: Schema.String,
+      live: Schema.Boolean,
+    }),
+  ),
+});
+
 export const CiSecrets = Schema.Struct({
   secrets: Schema.Array(
     Schema.Struct({

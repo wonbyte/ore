@@ -170,5 +170,8 @@ export const gatewayWhoami: ApiHandler = async (context) => {
     context.env,
     context.catalog,
   );
-  return json({ login: principal.user.login });
+  // A deploy key is greeted as one, not as the admin it acts for.
+  return json({
+    login: principal.repo === undefined ? principal.user.login : "deploy key",
+  });
 };
