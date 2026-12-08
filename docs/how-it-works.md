@@ -1667,6 +1667,32 @@ A step that `needs` the matrix step, or comes right after it without
 workspace. Variants keep the step's `on`, `secrets`, `outputs` and
 timeout, and the expanded pipeline still has at most 20 steps.
 
+### Scheduled CI runs
+
+```json
+{ "on": { "branches": ["main"], "schedule": ["17 3 * * *", "0 9 * * 1"] } }
+```
+
+`on.schedule` lists up to five cron schedules (minute, hour, day of the
+month, month, day of the week; in UTC; `*`, numbers, ranges, steps and
+lists, Sunday as 0 or 7, no names). A schedule may fire at most every five
+minutes. When one fires, the default branch's head runs with trigger
+`schedule`, whether or not that commit ran before, so a nightly build of
+an unchanged branch still runs (the run's identity includes the schedule
+and the minute). Like a merge queue's run it leaves out the steps that
+name secrets or hold source-control credentials: a schedule tests, and
+never deploys or publishes on its own.
+
+The schedules that count are those of the pipeline on the default
+branch, recorded when that branch is pushed (src/ci/schedule.ts): a
+site-wide list names each repository with schedules (at most 1,000), and
+the Worker's minute cron starts what is due, up to 25 runs a minute. The
+pipeline is read again from the commit when a schedule fires, so one
+removed since runs nothing and the list catches up. Changing the default
+branch takes effect with the next push to the new one. A run's `by` is
+whoever last pushed the pipeline. Archived repositories keep their
+schedules but run nothing until unarchived; deleted ones drop out.
+
 ### CI outputs
 
 A step's `outputs` lists up to ten paths in the workspace (`dist`,

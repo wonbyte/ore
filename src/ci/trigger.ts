@@ -28,6 +28,31 @@ export interface RunRequest {
   readonly ref: string;
   readonly by: string;
   readonly trigger: CiRunRecord["trigger"];
+  // A scheduled run's schedule: the pipeline at `sha` must still list it.
+  readonly schedule?: string;
+  // Extra identity for a run that is not one per commit (CiStartRequest).
+  readonly key?: string;
+}
+
+// Keeps the site-wide list of scheduled repositories in step with the
+// default branch's pipeline (src/ci/schedule.ts). Best effort: a failure
+// is logged, and the next push records it again.
+async function recordSchedules(
+  catalog: Catalog,
+  logger: RequestLogger,
+  repo: RepoRecord,
+  crons: readonly string[],
+  by: string,
+): Promise<void> {
+  try {
+    await catalog.indexCiSchedule(repo, { crons, by });
+  } catch (error) {
+    logger.error("ci.schedule_index_failed", {
+      owner: repo.owner,
+      repo: repo.name,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
 }
 
 export type RunOutcome =
@@ -61,7 +86,14 @@ export async function startRun(
   } catch (error) {
     throw httpErrorForArtifacts(error, logger);
   }
-  if (text === null) return { kind: "no_config" };
+  // A push to the default branch says which schedules it now has.
+  const defaultPush =
+    run.trigger === "push" && run.ref === `refs/heads/${repo.defaultBranch}`;
+  if (text === null) {
+    if (defaultPush || run.trigger === "schedule")
+      await recordSchedules(catalog, logger, repo, [], run.by);
+    return { kind: "no_config" };
+  }
 
   const base = {
     at: new Date().toISOString(),
@@ -76,18 +108,44 @@ export async function startRun(
         error: `${CI_CONFIG_PATH}: larger than ${MAX_CI_CONFIG_BYTES} bytes`,
       } as const)
     : parseCiConfig(text);
+  if (defaultPush)
+    await recordSchedules(
+      catalog,
+      logger,
+      repo,
+      parsed.ok ? parsed.config.schedule : [],
+      run.by,
+    );
   if (!parsed.ok) {
     const record: CiRunRecord = { ...base, id: null, error: parsed.error };
     await catalog.recordCiRun(repo, record);
     return { kind: "invalid", record };
   }
+  if (
+    run.schedule !== undefined &&
+    !parsed.config.schedule.includes(run.schedule)
+  ) {
+    // Removed since it was recorded (the list lags a push that failed to
+    // update it): the list catches up, and nothing runs.
+    await recordSchedules(
+      catalog,
+      logger,
+      repo,
+      parsed.config.schedule,
+      run.by,
+    );
+    return { kind: "filtered" };
+  }
   if (respectFilters && !ciRunsOn(parsed.config, run.ref))
     return { kind: "filtered" };
   // Steps with their own "on" that excludes this ref are left out; a
   // pipeline with none left has nothing to run here. A merge queue's run
-  // also leaves out the steps that hold credentials.
+  // and a scheduled one also leave out the steps that hold credentials.
   const forRef = stepsFor(parsed.config, run.ref);
-  const steps = run.trigger === "queue" ? queueSteps(forRef) : forRef;
+  const steps =
+    run.trigger === "queue" || run.trigger === "schedule"
+      ? queueSteps(forRef)
+      : forRef;
   if (steps.length === 0) return { kind: "no_steps" };
   // Leaving steps out can change who waits for whom; the plan for this ref
   // must still fit.
@@ -125,6 +183,7 @@ export async function startRun(
       by: run.by,
       steps,
       ...(secrets.sealed !== undefined ? { secrets: secrets.sealed } : {}),
+      ...(run.key !== undefined ? { key: run.key } : {}),
     });
     const record: CiRunRecord = { ...base, id: started.id };
     await catalog.recordCiRun(repo, record);

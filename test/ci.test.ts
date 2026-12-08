@@ -138,6 +138,7 @@ describe("the pipeline file", () => {
       config: {
         branches: ["main", "release/*"],
         tags: ["v1.0", "stable/*"],
+        schedule: [],
         steps: [
           {
             name: "install",

@@ -1,0 +1,285 @@
+// Scheduled CI runs: cron parsing, the pipeline's `on.schedule`, the
+// site-wide list a default-branch push keeps, and the minute cron starting
+// runs of the default branch's head without the steps that hold secrets.
+
+import { env, runDurableObjectAlarm } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { Catalog } from "../src/catalog/catalog";
+import { artifactsRepoName } from "../src/catalog/model";
+import { StrataClient } from "../src/catalog/stratadb";
+import { parseCiConfig } from "../src/ci/config";
+import type { CiStartRequest } from "../src/ci/contract";
+import { CronError, cronMatches, parseCron } from "../src/ci/cron";
+import { runCiSchedules } from "../src/ci/schedule";
+import { requestLogger } from "../src/log";
+import {
+  basic,
+  call,
+  createRepo,
+  createUser,
+  waitFor,
+  type TestUser,
+} from "./helpers/api";
+import { blob, commit, tree, type GitObject } from "./helpers/git-objects";
+import { pushBody, ZERO } from "./helpers/push";
+
+const catalog = new Catalog(new StrataClient(env.STRATADB, env.STRATADB_TOKEN));
+const logger = requestLogger("test");
+
+const at = (iso: string) => new Date(iso);
+
+describe("cron schedules", () => {
+  it("match the minutes they name, in UTC", () => {
+    const nightly = parseCron("17 3 * * *");
+    expect(cronMatches(nightly, at("2026-12-08T03:17:00Z"))).toBe(true);
+    expect(cronMatches(nightly, at("2026-12-08T03:17:59Z"))).toBe(true);
+    expect(cronMatches(nightly, at("2026-12-08T03:18:00Z"))).toBe(false);
+    expect(cronMatches(nightly, at("2026-12-08T04:17:00Z"))).toBe(false);
+
+    const weekdays = parseCron("0 9 * * 1-5");
+    expect(cronMatches(weekdays, at("2026-12-07T09:00:00Z"))).toBe(true); // Mon
+    expect(cronMatches(weekdays, at("2026-12-06T09:00:00Z"))).toBe(false); // Sun
+
+    // Sunday is 0 and 7.
+    expect(
+      cronMatches(parseCron("0 0 * * 7"), at("2026-12-06T00:00:00Z")),
+    ).toBe(true);
+    // Both day fields restricted: either matches.
+    const either = parseCron("0 0 1 * 1");
+    expect(cronMatches(either, at("2026-12-01T00:00:00Z"))).toBe(true); // Tue 1st
+    expect(cronMatches(either, at("2026-12-07T00:00:00Z"))).toBe(true); // Mon
+    expect(cronMatches(either, at("2026-12-08T00:00:00Z"))).toBe(false);
+
+    const every15 = parseCron("*/15 * * * *");
+    expect([...every15.minutes].sort((a, b) => a - b)).toEqual([0, 15, 30, 45]);
+    expect([...parseCron("5/20 * * * *").minutes]).toEqual([5, 25, 45]);
+    expect([...parseCron("0 8-18/5 * * *").hours]).toEqual([8, 13, 18]);
+  });
+
+  it("refuse what is malformed or too frequent", () => {
+    for (const bad of [
+      "",
+      "* * * *",
+      "60 * * * *",
+      "0 24 * * *",
+      "0 0 0 * *",
+      "0 0 * 13 *",
+      "0 0 * * 8",
+      "5-1 * * * *",
+      "*/0 * * * *",
+      "0 0 * JAN *",
+      "@daily",
+      "* * * * *",
+      "*/2 * * * *",
+      "0,3 * * * *",
+    ])
+      expect(() => parseCron(bad), bad).toThrow(CronError);
+    // Every 5 minutes, and two minutes 5 apart across the hour, are fine.
+    expect(() => parseCron("*/5 * * * *")).not.toThrow();
+    expect(() => parseCron("2,57 * * * *")).not.toThrow();
+    expect(() => parseCron("1,59 * * * *")).toThrow(CronError);
+  });
+
+  it("are read from the pipeline's on.schedule", () => {
+    const steps = [{ name: "test", run: "npm test" }];
+    const good = parseCiConfig(
+      JSON.stringify({ on: { schedule: [" 17 3 * * * "] }, steps }),
+    );
+    expect(good.ok && good.config.schedule).toEqual(["17 3 * * *"]);
+    const none = parseCiConfig(JSON.stringify({ steps }));
+    expect(none.ok && none.config.schedule).toEqual([]);
+    for (const schedule of [
+      [],
+      "17 3 * * *",
+      [3],
+      ["17 3 * * *", "17 3 * * *"],
+      ["* * * * *"],
+      [
+        "1 * * * *",
+        "2 * * * *",
+        "3 * * * *",
+        "4 * * * *",
+        "5 * * * *",
+        "6 * * * *",
+      ],
+    ]) {
+      const parsed = parseCiConfig(JSON.stringify({ on: { schedule }, steps }));
+      expect(parsed.ok, JSON.stringify(schedule)).toBe(false);
+    }
+  });
+});
+
+const PIPELINE = (schedule?: string[]) =>
+  JSON.stringify({
+    on: { branches: ["main"], ...(schedule ? { schedule } : {}) },
+    steps: [
+      { name: "test", run: "npm test" },
+      {
+        name: "deploy",
+        run: "./deploy",
+        on: { branches: ["main"] },
+        secrets: ["TOKEN"],
+      },
+    ],
+  });
+
+async function commitWith(
+  config: string | null,
+  message: string,
+  parent?: string,
+): Promise<{ oid: string; objects: GitObject[] }> {
+  const readme = await blob(`readme ${message}\n`);
+  const objects: GitObject[] = [readme];
+  const entries: { mode: "100644" | "40000"; name: string; oid: string }[] = [];
+  if (config !== null) {
+    const file = await blob(config);
+    const dir = await tree([
+      { mode: "100644", name: "ci.json", oid: file.oid },
+    ]);
+    objects.push(file, dir);
+    entries.push({ mode: "40000", name: ".ore", oid: dir.oid });
+  }
+  entries.push({ mode: "100644", name: "README", oid: readme.oid });
+  const root = await tree(entries);
+  const head = await commit({
+    tree: root.oid,
+    message,
+    ...(parent !== undefined ? { parents: [parent] } : {}),
+  });
+  objects.push(root, head);
+  return { oid: head.oid, objects };
+}
+
+async function push(
+  user: TestUser,
+  name: string,
+  oldOid: string,
+  next: { oid: string; objects: GitObject[] },
+  ref = "refs/heads/main",
+): Promise<void> {
+  const response = await call(
+    "POST",
+    `/${user.login}/${name}.git/git-receive-pack`,
+    {
+      headers: {
+        authorization: basic(user.token),
+        "content-type": "application/x-git-receive-pack-request",
+      },
+      rawBody: await pushBody(
+        [{ ref, oldOid, newOid: next.oid }],
+        next.objects,
+        "report-status",
+      ),
+    },
+  );
+  const text = new TextDecoder().decode(await response.arrayBuffer());
+  if (response.status !== 200 || !text.includes("unpack ok"))
+    throw new Error(`push failed: ${response.status} ${text}`);
+  // The outbox to the queue, whose consumer records the push.
+  await runDurableObjectAlarm(
+    env.REPO_OBJECT.getByName(artifactsRepoName(user.login, name)),
+  );
+}
+
+async function started(): Promise<CiStartRequest[]> {
+  return (await (
+    await env.CI.fetch("http://ci/__test/started")
+  ).json()) as CiStartRequest[];
+}
+
+async function entryFor(name: string) {
+  return (await catalog.listCiSchedules()).find((entry) => entry.name === name);
+}
+
+describe("scheduled runs", () => {
+  it("run the default branch's head on schedule, without secrets", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const first = await commitWith(PIPELINE(["17 3 * * *"]), "first");
+    await push(owner, name, ZERO, first);
+    const entry = await waitFor(() => entryFor(name));
+    expect(entry).toMatchObject({
+      owner: owner.login,
+      crons: ["17 3 * * *"],
+      by: owner.login,
+    });
+
+    // Not due: nothing starts.
+    const before = (await started()).length;
+    await runCiSchedules(env, catalog, logger, at("2026-12-08T03:16:00Z"));
+    expect(
+      (await started()).filter((s) => s.name === name && s.key !== undefined),
+    ).toHaveLength(0);
+
+    // Due: a run of main's head, without the deploy step.
+    await runCiSchedules(env, catalog, logger, at("2026-12-08T03:17:30Z"));
+    const scheduled = (await started()).filter(
+      (s) => s.name === name && s.key?.startsWith("schedule:"),
+    );
+    expect(scheduled).toHaveLength(1);
+    expect(scheduled[0]).toMatchObject({
+      sha: first.oid,
+      ref: "refs/heads/main",
+      by: owner.login,
+      key: "schedule:17 3 * * *:2026-12-08T03:17:00.000Z",
+    });
+    expect(scheduled[0]!.steps.map((step) => step.name)).toEqual(["test"]);
+    expect(scheduled[0]!.secrets).toBeUndefined();
+    expect((await started()).length).toBeGreaterThan(before);
+
+    // The next night runs the same commit again, as its own run.
+    await runCiSchedules(env, catalog, logger, at("2026-12-09T03:17:00Z"));
+    const runs = (await (
+      await call("GET", `/api/repos/${owner.login}/${name}/ci/runs`, {
+        token: owner.token,
+      })
+    ).json()) as {
+      runs: { id: string | null; trigger: string; sha: string }[];
+    };
+    const nightly = runs.runs.filter((run) => run.trigger === "schedule");
+    expect(nightly).toHaveLength(2);
+    expect(new Set(nightly.map((run) => run.id)).size).toBe(2);
+    expect(nightly.every((run) => run.sha === first.oid)).toBe(true);
+
+    // A push to another branch leaves the schedule as it is.
+    const side = await commitWith(PIPELINE(), "side", first.oid);
+    await push(owner, name, ZERO, side, "refs/heads/topic");
+    expect((await entryFor(name))?.crons).toEqual(["17 3 * * *"]);
+
+    // Removing the schedule on main takes the repository off the list.
+    const second = await commitWith(PIPELINE(), "second", first.oid);
+    await push(owner, name, first.oid, second);
+    await waitFor(async () =>
+      (await entryFor(name)) === undefined ? true : undefined,
+    );
+  });
+
+  it("run nothing once the pipeline no longer lists the schedule", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const first = await commitWith(PIPELINE(["0 6 * * *"]), "first");
+    await push(owner, name, ZERO, first);
+    const entry = await waitFor(() => entryFor(name));
+    // The list lags: it still names a schedule the pipeline dropped.
+    await catalog.indexCiSchedule(entry, {
+      crons: ["0 6 * * *", "30 6 * * *"],
+      by: owner.login,
+    });
+    await runCiSchedules(env, catalog, logger, at("2026-12-08T06:30:00Z"));
+    expect(
+      (await started()).filter(
+        (s) => s.name === name && s.key?.startsWith("schedule:30 6"),
+      ),
+    ).toHaveLength(0);
+    // ...and catches up.
+    expect((await entryFor(name))?.crons).toEqual(["0 6 * * *"]);
+
+    // A deleted repository is dropped from the list when its schedule fires.
+    const deleted = await call("DELETE", `/api/repos/${owner.login}/${name}`, {
+      token: owner.token,
+    });
+    expect(deleted.status).toBe(204);
+    await runCiSchedules(env, catalog, logger, at("2026-12-08T06:00:00Z"));
+    expect(await entryFor(name)).toBeUndefined();
+  });
+});
