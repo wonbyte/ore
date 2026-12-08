@@ -122,6 +122,7 @@ ore was built in numbered steps; each row is one shipped piece.
 | 6cr  | CI inputs: values a run started by hand sets, given to every step as `INPUT_<NAME>`                               | done  |
 | 6cs  | Deployment environments: refs that may deploy, reviewers who approve, secrets of their own, deployment history    | done  |
 | 6ct  | GitHub import of labels, milestones, issues, pull requests and comments, under their GitHub numbers               | done  |
+| 6cu  | Dependency alerts: package-lock.json checked against OSV advisories on push and daily, dismissed with a reason    | done  |
 | 6ck  | Static sites: a public repository's branch folder served at `<owner>.wonbyte.dev/<repo>/`                         | done  |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)

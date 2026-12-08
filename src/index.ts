@@ -10,6 +10,10 @@
 import { autoMergeAfterEvents, sweepAutoMerges } from "./api/automerge";
 import { runCiSchedules } from "./ci/schedule";
 import { runGithubImports } from "./imports/github";
+import {
+  recordDependencyScans,
+  rescanDependencies,
+} from "./security/dependencies";
 import { buildFormRouter, buildRouter } from "./api/routes";
 import { Catalog } from "./catalog/catalog";
 import { StrataClient, type StrataCaller } from "./catalog/stratadb";
@@ -285,6 +289,7 @@ export default {
           await recordSearch(env.SEARCH, catalog, events);
           await recordCodeIndex(env, catalog, events);
           await recordContributions(env, catalog, events);
+          await recordDependencyScans(env, catalog, logger, events);
           await deliverEvents(env, catalog, events);
           await autoMergeAfterEvents(env, catalog, logger, ctx, events);
           await snapshotsAfterPushes(
@@ -349,6 +354,19 @@ export default {
       );
     } catch (error) {
       logger.error("github_import.sweep_failed", {
+        message: errorMessage(error),
+      });
+    }
+    // Daily dependency rescans (src/security/dependencies.ts).
+    try {
+      await rescanDependencies(
+        env,
+        catalog,
+        logger,
+        new Date(controller.scheduledTime),
+      );
+    } catch (error) {
+      logger.error("dependencies.sweep_failed", {
         message: errorMessage(error),
       });
     }

@@ -187,6 +187,8 @@ export type AuditAction =
   | "repo.secret_revoked"
   | "repo.secret_scanning_disabled"
   | "repo.secret_scanning_enabled"
+  | "repo.dependency_alert_dismissed"
+  | "repo.dependency_alert_reopened"
   | "repo.deploy_key_added"
   | "repo.deploy_key_removed"
   | "repo.site_set"
@@ -707,6 +709,69 @@ export interface GithubImportEntry {
 }
 
 export const MAX_GITHUB_IMPORTS = 20;
+
+// Known vulnerabilities in a repository's npm dependencies, from its
+// package-lock.json on the default branch and the OSV database
+// (src/security/dependencies.ts).
+export type AlertSeverity = "critical" | "high" | "moderate" | "low" | "unknown";
+
+export interface DependencyAlert {
+  // The advisory: a GHSA id where OSV has one, else OSV's own.
+  readonly id: string;
+  readonly package: string;
+  readonly version: string;
+  readonly severity: AlertSeverity;
+  readonly summary: string;
+  // The first version that fixes it, when the advisory names one.
+  readonly fixed?: string;
+  // Other names for it (CVE ids).
+  readonly aliases?: readonly string[];
+  // Only a development dependency is affected.
+  readonly dev?: true;
+}
+
+export interface DependencyScan {
+  readonly scannedAt: string;
+  // The default branch's commit scanned, and its lockfile's SHA-256: an
+  // unchanged lockfile is not read twice in a day.
+  readonly sha: string;
+  readonly digest: string | null;
+  // Packages (name@version) in the lockfile; 0 without one.
+  readonly packages: number;
+  readonly alerts: readonly DependencyAlert[];
+  // Alerts past MAX_DEPENDENCY_ALERTS, left out.
+  readonly omitted?: number;
+  readonly error?: string;
+}
+
+// An alert set aside by a writer, by its key (dependencyAlertKey); it
+// stays set aside while the same advisory affects the same version.
+export interface DependencyDismissal {
+  readonly by: string;
+  readonly at: string;
+  readonly reason: "not_used" | "tolerable" | "no_fix" | "inaccurate";
+  readonly comment?: string;
+}
+
+export function dependencyAlertKey(alert: {
+  readonly id: string;
+  readonly package: string;
+  readonly version: string;
+}): string {
+  return `${alert.id} ${alert.package}@${alert.version}`;
+}
+
+// Repositories with a lockfile, for the daily rescan.
+export interface DependencyScanEntry {
+  readonly owner: string;
+  readonly name: string;
+  readonly generation: string;
+  readonly scannedAt: string;
+}
+
+export const MAX_DEPENDENCY_ALERTS = 150;
+export const MAX_DEPENDENCY_DISMISSALS = 100;
+export const MAX_DEPENDENCY_SCANNED_REPOS = 400;
 export type IssueCloseReason = "completed" | "not_planned";
 
 // An issue: a bug, a task or a question, with labels and assignees.
@@ -1862,6 +1927,11 @@ export const keys = {
   autoMerges: () => "{ore:auto-merge}:pending",
   ciSchedules: () => "{ore:ci-schedule}:repos",
   githubImports: () => "{ore:github-import}:repos",
+  dependencyScans: () => "{ore:dependency-scan}:repos",
+  repoDependencyScan: (repo: RepoRef) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:dependency-scan`,
+  repoDependencyDismissals: (repo: RepoRef) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:dependency-dismissals`,
   repoGithubImport: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:github-import`,
   exploreRecent: () => "{ore:explore}:recent",

@@ -171,6 +171,35 @@ read storage lets the push through and logs `git.secret_scan_failed`:
 scanning is a safety net, and a push is never refused because the net
 could not be checked.
 
+### Dependency alerts
+
+`src/security/dependencies.ts` checks a repository's npm dependencies
+against the [OSV](https://osv.dev) advisory database. A scan reads
+`package-lock.json` at the head of the default branch (lockfile versions 1
+to 3, up to 16 MiB), lists each package and version it pins once (linked
+workspace packages, git URLs and tarballs are skipped), and asks OSV's
+batch query which advisories affect them, then each advisory's record for
+its summary, severity, first fixed version and aliases (up to 100 records a
+scan). Severity is the word GitHub's advisories give (critical, high,
+moderate, low); others are "unrated". Alerts are sorted most severe first
+and capped at 150, the rest counted as omitted, so the scan stays one
+catalog value.
+
+A scan runs when a push moves the default branch (the queue's settled
+step; a lockfile whose SHA-256 is unchanged since a good scan that day is
+not looked up again), when a writer presses "Scan now" (at most once a
+minute), and daily for every repository with a lockfile: the scheduled
+handler rescans two a minute whose last scan is a day old, as advisories are
+published every day. A scan that fails (OSV unreachable, a lockfile that is
+not JSON) is recorded with its error and keeps the previous alerts.
+
+Alerts are shown to writers on the Security page. A writer dismisses one
+with a reason (not used, tolerable, no fix, inaccurate) and an optional
+comment; the dismissal holds while the same advisory affects the same
+version, so an upgrade that still carries it alerts again, and dismissals
+of alerts gone from the scan are dropped. Dismissing and reopening are in
+an organisation's audit log.
+
 ## Authentication and authorisation
 
 - Users are created by an operator (`POST /admin/users` with the

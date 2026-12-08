@@ -58,6 +58,8 @@ const ACTIONS: readonly AuditAction[] = [
   "repo.secret_revoked",
   "repo.secret_scanning_disabled",
   "repo.secret_scanning_enabled",
+  "repo.dependency_alert_dismissed",
+  "repo.dependency_alert_reopened",
   "repo.deploy_key_added",
   "repo.deploy_key_removed",
   "repo.site_set",

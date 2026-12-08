@@ -4365,6 +4365,33 @@ table.admin-users td.actions form {
   color: var(--danger);
   border-color: color-mix(in srgb, var(--danger) 40%, transparent);
 }
+/* Dependency alerts (Security page): severity, most severe filled. */
+.badge.severity-critical {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 55%, transparent);
+  font-weight: 600;
+}
+.badge.severity-high {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+}
+.badge.severity-moderate {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+}
+.dependency-alerts {
+  margin-top: 2.5rem;
+}
+.dependency-alert-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+}
+.dependency-alert-head code {
+  overflow-wrap: anywhere;
+}
 @media (max-width: 640px) {
   table.admin-users thead {
     display: none;
