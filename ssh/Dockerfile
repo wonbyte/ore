@@ -13,7 +13,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags=-s -o /ore-ssh .
 FROM build AS test
 RUN go vet ./... && go test -count=1 ./...
 
-FROM docker.io/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+FROM docker.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 RUN adduser -D -H -s /sbin/nologin ore
 COPY --from=build /ore-ssh /usr/local/bin/ore-ssh
 USER ore
