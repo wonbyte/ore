@@ -61,7 +61,7 @@ async function inputsHash() {
     ...FILES.map((file) => join(root, file)),
   ]
     .map((path) => relative(root, path).split(sep).join("/"))
-    .sort();
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   for (const path of paths) {
     const bytes = await readFile(join(root, path));
     const digest = createHash("sha256").update(bytes).digest("hex");
