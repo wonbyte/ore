@@ -1757,7 +1757,9 @@ access is read, or write for a key that pushes, and never more than the
 admin still has there, so it never acts as an admin (it cannot bypass
 branch rules). Pushes it makes are recorded as that admin's. It stops
 when the admin's account is deleted or suspended, or their tokens are
-revoked (the list shows it as inactive). A rename keeps it; after a
+revoked, or they lose access to the repository; the list then shows it
+as inactive, and since it still holds its key, it is deleted before
+that key is added again. A rename keeps it; after a
 transfer it works while its admin still has access there. Deleting the
 repository frees it. A deploy key verifies no commits:
 only a user's own keys do.

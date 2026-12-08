@@ -312,7 +312,6 @@ export const BranchRules = Schema.Struct({
   tagRules: Schema.optional(Schema.Array(Schema.Unknown)),
 });
 
-// A repository's CI secrets: names and who set them, never a value.
 // A repository's deploy keys (admins).
 export const DeployKeys = Schema.Struct({
   keys: Schema.Array(
@@ -329,6 +328,7 @@ export const DeployKeys = Schema.Struct({
   ),
 });
 
+// A repository's CI secrets: names and who set them, never a value.
 export const CiSecrets = Schema.Struct({
   secrets: Schema.Array(
     Schema.Struct({

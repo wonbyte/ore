@@ -131,7 +131,7 @@ describe("deploy keys", () => {
     // credential.
     expect(
       await (await gateway("/api/ssh-gateway/whoami", read.digest)).json(),
-    ).toEqual({ login: "deploy key" });
+    ).toEqual({ login: expect.stringMatching(/^deploy-key:SHA256:\S+$/) });
     expect((await gateway("/api/user", read.digest)).status).toBe(401);
 
     // A key that writes pushes.
@@ -237,6 +237,55 @@ describe("deploy keys", () => {
     ).toBe(401);
     const listed = (await (
       await call("GET", `/api/repos/${admin.login}/${repo}/keys`, { token })
+    ).json()) as { keys: { live: boolean }[] };
+    expect(listed.keys).toEqual([expect.objectContaining({ live: false })]);
+  });
+
+  it("stop when their adder loses access", async () => {
+    const owner = await createUser();
+    const admin = await createUser();
+    const repo = await createRepo(owner, undefined, { visibility: "private" });
+    const grant = (role: string) =>
+      call(
+        "PUT",
+        `/api/repos/${owner.login}/${repo}/collaborators/${admin.login}`,
+        { token: owner.token, body: { role } },
+      );
+    await grant("admin");
+    const key = await freshKey();
+    expect(
+      (await addKey(admin, repo, { key: key.line, write: true }, owner.login))
+        .status,
+    ).toBe(201);
+    expect(
+      (await gateway(refs(owner.login, repo, "git-receive-pack"), key.digest))
+        .status,
+    ).toBe(200);
+    // Down to read, a key that writes only reads: never more than its
+    // adder has.
+    await grant("read");
+    expect(
+      (await gateway(refs(owner.login, repo, "git-receive-pack"), key.digest))
+        .status,
+    ).toBe(403);
+    expect(
+      (await gateway(refs(owner.login, repo, "git-upload-pack"), key.digest))
+        .status,
+    ).toBe(200);
+    // Removed, it lets no one in, and the list says so.
+    await call(
+      "DELETE",
+      `/api/repos/${owner.login}/${repo}/collaborators/${admin.login}`,
+      { token: owner.token },
+    );
+    expect(
+      (await gateway(refs(owner.login, repo, "git-upload-pack"), key.digest))
+        .status,
+    ).toBe(404);
+    const listed = (await (
+      await call("GET", `/api/repos/${owner.login}/${repo}/keys`, {
+        token: owner.token,
+      })
     ).json()) as { keys: { live: boolean }[] };
     expect(listed.keys).toEqual([expect.objectContaining({ live: false })]);
   });

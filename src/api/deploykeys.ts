@@ -20,6 +20,7 @@ import {
   type UserRecord,
 } from "../catalog/model";
 import { HttpError } from "../errors";
+import { roleAtLeast } from "../git/policy";
 import { json, noContent, readJson } from "../http";
 import { recordRepoAudit } from "./audit";
 import {
@@ -40,8 +41,10 @@ function keyView(key: DeployKeyRecord, live: boolean) {
     write: key.write === true,
     addedBy: key.by,
     createdAt: key.createdAt,
-    // False once the admin who added it is gone, suspended or revoked
-    // their tokens: the key lets no one in, and should be added again.
+    // False once the admin who added it is gone, suspended, revoked
+    // their tokens or has no access here any more: the key lets no one
+    // in. It still holds its key, so it is deleted before that key is
+    // added again.
     live,
   };
 }
@@ -50,13 +53,25 @@ function keyView(key: DeployKeyRecord, live: boolean) {
 export const listDeployKeys: ApiHandler = async (context) => {
   const { repo } = await loadRepo(context, "admin", false, true);
   const keys = await context.catalog.listDeployKeys(repo);
+  // Whether each adder still reads here, as the gateway asks on each use.
   const adders = new Map<string, UserRecord | null>();
-  for (const login of new Set(keys.map((key) => key.by)))
-    adders.set(login, await context.catalog.getUser(login));
+  const reads = new Map<string, boolean>();
+  for (const login of new Set(keys.map((key) => key.by))) {
+    const adder = await context.catalog.getUser(login);
+    adders.set(login, adder);
+    reads.set(
+      login,
+      adder !== null &&
+        roleAtLeast(await context.catalog.resolveRole(repo, adder), "read"),
+    );
+  }
   return json({
     keys: keys.map((key) => {
       const adder = adders.get(key.by) ?? null;
-      return keyView(key, adder !== null && keyIsLive(key, adder));
+      return keyView(
+        key,
+        adder !== null && keyIsLive(key, adder) && (reads.get(key.by) ?? false),
+      );
     }),
   });
 };

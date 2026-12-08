@@ -170,8 +170,12 @@ export const gatewayWhoami: ApiHandler = async (context) => {
     context.env,
     context.catalog,
   );
-  // A deploy key is greeted as one, not as the admin it acts for.
+  // A deploy key is named as one, by its fingerprint (one word, for the
+  // gateway's log), not as the admin it acts for.
   return json({
-    login: principal.repo === undefined ? principal.user.login : "deploy key",
+    login:
+      principal.repo === undefined
+        ? principal.user.login
+        : `deploy-key:${principal.pat.label.replace(/^Deploy key /, "")}`,
   });
 };

@@ -961,7 +961,7 @@ export const RepoSettingsPage = Html.component({
                                       `Added by ${key.addedBy} on ${key.createdAt.slice(0, 10)}`,
                                       key.live
                                         ? ""
-                                        : `. It lets no one in: ${key.addedBy} left, was suspended or revoked their tokens. Add it again to use it.`,
+                                        : `. It lets no one in: ${key.addedBy} has no access here any more, was suspended or revoked their tokens. Delete it, then add it again to use it.`,
                                     ),
                                   writeForm(
                                     h,
