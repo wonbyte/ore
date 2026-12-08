@@ -17,7 +17,9 @@
 // Steps run in order in one workspace (each starts from what the previous
 // one left). `on` says which pushes start a run: branch and tag patterns
 // with the syntax of branch rules ("main", "release/*", "*"). Without
-// `on`, every branch runs and no tag does. A step may have its own `on`,
+// `on`, every branch runs and no tag does. `on.schedule` lists cron
+// schedules (src/ci/cron.ts, UTC) that run the default branch's head as
+// well (src/ci/schedule.ts). A step may have its own `on`,
 // narrowing where it runs (a deploy step on main only), and may name
 // repository secrets it receives as environment variables; see secrets.ts
 // for which runs may have them. A step with "fresh": true starts from a
@@ -49,6 +51,7 @@ import {
   parseMatrix,
   type Matrix,
 } from "./matrix";
+import { CronError, MAX_CI_SCHEDULES, parseCron } from "./cron";
 import { planSteps } from "./plan";
 
 export {
@@ -79,6 +82,8 @@ export interface CiConfigStep extends CiStepSpec {
 export interface CiConfig {
   readonly branches: readonly string[];
   readonly tags: readonly string[];
+  // Cron schedules, each as written (trimmed); empty for none.
+  readonly schedule: readonly string[];
   readonly steps: readonly CiConfigStep[];
 }
 
@@ -101,12 +106,14 @@ export function parseCiConfig(text: string): CiConfigResult {
     const root = object(value, "the file");
     only(root, ["on", "steps"], "the file");
     const on = root["on"] === undefined ? {} : object(root["on"], '"on"');
-    only(on, ["branches", "tags"], '"on"');
+    only(on, ["branches", "tags", "schedule"], '"on"');
     const branches =
       on["branches"] === undefined
         ? ["*"]
         : patterns(on["branches"], "branches");
     const tags = on["tags"] === undefined ? [] : patterns(on["tags"], "tags");
+    const schedule =
+      on["schedule"] === undefined ? [] : schedules(on["schedule"]);
     const steps = parseSteps(root["steps"]);
     // Checked with every step and every variant: what any ref runs is a
     // part of it.
@@ -117,7 +124,7 @@ export function parseCiConfig(text: string): CiConfigResult {
           ? `${plan.error} (a matrix runs two variants at once, which is all the run's parallel steps)`
           : plan.error,
       );
-    return { ok: true, config: { branches, tags, steps } };
+    return { ok: true, config: { branches, tags, schedule, steps } };
   } catch (error) {
     if (error instanceof Invalid || error instanceof MatrixError)
       return invalid(error.message);
@@ -188,6 +195,30 @@ function refMatches(
   if (ref.startsWith("refs/tags/"))
     return tags.some((pattern) => tagPatternMatches(pattern, ref));
   return false;
+}
+
+function schedules(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length === 0)
+    throw new Invalid('"schedule" must be a non-empty list of cron schedules');
+  if (value.length > MAX_CI_SCHEDULES)
+    throw new Invalid(`"schedule" may list at most ${MAX_CI_SCHEDULES}`);
+  // The same schedule spelled two ways would fire twice.
+  const seen = new Set<string>();
+  return value.map((entry) => {
+    if (typeof entry !== "string")
+      throw new Invalid('"schedule" entries must be strings');
+    try {
+      const { source, canonical } = parseCron(entry);
+      if (seen.has(canonical))
+        throw new Invalid(`"schedule" lists "${source}" twice`);
+      seen.add(canonical);
+      return source;
+    } catch (error) {
+      if (error instanceof CronError)
+        throw new Invalid(`"schedule": ${error.message}`);
+      throw error;
+    }
+  });
 }
 
 function invalid(reason: string): CiConfigResult {

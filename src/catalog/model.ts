@@ -352,7 +352,9 @@ export interface CiRunRecord {
   // "queue": a merge queue's test of a pull request on top of its base
   // (src/api/queue.ts); `ref` is the base branch, `sha` a commit no branch
   // holds yet.
-  readonly trigger: "push" | "api" | "mirror" | "queue";
+  // "schedule": a cron schedule of the default branch's pipeline
+  // (src/ci/schedule.ts); `by` is who last pushed that pipeline.
+  readonly trigger: "push" | "api" | "mirror" | "queue" | "schedule";
   readonly error?: string;
 }
 
@@ -440,6 +442,24 @@ export interface AutoMergeEntry {
   readonly generation: string;
   readonly number: number;
 }
+
+// A repository whose default branch's pipeline has cron schedules, in the
+// site-wide list the minute cron reads (src/ci/schedule.ts). Written when
+// the default branch is pushed; the pipeline is read again when a
+// schedule fires, so a stale entry runs nothing.
+export interface CiScheduleEntry {
+  readonly owner: string;
+  readonly name: string;
+  readonly generation: string;
+  readonly crons: readonly string[];
+  // Who pushed the pipeline: the runs' `by`.
+  readonly by: string;
+}
+
+// The most repositories with CI schedules, site-wide: the minute cron
+// reads them all, from one catalog value (64 KiB; an entry with five long
+// schedules takes about 250 bytes).
+export const MAX_CI_SCHEDULED_REPOS = 200;
 
 // A pull request: a request to bring the head branch's commits into the
 // base branch, both in the same repository. The branches' commits are
@@ -1637,6 +1657,7 @@ export const keys = {
   userStarred: (login: string, generation: string) =>
     `{ore:user:${login}}:starred:${generation}`,
   autoMerges: () => "{ore:auto-merge}:pending",
+  ciSchedules: () => "{ore:ci-schedule}:repos",
   exploreRecent: () => "{ore:explore}:recent",
   backupDrill: () => "{ore:status}:drill",
   topicRepos: (topic: string) => `{ore:topic:${topic}}:repos`,

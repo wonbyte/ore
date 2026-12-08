@@ -8,6 +8,7 @@
 // the runtime.
 
 import { autoMergeAfterEvents, sweepAutoMerges } from "./api/automerge";
+import { runCiSchedules } from "./ci/schedule";
 import { buildFormRouter, buildRouter } from "./api/routes";
 import { Catalog } from "./catalog/catalog";
 import { StrataClient, type StrataCaller } from "./catalog/stratadb";
@@ -325,6 +326,17 @@ export default {
       await sweepAutoMerges(env, catalog, logger, ctx);
     } catch (error) {
       logger.error("automerge.sweep_failed", { message: errorMessage(error) });
+    }
+    // Pipelines' cron schedules (src/ci/schedule.ts).
+    try {
+      await runCiSchedules(
+        env,
+        catalog,
+        logger,
+        new Date(controller.scheduledTime),
+      );
+    } catch (error) {
+      logger.error("ci.schedules_failed", { message: errorMessage(error) });
     }
     // Once a day: old snapshots go and a restore drill runs. Its own
     // failure never stops the minute's other work, nor theirs it.

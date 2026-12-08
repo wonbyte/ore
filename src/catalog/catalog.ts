@@ -90,6 +90,7 @@ import {
   type ProjectSummary,
   type StarEntry,
   type AutoMergeEntry,
+  type CiScheduleEntry,
   type ExploreEntry,
   EXPLORE_REFRESH_MS,
   MAX_EXPLORE_ENTRIES,
@@ -100,6 +101,7 @@ import {
   type UserRecord,
   MAX_PASSKEYS_PER_USER,
   MAX_AUTO_MERGES,
+  MAX_CI_SCHEDULED_REPOS,
   MAX_NOTIFICATIONS,
   MAX_WORK_ITEMS,
   MAX_THREAD_SUBSCRIBERS,
@@ -3420,6 +3422,64 @@ export class Catalog {
         ? [...kept, entry]
         : entries.filter((other) => !same(other));
       await this.#db.put(key, JSON.stringify(next), writeOptions(current));
+    });
+  }
+
+  // ---- CI schedules ----------------------------------------------------------
+
+  // The repositories with CI schedules, site-wide.
+  async listCiSchedules(): Promise<CiScheduleEntry[]> {
+    return (
+      parse<CiScheduleEntry[]>(await this.#db.get(keys.ciSchedules()))?.value ??
+      []
+    );
+  }
+
+  // Sets a repository's schedules (`schedule` null or with no crons
+  // removes it). Adding past the limit, or past what the one value holds,
+  // is refused (HttpError "unprocessable"); startRun records it in the
+  // repository's run history.
+  async indexCiSchedule(
+    repo: RepoRef,
+    schedule: { readonly crons: readonly string[]; readonly by: string } | null,
+  ): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const key = keys.ciSchedules();
+      const current = parse<CiScheduleEntry[]>(await this.#db.get(key));
+      const entries = current?.value ?? [];
+      const same = (entry: CiScheduleEntry) =>
+        entry.generation === repo.generation;
+      const existing = entries.find(same);
+      const others = entries.filter((entry) => !same(entry));
+      if (schedule === null || schedule.crons.length === 0) {
+        if (existing === undefined) return;
+        await this.#db.put(key, JSON.stringify(others), writeOptions(current));
+        return;
+      }
+      const entry: CiScheduleEntry = {
+        owner: repo.owner,
+        name: repo.name,
+        generation: repo.generation,
+        crons: [...schedule.crons],
+        by: schedule.by,
+      };
+      if (
+        existing !== undefined &&
+        JSON.stringify(existing) === JSON.stringify(entry)
+      )
+        return;
+      if (existing === undefined && others.length >= MAX_CI_SCHEDULED_REPOS)
+        throw new HttpError(
+          "unprocessable",
+          `${MAX_CI_SCHEDULED_REPOS} repositories already have CI schedules on this site`,
+        );
+      const next = JSON.stringify([...others, entry]);
+      if (byteLength(next) > MAX_VALUE_BYTES)
+        throw new HttpError(
+          "unprocessable",
+          "the site's list of repositories with CI schedules is full",
+        );
+      await this.#db.put(key, next, writeOptions(current));
     });
   }
 

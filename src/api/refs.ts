@@ -150,7 +150,8 @@ export async function resolveRefName(
 // The CI run for each ref's tip, from the repository's run history and
 // one status call to ore-ci: the newest run of that commit for that ref,
 // else the newest run of that commit (runs are shared between refs with
-// the same steps), never a mirror run. Best effort: when ore-ci cannot
+// the same steps), never a mirror or scheduled run (a nightly run of a
+// tip is not its push's status). Best effort: when ore-ci cannot
 // answer, statuses read "unknown".
 export async function tipRuns(
   context: ApiContext,
@@ -158,7 +159,7 @@ export async function tipRuns(
   refs: readonly UpstreamRef[],
 ): Promise<Map<string, { id: string | null; status: string; error?: string }>> {
   const runs = (await context.catalog.listCiRuns(repo)).filter(
-    (run) => run.trigger !== "mirror",
+    (run) => run.trigger !== "mirror" && run.trigger !== "schedule",
   );
   const chosen = new Map<string, (typeof runs)[number]>();
   for (const ref of refs) {

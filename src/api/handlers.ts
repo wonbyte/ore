@@ -1754,6 +1754,13 @@ export const deleteRepo: ApiHandler = async (context) => {
     }
   }
   await context.catalog.removeRepo(repo);
+  // Off the list of scheduled repositories (src/ci/schedule.ts); a
+  // failure leaves an entry the next firing drops.
+  await context.catalog.indexCiSchedule(repo, null).catch((error: unknown) =>
+    context.logger.warn("ci.schedule_index_failed", {
+      message: errorMessage(error),
+    }),
+  );
   // LFS objects go after the response; any left over are unreachable,
   // since their keys carry this generation.
   context.ctx.waitUntil(

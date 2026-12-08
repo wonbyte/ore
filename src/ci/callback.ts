@@ -50,13 +50,13 @@ export async function reportRunFinished(
   // Renamed or deleted since the run started: the sweep covers it.
   if (repo === null || repo.artifactsName !== run.artifactsName) return false;
   // A push mirror's run is not CI: it has no ore/ci check.
-  const recorded = (await catalog.listCiRuns(repo)).some(
+  const recorded = (await catalog.listCiRuns(repo)).find(
     (entry) =>
       entry.id === run.id &&
       entry.sha === run.sha &&
       entry.trigger !== "mirror",
   );
-  if (!recorded) {
+  if (recorded === undefined) {
     logger.warn("ci.callback_refused", {
       reason: "unknown run",
       owner: repo.owner,
@@ -64,6 +64,19 @@ export async function reportRunFinished(
       run: run.id,
     });
     return false;
+  }
+  // A scheduled run tests a commit its push already checked, without the
+  // steps that hold credentials: it must not overwrite that commit's
+  // ore/ci check (a nightly pass turning a failed deploy green).
+  if (recorded.trigger === "schedule") {
+    logger.info("ci.run_finished", {
+      owner: repo.owner,
+      repo: repo.name,
+      run: run.id,
+      status: run.status,
+      trigger: "schedule",
+    });
+    return true;
   }
   const event: CheckEvent = {
     type: "check",
