@@ -685,8 +685,35 @@ export const repoPackages: ApiHandler = async (context) => {
           );
     }),
   );
+  // Its container images (src/oci/registry.ts).
+  const images = (
+    await Promise.all(
+      (await context.catalog.listRepoImages(repo)).map((image) =>
+        context.catalog.getImage(repo, image),
+      ),
+    )
+  ).filter((record) => record !== null);
+  const base = `${repo.owner}/${repo.name}`.toLowerCase();
   return json({
     registry: `${context.url.origin}/api/npm/`,
+    // The host `docker pull` names.
+    containerRegistry: context.url.host,
+    containers: images.map((record) => ({
+      name: record.image === "" ? base : `${base}/${record.image}`,
+      tags: Object.entries(record.tags)
+        .map(([tag, digest]) => ({
+          tag,
+          digest,
+          pushedAt: record.manifests[digest]?.pushedAt ?? record.updatedAt,
+        }))
+        .sort((a, b) => b.pushedAt.localeCompare(a.pushedAt))
+        .slice(0, 20),
+      // "latest" whenever it is a tag, recent or not: the pull command.
+      latest: record.tags["latest"] !== undefined ? "latest" : null,
+      tagCount: Object.keys(record.tags).length,
+      manifestCount: Object.keys(record.manifests).length,
+      updatedAt: record.updatedAt,
+    })),
     packages: records
       .filter(
         (record): record is NpmPackageRecord =>

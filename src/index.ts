@@ -40,6 +40,7 @@ import { isPagePath, pageHeaders, renderPage } from "./ui/render";
 import { handleConnect } from "./ssh/container";
 import { siteOwner } from "./sites/host";
 import { serveSite } from "./sites/serve";
+import { handleOci, matchOciRoute } from "./oci/registry";
 import { mailerFor } from "./mail";
 import type { MailSetup } from "./events/notify";
 
@@ -145,9 +146,14 @@ export default {
       // A static site's host answers with its files and nothing else
       // (src/sites/serve.ts): none of ore's routes answer there.
       const site = siteOwner(url, env);
-      const git = site === null ? matchGitRoute(url.pathname) : null;
+      // The container registry's /v2/ (src/oci/registry.ts).
+      const oci = site === null ? matchOciRoute(url.pathname) : null;
+      const git =
+        site === null && oci === null ? matchGitRoute(url.pathname) : null;
       const lfs =
-        site === null && git === null ? matchLfsRoute(url.pathname) : null;
+        site === null && oci === null && git === null
+          ? matchLfsRoute(url.pathname)
+          : null;
       if (site !== null) {
         route = "site";
         response = await serveSite(request, url, site.owner, {
@@ -156,6 +162,9 @@ export default {
           catalog,
           logger,
         });
+      } else if (oci !== null) {
+        route = `oci:${oci.endpoint}`;
+        response = await handleOci(request, oci, { env, ctx, catalog, logger });
       } else if (lfs !== null) {
         route = `lfs:${lfs.endpoint}`;
         response = await handleLfs(request, lfs, { env, ctx, catalog, logger });
