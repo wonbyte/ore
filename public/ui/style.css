@@ -4651,3 +4651,62 @@ form.upload .dropzone input[type="file"] {
   max-width: 100%;
   margin-top: 0.5rem;
 }
+
+/* A stacked pull request's stack: a rail from the top down to the
+   bottom, which merges first, the one viewed marked on it. */
+.stack {
+  margin: 0 0 1.25rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius, 8px);
+}
+.stack h2 {
+  margin: 0 0 0.5rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.stack ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.stack li {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem 0 0.3rem 1.4rem;
+  overflow-wrap: anywhere;
+}
+.stack li::before {
+  content: "";
+  position: absolute;
+  left: 0.3rem;
+  top: 0.75rem;
+  width: 0.5rem;
+  height: 0.5rem;
+  border: 2px solid var(--subtle);
+  border-radius: 50%;
+  background: var(--bg);
+}
+.stack li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 0.55rem;
+  top: 1.35rem;
+  bottom: -0.75rem;
+  border-left: 2px solid var(--line);
+}
+.stack li.stack-current::before {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.stack .badge {
+  font-size: 0.75rem;
+}
+.stack p {
+  margin: 0.5rem 0 0;
+  font-size: 0.8125rem;
+}

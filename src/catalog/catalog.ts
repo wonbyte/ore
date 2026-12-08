@@ -2408,6 +2408,16 @@ export class Catalog {
     });
   }
 
+  // Every open pull request's base and head branches, from the index the
+  // catalog keeps of them (no record is read): for stacked pull requests,
+  // which propose into another one's head branch.
+  async openPullIndex(repo: RepoRef): Promise<readonly OpenPull[]> {
+    return (
+      parse<OpenPull[]>(await this.#db.get(keys.repoOpenPulls(repo)))?.value ??
+      []
+    );
+  }
+
   // Open pull requests numbered below `before` (all when null), newest
   // first, at most `limit`; only those records are read. `next` is the
   // cursor for the following page, null at the end.

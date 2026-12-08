@@ -14,6 +14,7 @@ import {
   type GitObject,
 } from "../src/git/objects";
 import {
+  BASE,
   basic,
   call,
   createRepo,
@@ -1553,5 +1554,132 @@ describe("checks after their poster loses access", () => {
     );
     expect(ci.status).toBe(404);
     expect(ci.body["reason"]).toMatch(/no CI run/);
+  });
+});
+
+describe("stacked pull requests", () => {
+  it("show their stack and move onto the base when the one below merges", async () => {
+    const repo = await fixture();
+    await commitOn(repo, "step-1", { "a.txt": "a\n" }, "step 1");
+    await commitOn(repo, "step-2", { "b.txt": "b\n" }, "step 2", "step-1");
+    await commitOn(repo, "step-3", { "c.txt": "c\n" }, "step 3", "step-2");
+    for (const [title, head, base, draft] of [
+      ["Step one", "step-1", "main", false],
+      ["Step two", "step-2", "step-1", false],
+      ["Step three", "step-3", "step-2", true],
+    ] as const)
+      expect(
+        (
+          await api("POST", repo, "/pulls", repo.writer, {
+            title,
+            head,
+            base,
+            ...(draft ? { draft } : {}),
+          })
+        ).status,
+      ).toBe(201);
+
+    // The middle one sees what it is stacked on and what is stacked on it.
+    expect(
+      (await api("GET", repo, "/pulls/2", repo.reader)).body,
+    ).toMatchObject({
+      stack: {
+        below: [{ number: 1, title: "Step one", base: "main" }],
+        above: [{ number: 3, title: "Step three", draft: true }],
+      },
+    });
+    // The bottom sees the whole way up only one step: those on its head.
+    expect(
+      (await api("GET", repo, "/pulls/1", repo.reader)).body["stack"],
+    ).toEqual({
+      below: [],
+      above: [{ number: 2, title: "Step two", base: "step-1" }],
+    });
+    expect(
+      (await api("GET", repo, "/pulls/3", repo.reader)).body["stack"],
+    ).toMatchObject({ below: [{ number: 1 }, { number: 2 }], above: [] });
+
+    // The page draws it, top first, the one viewed marked.
+    const response = await call("POST", "/login", {
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        origin: BASE,
+      },
+      rawBody: new URLSearchParams({ token: repo.reader.token }).toString(),
+    });
+    const cookie = (response.headers.get("set-cookie") ?? "").split(";")[0]!;
+    const html = await (
+      await call("GET", `/${repo.owner.login}/${repo.name}/pulls/2`, {
+        headers: { cookie },
+      })
+    ).text();
+    expect(html).toContain("Stack · 3 pull requests");
+    expect(html.indexOf("Step three")).toBeLessThan(
+      html.indexOf('class="stack-current"'),
+    );
+    expect(html).toContain(`/${repo.owner.login}/${repo.name}/pulls/1"`);
+
+    // Merged with its branch deleted, the bottom one hands its base on.
+    const merged = await api("PUT", repo, "/pulls/1/merge", repo.writer, {
+      method: "fast-forward",
+      deleteHeadBranch: true,
+    });
+    expect(merged.body).toMatchObject({
+      headBranchDeleted: true,
+      retargeted: [2],
+    });
+    const second = await api("GET", repo, "/pulls/2", repo.reader);
+    expect(second.body).toMatchObject({
+      state: "open",
+      base: "main",
+      commits: 1,
+      stack: { below: [], above: [{ number: 3 }] },
+    });
+    expect(
+      (await api("GET", repo, "/pulls/3", repo.reader)).body,
+    ).toMatchObject({ base: "step-2" });
+
+    // Merged keeping its branch, nothing moves: the branch is still there.
+    const kept = await api("PUT", repo, "/pulls/2/merge", repo.writer, {
+      method: "merge",
+    });
+    expect(kept.status).toBe(200);
+    expect(kept.body["retargeted"]).toBeUndefined();
+    const third = await api("GET", repo, "/pulls/3", repo.reader);
+    expect(third.body).toMatchObject({ state: "open", base: "step-2" });
+    expect(third.body["stack"]).toBeUndefined();
+  });
+
+  it("leave a stacked pull request where it is when the move is refused", async () => {
+    const repo = await fixture();
+    await commitOn(repo, "lower", { "a.txt": "a\n" }, "lower");
+    await commitOn(repo, "upper", { "b.txt": "b\n" }, "upper", "lower");
+    // `upper` is proposed into main already, and into `lower`.
+    await api("POST", repo, "/pulls", repo.writer, {
+      title: "Lower",
+      head: "lower",
+    });
+    await api("POST", repo, "/pulls", repo.writer, {
+      title: "Upper",
+      head: "upper",
+    });
+    await api("POST", repo, "/pulls", repo.writer, {
+      title: "Upper on lower",
+      head: "upper",
+      base: "lower",
+    });
+    const merged = await api("PUT", repo, "/pulls/1/merge", repo.writer, {
+      method: "fast-forward",
+      deleteHeadBranch: true,
+    });
+    // The duplicate is not made; the merge and the deletion go on.
+    expect(merged.body).toMatchObject({
+      state: "merged",
+      headBranchDeleted: true,
+    });
+    expect(merged.body["retargeted"]).toBeUndefined();
+    expect(
+      (await api("GET", repo, "/pulls/3", repo.reader)).body,
+    ).toMatchObject({ base: "lower" });
   });
 });

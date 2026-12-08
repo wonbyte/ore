@@ -20,7 +20,7 @@ import {
   ItemTimeline,
   RepoTemplates,
 } from "../api";
-import type { MergeQueue, Thread } from "../domain";
+import type { MergeQueue, Pull, Thread } from "../domain";
 import { checkList } from "./Checks";
 import { AppRoute } from "../routes";
 import {
@@ -439,6 +439,76 @@ function queuePanel<Msg>(
               ),
             ),
           ),
+    );
+}
+
+// The stack a pull request is part of (docs/how-it-works.md, "Stacked
+// pull requests"), top first, as a stack is drawn: what is stacked on it,
+// itself, then what it is stacked on, down to the bottom, which merges
+// first.
+function stackStrip<Msg>(
+  h: Html.H<Msg>,
+  owner: string,
+  name: string,
+  pull: Pull,
+) {
+  const stack = pull.stack;
+  if (stack === undefined) return null;
+  const bottom = stack.below[0];
+  const item = (
+    entry: {
+      readonly number: number;
+      readonly title: string;
+      readonly draft?: boolean | undefined;
+    },
+    current: boolean,
+  ) =>
+    h.li
+      .key(String(entry.number))
+      .class(current && "stack-current")
+      .children(
+        current
+          ? h.span
+              .attr("aria-current", "page")
+              .children(
+                h.strong(entry.title),
+                " ",
+                h.span.class("item-number").children(`#${entry.number}`),
+              )
+          : h.a
+              .attr(
+                "href",
+                AppRoute.Pull.href({
+                  params: { owner, name, number: entry.number },
+                }),
+              )
+              .children(
+                entry.title,
+                " ",
+                h.span.class("item-number").children(`#${entry.number}`),
+              ),
+        entry.draft === true
+          ? h.span.class("badge", "state-draft").children("draft")
+          : null,
+      );
+  const count = stack.below.length + 1 + stack.above.length;
+  return h.nav
+    .class("stack")
+    .attr("aria-labelledby", "stack-heading")
+    .children(
+      h.h2.id("stack-heading").children(`Stack · ${count} pull requests`),
+      h.ol.children(
+        ...[...stack.above].reverse().map((entry) => item(entry, false)),
+        item(pull, true),
+        ...[...stack.below].reverse().map((entry) => item(entry, false)),
+      ),
+      h.p
+        .class("muted")
+        .children(
+          "Merges from the bottom, into ",
+          h.code((bottom ?? pull).base),
+          ". When one merges with its branch deleted, those stacked on it move onto its base.",
+        ),
     );
 }
 
@@ -1053,6 +1123,7 @@ export const PullPage = Html.component({
                   ),
               ),
         }),
+        pull === null ? null : stackStrip(h, owner, name, pull),
         h.div.class("conversation").children(
           h.div.class("conversation-main").children(
             pull === null

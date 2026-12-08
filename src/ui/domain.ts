@@ -788,6 +788,14 @@ export const Check = Schema.Struct({
 });
 export type Check = typeof Check.Type;
 
+// A pull request in a stack, as the stack strip names it.
+const StackPull = Schema.Struct({
+  number: Schema.Number,
+  title: Schema.String,
+  base: Schema.String,
+  draft: Schema.optional(Schema.Boolean),
+});
+
 export const Pull = Schema.Struct({
   locked: Schema.optional(
     Schema.Struct({ at: Schema.String, by: Schema.String }),
@@ -814,6 +822,14 @@ export const Pull = Schema.Struct({
     Schema.Struct({
       position: Schema.optional(Schema.Number),
       testing: Schema.optional(Schema.Boolean),
+    }),
+  ),
+  // Stacked pull requests: those it is stacked on (the bottom of the
+  // stack first) and those stacked on it, while it is open.
+  stack: Schema.optional(
+    Schema.Struct({
+      below: Schema.Array(StackPull),
+      above: Schema.Array(StackPull),
     }),
   ),
   createdAt: Schema.String,

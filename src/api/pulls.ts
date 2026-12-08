@@ -88,6 +88,7 @@ import { checkView, checksView, commitChecks, type CheckState } from "./checks";
 import { closeLinkedIssues } from "./issues";
 import { queueView } from "./queue";
 import { leftQueue } from "./automerge";
+import { retargetStacked, stackOf } from "./stack";
 import {
   blockers,
   describeBlocker,
@@ -436,13 +437,14 @@ async function liveViewOf(
         : null;
     return { comparison, current, merge };
   });
-  const [ci, mergeQueue] = await Promise.all([
+  const [ci, mergeQueue, stack] = await Promise.all([
     tipRuns(context, repo, [{ name: headRefOf(pull), oid: head }]).then(
       (runs) => runs.get(headRefOf(pull)),
     ),
     result.current.state === "open"
       ? queueView(context.catalog, repo, result.current)
       : null,
+    stackOf(context.catalog, repo, result.current),
   ]);
   const review =
     result.current.state === "open"
@@ -473,6 +475,7 @@ async function liveViewOf(
     ...(result.merge !== null ? { mergeable: result.merge } : {}),
     ...(ci !== undefined ? { ci } : {}),
     ...(mergeQueue !== null ? { mergeQueue } : {}),
+    ...(stack !== null ? { stack } : {}),
     ...review,
   };
 }
@@ -2210,11 +2213,15 @@ export async function landMerge(
 
   let headBranchDeleted: boolean | undefined;
   let headBranchError: string | undefined;
+  let retargeted: number[] = [];
   if (options.deleteHeadBranch === true && pull.headRepo !== undefined) {
     // The branch is the fork's to delete, not this repository's.
     headBranchDeleted = false;
     headBranchError = "the head branch is in a fork";
   } else if (options.deleteHeadBranch === true) {
+    // Pull requests stacked on this one move onto its base first, so the
+    // branch they propose into is not deleted under them.
+    retargeted = await retargetStacked(context, repo, merged, by);
     try {
       await applyAsPush(context, repo, role, by, {
         ref: headRef,
@@ -2232,5 +2239,6 @@ export async function landMerge(
     ...listed(merged),
     ...(headBranchDeleted !== undefined ? { headBranchDeleted } : {}),
     ...(headBranchError !== undefined ? { headBranchError } : {}),
+    ...(retargeted.length > 0 ? { retargeted } : {}),
   });
 }
