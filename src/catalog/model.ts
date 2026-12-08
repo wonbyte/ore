@@ -1391,6 +1391,8 @@ export interface NpmVersionSummary {
   readonly integrity: string;
   // Where the tarball is in the LFS bucket.
   readonly key: string;
+  // The id its manifest is kept under (catalog.getNpmManifest).
+  readonly manifest: string;
   readonly deprecated?: string;
 }
 
@@ -1407,6 +1409,8 @@ export interface NpmPackageRecord {
   // The latest publish's description and readme, for the page.
   readonly description?: string;
   readonly readme?: string;
+  // The version the readme came with.
+  readonly readmeVersion?: string;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -1562,8 +1566,8 @@ export const keys = {
   gistRevision: (login: string, id: string, version: number) =>
     `{ore:user:${login}}:gist:${id}:${version}`,
   npmPackage: (owner: string, name: string) => `{ore:npm:${owner}/${name}}`,
-  npmManifest: (owner: string, name: string, version: string) =>
-    `{ore:npm:${owner}/${name}}:v:${version}`,
+  npmManifest: (owner: string, name: string, version: string, id: string) =>
+    `{ore:npm:${owner}/${name}}:v:${version}:${id}`,
   repoPackages: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:packages`,
   repoReleases: (repo: RepoRef) =>

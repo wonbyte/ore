@@ -49,8 +49,9 @@ const VERSION =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const TAG = /^[A-Za-z][A-Za-z0-9._-]{0,63}$/;
 // Room for the tarball as base64 in the publish's JSON, and the rest.
+// The readme comes whole (truncated once read), so it gets its own room.
 const MAX_PUBLISH_BYTES =
-  Math.ceil((MAX_NPM_TARBALL_BYTES * 4) / 3) + 2 * MAX_NPM_MANIFEST_BYTES;
+  Math.ceil((MAX_NPM_TARBALL_BYTES * 4) / 3) + 4 * 1024 * 1024;
 
 interface PackageName {
   readonly scope: string;
@@ -80,20 +81,38 @@ function packageParam(context: ApiContext): PackageName {
   );
 }
 
-// The linked repository, with the caller's role on it, as loadRepo
-// decides (a private one is invisible to those who cannot read it).
-async function access(
+// The repository a package is linked to, while the link holds: the same
+// repository (by generation, whatever it is called now) and still the
+// scope owner's. Null once it was deleted, or transferred to another
+// owner: the package then answers for nothing, and its name is free for
+// a new link, since an owner's scope is theirs alone.
+async function linkedRepo(
   context: ApiContext,
   record: NpmPackageRecord,
-  required: Role,
-): Promise<RepoAccess> {
+  scope: string,
+): Promise<RepoRecord | null> {
   const repo = await context.catalog.findRepo(
     record.repo.owner,
     record.repo.name,
     record.repo.generation,
   );
-  if (repo === null || repo.generation !== record.repo.generation)
-    throw new HttpError("not_found", "package not found");
+  return repo !== null &&
+    repo.generation === record.repo.generation &&
+    repo.owner === scope
+    ? repo
+    : null;
+}
+
+// The linked repository, with the caller's role on it, as loadRepo
+// decides (a private one is invisible to those who cannot read it).
+async function access(
+  context: ApiContext,
+  record: NpmPackageRecord,
+  scope: string,
+  required: Role,
+): Promise<RepoAccess> {
+  const repo = await linkedRepo(context, record, scope);
+  if (repo === null) throw new HttpError("not_found", "package not found");
   return loadRepo(
     { ...context, params: { owner: repo.owner, name: repo.name } },
     required,
@@ -111,7 +130,10 @@ async function readable(
     throw new HttpError("not_found", "package not found");
   }
   try {
-    return { record, access: await access(context, record, "read") };
+    return {
+      record,
+      access: await access(context, record, pkg.scope, "read"),
+    };
   } catch (error) {
     // A package whose repository was deleted, or is hidden, is not found.
     if (error instanceof HttpError && error.status === 404)
@@ -142,11 +164,16 @@ export const whoami: ApiHandler = async (context) => {
 // publish times.
 export const packument: ApiHandler = async (context) => {
   const pkg = packageParam(context);
-  const { record } = await readable(context, pkg);
+  const { record, access: linked } = await readable(context, pkg);
   const versions = Object.keys(record.versions);
   const manifests = await Promise.all(
     versions.map((version) =>
-      context.catalog.getNpmManifest(pkg.scope, pkg.name, version),
+      context.catalog.getNpmManifest(
+        pkg.scope,
+        pkg.name,
+        version,
+        record.versions[version]?.manifest ?? "",
+      ),
     ),
   );
   const out: Record<string, unknown> = {};
@@ -185,7 +212,7 @@ export const packument: ApiHandler = async (context) => {
     ...(record.readme !== undefined ? { readme: record.readme } : {}),
     repository: {
       type: "git",
-      url: `${context.url.origin}/${record.repo.owner}/${record.repo.name}.git`,
+      url: `${context.url.origin}/${linked.repo.owner}/${linked.repo.name}.git`,
     },
   });
 };
@@ -367,23 +394,24 @@ export const publish: ApiHandler = async (context) => {
   // manifest names, which must be the scope owner's.
   const existing = await context.catalog.getNpmPackage(pkg.scope, pkg.name);
   let repo: RepoRecord;
-  if (existing !== null) {
-    try {
-      repo = (await access(context, existing, "write")).repo;
-    } catch (error) {
-      if (error instanceof HttpError && error.status === 404) {
-        // Its repository is gone: the name is free for another.
-        const gone =
-          (await context.catalog.findRepo(
-            existing.repo.owner,
-            existing.repo.name,
-            existing.repo.generation,
-          )) === null;
-        if (!gone) throw error;
-        repo = await firstLink(context, pkg, manifest);
-      } else throw error;
-    }
-  } else repo = await firstLink(context, pkg, manifest);
+  // The link a new one replaces: its repository was deleted or left the
+  // scope owner, and the package starts over (its versions with it).
+  let replacing: string | undefined;
+  if (
+    existing !== null &&
+    (await linkedRepo(context, existing, pkg.scope)) !== null
+  ) {
+    repo = (await access(context, existing, pkg.scope, "write")).repo;
+    // Refused before anything is written: a version is never replaced.
+    if (Object.hasOwn(existing.versions, version))
+      throw new HttpError(
+        "forbidden",
+        `cannot publish over the previously published version ${version}`,
+      );
+  } else {
+    replacing = existing?.repo.generation;
+    repo = await firstLink(context, pkg, manifest);
+  }
 
   const { readme: rawReadme, dist: _dist, ...rest } = manifest;
   const stored: Record<string, unknown> = { ...rest };
@@ -403,7 +431,10 @@ export const publish: ApiHandler = async (context) => {
         )
       : [];
 
-  const key = `${repoPrefix(repo)}npm/${pkg.name}/${version}/${crypto.randomUUID()}.tgz`;
+  // One id names this publish's tarball and manifest, so a record points
+  // at the manifest it was committed with and nothing else overwrites it.
+  const id = crypto.randomUUID();
+  const key = `${repoPrefix(repo)}npm/${pkg.name}/${version}/${id}.tgz`;
   await context.env.LFS.put(key, bytes, {
     httpMetadata: { contentType: "application/octet-stream" },
   });
@@ -411,12 +442,32 @@ export const publish: ApiHandler = async (context) => {
   const readme = textOf(rawReadme, MAX_NPM_README_BYTES);
   const description = textOf(manifest["description"], 1000);
   try {
-    // The manifest first: a crash before the record leaves it unreachable
-    // and the version still free.
-    await context.catalog.putNpmManifest(pkg.scope, pkg.name, version, stored);
+    // The manifest and the repository's list first: a crash before the
+    // record leaves them unreachable and the version still free.
+    await context.catalog.putNpmManifest(
+      pkg.scope,
+      pkg.name,
+      version,
+      id,
+      stored,
+    );
+    await context.catalog.addRepoPackage(repo, pkg.full);
     await context.catalog.updateNpmPackage(pkg.scope, pkg.name, (current) => {
+      // Started over only from nothing, or from the link found gone above:
+      // a package another publish linked meanwhile is theirs.
       const fresh =
-        current === null || current.repo.generation !== repo.generation;
+        current === null ||
+        (current.repo.generation !== repo.generation &&
+          current.repo.generation === replacing);
+      if (
+        current !== null &&
+        !fresh &&
+        current.repo.generation !== repo.generation
+      )
+        throw new HttpError(
+          "conflict",
+          "the package was linked to another repository meanwhile",
+        );
       const base: NpmPackageRecord = fresh
         ? {
             name: pkg.full,
@@ -462,10 +513,13 @@ export const publish: ApiHandler = async (context) => {
             shasum,
             integrity,
             key,
+            manifest: id,
           },
         },
         ...(latest && description !== undefined ? { description } : {}),
-        ...(latest && readme !== undefined ? { readme } : {}),
+        ...(latest && readme !== undefined
+          ? { readme, readmeVersion: version }
+          : {}),
         updatedAt: now,
       };
     });
@@ -473,7 +527,6 @@ export const publish: ApiHandler = async (context) => {
     await context.env.LFS.delete(key).catch(() => undefined);
     throw error;
   }
-  await context.catalog.addRepoPackage(repo, pkg.full).catch(() => undefined);
   context.logger.info("npm.published", {
     owner: repo.owner,
     repo: repo.name,
@@ -503,8 +556,20 @@ async function firstLink(
       "unprocessable",
       `@${pkg.scope} packages link to a repository of ${pkg.scope}; ${repo.owner}/${repo.name} is not one`,
     );
+  // Counting the names still linked here: one relinked elsewhere since
+  // takes no room.
+  const names = (await context.catalog.listRepoPackages(repo)).filter(
+    (full) => full !== pkg.full,
+  );
+  const records = await Promise.all(
+    names.map((full) => {
+      const [scope = "", name = ""] = full.slice(1).split("/");
+      return context.catalog.getNpmPackage(scope, name);
+    }),
+  );
   if (
-    (await context.catalog.listRepoPackages(repo)).length >= MAX_REPO_PACKAGES
+    records.filter((record) => record?.repo.generation === repo.generation)
+      .length >= MAX_REPO_PACKAGES
   )
     throw new HttpError(
       "unprocessable",
@@ -528,7 +593,7 @@ export const setDistTag: ApiHandler = async (context) => {
   if (!TAG.test(tag)) throw new HttpError("unprocessable", "not a valid tag");
   const record = await context.catalog.getNpmPackage(pkg.scope, pkg.name);
   if (record === null) throw new HttpError("not_found", "package not found");
-  const { role } = await access(context, record, "write");
+  const { role } = await access(context, record, pkg.scope, "write");
   if (!roleAtLeast(role, "write"))
     throw new HttpError("forbidden", "write access required");
   const removing = context.request.method === "DELETE";
@@ -540,6 +605,24 @@ export const setDistTag: ApiHandler = async (context) => {
     version = body;
   } else if (tag === "latest")
     throw new HttpError("unprocessable", "the latest tag cannot be removed");
+  // Moving latest moves what the package shows: that version's
+  // description, and its readme if it is the one kept.
+  let description: string | undefined;
+  if (tag === "latest" && version !== undefined) {
+    const summary = Object.hasOwn(record.versions, version)
+      ? record.versions[version]
+      : undefined;
+    const manifest =
+      summary === undefined
+        ? null
+        : await context.catalog.getNpmManifest(
+            pkg.scope,
+            pkg.name,
+            version,
+            summary.manifest,
+          );
+    description = textOf(manifest?.["description"], 1000);
+  }
   const updated = await context.catalog.updateNpmPackage(
     pkg.scope,
     pkg.name,
@@ -557,6 +640,23 @@ export const setDistTag: ApiHandler = async (context) => {
         if (!Object.hasOwn(current.versions, version))
           throw new HttpError("not_found", `there is no version ${version}`);
         next[tag] = version;
+      }
+      if (tag === "latest" && version !== undefined) {
+        const {
+          description: _description,
+          readme,
+          readmeVersion,
+          ...rest
+        } = current;
+        return {
+          ...rest,
+          ...(description !== undefined ? { description } : {}),
+          ...(readme !== undefined && readmeVersion === version
+            ? { readme, readmeVersion }
+            : {}),
+          distTags: next,
+          updatedAt: new Date().toISOString(),
+        };
       }
       return {
         ...current,

@@ -3841,14 +3841,17 @@ export class Catalog {
   }
 
   // A version's manifest, as published (its dist rewritten by ore).
+  // Kept under the id of the publish that wrote it, so no later publish
+  // of the same version can change a manifest a record points at.
   async getNpmManifest(
     owner: string,
     name: string,
     version: string,
+    id: string,
   ): Promise<Record<string, unknown> | null> {
     return (
       parse<Record<string, unknown>>(
-        await this.#db.get(keys.npmManifest(owner, name, version)),
+        await this.#db.get(keys.npmManifest(owner, name, version, id)),
       )?.value ?? null
     );
   }
@@ -3857,11 +3860,13 @@ export class Catalog {
     owner: string,
     name: string,
     version: string,
+    id: string,
     manifest: Record<string, unknown>,
   ): Promise<void> {
     await this.#db.put(
-      keys.npmManifest(owner, name, version),
+      keys.npmManifest(owner, name, version, id),
       JSON.stringify(manifest),
+      { create: true },
     );
   }
 

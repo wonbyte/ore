@@ -233,4 +233,124 @@ describe("npm registry", () => {
       ).status,
     ).toBe(422);
   });
+
+  it("never changes a published version's manifest", async () => {
+    const owner = await createUser();
+    const repo = await createRepo(owner, undefined, { visibility: "public" });
+    const name = `@${owner.login}/${repo}`;
+    await npm(
+      "PUT",
+      encoded(name),
+      owner,
+      await publishBody(name, "1.0.0", { dependencies: { a: "1" } }),
+    );
+    expect(
+      (
+        await npm(
+          "PUT",
+          encoded(name),
+          owner,
+          await publishBody(name, "1.0.0", { dependencies: { evil: "1" } }),
+        )
+      ).status,
+    ).toBe(403);
+    const doc = (await (await npm("GET", encoded(name), null)).json()) as {
+      versions: Record<string, { dependencies: unknown }>;
+    };
+    expect(doc.versions["1.0.0"]!.dependencies).toEqual({ a: "1" });
+  });
+
+  it("follows its repository's moves, and is freed when it leaves the scope", async () => {
+    const owner = await createUser();
+    const repo = await createRepo(owner, undefined, { visibility: "public" });
+    const name = `@${owner.login}/${repo}`;
+    await npm("PUT", encoded(name), owner, await publishBody(name, "1.0.0"));
+    // Transferred to an organisation, the repository is no longer the
+    // scope owner's: the package answers for nothing.
+    const org = `o${crypto.randomUUID().slice(0, 8)}`;
+    await call("POST", "/api/orgs", {
+      token: owner.token,
+      body: { name: org },
+    });
+    expect(
+      (
+        await call("POST", `/api/repos/${owner.login}/${repo}/transfer`, {
+          token: owner.token,
+          body: { owner: org },
+        })
+      ).status,
+    ).toBe(200);
+    expect((await npm("GET", encoded(name), owner)).status).toBe(404);
+    // The scope owner links the name anew, and it starts over.
+    const next = await createRepo(owner, undefined, { visibility: "public" });
+    expect(
+      (
+        await npm(
+          "PUT",
+          encoded(name),
+          owner,
+          await publishBody(name, "1.0.0", {
+            repository: `${owner.login}/${next}`,
+          }),
+        )
+      ).status,
+    ).toBe(201);
+    const doc = (await (await npm("GET", encoded(name), null)).json()) as {
+      repository: { url: string };
+      versions: Record<string, unknown>;
+    };
+    expect(doc.repository.url).toContain(`/${owner.login}/${next}.git`);
+    expect(Object.keys(doc.versions)).toEqual(["1.0.0"]);
+  });
+
+  it("is freed when its repository is deleted, even for one of that name", async () => {
+    const owner = await createUser();
+    const repo = await createRepo(owner);
+    const name = `@${owner.login}/${repo}`;
+    await npm("PUT", encoded(name), owner, await publishBody(name, "1.0.0"));
+    expect(
+      (
+        await call("DELETE", `/api/repos/${owner.login}/${repo}`, {
+          token: owner.token,
+        })
+      ).status,
+    ).toBe(204);
+    await createRepo(owner, repo);
+    expect((await npm("GET", encoded(name), owner)).status).toBe(404);
+    expect(
+      (await npm("PUT", encoded(name), owner, await publishBody(name, "1.0.0")))
+        .status,
+    ).toBe(201);
+  });
+
+  it("shows the latest version's description when latest moves", async () => {
+    const owner = await createUser();
+    const repo = await createRepo(owner, undefined, { visibility: "public" });
+    const name = `@${owner.login}/${repo}`;
+    await npm(
+      "PUT",
+      encoded(name),
+      owner,
+      await publishBody(name, "1.0.0", { description: "one" }),
+    );
+    await npm(
+      "PUT",
+      encoded(name),
+      owner,
+      await publishBody(name, "2.0.0", { description: "two" }),
+    );
+    await npm(
+      "PUT",
+      `-/package/${encoded(name)}/dist-tags/latest`,
+      owner,
+      "1.0.0",
+    );
+    const doc = (await (await npm("GET", encoded(name), null)).json()) as {
+      description: string;
+      readme?: string;
+    };
+    expect(doc.description).toBe("one");
+    // The readme kept was 2.0.0's: it is not shown for 1.0.0.
+    expect(doc.readme).toBeUndefined();
+  });
 });

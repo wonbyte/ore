@@ -9,6 +9,9 @@ import { GetRepo, RepoPackageList } from "../api";
 import { AppRoute } from "../routes";
 import { failed, loading, repoHeader, when } from "../views";
 
+// What npm takes as a name within a scope (src/api/npm.ts).
+const NPM_NAME = /^[a-z0-9][a-z0-9._~-]*$/;
+
 function size(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -63,13 +66,26 @@ export const PackagesPage = Html.component({
             ];
             return value.packages.length === 0
               ? [
-                  h.p
-                    .class("muted")
-                    .children(
-                      "No packages yet. A package named ",
-                      h.code(`@${owner}/${name}`),
-                      ", or one whose package.json repository names this repository, is linked here when first published, and installs for anyone who can read it.",
-                    ),
+                  h.p.class("muted").children(
+                    "No packages yet. ",
+                    // npm names are lowercase: the default link works only
+                    // for a repository whose name npm would take.
+                    NPM_NAME.test(name)
+                      ? [
+                          "A package named ",
+                          h.code(`@${owner}/${name}`),
+                          ", or any ",
+                          h.code(`@${owner}/…`),
+                          " package whose package.json ",
+                        ]
+                      : [
+                          "A ",
+                          h.code(`@${owner}/…`),
+                          " package whose package.json ",
+                        ],
+                    h.code("repository"),
+                    ` names ${owner}/${name}, is linked here when first published, and installs for anyone who can read this repository.`,
+                  ),
                   ...setup,
                   h.p("Then publish from the package's directory:"),
                   h.pre.class("text").children(h.code("npm publish")),
