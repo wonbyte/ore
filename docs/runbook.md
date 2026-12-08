@@ -124,6 +124,20 @@ secrets are never logged. Events worth alerting on:
 
 ## Failure modes
 
+**Restore drill failed** (`backup.drill_failed`, backups degraded on
+`/status`). Each failure names its snapshot and what went wrong. Run it
+again with `POST /api/admin/backups/drill`; a snapshot still being taken
+or a busy Artifacts passes the second time. A snapshot whose refs differ
+from its copy's, or whose HEAD is unreadable, is damaged: restore the
+repository from another snapshot (`GET /api/admin/backups?repo=...`).
+
+**A repository deleted by mistake.** Find its last state with
+`GET /api/admin/backups?repo=<owner>/<name>` (the `deleted` snapshot) and
+restore it: `POST /api/admin/backups/restore` with `{ snapshot, owner,
+name }` (the name it had is free again once deleted). Issues, pull
+requests and settings live in the catalog: restore those from stratadb's
+backups if they are needed too.
+
 **stratadb down.** Every git and API route reads the catalog, so they all
 answer 503 with `Retry-After`; only `/health` keeps working. Nothing in
 Artifacts is affected. Pushes already accepted keep their events in the

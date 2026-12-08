@@ -1475,3 +1475,26 @@ export const MergeQueue = Schema.Struct({
     }),
   ),
 });
+
+// ore's status (src/status.ts): each part checked live, and backups.
+const PartState = Schema.Literals(["operational", "degraded", "down"]);
+export const StatusReport = Schema.Struct({
+  state: PartState,
+  checkedAt: Schema.String,
+  parts: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      name: Schema.String,
+      description: Schema.String,
+      state: PartState,
+      ms: Schema.NullOr(Schema.Number),
+    }),
+  ),
+  backups: Schema.Struct({
+    state: Schema.Literals(["operational", "degraded", "down", "pending"]),
+    lastDrillAt: Schema.NullOr(Schema.String),
+    checked: Schema.NullOr(Schema.Number),
+    failures: Schema.NullOr(Schema.Number),
+  }),
+});
+export type StatusReport = typeof StatusReport.Type;

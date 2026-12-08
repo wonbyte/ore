@@ -60,6 +60,7 @@
 //   {ore:repo:<owner>/<name>}:<generation>:wiki           WikiEntry[]: the wiki's pages, by title
 //   {ore:repo:<owner>/<name>}:<generation>:wiki:<slug>    WikiPageRecord (or the tombstone of a deleted page)
 //   {ore:repo:<owner>/<name>}:<generation>:wiki:<slug>:<v>  WikiRevision: the page as saved at version v
+//   {ore:status}:drill                            DrillReport: the last backup restore drill
 //   {ore:explore}:recent                          ExploreEntry[]: recently active public repositories
 //   {ore:topic:<topic>}:repos                     ExploreEntry[]: public repositories under a topic
 //
@@ -241,6 +242,9 @@ export interface RepoRecord {
   readonly lastPushAt: string | null;
   // Present on repositories created by import or fork.
   readonly importSource?: ImportSource;
+  // While deleting: the snapshot of its last state (src/backup/git.ts), so
+  // a delete tried again waits for that one instead of taking another.
+  readonly deletingSnapshot?: string;
   // Present on forks: the repository this one was copied from, as it was
   // named then, and whether it was private then (its fork stays private).
   readonly forkedFrom?: {
@@ -1016,6 +1020,8 @@ export const RESERVED_OWNER_NAMES: ReadonlySet<string> = new Set([
   "robots.txt",
   "search",
   "settings",
+  // ore's status page (src/status.ts).
+  "status",
   "ui",
   // The container registry's API (src/oci/registry.ts).
   "v2",
@@ -1632,6 +1638,7 @@ export const keys = {
     `{ore:user:${login}}:starred:${generation}`,
   autoMerges: () => "{ore:auto-merge}:pending",
   exploreRecent: () => "{ore:explore}:recent",
+  backupDrill: () => "{ore:status}:drill",
   topicRepos: (topic: string) => `{ore:topic:${topic}}:repos`,
   repoWatchers: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:watchers`,
@@ -1769,4 +1776,27 @@ export function isValidLogin(value: unknown): value is string {
 
 export function artifactsRepoName(owner: string, name: string): string {
   return `${owner}--${name}`;
+}
+
+// The last backup restore drill (src/backup/drill.ts), for the status page
+// and the admin page.
+export interface DrillReport {
+  readonly at: string;
+  // Every check passed, and at least one snapshot was checked (or none
+  // exists yet).
+  readonly ok: boolean;
+  readonly snapshots: number;
+  readonly pruned: number;
+  readonly checked: readonly DrillCheck[];
+  readonly ms: number;
+}
+
+export interface DrillCheck {
+  readonly snapshot: string;
+  readonly ok: boolean;
+  // Refs the restored copy had (equal to the snapshot's when ok).
+  readonly refs: number;
+  readonly ms: number;
+  // What failed, when not ok.
+  readonly problem?: string;
 }

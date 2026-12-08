@@ -1934,6 +1934,68 @@ more after answering, for the next time.
 Commits ore makes itself (web edits, merges, suggestions) are not
 signed.
 
+## Status and backups
+
+**Status.** `/status` (and `GET /api/status`, public) shows each part ore
+depends on, checked live: the Worker itself, the catalog (stratadb), git
+storage (Artifacts), CI (the ore-ci Worker), search (D1) and large files
+and packages (R2). Each check is one cheap call with a 5 s limit; a part
+is degraded above 2 s and down when the call fails or times out. The
+answer is kept 30 s per isolate, so the page costs the parts almost
+nothing however often it is loaded, and it says only up, slow or down and
+how long each call took: what failed is in the log (`status.check_failed`,
+`status.check_timed_out`). Every page's footer links to it (src/status.ts,
+src/ui/pages/Status.ts).
+
+**Git snapshots.** Artifacts keeps objects durably, but no earlier state:
+a repository deleted by mistake, or history rewritten, would be final. So
+ore keeps read-only forks of every ref (src/backup/git.ts):
+
+- `bk--<key>--<YYYYMMDD>` after a repository's first push of a UTC day
+  (from the push queue's consumer; a day's later pushes reach the next
+  day's snapshot);
+- `bk--<key>--del-<YYYYMMDDHHMMSS>` just before its storage is deleted.
+  The delete waits up to 20 s for it and is refused (502, try again) while
+  it cannot be taken; an error that would only come back (such as
+  `MEMORY_LIMIT`) is logged and the delete goes on without one, and a site
+  administrator may delete without one with `?snapshot=skip`. The
+  snapshot's name stays in the tombstone, so a retried delete waits for
+  the same one.
+
+`<key>` is 16 hex digits of a hash of the repository's storage name and
+generation, so a repository made again under a deleted one's name has
+snapshots of its own, names stay short, and no name says whose snapshot
+it is: the description does, as JSON (`{ repo, storage, generation }`).
+No repository's storage can have such a name: a repository's is
+`<owner>--<name>`, with one run of hyphens. Snapshots are kept 14 days,
+deleted repositories' too. Artifacts forks one repository at a time, so
+forks ore starts (a user's fork, a restore, the drill's) wait up to 15 s
+for a snapshot that holds their source. A site administrator restores a
+snapshot as a new, private repository (`POST /api/admin/backups/restore`).
+
+**Restore drill.** A backup no one has restored is a hope. Every day at
+03:17 UTC (and at minute 17 of any later hour while the last report is
+over a day old, so a missed run is caught up) the minute cron deletes
+snapshots past their keep and restores
+three (the newest and two at random) into scratch copies, as a real
+restore does, checking each against its snapshot: the same refs at the
+same commits, HEAD's commit and root tree readable. The copies are
+deleted after, and copies a killed drill left are deleted by the next
+run once an hour old.
+The report is kept in the catalog (`{ore:status}:drill`) for the status
+page, which shows backups degraded when the last drill failed or is over
+36 hours old; a failure is logged as `backup.drill_failed`.
+`POST /api/admin/backups/drill` runs it now, and `?repo=` drills one
+repository's snapshots (src/backup/drill.ts). The status page's answer
+is checked once per 30 s per isolate, and while one request checks,
+others in that isolate get the answer before it.
+
+The catalog has its own backups and drill: stratadb ships every change to
+R2 and restores any shard to any point of the last 30 days (stratadb's
+runbook, "Backup and restore"). The search index is rebuilt from the
+catalog and git (`scripts/reindex-search.mjs`), and LFS objects, packages
+and images live in R2.
+
 ## SSH gateway
 
 Git over SSH is on in production, at `ssh.wonbyte.dev` on port 22:

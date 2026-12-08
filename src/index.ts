@@ -32,6 +32,14 @@ import {
 } from "./events/codeindex";
 import { HttpError, isHttpError } from "./errors";
 import { startRunsForPushes } from "./ci/trigger";
+import { snapshotsAfterPushes } from "./backup/git";
+import { errorMessage } from "./artifacts/errors";
+import {
+  isMaintenanceMinute,
+  maintenanceDue,
+  runBackupMaintenance,
+} from "./backup/drill";
+import { isPushEvent } from "./events/push";
 import { handleLfs, matchLfsRoute } from "./git/lfs";
 import { handleGit, matchGitRoute } from "./git/proxy";
 import { errorResponse, requestIdFrom, withHeader } from "./http";
@@ -277,6 +285,13 @@ export default {
           await recordContributions(env, catalog, events);
           await deliverEvents(env, catalog, events);
           await autoMergeAfterEvents(env, catalog, logger, ctx, events);
+          await snapshotsAfterPushes(
+            env.ARTIFACTS,
+            // semguard: -repo-access-checked -- the queue's own push events, no caller; only the storage name is read
+            (owner, name) => catalog.getRepo(owner, name),
+            events.filter(isPushEvent),
+            logger,
+          );
         },
         mailSetup(env),
       );
@@ -301,10 +316,28 @@ export default {
     }
   },
 
-  // Every minute (wrangler.jsonc): pull requests waiting to auto-merge.
-  async scheduled(_controller, env, ctx): Promise<void> {
+  // Every minute (wrangler.jsonc): pull requests waiting to auto-merge,
+  // and once a day the backup maintenance (src/backup/drill.ts).
+  async scheduled(controller, env, ctx): Promise<void> {
     const catalog = catalogFor(env, "cron");
     const logger = requestLogger(crypto.randomUUID());
-    await sweepAutoMerges(env, catalog, logger, ctx);
+    try {
+      await sweepAutoMerges(env, catalog, logger, ctx);
+    } catch (error) {
+      logger.error("automerge.sweep_failed", { message: errorMessage(error) });
+    }
+    // Once a day: old snapshots go and a restore drill runs. Its own
+    // failure never stops the minute's other work, nor theirs it.
+    const now = new Date(controller.scheduledTime);
+    if (isMaintenanceMinute(now)) {
+      try {
+        if (maintenanceDue(now, await catalog.getDrillReport()))
+          await runBackupMaintenance({ env, ctx, logger }, catalog, now);
+      } catch (error) {
+        logger.error("backup.maintenance_failed", {
+          message: errorMessage(error),
+        });
+      }
+    }
   },
 } satisfies ExportedHandler<Env, unknown>;

@@ -54,6 +54,7 @@ import * as searchindex from "./searchindex";
 import * as invites from "./invites";
 import * as email from "./email";
 import * as admin from "./admin";
+import * as backups from "./backups";
 import { Router } from "./router";
 
 export function buildRouter(): Router<h.ApiHandler> {
@@ -72,6 +73,10 @@ export function buildRouter(): Router<h.ApiHandler> {
       .add("POST", "/join/github", invites.joinWithGithub)
       .add("POST", "/api/join/check", invites.checkInvite)
       .add("GET", "/api/invites", invites.listInvites)
+      .add("GET", "/api/status", backups.getStatus)
+      .add("GET", "/api/admin/backups", backups.adminBackups)
+      .add("POST", "/api/admin/backups/drill", backups.runDrill)
+      .add("POST", "/api/admin/backups/restore", backups.restoreSnapshot)
       .add("GET", "/api/admin/status", admin.adminStatus)
       .add("GET", "/api/admin/users", admin.adminUsers)
       .add("PATCH", "/api/admin/users/:login", admin.updateAdminUser)
