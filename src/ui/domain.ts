@@ -477,6 +477,26 @@ export const Blame = Schema.Struct({
 });
 export type Blame = typeof Blame.Type;
 
+// Where a name is defined and used (GET .../symbols).
+const SymbolLine = {
+  path: Schema.String,
+  line: Schema.Number,
+  text: Schema.String,
+};
+export const Symbols = Schema.Struct({
+  name: Schema.String,
+  ref: Schema.String,
+  commit: Schema.String,
+  // Found in the code index, which holds this commit; false: not looked.
+  indexed: Schema.Boolean,
+  definitions: Schema.Array(
+    Schema.Struct({ ...SymbolLine, kind: Schema.String }),
+  ),
+  references: Schema.Array(Schema.Struct(SymbolLine)),
+  truncated: Schema.Boolean,
+});
+export type Symbols = typeof Symbols.Type;
+
 // A search of a repository's files (GET .../search).
 export const SearchResults = Schema.Struct({
   ref: Schema.String,

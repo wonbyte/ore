@@ -197,10 +197,12 @@ export const AppRoute = Route.union({
   }),
   Blob: Route.make("/:owner/:name/blob", {
     params: repo,
-    // `error` is a refused delete.
+    // `error` is a refused delete; `symbol` a name whose definitions and
+    // uses to show (code navigation).
     search: {
       ref: Schema.optional(Schema.String),
       path: Schema.optional(Schema.String),
+      symbol: Schema.optional(Schema.String),
       error: Schema.optional(Schema.String),
     },
   }),

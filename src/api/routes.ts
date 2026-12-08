@@ -18,6 +18,7 @@ import * as suggestions from "./suggestions";
 import * as refs from "./refs";
 import * as browse from "./browse";
 import * as search from "./search";
+import * as symbols from "./symbols";
 import * as contents from "./contents";
 import * as milestones from "./milestones";
 import * as projects from "./projects";
@@ -632,6 +633,7 @@ export function buildRouter(): Router<h.ApiHandler> {
     .add("GET", "/api/repos/:owner/:name/blob", browse.getBlob)
     .add("GET", "/api/repos/:owner/:name/blame", browse.getBlame)
     .add("GET", "/api/repos/:owner/:name/search", search.search)
+    .add("GET", "/api/repos/:owner/:name/symbols", symbols.symbols)
     .add("GET", "/api/repos/:owner/:name/commits", h.listCommits)
     .add("GET", "/api/repos/:owner/:name/contents/*path", h.getContents)
     .add("GET", "/api/repos/:owner/:name/blobs/:oid", h.getBlob)

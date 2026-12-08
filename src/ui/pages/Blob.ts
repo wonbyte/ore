@@ -4,7 +4,10 @@ import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { CurrentSession, GetBlob, GetRepo } from "../api";
+import { CurrentSession, GetBlob, GetRepo, RepoSymbols } from "../api";
+import type { ApiError, Symbols } from "../domain";
+import type { Token } from "../highlight";
+import { isSymbol } from "../../search/symbols";
 import { MAX_BLAME_BYTES } from "../../catalog/limits";
 import { AppRoute } from "../routes";
 import { REGULAR_FILE, uneditable } from "./FileEdit";
@@ -23,9 +26,37 @@ import {
 // page of tens of thousands of elements is slow to render and to read.
 export const MAX_NUMBERED_LINES = 5000;
 
+// A line's tokens, with each function and type name a link that shows
+// where it is defined and used (code navigation).
+function navigable<Msg>(
+  h: Html.H<Msg>,
+  tokens: readonly Token[],
+  symbolHref: (name: string) => string,
+) {
+  return tokens.map((token) => {
+    if (token.kind !== "function" && token.kind !== "type")
+      return codeTokens(h, [token])[0];
+    // A Rust macro call is marked with its `!`; the macro is the name.
+    const symbol = token.text.endsWith("!")
+      ? token.text.slice(0, -1)
+      : token.text;
+    return isSymbol(symbol)
+      ? h.a
+          .class(`tok-${token.kind}`, "sym")
+          .attr("href", symbolHref(symbol))
+          .children(token.text)
+      : codeTokens(h, [token])[0];
+  });
+}
+
 // A text file's lines, each with a link to itself (#L<n>), which the
 // page highlights and scrolls to, as search results and blame link.
-function numbered<Msg>(h: Html.H<Msg>, path: string, text: string) {
+function numbered<Msg>(
+  h: Html.H<Msg>,
+  path: string,
+  text: string,
+  symbolHref: (name: string) => string,
+) {
   // Counted before tokenizing: a long file is shown plain, untokenized.
   let count = text.endsWith("\n") ? 0 : 1;
   for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1))
@@ -43,10 +74,139 @@ function numbered<Msg>(h: Html.H<Msg>, path: string, text: string) {
             .class("ln")
             .attr("href", `#L${index + 1}`)
             .children(String(index + 1)),
-          h.span.class("code").children(...codeTokens(h, tokens)),
+          h.span.class("code").children(...navigable(h, tokens, symbolHref)),
         ),
     ),
   );
+}
+
+// Where the name is defined and used: from the code index, which holds
+// the default branch's latest commit; elsewhere, a search for it.
+function symbolPanel<Msg>(
+  h: Html.H<Msg>,
+  owner: string,
+  name: string,
+  ref: string | undefined,
+  path: string,
+  symbol: string,
+  result: AsyncResult.AsyncResult<Symbols, ApiError>,
+) {
+  const close = AppRoute.Blob.href({
+    params: { owner, name },
+    search: { ref, path },
+  });
+  const at = (entry: { path: string; line: number }) =>
+    `${AppRoute.Blob.href({
+      params: { owner, name },
+      search: { ref, path: entry.path, symbol },
+    })}#L${entry.line}`;
+  const search = AppRoute.Search.href({
+    params: { owner, name },
+    search: { q: symbol, ref },
+  });
+  return h.aside
+    .class("symbols")
+    .attr("aria-labelledby", "symbols-title")
+    .children(
+      h.header
+        .class("symbols-head")
+        .children(
+          h.h2.id("symbols-title").children(h.code(symbol)),
+          h.a
+            .class("symbols-close")
+            .attr("href", close)
+            .attr("aria-label", "Close code navigation")
+            .children("×"),
+        ),
+      AsyncResult.match(result, {
+        onInitial: () => loading(h, `where ${symbol} is defined`),
+        onFailure: (failure) =>
+          failed(h, failure, `where ${symbol} is defined`, close),
+        onSuccess: ({ value }) =>
+          !value.indexed
+            ? h.p
+                .class("muted")
+                .children(
+                  "Code navigation reads the code index, which holds the default branch's latest commit, and it does not hold this one yet. ",
+                  h.a.attr("href", search).children(`Search for ${symbol}`),
+                  " instead.",
+                )
+            : [
+                h.h3(
+                  value.definitions.length === 1
+                    ? "Definition"
+                    : `Definitions (${value.definitions.length})`,
+                ),
+                value.definitions.length === 0
+                  ? h.p.class("muted").children("No definition found.")
+                  : h.ul
+                      .class("symbol-list")
+                      .children(
+                        ...value.definitions.map((entry) =>
+                          h.li
+                            .key(`${entry.path}:${entry.line}`)
+                            .children(
+                              h.a
+                                .attr("href", at(entry))
+                                .children(
+                                  h.span
+                                    .class("symbol-path")
+                                    .children(entry.path),
+                                  h.span
+                                    .class("symbol-line")
+                                    .children(`:${entry.line}`),
+                                  " ",
+                                  h.span.class("badge").children(entry.kind),
+                                ),
+                              h.code.class("symbol-text").children(entry.text),
+                            ),
+                        ),
+                      ),
+                h.h3(
+                  `References (${value.references.length}${value.truncated ? "+" : ""})`,
+                ),
+                value.references.length === 0
+                  ? h.p.class("muted").children("No other uses found.")
+                  : h.ul
+                      .class("symbol-list")
+                      .children(
+                        ...value.references.map((entry) =>
+                          h.li
+                            .key(`${entry.path}:${entry.line}`)
+                            .children(
+                              h.a
+                                .attr("href", at(entry))
+                                .children(
+                                  h.span
+                                    .class("symbol-path")
+                                    .children(entry.path),
+                                  h.span
+                                    .class("symbol-line")
+                                    .children(`:${entry.line}`),
+                                ),
+                              h.code.class("symbol-text").children(entry.text),
+                            ),
+                        ),
+                      ),
+                value.truncated
+                  ? h.p
+                      .class("muted")
+                      .children(
+                        "Not every use is listed. ",
+                        h.a
+                          .attr("href", search)
+                          .children(`Search for ${symbol}`),
+                        " to see them all.",
+                      )
+                  : null,
+                h.p
+                  .class("muted symbols-note")
+                  .children(
+                    "Found by name, not by type: a name defined in more than one place shows each.",
+                  ),
+              ],
+      }),
+    );
 }
 
 export const BlobPage = Html.component({
@@ -56,6 +216,7 @@ export const BlobPage = Html.component({
     name: Schema.String,
     ref: Schema.optional(Schema.String),
     path: Schema.String,
+    symbol: Schema.optional(Schema.String),
     error: Schema.optional(Schema.String),
   }),
   model: Schema.Null,
@@ -74,6 +235,19 @@ export const BlobPage = Html.component({
         ref: props.ref,
         path: props.path,
       }),
+    },
+    // Only for a name to navigate.
+    symbols: {
+      query: RepoSymbols,
+      args: ({ props }) =>
+        props.symbol === undefined || !isSymbol(props.symbol)
+          ? undefined
+          : {
+              owner: props.owner,
+              name: props.name,
+              symbol: props.symbol,
+              ref: props.ref,
+            },
     },
   },
 })
@@ -100,6 +274,17 @@ export const BlobPage = Html.component({
       return h.section(
         repoHeader(h, owner, name, "code", h.queries.repo),
         formError(h, h.props.error),
+        h.props.symbol !== undefined && isSymbol(h.props.symbol)
+          ? symbolPanel(
+              h,
+              owner,
+              name,
+              ref,
+              path,
+              h.props.symbol,
+              h.queries.symbols,
+            )
+          : null,
         h.p.class("crumbs").children(
           h.a
             .attr(
@@ -183,7 +368,12 @@ export const BlobPage = Html.component({
                         .children(
                           `This file is too large to show (${blob.size ?? 0} bytes).`,
                         )
-                    : numbered(h, path, blob.text),
+                    : numbered(h, path, blob.text, (symbol) =>
+                        AppRoute.Blob.href({
+                          params: { owner, name },
+                          search: { ref, path, symbol },
+                        }),
+                      ),
         }),
         // Writers delete a regular file from a branch, as one commit.
         writer &&
@@ -228,5 +418,10 @@ export const BlobPage = Html.component({
     },
   })
   .pipe(
-    Component.provide([CurrentSession.layer, GetRepo.layer, GetBlob.layer]),
+    Component.provide([
+      CurrentSession.layer,
+      GetRepo.layer,
+      GetBlob.layer,
+      RepoSymbols.layer,
+    ]),
   );

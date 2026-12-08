@@ -390,6 +390,7 @@ export const App = Html.component({
                   ...r.params,
                   ref: r.search.ref,
                   path: r.search.path ?? "",
+                  symbol: r.search.symbol,
                   error: r.search.error,
                 },
               }),
