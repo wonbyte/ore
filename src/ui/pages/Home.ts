@@ -66,6 +66,22 @@ function importRepo<Msg>(h: Html.H<Msg>, csrf: string, login: string) {
           h.option.attr("value", "private").children("Private"),
           h.option.attr("value", "public").children("Public"),
         ),
+      h.label.children(
+        h.input.attrs({ type: "checkbox", name: "github", value: "1" }),
+        " Also bring its issues and pull requests (a github.com repository)",
+      ),
+      h.label
+        .attr("for", "import-token")
+        .children(
+          "GitHub token (optional: raises GitHub's rate limit for the issues)",
+        ),
+      h.input.attrs({
+        id: "import-token",
+        name: "token",
+        type: "password",
+        autocomplete: "off",
+        maxlength: "255",
+      }),
       h.button
         .class("primary")
         .attr("type", "submit")

@@ -56,6 +56,13 @@ import { pruneDeadKeys } from "./sshkeys";
 import { sshGatewayConfig } from "../ssh/gateway";
 import { json, noContent, readJson } from "../http";
 import { reconcileImport } from "../catalog/imports";
+import { parseGithubSource } from "../imports/github";
+import {
+  beginGithubImport,
+  githubImportView,
+  parseGithubToken,
+  probeSource,
+} from "./githubimport";
 import { parsePath, pathHistory } from "./browse";
 import { withVerifications } from "./signatures";
 import { recordAudit, recordRepoAudit } from "./audit";
@@ -1014,6 +1021,9 @@ interface ImportRepoBody {
   description?: unknown;
   visibility?: unknown;
   source?: unknown;
+  // Also bring the GitHub repository's issues and pull requests
+  // (src/imports/github.ts): { token? }.
+  github?: unknown;
 }
 
 const MAX_IMPORT_DEPTH = 1_000_000;
@@ -1095,7 +1105,36 @@ export const importRepo: ApiHandler = async (context) => {
     );
   }
 
+  let github:
+    { source: string; token: string | undefined; highest: number } | undefined;
+  let githubSource: string | undefined;
+  let githubToken: string | undefined;
+  if (body.github !== undefined) {
+    if (typeof body.github !== "object" || body.github === null)
+      throw new HttpError(
+        "unprocessable",
+        "github must be an object: { token? }",
+      );
+    githubSource = parseGithubSource(url.href) ?? undefined;
+    if (githubSource === undefined || branch !== undefined)
+      throw new HttpError(
+        "unprocessable",
+        "issues and pull requests come only with a whole github.com repository (no source.branch)",
+      );
+    githubToken = parseGithubToken(
+      (body.github as Record<string, unknown>)["token"],
+    );
+  }
+
   await authoriseCreate(context, principal, owner, name);
+  // GitHub is asked only for someone who may create the repository, and
+  // before anything is made: a token it refuses stops the import here.
+  if (githubSource !== undefined)
+    github = {
+      source: githubSource,
+      token: githubToken,
+      highest: await probeSource(githubSource, githubToken),
+    };
   await context.catalog.reserveRepoName(owner, name);
   const artifactsName = artifactsRepoName(owner, name);
   const startedAt = new Date().toISOString();
@@ -1183,6 +1222,32 @@ export const importRepo: ApiHandler = async (context) => {
     name,
     url.host,
   );
+  // The issues and pull requests follow once the git import is done. A
+  // refusal here (too many imports running) leaves the repository: the
+  // answer says why, and the import can be started again from its page.
+  let githubImport:
+    | { readonly import: ReturnType<typeof githubImportView> }
+    | { readonly error: string }
+    | undefined;
+  if (github !== undefined) {
+    try {
+      githubImport = {
+        import: githubImportView(
+          await beginGithubImport(
+            context,
+            repo,
+            principal.user.login,
+            github.source,
+            github.token,
+            github.highest,
+          ),
+        ),
+      };
+    } catch (error) {
+      if (!isHttpError(error)) throw error;
+      githubImport = { error: error.message };
+    }
+  }
   // The import may already be complete; say so when it is.
   const current = await reconcileImport(
     context.env,
@@ -1199,7 +1264,10 @@ export const importRepo: ApiHandler = async (context) => {
     );
   }
   return json(
-    repoView(current, context.env, "admin"),
+    {
+      ...repoView(current, context.env, "admin"),
+      ...(githubImport !== undefined ? { githubImport } : {}),
+    },
     current.state === "importing" ? 202 : 201,
   );
 };

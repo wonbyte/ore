@@ -170,6 +170,7 @@ export type AuditAction =
   | "team.member_removed"
   | "repo.created"
   | "repo.imported"
+  | "repo.github_import_started"
   | "repo.forked"
   | "repo.deleted"
   | "repo.renamed"
@@ -610,9 +611,84 @@ export interface PullRequestRecord {
   };
   readonly locked?: ConversationLock;
   readonly reactions?: Reactions;
+  // Set on a pull request brought over from GitHub, which ore keeps
+  // closed or merged: its branches were not imported with it.
+  readonly importedFrom?: ImportedFrom;
 }
 
 export type IssueState = "open" | "closed";
+
+// Where a record brought over from GitHub came from: its page there and
+// the GitHub login of whoever wrote it. ore records the import's starter
+// as the author, as GitHub accounts are not ore users; pages show both.
+export interface ImportedFrom {
+  readonly url: string;
+  readonly author: string;
+  // A pull request's state on GitHub when it was imported.
+  readonly state?: "open" | "closed" | "merged";
+}
+
+// An import of a GitHub repository's labels, milestones, issues, pull
+// requests and their comments into a repository (src/imports/github.ts).
+// The scheduled handler works through it a few pages a minute, in this
+// order of phases, each from page 1.
+export type GithubImportPhase =
+  "labels" | "milestones" | "pulls" | "issues" | "comments";
+
+export const GITHUB_IMPORT_PHASES: readonly GithubImportPhase[] = [
+  "labels",
+  "milestones",
+  "pulls",
+  "issues",
+  "comments",
+];
+
+export interface GithubImportCounts {
+  readonly labels: number;
+  readonly milestones: number;
+  readonly issues: number;
+  readonly pulls: number;
+  readonly comments: number;
+  // Records left out: past a limit, or for a number not reserved.
+  readonly skipped: number;
+}
+
+export interface GithubImportJob {
+  readonly id: string;
+  // The GitHub repository, "owner/name".
+  readonly source: string;
+  readonly by: string;
+  readonly startedAt: string;
+  readonly updatedAt: string;
+  readonly state: "running" | "done" | "failed" | "cancelled";
+  readonly phase: GithubImportPhase;
+  // The next page of the phase, from 1.
+  readonly page: number;
+  // The highest issue or pull request number on GitHub when the import
+  // started: numbers up to it are kept for the import, and anything
+  // opened on ore meanwhile is numbered after it.
+  readonly highest: number;
+  // GitHub's rate limit ran out: the next page waits until then.
+  readonly notBefore?: string;
+  // Minutes in a row the next page failed (MAX_IMPORT_RETRIES ends it).
+  readonly retries?: number;
+  // A GitHub token for private repositories and a higher rate limit,
+  // sealed (purpose "catalog", githubImportContext) and dropped when the
+  // import ends.
+  readonly token?: Sealed;
+  readonly counts: GithubImportCounts;
+  readonly finishedAt?: string;
+  readonly error?: string;
+}
+
+// Repositories with a running GitHub import, for the scheduled handler.
+export interface GithubImportEntry {
+  readonly owner: string;
+  readonly name: string;
+  readonly generation: string;
+}
+
+export const MAX_GITHUB_IMPORTS = 20;
 export type IssueCloseReason = "completed" | "not_planned";
 
 // An issue: a bug, a task or a question, with labels and assignees.
@@ -655,6 +731,8 @@ export interface IssueRecord {
   };
   readonly transferredFrom?: IssueTransfer;
   readonly pendingTransfer?: string;
+  // Set on an issue brought over from GitHub (src/imports/github.ts).
+  readonly importedFrom?: ImportedFrom;
 }
 
 export interface IssueTransfer {
@@ -940,6 +1018,7 @@ export interface IssueCommentRecord {
   readonly createdAt: string;
   readonly updatedAt?: string;
   readonly reactions?: Reactions;
+  readonly importedFrom?: ImportedFrom;
 }
 
 // A label a repository's issues can carry. Names are unique ignoring
@@ -1242,6 +1321,7 @@ export interface ThreadRecord extends CommentRecord {
     readonly at: string;
   };
   readonly replies: readonly string[];
+  readonly importedFrom?: ImportedFrom;
 }
 
 export interface ThreadSummary {
@@ -1763,6 +1843,9 @@ export const keys = {
     `{ore:user:${login}}:starred:${generation}`,
   autoMerges: () => "{ore:auto-merge}:pending",
   ciSchedules: () => "{ore:ci-schedule}:repos",
+  githubImports: () => "{ore:github-import}:repos",
+  repoGithubImport: (repo: RepoRef) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:github-import`,
   exploreRecent: () => "{ore:explore}:recent",
   backupDrill: () => "{ore:status}:drill",
   topicRepos: (topic: string) => `{ore:topic:${topic}}:repos`,

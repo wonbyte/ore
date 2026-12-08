@@ -1912,6 +1912,10 @@ progress {
 .comment-author:hover {
   color: var(--accent);
 }
+.imported-note {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
 .comment-tools {
   display: flex;
   gap: 0.75rem;

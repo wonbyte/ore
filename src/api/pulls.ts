@@ -1274,6 +1274,15 @@ export const updatePull: ApiHandler = async (context) => {
       "unprocessable",
       "a merged pull request cannot be reopened or retargeted",
     );
+  // Its branches stayed on GitHub: there is nothing here to reopen.
+  if (
+    pull.importedFrom !== undefined &&
+    (state !== undefined || base !== undefined)
+  )
+    throw new HttpError(
+      "unprocessable",
+      "a pull request imported from GitHub cannot be reopened or retargeted; open a new one",
+    );
 
   const reopening = state === "open" && pull.state === "closed";
   const targetBase = base ?? pull.base;

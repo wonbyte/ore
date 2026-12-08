@@ -489,6 +489,54 @@ failed. Admins see importing and failed imports in their repository
 listing and can edit their metadata; everyone else sees nothing until
 the import is active.
 
+### Issues and pull requests from GitHub
+
+A repository's admins can also bring a GitHub repository's labels,
+milestones, issues, pull requests and conversation comments into it
+(`POST /api/repos/:owner/:name/import/github` with `{ source, token? }`,
+or the import page under the repository's settings), and an import from
+a github.com URL can ask for it with `github: { token? }`. The token is
+optional: it reads a private repository and raises GitHub's rate limit,
+which without one is shared by everyone on the same Cloudflare address.
+It is sealed with `CI_SECRETS_KEY` (purpose `catalog`, bound to the
+repository incarnation and the import's id) and dropped when the import
+ends; the API only ever says whether one was given.
+
+Before anything is written ore asks GitHub for the repository and its
+newest issue and pull request, and refuses a source it cannot read.
+Only a repository with no issues or pull requests can be imported into:
+every record keeps its GitHub number, so `#12` in a text still means the
+same thing. Starting the import moves the repository's next number past
+GitHub's highest, so an issue opened on ore meanwhile is numbered after
+them, and items opened on GitHub after the start are left out.
+
+The import is a job record on the repository, listed site-wide (at most
+20 running at once). Each minute the scheduled handler works on two of
+them, three pages of GitHub's REST API each, in phases: labels (added by
+name where missing), milestones (by title), pull requests, issues
+(GitHub's issue list also holds the pull requests; those are skipped)
+and comments. Every write is idempotent, so a page that fails part way
+is fetched and written again whole: an issue or pull request is written
+only where its number is free, and a comment's id is derived from its
+GitHub id. A rate limit sets the time to try again; GitHub refusing the
+token, or no longer finding the repository, ends the import as failed;
+any other failure is tried again the next minute, ten times in a row at
+most. The git import runs first: issues wait while the repository is
+still `importing`.
+
+GitHub accounts are not ore users, so the import's starter is each
+record's author and `importedFrom` keeps the GitHub author and page;
+pages show the GitHub author with an "imported from GitHub" note.
+Long texts are cut to ore's limits with a note that the full text is
+on GitHub. Pull requests come closed, or merged (an external merge, its
+merge commit as GitHub reports it), as their branches stayed on GitHub;
+one still open there says so, and an imported pull request cannot be
+reopened. Comments on an issue become comments; on a pull request,
+threads on the pull request as a whole. Review comments on diff lines,
+assignees, reactions and timeline events are not imported. Records go
+into the search index as they are written, and nothing an import writes
+notifies anyone or calls a webhook.
+
 ## Forking
 
 `POST /api/repos/:owner/:name/forks` copies a repository the caller can

@@ -45,6 +45,7 @@ import {
   timelineItem,
   avatar,
   commentCard,
+  importedNote,
   plural,
   sidebarSection,
   when,
@@ -564,7 +565,10 @@ function threadView<Msg>(
           thread.resolved
             ? h.span.class("badge state-closed").children("resolved")
             : h.span.class("badge state-open").children("open"),
-          ` ${thread.author}${where} · ${date(thread.at)}`,
+          ` ${thread.importedFrom?.author ?? thread.author}${where} · ${date(thread.at)}`,
+          thread.importedFrom === undefined
+            ? null
+            : [" · ", importedNote(h, thread.importedFrom, thread.author)],
           thread.severity === undefined ? "" : ` · ${thread.severity}`,
           editor === thread.author
             ? edit(`${base}/threads/${thread.id}/edit`)
@@ -1120,6 +1124,9 @@ export const PullPage = Html.component({
                     h.code(pull.base),
                     " · opened ",
                     when(h, pull.createdAt),
+                    pull.importedFrom?.state === "open"
+                      ? " · still open on GitHub when it was imported, so closed here"
+                      : "",
                   ),
               ),
         }),
@@ -1136,6 +1143,9 @@ export const PullPage = Html.component({
                       author: pull.author,
                       at: pull.createdAt,
                       verb: "opened",
+                      ...(pull.importedFrom !== undefined
+                        ? { imported: pull.importedFrom }
+                        : {}),
                       badge: h.span.class("role-badge").children("Author"),
                       tools:
                         mayChangeState && !lockedOut

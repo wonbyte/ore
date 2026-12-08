@@ -27,6 +27,7 @@ import { CI_CONFIG_PATH } from "../ci/config";
 import { isValidBranchName, isValidTagName } from "../git/refs";
 import * as ci from "./ci";
 import * as environments from "./environments";
+import * as githubImport from "./githubimport";
 import { MAX_BLOB_TEXT_BYTES } from "./browse";
 import * as contents from "./contents";
 import * as generate from "./generate";
@@ -107,6 +108,13 @@ export type FormError =
   | "member-exists"
   | "import-refused"
   | "import-branch"
+  | "github-source"
+  | "github-not-found"
+  | "github-token"
+  | "github-rate"
+  | "github-has-issues"
+  | "github-running"
+  | "github-busy"
   | "none-checked"
   | "suggestion-outdated"
   | "too-many-suggestions"
@@ -1965,6 +1973,7 @@ export const importRepo = formRoute({
         url: (form.get("url") ?? "").trim(),
         ...(branch !== "" ? { branch } : {}),
       },
+      ...(form.get("github") === "1" ? { github: githubTokenField(form) } : {}),
     };
   },
   back: () => "/",
@@ -1982,7 +1991,9 @@ export const importRepo = formRoute({
       ? "import-branch"
       : status === 422 && /^(the source|source\.)/.test(message)
         ? "import-refused"
-        : undefined,
+        : status === 422 && message.startsWith("issues and pull requests")
+          ? "github-source"
+          : githubRefusal(status, message),
 });
 
 // POST /:owner/:name/fork: fork a repository the session can read (an
@@ -3934,3 +3945,56 @@ function decideDeployment(approve: boolean) {
 }
 export const approveDeployment = decideDeployment(true);
 export const rejectDeployment = decideDeployment(false);
+
+// ---- GitHub imports of issues and pull requests ------------------------------
+
+function githubImportPath(params: RouteParams): string {
+  return `${repoPath(params)}/settings/import`;
+}
+
+function githubTokenField(form: URLSearchParams): { token?: string } {
+  const token = (form.get("token") ?? "").trim();
+  return token === "" ? {} : { token };
+}
+
+// GitHub's refusals and the import's own, as src/api/githubimport.ts and
+// src/imports/github.ts word them.
+function githubRefusal(status: number, message: string): FormError | undefined {
+  if (status === 422) {
+    if (message.startsWith("source must be")) return "github-source";
+    if (message.startsWith("token must be")) return "github-token";
+    if (message.startsWith("GitHub refused the token")) return "github-token";
+    if (message.startsWith("the repository was not found on GitHub"))
+      return "github-not-found";
+    if (message.startsWith("GitHub's rate limit")) return "github-rate";
+    if (message.includes("GitHub imports are already running"))
+      return "github-busy";
+  }
+  if (status === 409)
+    return message.startsWith("the repository already has")
+      ? "github-has-issues"
+      : "github-running";
+  return undefined;
+}
+
+// POST /<owner>/<name>/settings/import: start importing a GitHub
+// repository's issues and pull requests. The token goes to the API to seal
+// and is never echoed.
+export const startGithubImport = formRoute({
+  handler: githubImport.postGithubImport,
+  body: (form) => ({
+    source: (form.get("source") ?? "").trim(),
+    ...githubTokenField(form),
+  }),
+  back: githubImportPath,
+  done: (params) => `${githubImportPath(params)}?done=started`,
+  refusal: githubRefusal,
+});
+
+// POST /<owner>/<name>/settings/import/stop.
+export const stopGithubImport = formRoute({
+  handler: githubImport.deleteGithubImport,
+  body: () => ({}),
+  back: githubImportPath,
+  done: (params) => `${githubImportPath(params)}?done=stopped`,
+});

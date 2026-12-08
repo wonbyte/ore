@@ -41,6 +41,7 @@ const ACTIONS: readonly AuditAction[] = [
   "team.member_removed",
   "repo.created",
   "repo.imported",
+  "repo.github_import_started",
   "repo.forked",
   "repo.deleted",
   "repo.renamed",

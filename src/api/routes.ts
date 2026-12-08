@@ -5,6 +5,7 @@ import * as automerge from "./automerge";
 import * as queue from "./queue";
 import * as ci from "./ci";
 import * as environments from "./environments";
+import * as githubImport from "./githubimport";
 import * as secretScanning from "./secretscanning";
 import * as h from "./handlers";
 import * as sitesearch from "./sitesearch";
@@ -171,6 +172,21 @@ export function buildRouter(): Router<h.ApiHandler> {
       .add("GET", "/api/owners/:owner/repos", h.listOwnerRepos)
       .add("POST", "/api/repos", h.createRepo)
       .add("POST", "/api/repos/import", h.importRepo)
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/import/github",
+        githubImport.getGithubImport,
+      )
+      .add(
+        "POST",
+        "/api/repos/:owner/:name/import/github",
+        githubImport.postGithubImport,
+      )
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/import/github",
+        githubImport.deleteGithubImport,
+      )
       .add("GET", "/api/repos/:owner/:name", h.getRepo)
       .add("PATCH", "/api/repos/:owner/:name", h.updateRepo)
       .add("DELETE", "/api/repos/:owner/:name", h.deleteRepo)
@@ -982,6 +998,8 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/:owner/:name/tags", forms.createTag)
     .add("POST", "/:owner/:name/tags/delete", forms.deleteTag)
     .add("POST", "/:owner/:name/delete", forms.deleteRepo)
+    .add("POST", "/:owner/:name/settings/import", forms.startGithubImport)
+    .add("POST", "/:owner/:name/settings/import/stop", forms.stopGithubImport)
     .add("POST", "/:owner/:name/settings/archive", forms.archiveRepo)
     .add("POST", "/:owner/:name/settings/unarchive", forms.unarchiveRepo)
     .add("POST", "/:owner/:name/rename", forms.renameRepo)
