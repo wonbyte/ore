@@ -87,8 +87,8 @@ describe("snapshot names", () => {
   });
 
   it("picks the newest and others for a drill, and runs at 03:17", () => {
-    const snaps = ["a", "b", "c", "d"].map(
-      (source) => parseSnapshot(`bk--${source}--20261208`)!,
+    const snaps = ["a", "b", "c", "d"].map((source) =>
+      parseSnapshot(`bk--${source}--20261208`)!,
     );
     expect(drillSample([])).toEqual([]);
     const picked = drillSample(snaps, 3, () => 0);
@@ -112,9 +112,9 @@ describe("snapshot names", () => {
     expect(backupStatus(report, now).state).toBe("operational");
     expect(backupStatus({ ...report, ok: false }, now).state).toBe("degraded");
     // Two days without a drill.
-    expect(
-      backupStatus(report, new Date("2026-12-10T12:00:00Z")).state,
-    ).toBe("degraded");
+    expect(backupStatus(report, new Date("2026-12-10T12:00:00Z")).state).toBe(
+      "degraded",
+    );
     expect(worst(["operational", "down", "degraded"])).toBe("down");
     expect(worst([])).toBe("operational");
   });
@@ -140,11 +140,7 @@ describe("git snapshots", () => {
     });
     expect(deleted.status, await deleted.clone().text()).toBe(204);
     const listed = (await (
-      await call(
-        "GET",
-        `/api/admin/backups?repo=${owner.login}/${name}`,
-        admin,
-      )
+      await call("GET", `/api/admin/backups?repo=${owner.login}/${name}`, admin)
     ).json()) as { snapshots: { name: string; kind: string }[] };
     const last = listed.snapshots.find((s) => s.kind === "deleted");
     expect(last).toBeDefined();
