@@ -62,9 +62,9 @@ export async function runCiSchedules(
       });
       continue;
     }
-    started += 1;
     try {
-      await runOne(env, catalog, logger, entry, crons[0]!, minute);
+      if (await runOne(env, catalog, logger, entry, crons, minute))
+        started += 1;
     } catch (error) {
       logger.error("ci.schedule_failed", {
         owner: entry.owner,
@@ -75,14 +75,30 @@ export async function runCiSchedules(
   }
 }
 
+// A run's key in ore-ci (CI_RUN_KEY allows letters, digits and `._:-`, at
+// most 100): the schedule by a hash of its text, and the minute.
+export async function scheduleKey(cron: string, minute: Date): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(cron),
+  );
+  const hex = [...new Uint8Array(digest)]
+    .slice(0, 8)
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+  return `schedule:${hex}:${minute.toISOString()}`;
+}
+
+// Starts the repository's run for this minute: the first of its due
+// schedules the pipeline still lists. Whether ore-ci was asked.
 async function runOne(
   env: Env,
   catalog: Catalog,
   logger: RequestLogger,
   entry: CiScheduleEntry,
-  cron: string,
+  crons: readonly string[],
   minute: Date,
-): Promise<void> {
+): Promise<boolean> {
   const repo = await catalog.findRepo(
     entry.owner,
     entry.name,
@@ -98,33 +114,40 @@ async function runOne(
     // repository keeps it, and runs again once unarchived.
     if (repo === null || repo.generation !== entry.generation)
       await catalog.indexCiSchedule(entry, null);
-    return;
+    return false;
   }
   let sha: string | undefined;
   {
     using artifacts = await env.ARTIFACTS.get(repo.artifactsName);
     sha = (await artifacts.log({ ref: repo.defaultBranch, limit: 1 }))[0]?.hash;
   }
-  if (sha === undefined) return;
-  const outcome = await startRun(
-    env,
-    catalog,
-    logger,
-    repo,
-    {
-      sha,
-      ref: `refs/heads/${repo.defaultBranch}`,
-      by: entry.by,
-      trigger: "schedule",
-      schedule: cron,
-      key: `schedule:${cron}:${minute.toISOString()}`,
-    },
-    false,
-  );
-  logger.info("ci.schedule_fired", {
-    owner: repo.owner,
-    repo: repo.name,
-    cron,
-    outcome: outcome.kind,
-  });
+  if (sha === undefined) return false;
+  for (const cron of crons) {
+    const outcome = await startRun(
+      env,
+      catalog,
+      logger,
+      repo,
+      {
+        sha,
+        ref: `refs/heads/${repo.defaultBranch}`,
+        by: entry.by,
+        trigger: "schedule",
+        schedule: cron,
+        key: await scheduleKey(cron, minute),
+      },
+      false,
+    );
+    logger.info("ci.schedule_fired", {
+      owner: repo.owner,
+      repo: repo.name,
+      cron,
+      outcome: outcome.kind,
+    });
+    // One run a minute is enough: several schedules due together would
+    // run the same steps on the same commit.
+    if (outcome.kind !== "filtered")
+      return outcome.kind !== "no_config" && outcome.kind !== "no_steps";
+  }
+  return false;
 }

@@ -3436,8 +3436,9 @@ export class Catalog {
   }
 
   // Sets a repository's schedules (`schedule` null or with no crons
-  // removes it). Adding past the limit is refused with an error the
-  // caller records on the run.
+  // removes it). Adding past the limit, or past what the one value holds,
+  // is refused (HttpError "unprocessable"); startRun records it in the
+  // repository's run history.
   async indexCiSchedule(
     repo: RepoRef,
     schedule: { readonly crons: readonly string[]; readonly by: string } | null,
@@ -3472,11 +3473,13 @@ export class Catalog {
           "unprocessable",
           `${MAX_CI_SCHEDULED_REPOS} repositories already have CI schedules on this site`,
         );
-      await this.#db.put(
-        key,
-        JSON.stringify([...others, entry]),
-        writeOptions(current),
-      );
+      const next = JSON.stringify([...others, entry]);
+      if (byteLength(next) > MAX_VALUE_BYTES)
+        throw new HttpError(
+          "unprocessable",
+          "the site's list of repositories with CI schedules is full",
+        );
+      await this.#db.put(key, next, writeOptions(current));
     });
   }
 

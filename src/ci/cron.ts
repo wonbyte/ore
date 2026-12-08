@@ -5,7 +5,8 @@
 // Each field is `*`, a number, a range `a-b`, a step `*/n` or `a-b/n`, or
 // a list of those separated by commas. Days of the week run 0-7, where
 // both 0 and 7 are Sunday. As in cron, when both day fields are
-// restricted a day matches if either does. Names (JAN, MON) and the
+// restricted a day matches if either does; a field that starts with `*`
+// (`*/2` too) counts as unrestricted for that rule. Names (JAN, MON) and the
 // non-standard `@daily` forms are refused rather than half supported.
 //
 // A schedule may fire at most every MIN_CRON_INTERVAL_MINUTES minutes: a
@@ -16,6 +17,9 @@ export const MIN_CRON_INTERVAL_MINUTES = 5;
 
 export interface Cron {
   readonly source: string;
+  // What it fires on, the same for every spelling of the same schedule
+  // ("0 3 * * 0" and "0  3 * * 7").
+  readonly canonical: string;
   readonly minutes: ReadonlySet<number>;
   readonly hours: ReadonlySet<number>;
   readonly days: ReadonlySet<number>;
@@ -99,15 +103,26 @@ export function parseCron(source: string): Cron {
     throw new CronError(
       `"${source}" runs more often than every ${MIN_CRON_INTERVAL_MINUTES} minutes`,
     );
+  const anyDay = parts[2]!.startsWith("*");
+  const anyWeekday = parts[4]!.startsWith("*");
+  const list = (values: Set<number>) =>
+    [...values].sort((a, b) => a - b).join(",");
   return {
     source: source.trim(),
+    canonical: [
+      list(minute),
+      list(hour),
+      anyDay ? `*${list(day)}` : list(day),
+      list(month),
+      anyWeekday ? `*${list(weekday)}` : list(weekday),
+    ].join(" "),
     minutes: minute,
     hours: hour,
     days: day,
     months: month,
     weekdays: weekday,
-    anyDay: parts[2] === "*",
-    anyWeekday: parts[4] === "*",
+    anyDay,
+    anyWeekday,
   };
 }
 
@@ -118,8 +133,8 @@ export function cronMatches(cron: Cron, at: Date): boolean {
   if (!cron.months.has(at.getUTCMonth() + 1)) return false;
   const day = cron.days.has(at.getUTCDate());
   const weekday = cron.weekdays.has(at.getUTCDay());
-  if (cron.anyDay && cron.anyWeekday) return true;
-  if (cron.anyDay) return weekday;
-  if (cron.anyWeekday) return day;
+  // As in Vixie cron: either day field unrestricted, both must hold
+  // ("0 0 */2 * 1" is Mondays on odd days); both restricted, either does.
+  if (cron.anyDay || cron.anyWeekday) return day && weekday;
   return day || weekday;
 }

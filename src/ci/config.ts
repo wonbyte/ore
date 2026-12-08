@@ -202,15 +202,16 @@ function schedules(value: unknown): string[] {
     throw new Invalid('"schedule" must be a non-empty list of cron schedules');
   if (value.length > MAX_CI_SCHEDULES)
     throw new Invalid(`"schedule" may list at most ${MAX_CI_SCHEDULES}`);
+  // The same schedule spelled two ways would fire twice.
   const seen = new Set<string>();
   return value.map((entry) => {
     if (typeof entry !== "string")
       throw new Invalid('"schedule" entries must be strings');
     try {
-      const { source } = parseCron(entry);
-      if (seen.has(source))
+      const { source, canonical } = parseCron(entry);
+      if (seen.has(canonical))
         throw new Invalid(`"schedule" lists "${source}" twice`);
-      seen.add(source);
+      seen.add(canonical);
       return source;
     } catch (error) {
       if (error instanceof CronError)

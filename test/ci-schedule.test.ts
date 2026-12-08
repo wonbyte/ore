@@ -10,7 +10,7 @@ import { StrataClient } from "../src/catalog/stratadb";
 import { parseCiConfig } from "../src/ci/config";
 import type { CiStartRequest } from "../src/ci/contract";
 import { CronError, cronMatches, parseCron } from "../src/ci/cron";
-import { runCiSchedules } from "../src/ci/schedule";
+import { runCiSchedules, scheduleKey } from "../src/ci/schedule";
 import { requestLogger } from "../src/log";
 import {
   basic,
@@ -49,6 +49,12 @@ describe("cron schedules", () => {
     expect(cronMatches(either, at("2026-12-01T00:00:00Z"))).toBe(true); // Tue 1st
     expect(cronMatches(either, at("2026-12-07T00:00:00Z"))).toBe(true); // Mon
     expect(cronMatches(either, at("2026-12-08T00:00:00Z"))).toBe(false);
+    // A day field starting with "*" counts as unrestricted: Mondays on odd
+    // days only.
+    const oddMondays = parseCron("0 0 */2 * 1");
+    expect(cronMatches(oddMondays, at("2026-12-07T00:00:00Z"))).toBe(true); // Mon 7th
+    expect(cronMatches(oddMondays, at("2026-12-14T00:00:00Z"))).toBe(false); // Mon 14th
+    expect(cronMatches(oddMondays, at("2026-12-09T00:00:00Z"))).toBe(false); // Wed 9th
 
     const every15 = parseCron("*/15 * * * *");
     expect([...every15.minutes].sort((a, b) => a - b)).toEqual([0, 15, 30, 45]);
@@ -93,6 +99,7 @@ describe("cron schedules", () => {
       "17 3 * * *",
       [3],
       ["17 3 * * *", "17 3 * * *"],
+      ["0 3 * * 0", "0  3 * * 7"],
       ["* * * * *"],
       [
         "1 * * * *",
@@ -221,7 +228,7 @@ describe("scheduled runs", () => {
       sha: first.oid,
       ref: "refs/heads/main",
       by: owner.login,
-      key: "schedule:17 3 * * *:2026-12-08T03:17:00.000Z",
+      key: await scheduleKey("17 3 * * *", at("2026-12-08T03:17:00Z")),
     });
     expect(scheduled[0]!.steps.map((step) => step.name)).toEqual(["test"]);
     expect(scheduled[0]!.secrets).toBeUndefined();
@@ -254,32 +261,71 @@ describe("scheduled runs", () => {
     );
   });
 
-  it("run nothing once the pipeline no longer lists the schedule", async () => {
+  it("run nothing for a schedule the pipeline no longer lists", async () => {
     const owner = await createUser();
     const name = await createRepo(owner);
     const first = await commitWith(PIPELINE(["0 6 * * *"]), "first");
     await push(owner, name, ZERO, first);
     const entry = await waitFor(() => entryFor(name));
-    // The list lags: it still names a schedule the pipeline dropped.
+    // The list lags: it still names a schedule the pipeline dropped, due
+    // in the same minute as one it keeps, and one due alone.
     await catalog.indexCiSchedule(entry, {
-      crons: ["0 6 * * *", "30 6 * * *"],
+      crons: ["0 6 * * 2", "0 6 * * *", "30 6 * * *"],
       by: owner.login,
     });
-    await runCiSchedules(env, catalog, logger, at("2026-12-08T06:30:00Z"));
-    expect(
+    const mine = async () =>
       (await started()).filter(
-        (s) => s.name === name && s.key?.startsWith("schedule:30 6"),
-      ),
-    ).toHaveLength(0);
-    // ...and catches up.
-    expect((await entryFor(name))?.crons).toEqual(["0 6 * * *"]);
+        (s) => s.name === name && s.key?.startsWith("schedule:"),
+      );
+    // Tuesday 06:00: the dropped one is passed over for the one kept.
+    await runCiSchedules(env, catalog, logger, at("2026-12-08T06:00:00Z"));
+    expect((await mine()).map((s) => s.key)).toEqual([
+      await scheduleKey("0 6 * * *", at("2026-12-08T06:00:00Z")),
+    ]);
+    // 06:30: nothing runs, and only a push rewrites the list.
+    await runCiSchedules(env, catalog, logger, at("2026-12-08T06:30:00Z"));
+    expect(await mine()).toHaveLength(1);
+    expect((await entryFor(name))?.crons).toHaveLength(3);
 
-    // A deleted repository is dropped from the list when its schedule fires.
+    // Deleting the repository takes it off the list.
     const deleted = await call("DELETE", `/api/repos/${owner.login}/${name}`, {
       token: owner.token,
     });
     expect(deleted.status).toBe(204);
-    await runCiSchedules(env, catalog, logger, at("2026-12-08T06:00:00Z"));
     expect(await entryFor(name)).toBeUndefined();
+  });
+
+  it("do not change the commit's ore/ci status", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const first = await commitWith(PIPELINE(["0 7 * * *"]), "first");
+    await push(owner, name, ZERO, first);
+    await waitFor(() => entryFor(name));
+    const branches = async () => {
+      const response = await call(
+        "GET",
+        `/api/repos/${owner.login}/${name}/branches`,
+        { token: owner.token },
+      );
+      const body = (await response.json()) as {
+        branches: { name: string; ci?: { id: string | null } }[];
+      };
+      return body.branches;
+    };
+    const before = await waitFor(
+      async () => (await branches()).find((b) => b.name === "main")?.ci,
+    );
+    await runCiSchedules(env, catalog, logger, at("2026-12-08T07:00:00Z"));
+    const after = (await branches()).find((b) => b.name === "main")?.ci;
+    expect(after?.id).toBe(before.id);
+    // The scheduled run is in the history, as its own run.
+    const runs = (await (
+      await call("GET", `/api/repos/${owner.login}/${name}/ci/runs`, {
+        token: owner.token,
+      })
+    ).json()) as { runs: { id: string | null; trigger: string }[] };
+    const scheduled = runs.runs.find((run) => run.trigger === "schedule");
+    expect(scheduled?.id).toBeTruthy();
+    expect(scheduled?.id).not.toBe(before.id);
   });
 });

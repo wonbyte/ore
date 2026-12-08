@@ -457,8 +457,9 @@ export interface CiScheduleEntry {
 }
 
 // The most repositories with CI schedules, site-wide: the minute cron
-// reads them all.
-export const MAX_CI_SCHEDULED_REPOS = 1000;
+// reads them all, from one catalog value (64 KiB; an entry with five long
+// schedules takes about 250 bytes).
+export const MAX_CI_SCHEDULED_REPOS = 200;
 
 // A pull request: a request to bring the head branch's commits into the
 // base branch, both in the same repository. The branches' commits are

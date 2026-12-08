@@ -18,6 +18,7 @@ import type {
   CiStartRequest,
   CiStepRecord,
 } from "../../src/ci/contract";
+import { CI_RUN_KEY } from "../../src/ci/contract";
 import { runId, runKind } from "../../ci/src/run-id";
 
 interface Run {
@@ -44,6 +45,9 @@ export class FakeCi {
 
     if (parts.length === 1 && request.method === "POST") {
       const start = (await request.json()) as CiStartRequest;
+      // As ore-ci's boundary checks it (ci/src/api.ts).
+      if (start.key !== undefined && !CI_RUN_KEY.test(start.key))
+        return json({ error: "invalid key" }, 400);
       if (this.#down.has(start.artifactsName))
         return json({ error: "down" }, 503);
       this.#started.push(start);
