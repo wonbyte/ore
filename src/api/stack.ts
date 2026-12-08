@@ -2,9 +2,9 @@
 // pull request may propose into another one's head branch, so a large
 // change lands as a stack of small ones, each reviewed alone. The pull
 // request page shows the stack (what it is stacked on, and what is
-// stacked on it), and when one merges with its head branch deleted, those
-// stacked on it are moved onto the branch it merged into before the
-// branch goes: the stack carries on instead of losing its base.
+// stacked on it), and when one merges and its head branch is deleted,
+// those stacked on it are moved onto the branch it merged into: the stack
+// carries on instead of losing its base.
 
 import type { Catalog } from "../catalog/catalog";
 import type { OpenPull, PullRequestRecord, RepoRecord } from "../catalog/model";
@@ -12,7 +12,8 @@ import { isHttpError } from "../errors";
 import { log } from "../log";
 import { leftQueue } from "./automerge";
 import type { ApiContext } from "./handlers";
-import { emit } from "./pulls";
+import { forkHead } from "./forkhead";
+import { checkProposal, emit } from "./pulls";
 
 // Pull requests shown each way from the one viewed.
 export const MAX_STACK = 10;
@@ -36,7 +37,8 @@ export interface Stack {
 
 // The stack an open pull request is part of, or null when it is part of
 // none. Only this repository's branches stack: a head branch in a fork is
-// no base here.
+// no base here. Nor is the default branch: a pull request from it (into a
+// release branch, say) is not one that those into it are stacked on.
 export async function stackOf(
   catalog: Catalog,
   repo: RepoRecord,
@@ -55,6 +57,7 @@ export async function stackOf(
         (entry) =>
           entry.headRepo === undefined &&
           entry.head === base &&
+          entry.head !== repo.defaultBranch &&
           !seen.has(entry.number),
       ),
     );
@@ -64,7 +67,7 @@ export async function stackOf(
     base = parent.base;
   }
   const above =
-    pull.headRepo !== undefined
+    pull.headRepo !== undefined || pull.head === repo.defaultBranch
       ? []
       : index
           .filter(
@@ -100,10 +103,13 @@ function lowest(entries: readonly OpenPull[]): OpenPull | undefined {
 
 // Moves the open pull requests proposing into `merged`'s head branch onto
 // the branch it merged into, as an edit by `by`. Called once it merged
-// and before its head branch is deleted. A pull request the catalog will
-// not move (another open one already proposes the same head into that
-// base) keeps its base; it is logged, and the merge goes on. Returns the
-// numbers moved.
+// and its head branch was deleted, so a branch that stays (refused
+// deletion, or kept) moves nothing. A pull request is moved only when its
+// head still has commits the new base lacks, as a change of base by hand
+// is (checkProposal); one that has none, or that the catalog will not move
+// (another open one already proposes the same head into that base), keeps
+// its base and is logged. Never throws: the merge has happened. Returns
+// the numbers moved.
 export async function retargetStacked(
   context: ApiContext,
   repo: RepoRecord,
@@ -113,48 +119,77 @@ export async function retargetStacked(
   if (merged.headRepo !== undefined) return [];
   const from = merged.head;
   const to = merged.base;
-  const children = (await context.catalog.openPullIndex(repo))
-    .filter(
-      (entry) =>
-        entry.base === from &&
-        entry.number !== merged.number &&
-        // Its head is the new base itself: it cannot propose into it.
-        !(entry.headRepo === undefined && entry.head === to),
-    )
-    .map((entry) => entry.number)
-    .sort((a, b) => a - b)
-    .slice(0, MAX_RETARGET);
+  const failed = (number: number | null, error: unknown) =>
+    log(isHttpError(error) ? "warn" : "error", "pull.retarget_failed", {
+      owner: repo.owner,
+      repo: repo.name,
+      ...(number !== null ? { number } : {}),
+      message: error instanceof Error ? error.message : String(error),
+    });
+  let children: number[];
+  try {
+    children = (await context.catalog.openPullIndex(repo))
+      .filter(
+        (entry) =>
+          entry.base === from &&
+          entry.number !== merged.number &&
+          // Its head is the new base itself: it cannot propose into it.
+          !(entry.headRepo === undefined && entry.head === to),
+      )
+      .map((entry) => entry.number)
+      .sort((a, b) => a - b)
+      .slice(0, MAX_RETARGET);
+  } catch (error) {
+    failed(null, error);
+    return [];
+  }
   const moved: number[] = [];
   for (const number of children) {
     let before: PullRequestRecord | undefined;
+    let updated: PullRequestRecord;
     try {
-      const updated = await context.catalog.updatePull(
+      const child = await context.catalog.getPull(repo, number);
+      if (child === null || child.state !== "open" || child.base !== from)
+        continue;
+      const trackedHead = await checkProposal(
+        context,
         repo,
-        number,
-        (current) => {
-          before = undefined;
-          if (current.state !== "open" || current.base !== from) return current;
-          before = current;
-          return { ...current, base: to };
-        },
+        to,
+        child.head,
+        child.headRepo === undefined
+          ? undefined
+          : await forkHead(context, repo, child),
       );
-      if (before === undefined) continue;
-      moved.push(number);
-      await emit(context, repo, updated, "edited", by);
-      // A base change ends auto-merge (catalog.updatePull): the writer
-      // who asked meant the old base.
-      if (before.autoMerge !== undefined && updated.autoMerge === undefined) {
-        await emit(context, repo, updated, "auto_merge_disabled", "");
-        await leftQueue(context, repo, before);
-      }
-    } catch (error) {
-      log(isHttpError(error) ? "warn" : "error", "pull.retarget_failed", {
-        owner: repo.owner,
-        repo: repo.name,
-        number,
-        message: error instanceof Error ? error.message : String(error),
+      updated = await context.catalog.updatePull(repo, number, (current) => {
+        before = undefined;
+        if (current.state !== "open" || current.base !== from) return current;
+        before = current;
+        return { ...current, base: to, trackedHead };
       });
+    } catch (error) {
+      failed(number, error);
+      continue;
     }
+    if (before === undefined) continue;
+    const was: PullRequestRecord = before;
+    moved.push(number);
+    try {
+      await emit(context, repo, updated, "edited", by);
+    } catch (error) {
+      failed(number, error);
+    }
+    // A base change ends auto-merge (catalog.updatePull): the writer who
+    // asked meant the old base. It leaves the old base's queue whatever
+    // the event did.
+    if (was.autoMerge !== undefined && updated.autoMerge === undefined)
+      try {
+        await emit(context, repo, updated, "auto_merge_disabled", "").catch(
+          (error: unknown) => failed(number, error),
+        );
+        await leftQueue(context, repo, was);
+      } catch (error) {
+        failed(number, error);
+      }
   }
   return moved;
 }

@@ -1650,6 +1650,43 @@ describe("stacked pull requests", () => {
     expect(third.body["stack"]).toBeUndefined();
   });
 
+  it("do not stack on the default branch, nor move when the branch stays", async () => {
+    const repo = await fixture();
+    await push(repo, "release", [], await mainTip(repo));
+    await commitOn(repo, "main", { "a.txt": "a\n" }, "on main");
+    await commitOn(repo, "feature", { "f.txt": "f\n" }, "feature");
+    await api("POST", repo, "/pulls", repo.writer, {
+      title: "Release",
+      head: "main",
+      base: "release",
+    });
+    await api("POST", repo, "/pulls", repo.writer, {
+      title: "Feature",
+      head: "feature",
+    });
+    // A pull request from main is not one those into main are stacked on.
+    expect(
+      (await api("GET", repo, "/pulls/1", repo.reader)).body["stack"],
+    ).toBeUndefined();
+    expect(
+      (await api("GET", repo, "/pulls/2", repo.reader)).body["stack"],
+    ).toBeUndefined();
+    // Merged asking to delete main: the deletion is refused, and the pull
+    // request into main stays there.
+    const merged = await api("PUT", repo, "/pulls/1/merge", repo.writer, {
+      method: "fast-forward",
+      deleteHeadBranch: true,
+    });
+    expect(merged.body).toMatchObject({
+      state: "merged",
+      headBranchDeleted: false,
+    });
+    expect(merged.body["retargeted"]).toBeUndefined();
+    expect(
+      (await api("GET", repo, "/pulls/2", repo.reader)).body,
+    ).toMatchObject({ state: "open", base: "main" });
+  });
+
   it("leave a stacked pull request where it is when the move is refused", async () => {
     const repo = await fixture();
     await commitOn(repo, "lower", { "a.txt": "a\n" }, "lower");

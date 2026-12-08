@@ -804,7 +804,7 @@ export async function emit(
 // Checks that `head` can be proposed into `base`: both exist, they share
 // history and the head has commits the base lacks. Returns the head
 // commit.
-async function checkProposal(
+export async function checkProposal(
   context: ApiContext,
   repo: RepoRecord,
   base: string,
@@ -2219,9 +2219,6 @@ export async function landMerge(
     headBranchDeleted = false;
     headBranchError = "the head branch is in a fork";
   } else if (options.deleteHeadBranch === true) {
-    // Pull requests stacked on this one move onto its base first, so the
-    // branch they propose into is not deleted under them.
-    retargeted = await retargetStacked(context, repo, merged, by);
     try {
       await applyAsPush(context, repo, role, by, {
         ref: headRef,
@@ -2234,6 +2231,10 @@ export async function landMerge(
       headBranchDeleted = false;
       headBranchError = error instanceof Error ? error.message : String(error);
     }
+    // Pull requests stacked on this one move onto its base once the
+    // branch they proposed into is gone; a branch that stays moves none.
+    if (headBranchDeleted)
+      retargeted = await retargetStacked(context, repo, merged, by);
   }
   return json({
     ...listed(merged),
