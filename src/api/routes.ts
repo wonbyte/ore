@@ -20,6 +20,7 @@ import * as browse from "./browse";
 import * as search from "./search";
 import * as symbols from "./symbols";
 import * as deployKeys from "./deploykeys";
+import * as npm from "./npm";
 import * as contents from "./contents";
 import * as milestones from "./milestones";
 import * as projects from "./projects";
@@ -55,603 +56,664 @@ import * as admin from "./admin";
 import { Router } from "./router";
 
 export function buildRouter(): Router<h.ApiHandler> {
-  return new Router<h.ApiHandler>()
-    .add("GET", "/health", h.health)
-    .add("POST", "/login", session.login)
-    .add("POST", "/logout", session.logout)
-    .add("GET", "/login/oauth/github", oauth.startGithubLogin)
-    .add("POST", "/login/oauth/github/link", oauth.startGithubLink)
-    .add("POST", "/login/oauth/github/unlink", oauth.unlinkGithubForm)
-    .add("GET", "/login/oauth/callback", oauth.githubCallback)
-    .add("POST", "/login/passkey", passkeys.passkeyLogin)
-    .add("POST", "/login/verify", passkeys.verifyLogin)
-    .add("POST", "/join", invites.joinForm)
-    .add("POST", "/join/github", invites.joinWithGithub)
-    .add("POST", "/api/join/check", invites.checkInvite)
-    .add("GET", "/api/invites", invites.listInvites)
-    .add("GET", "/api/admin/status", admin.adminStatus)
-    .add("GET", "/api/admin/users", admin.adminUsers)
-    .add("PATCH", "/api/admin/users/:login", admin.updateAdminUser)
-    .add("POST", "/api/admin/users/:login/suspend", admin.suspendUser)
-    .add("POST", "/api/admin/users/:login/restore", admin.restoreUser)
-    .add("GET", "/api/user/email", email.getEmail)
-    .add("PUT", "/api/user/email", email.setEmail)
-    .add("PATCH", "/api/user/email", email.setEmailNotify)
-    .add("DELETE", "/api/user/email", email.deleteEmail)
-    .add("POST", "/api/user/email/verify", email.verifyEmail)
-    .add("POST", "/api/invites", invites.createInvite)
-    .add("DELETE", "/api/invites/:id", invites.revokeInvite)
-    .add("GET", "/api/auth/passkey-options", passkeys.signinOptions)
-    .add("GET", "/api/auth/second-factor", totp.secondFactor)
-    .add("GET", "/api/auth/providers", oauth.authProviders)
-    .add("GET", "/api/session", session.sessionInfo)
-    .add("GET", forms.NEW_TOKEN_PATH, forms.showNewToken)
-    .add("GET", forms.RECOVERY_PATH, forms.showRecoveryCodes)
-    .add("GET", "/admin/reserved-owners", h.reservedOwners)
-    .add("POST", "/admin/users", h.createUser)
-    .add("POST", "/admin/users/:login/tokens", h.issueUserToken)
-    .add("POST", "/admin/search/reindex", searchindex.reindexRepo)
-    .add("GET", "/admin/owners/:owner/repos", searchindex.ownerRepos)
-    .add("GET", "/api/user", h.whoami)
-    .add("GET", "/api/user/starred", stars.listStarred)
-    .add("GET", "/api/user/notifications", notifications.listNotifications)
-    .add("GET", "/api/user/work", work.listWork)
-    .add("GET", "/api/explore", exploreApi.explore)
-    .add("GET", "/api/search", sitesearch.search)
-    .add("PUT", "/api/user/notifications", notifications.markNotificationsRead)
-    .add("GET", "/api/user/tokens", h.listTokens)
-    .add("POST", "/api/user/tokens", h.createToken)
-    .add("DELETE", "/api/user/tokens/:id", h.deleteToken)
-    .add("GET", "/api/user/gists", gists.listMyGists)
-    .add("GET", "/api/users/:login/gists", gists.listUserGists)
-    .add(
-      "GET",
-      "/api/users/:login/contributions",
-      contributions.listUserContributions,
-    )
-    .add("POST", "/api/gists", gists.createGist)
-    .add("GET", "/api/gists/:login/:id", gists.getGist)
-    .add("PATCH", "/api/gists/:login/:id", gists.updateGist)
-    .add("DELETE", "/api/gists/:login/:id", gists.deleteGist)
-    .add("GET", "/api/gists/:login/:id/raw/:file", gists.rawGistFile)
-    .add("GET", "/api/user/replies", replies.listReplies)
-    .add("POST", "/api/user/replies", replies.createReply)
-    .add("PATCH", "/api/user/replies/:id", replies.updateReply)
-    .add("DELETE", "/api/user/replies/:id", replies.deleteReply)
-    .add("GET", "/api/user/keys", sshkeys.listSshKeys)
-    .add("POST", "/api/user/keys", sshkeys.addSshKey)
-    .add("DELETE", "/api/user/keys/:id", sshkeys.deleteSshKey)
-    .add("GET", "/api/ssh-gateway/whoami", sshkeys.gatewayWhoami)
-    .add("GET", "/api/user/passkeys", passkeys.listPasskeys)
-    .add("GET", "/api/user/passkeys/options", passkeys.passkeyOptions)
-    .add("POST", "/api/user/passkeys", passkeys.addPasskey)
-    .add("DELETE", "/api/user/passkeys/:id", passkeys.deletePasskey)
-    .add("PUT", "/api/user/two-factor", passkeys.setTwoFactor)
-    .add("GET", "/api/user/two-factor", totp.getTwoFactor)
-    .add("GET", "/api/user/totp/setup", totp.totpSetup)
-    .add("POST", "/api/user/totp", totp.addTotp)
-    .add("DELETE", "/api/user/totp", totp.deleteTotp)
-    .add("POST", "/api/user/recovery-codes", totp.regenerateRecoveryCodes)
-    .add("GET", "/api/user/github", oauth.getGithubLink)
-    .add("DELETE", "/api/user/github", oauth.deleteGithubLink)
-    .add("POST", "/api/orgs", h.createOrg)
-    .add("GET", "/api/orgs/:org", h.getOrg)
-    .add("GET", "/api/orgs/:org/members", h.listMembers)
-    .add("GET", "/api/orgs/:org/audit", audit.listAudit)
-    .add("PUT", "/api/orgs/:org/members/:login", h.setMember)
-    .add("DELETE", "/api/orgs/:org/members/:login", h.removeMember)
-    .add("GET", "/api/orgs/:org/teams", teams.listTeams)
-    .add("POST", "/api/orgs/:org/teams", teams.createTeam)
-    .add("GET", "/api/orgs/:org/teams/:team", teams.getTeam)
-    .add("PATCH", "/api/orgs/:org/teams/:team", teams.updateTeam)
-    .add("DELETE", "/api/orgs/:org/teams/:team", teams.deleteTeam)
-    .add(
-      "PUT",
-      "/api/orgs/:org/teams/:team/members/:login",
-      teams.addTeamMember,
-    )
-    .add(
-      "DELETE",
-      "/api/orgs/:org/teams/:team/members/:login",
-      teams.removeTeamMember,
-    )
-    .add("GET", "/api/owners/:owner/repos", h.listOwnerRepos)
-    .add("POST", "/api/repos", h.createRepo)
-    .add("POST", "/api/repos/import", h.importRepo)
-    .add("GET", "/api/repos/:owner/:name", h.getRepo)
-    .add("PATCH", "/api/repos/:owner/:name", h.updateRepo)
-    .add("DELETE", "/api/repos/:owner/:name", h.deleteRepo)
-    .add("PUT", "/api/repos/:owner/:name/archive", h.archiveRepo)
-    .add("DELETE", "/api/repos/:owner/:name/archive", h.unarchiveRepo)
-    .add("GET", "/api/repos/:owner/:name/forks", forks.listForks)
-    .add("POST", "/api/repos/:owner/:name/rename", h.renameRepo)
-    .add("POST", "/api/repos/:owner/:name/transfer", h.transferRepo)
-    .add("POST", "/api/repos/:owner/:name/forks", h.forkRepo)
-    .add("POST", "/api/repos/:owner/:name/generate", generate.generateRepo)
-    .add("PUT", "/api/repos/:owner/:name/star", stars.starRepo)
-    .add("DELETE", "/api/repos/:owner/:name/star", stars.unstarRepo)
-    .add("GET", "/api/repos/:owner/:name/stargazers", stars.listStargazers)
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/contributors",
-      insights.getContributors,
-    )
-    .add("GET", "/api/repos/:owner/:name/releases", releases.listReleases)
-    .add("POST", "/api/repos/:owner/:name/releases", releases.createRelease)
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/releases/latest",
-      releases.latestRelease,
-    )
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/releases/:release",
-      releases.getRelease,
-    )
-    .add(
-      "PATCH",
-      "/api/repos/:owner/:name/releases/:release",
-      releases.updateRelease,
-    )
-    .add(
-      "DELETE",
-      "/api/repos/:owner/:name/releases/:release",
-      releases.deleteRelease,
-    )
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/releases/:release/assets/:asset",
-      releases.downloadAsset,
-    )
-    .add(
-      "PUT",
-      "/api/repos/:owner/:name/releases/:release/assets/:asset",
-      releases.uploadAsset,
-    )
-    .add(
-      "DELETE",
-      "/api/repos/:owner/:name/releases/:release/assets/:asset",
-      releases.deleteAsset,
-    )
-    .add("GET", "/api/repos/:owner/:name/hooks", hooks.listHooks)
-    .add("POST", "/api/repos/:owner/:name/hooks", hooks.createHook)
-    .add("PATCH", "/api/repos/:owner/:name/hooks/:hook", hooks.updateHook)
-    .add("DELETE", "/api/repos/:owner/:name/hooks/:hook", hooks.deleteHook)
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/hooks/:hook/deliveries",
-      hooks.listHookDeliveries,
-    )
-    .add("POST", "/api/repos/:owner/:name/hooks/:hook/pings", hooks.pingHook)
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/subscription",
-      notifications.getSubscription,
-    )
-    .add("PUT", "/api/repos/:owner/:name/subscription", notifications.watchRepo)
-    .add(
-      "DELETE",
-      "/api/repos/:owner/:name/subscription",
-      notifications.unwatchRepo,
-    )
-    .add("GET", "/api/repos/:owner/:name/branch-rules", h.getBranchRules)
-    .add("PUT", "/api/repos/:owner/:name/branch-rules", h.setBranchRules)
-    .add("GET", "/api/repos/:owner/:name/collaborators", h.listCollaborators)
-    .add(
-      "PUT",
-      "/api/repos/:owner/:name/collaborators/:login",
-      h.setCollaborator,
-    )
-    .add(
-      "DELETE",
-      "/api/repos/:owner/:name/collaborators/:login",
-      h.removeCollaborator,
-    )
-    .add("GET", "/api/repos/:owner/:name/teams", teams.listRepoTeams)
-    .add("PUT", "/api/repos/:owner/:name/teams/:team", teams.setRepoTeam)
-    .add("DELETE", "/api/repos/:owner/:name/teams/:team", teams.removeRepoTeam)
-    .add("GET", "/api/repos/:owner/:name/branches", refs.listBranches)
-    .add("GET", "/api/repos/:owner/:name/branches/*branch", refs.getBranch)
-    .add("PUT", "/api/repos/:owner/:name/branches/*branch", refs.createBranch)
-    .add(
-      "DELETE",
-      "/api/repos/:owner/:name/branches/*branch",
-      refs.deleteBranch,
-    )
-    .add("GET", "/api/repos/:owner/:name/tags", refs.listTags)
-    .add("GET", "/api/repos/:owner/:name/tags/*tag", refs.getTag)
-    .add("PUT", "/api/repos/:owner/:name/tags/*tag", refs.createTag)
-    .add("DELETE", "/api/repos/:owner/:name/tags/*tag", refs.deleteTag)
-    .add("GET", "/api/repos/:owner/:name/ci/runs", ci.listRuns)
-    .add("POST", "/api/repos/:owner/:name/ci/runs", ci.startRunForRef)
-    .add("GET", "/api/repos/:owner/:name/ci/runs/:run", ci.getRun)
-    .add("POST", "/api/repos/:owner/:name/ci/runs/:run/rerun", ci.rerun)
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/ci/runs/:run/steps/:step/log",
-      ci.getStepLog,
-    )
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/ci/runs/:run/steps/:step/output",
-      ci.getStepOutput,
-    )
-    .add("GET", "/api/repos/:owner/:name/ci/secrets", ci.listSecrets)
-    .add("PUT", "/api/repos/:owner/:name/ci/secrets/:secret", ci.putSecret)
-    .add(
-      "DELETE",
-      "/api/repos/:owner/:name/ci/secrets/:secret",
-      ci.deleteSecret,
-    )
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/secret-scanning",
-      secretScanning.getSecretScanning,
-    )
-    .add(
-      "PUT",
-      "/api/repos/:owner/:name/secret-scanning",
-      secretScanning.setSecretScanning,
-    )
-    .add(
-      "POST",
-      "/api/repos/:owner/:name/secret-scanning/allowed",
-      secretScanning.allowSecret,
-    )
-    .add(
-      "DELETE",
-      "/api/repos/:owner/:name/secret-scanning/allowed/:fingerprint",
-      secretScanning.revokeSecret,
-    )
-    .add("GET", "/api/repos/:owner/:name/keys", deployKeys.listDeployKeys)
-    .add("POST", "/api/repos/:owner/:name/keys", deployKeys.addDeployKey)
-    .add(
-      "DELETE",
-      "/api/repos/:owner/:name/keys/:id",
-      deployKeys.deleteDeployKey,
-    )
-    .add("GET", "/api/repos/:owner/:name/mirror", ci.getMirror)
-    .add("PUT", "/api/repos/:owner/:name/mirror", ci.putMirror)
-    .add("DELETE", "/api/repos/:owner/:name/mirror", ci.deleteMirror)
-    .add("GET", "/api/repos/:owner/:name/issues", issues.listIssues)
-    .add("POST", "/api/repos/:owner/:name/issues", issues.createIssue)
-    .add("GET", "/api/repos/:owner/:name/issues/:number", issues.getIssue)
-    .add("GET", "/:owner/:name/number/:number", issues.numberPage)
-    .add("PATCH", "/api/repos/:owner/:name/issues/:number", issues.updateIssue)
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/issues/:number/comments",
-      issues.listComments,
-    )
-    .add(
-      "POST",
-      "/api/repos/:owner/:name/issues/:number/comments",
-      issues.addComment,
-    )
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/issues/:number/comments/:comment",
-      issues.getComment,
-    )
-    .add(
-      "PATCH",
-      "/api/repos/:owner/:name/issues/:number/comments/:comment",
-      issues.updateComment,
-    )
-    .add("GET", "/api/repos/:owner/:name/projects", projects.listProjects)
-    .add("POST", "/api/repos/:owner/:name/projects", projects.createProject)
-    .add("GET", "/api/repos/:owner/:name/projects/:id", projects.getProject)
-    .add(
-      "PATCH",
-      "/api/repos/:owner/:name/projects/:id",
-      projects.updateProject,
-    )
-    .add(
-      "DELETE",
-      "/api/repos/:owner/:name/projects/:id",
-      projects.deleteProject,
-    )
-    .add(
-      "POST",
-      "/api/repos/:owner/:name/projects/:id/columns",
-      projects.addColumn,
-    )
-    .add(
-      "PATCH",
-      "/api/repos/:owner/:name/projects/:id/columns/:column",
-      projects.updateColumn,
-    )
-    .add(
-      "DELETE",
-      "/api/repos/:owner/:name/projects/:id/columns/:column",
-      projects.deleteColumn,
-    )
-    .add("POST", "/api/repos/:owner/:name/projects/:id/cards", projects.addCard)
-    .add(
-      "PATCH",
-      "/api/repos/:owner/:name/projects/:id/cards/:card",
-      projects.updateCard,
-    )
-    .add(
-      "DELETE",
-      "/api/repos/:owner/:name/projects/:id/cards/:card",
-      projects.deleteCard,
-    )
-    .add("GET", "/api/repos/:owner/:name/milestones", milestones.listMilestones)
-    .add(
-      "POST",
-      "/api/repos/:owner/:name/milestones",
-      milestones.createMilestone,
-    )
-    .add(
-      "PATCH",
-      "/api/repos/:owner/:name/milestones/:id",
-      milestones.updateMilestone,
-    )
-    .add(
-      "DELETE",
-      "/api/repos/:owner/:name/milestones/:id",
-      milestones.deleteMilestone,
-    )
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/discussions",
-      discussions.listDiscussions,
-    )
-    .add(
-      "POST",
-      "/api/repos/:owner/:name/discussions",
-      discussions.createDiscussion,
-    )
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/discussions/:number",
-      discussions.getDiscussion,
-    )
-    .add(
-      "PATCH",
-      "/api/repos/:owner/:name/discussions/:number",
-      discussions.updateDiscussion,
-    )
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/discussions/:number/comments",
-      discussions.listDiscussionComments,
-    )
-    .add(
-      "POST",
-      "/api/repos/:owner/:name/discussions/:number/comments",
-      discussions.addDiscussionComment,
-    )
-    .add(
-      "PATCH",
-      "/api/repos/:owner/:name/discussions/:number/comments/:comment",
-      discussions.editDiscussionComment,
-    )
-    .add(
-      "DELETE",
-      "/api/repos/:owner/:name/discussions/:number/comments/:comment",
-      discussions.deleteDiscussionComment,
-    )
-    .add(
-      "PUT",
-      "/api/repos/:owner/:name/discussions/:number/answer",
-      discussions.markAnswer,
-    )
-    .add(
-      "DELETE",
-      "/api/repos/:owner/:name/discussions/:number/answer",
-      discussions.unmarkAnswer,
-    )
-    .add(
-      "PUT",
-      "/api/repos/:owner/:name/discussions/:number/upvote",
-      discussions.addUpvote,
-    )
-    .add(
-      "DELETE",
-      "/api/repos/:owner/:name/discussions/:number/upvote",
-      discussions.removeUpvote,
-    )
-    .add("GET", "/api/repos/:owner/:name/wiki", wiki.listWikiPages)
-    .add("POST", "/api/repos/:owner/:name/wiki", wiki.createWikiPage)
-    .add("GET", "/api/repos/:owner/:name/wiki/:page", wiki.getWikiPage)
-    .add("PUT", "/api/repos/:owner/:name/wiki/:page", wiki.updateWikiPage)
-    .add("DELETE", "/api/repos/:owner/:name/wiki/:page", wiki.deleteWikiPage)
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/wiki/:page/history",
-      wiki.getWikiHistory,
-    )
-    .add("GET", "/api/repos/:owner/:name/labels", issues.listLabels)
-    .add("GET", "/api/repos/:owner/:name/templates", templates.getTemplates)
-    .add("PUT", "/api/repos/:owner/:name/issues/:number/pin", pins.pinIssue)
-    .add(
-      "DELETE",
-      "/api/repos/:owner/:name/issues/:number/pin",
-      pins.unpinIssue,
-    )
-    .add("GET", "/api/repos/:owner/:name/pinned-issues", pins.listPinnedIssues)
-    .add(
-      "POST",
-      "/api/repos/:owner/:name/issues/:number/transfer",
-      transfer.transferIssue,
-    )
-    .add("PUT", "/api/repos/:owner/:name/issues/:number/lock", locks.lockIssue)
-    .add(
-      "DELETE",
-      "/api/repos/:owner/:name/issues/:number/lock",
-      locks.unlockIssue,
-    )
-    .add("PUT", "/api/repos/:owner/:name/pulls/:number/lock", locks.lockPull)
-    .add(
-      "DELETE",
-      "/api/repos/:owner/:name/pulls/:number/lock",
-      locks.unlockPull,
-    )
-    .add(
-      "PUT",
-      "/api/repos/:owner/:name/issues/:number/reactions/:reaction",
-      reactions.reactToIssue,
-    )
-    .add(
-      "DELETE",
-      "/api/repos/:owner/:name/issues/:number/reactions/:reaction",
-      reactions.unreactToIssue,
-    )
-    .add(
-      "PUT",
-      "/api/repos/:owner/:name/issues/:number/comments/:comment/reactions/:reaction",
-      reactions.reactToComment,
-    )
-    .add(
-      "DELETE",
-      "/api/repos/:owner/:name/issues/:number/comments/:comment/reactions/:reaction",
-      reactions.unreactToComment,
-    )
-    .add(
-      "PUT",
-      "/api/repos/:owner/:name/pulls/:number/reactions/:reaction",
-      reactions.reactToPull,
-    )
-    .add(
-      "DELETE",
-      "/api/repos/:owner/:name/pulls/:number/reactions/:reaction",
-      reactions.unreactToPull,
-    )
-    .add("POST", "/api/repos/:owner/:name/labels", issues.createLabel)
-    .add("PATCH", "/api/repos/:owner/:name/labels/:label", issues.updateLabel)
-    .add("DELETE", "/api/repos/:owner/:name/labels/:label", issues.deleteLabel)
-    .add("GET", "/api/repos/:owner/:name/pulls", pulls.listPulls)
-    .add("POST", "/api/repos/:owner/:name/pulls", pulls.createPull)
-    .add("GET", "/api/repos/:owner/:name/pulls/:number", pulls.getPull)
-    .add("PATCH", "/api/repos/:owner/:name/pulls/:number", pulls.updatePull)
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/pulls/:number/commits",
-      pulls.listPullCommits,
-    )
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/pulls/:number/files",
-      pulls.listPullFiles,
-    )
-    .add("PUT", "/api/repos/:owner/:name/pulls/:number/merge", pulls.mergePull)
-    .add(
-      "POST",
-      "/api/repos/:owner/:name/pulls/:number/update-branch",
-      pulls.updateBranch,
-    )
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/pulls/:number/timeline",
-      pulls.getPullTimeline,
-    )
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/issues/:number/timeline",
-      issues.getIssueTimeline,
-    )
-    .add(
-      "PUT",
-      "/api/repos/:owner/:name/pulls/:number/auto-merge",
-      automerge.enableAutoMerge,
-    )
-    .add(
-      "DELETE",
-      "/api/repos/:owner/:name/pulls/:number/auto-merge",
-      automerge.disableAutoMerge,
-    )
-    .add("GET", "/api/repos/:owner/:name/merge-queue", queue.getMergeQueue)
-    .add("GET", "/api/repos/:owner/:name/events", events.listEvents)
-    .add("GET", "/api/repos/:owner/:name/commits/:sha", pulls.getCommit)
-    .add("GET", "/api/repos/:owner/:name/compare", pulls.compareRefs)
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/commits/:sha/checks",
-      checks.listChecks,
-    )
-    .add(
-      "PUT",
-      "/api/repos/:owner/:name/commits/:sha/checks/:checkName",
-      checks.putCheck,
-    )
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/commits/:sha/checks/:checkOwner/:checkName",
-      checks.getCheck,
-    )
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/pulls/:number/reviews",
-      reviews.listReviews,
-    )
-    .add(
-      "POST",
-      "/api/repos/:owner/:name/pulls/:number/reviews",
-      reviews.createReview,
-    )
-    .add(
-      "PUT",
-      "/api/repos/:owner/:name/pulls/:number/reviews/:review/dismiss",
-      reviews.dismissReview,
-    )
-    .add(
-      "POST",
-      "/api/repos/:owner/:name/pulls/:number/suggestions",
-      suggestions.applySuggestions,
-    )
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/pulls/:number/threads",
-      reviews.listThreads,
-    )
-    .add(
-      "POST",
-      "/api/repos/:owner/:name/pulls/:number/threads",
-      reviews.createThread,
-    )
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/pulls/:number/threads/:thread",
-      reviews.getThread,
-    )
-    .add(
-      "PATCH",
-      "/api/repos/:owner/:name/pulls/:number/threads/:thread",
-      reviews.updateThread,
-    )
-    .add(
-      "POST",
-      "/api/repos/:owner/:name/pulls/:number/threads/:thread/comments",
-      reviews.addComment,
-    )
-    .add(
-      "GET",
-      "/api/repos/:owner/:name/pulls/:number/threads/:thread/comments/:comment",
-      reviews.getComment,
-    )
-    .add(
-      "PATCH",
-      "/api/repos/:owner/:name/pulls/:number/threads/:thread/comments/:comment",
-      reviews.updateComment,
-    )
-    .add("GET", "/api/repos/:owner/:name/pushes", h.listPushes)
-    .add("GET", "/api/repos/:owner/:name/tree", browse.getTree)
-    .add("GET", "/api/repos/:owner/:name/blob", browse.getBlob)
-    .add("GET", "/api/repos/:owner/:name/blame", browse.getBlame)
-    .add("GET", "/api/repos/:owner/:name/search", search.search)
-    .add("GET", "/api/repos/:owner/:name/symbols", symbols.symbols)
-    .add("GET", "/api/repos/:owner/:name/commits", h.listCommits)
-    .add("GET", "/api/repos/:owner/:name/contents/*path", h.getContents)
-    .add("GET", "/api/repos/:owner/:name/blobs/:oid", h.getBlob)
-    .add("PUT", "/api/repos/:owner/:name/contents/*path", contents.putContents)
-    .add("POST", "/api/repos/:owner/:name/upload", contents.uploadFiles)
-    .add(
-      "DELETE",
-      "/api/repos/:owner/:name/contents/*path",
-      contents.deleteContents,
-    );
+  return (
+    new Router<h.ApiHandler>()
+      .add("GET", "/health", h.health)
+      .add("POST", "/login", session.login)
+      .add("POST", "/logout", session.logout)
+      .add("GET", "/login/oauth/github", oauth.startGithubLogin)
+      .add("POST", "/login/oauth/github/link", oauth.startGithubLink)
+      .add("POST", "/login/oauth/github/unlink", oauth.unlinkGithubForm)
+      .add("GET", "/login/oauth/callback", oauth.githubCallback)
+      .add("POST", "/login/passkey", passkeys.passkeyLogin)
+      .add("POST", "/login/verify", passkeys.verifyLogin)
+      .add("POST", "/join", invites.joinForm)
+      .add("POST", "/join/github", invites.joinWithGithub)
+      .add("POST", "/api/join/check", invites.checkInvite)
+      .add("GET", "/api/invites", invites.listInvites)
+      .add("GET", "/api/admin/status", admin.adminStatus)
+      .add("GET", "/api/admin/users", admin.adminUsers)
+      .add("PATCH", "/api/admin/users/:login", admin.updateAdminUser)
+      .add("POST", "/api/admin/users/:login/suspend", admin.suspendUser)
+      .add("POST", "/api/admin/users/:login/restore", admin.restoreUser)
+      .add("GET", "/api/user/email", email.getEmail)
+      .add("PUT", "/api/user/email", email.setEmail)
+      .add("PATCH", "/api/user/email", email.setEmailNotify)
+      .add("DELETE", "/api/user/email", email.deleteEmail)
+      .add("POST", "/api/user/email/verify", email.verifyEmail)
+      .add("POST", "/api/invites", invites.createInvite)
+      .add("DELETE", "/api/invites/:id", invites.revokeInvite)
+      .add("GET", "/api/auth/passkey-options", passkeys.signinOptions)
+      .add("GET", "/api/auth/second-factor", totp.secondFactor)
+      .add("GET", "/api/auth/providers", oauth.authProviders)
+      .add("GET", "/api/session", session.sessionInfo)
+      .add("GET", forms.NEW_TOKEN_PATH, forms.showNewToken)
+      .add("GET", forms.RECOVERY_PATH, forms.showRecoveryCodes)
+      .add("GET", "/admin/reserved-owners", h.reservedOwners)
+      .add("POST", "/admin/users", h.createUser)
+      .add("POST", "/admin/users/:login/tokens", h.issueUserToken)
+      .add("POST", "/admin/search/reindex", searchindex.reindexRepo)
+      .add("GET", "/admin/owners/:owner/repos", searchindex.ownerRepos)
+      .add("GET", "/api/user", h.whoami)
+      .add("GET", "/api/user/starred", stars.listStarred)
+      .add("GET", "/api/user/notifications", notifications.listNotifications)
+      .add("GET", "/api/user/work", work.listWork)
+      .add("GET", "/api/explore", exploreApi.explore)
+      .add("GET", "/api/search", sitesearch.search)
+      .add(
+        "PUT",
+        "/api/user/notifications",
+        notifications.markNotificationsRead,
+      )
+      .add("GET", "/api/user/tokens", h.listTokens)
+      .add("POST", "/api/user/tokens", h.createToken)
+      .add("DELETE", "/api/user/tokens/:id", h.deleteToken)
+      .add("GET", "/api/user/gists", gists.listMyGists)
+      .add("GET", "/api/users/:login/gists", gists.listUserGists)
+      .add(
+        "GET",
+        "/api/users/:login/contributions",
+        contributions.listUserContributions,
+      )
+      .add("POST", "/api/gists", gists.createGist)
+      .add("GET", "/api/gists/:login/:id", gists.getGist)
+      .add("PATCH", "/api/gists/:login/:id", gists.updateGist)
+      .add("DELETE", "/api/gists/:login/:id", gists.deleteGist)
+      .add("GET", "/api/gists/:login/:id/raw/:file", gists.rawGistFile)
+      .add("GET", "/api/user/replies", replies.listReplies)
+      .add("POST", "/api/user/replies", replies.createReply)
+      .add("PATCH", "/api/user/replies/:id", replies.updateReply)
+      .add("DELETE", "/api/user/replies/:id", replies.deleteReply)
+      .add("GET", "/api/user/keys", sshkeys.listSshKeys)
+      .add("POST", "/api/user/keys", sshkeys.addSshKey)
+      .add("DELETE", "/api/user/keys/:id", sshkeys.deleteSshKey)
+      .add("GET", "/api/ssh-gateway/whoami", sshkeys.gatewayWhoami)
+      .add("GET", "/api/user/passkeys", passkeys.listPasskeys)
+      .add("GET", "/api/user/passkeys/options", passkeys.passkeyOptions)
+      .add("POST", "/api/user/passkeys", passkeys.addPasskey)
+      .add("DELETE", "/api/user/passkeys/:id", passkeys.deletePasskey)
+      .add("PUT", "/api/user/two-factor", passkeys.setTwoFactor)
+      .add("GET", "/api/user/two-factor", totp.getTwoFactor)
+      .add("GET", "/api/user/totp/setup", totp.totpSetup)
+      .add("POST", "/api/user/totp", totp.addTotp)
+      .add("DELETE", "/api/user/totp", totp.deleteTotp)
+      .add("POST", "/api/user/recovery-codes", totp.regenerateRecoveryCodes)
+      .add("GET", "/api/user/github", oauth.getGithubLink)
+      .add("DELETE", "/api/user/github", oauth.deleteGithubLink)
+      .add("POST", "/api/orgs", h.createOrg)
+      .add("GET", "/api/orgs/:org", h.getOrg)
+      .add("GET", "/api/orgs/:org/members", h.listMembers)
+      .add("GET", "/api/orgs/:org/audit", audit.listAudit)
+      .add("PUT", "/api/orgs/:org/members/:login", h.setMember)
+      .add("DELETE", "/api/orgs/:org/members/:login", h.removeMember)
+      .add("GET", "/api/orgs/:org/teams", teams.listTeams)
+      .add("POST", "/api/orgs/:org/teams", teams.createTeam)
+      .add("GET", "/api/orgs/:org/teams/:team", teams.getTeam)
+      .add("PATCH", "/api/orgs/:org/teams/:team", teams.updateTeam)
+      .add("DELETE", "/api/orgs/:org/teams/:team", teams.deleteTeam)
+      .add(
+        "PUT",
+        "/api/orgs/:org/teams/:team/members/:login",
+        teams.addTeamMember,
+      )
+      .add(
+        "DELETE",
+        "/api/orgs/:org/teams/:team/members/:login",
+        teams.removeTeamMember,
+      )
+      .add("GET", "/api/owners/:owner/repos", h.listOwnerRepos)
+      .add("POST", "/api/repos", h.createRepo)
+      .add("POST", "/api/repos/import", h.importRepo)
+      .add("GET", "/api/repos/:owner/:name", h.getRepo)
+      .add("PATCH", "/api/repos/:owner/:name", h.updateRepo)
+      .add("DELETE", "/api/repos/:owner/:name", h.deleteRepo)
+      .add("PUT", "/api/repos/:owner/:name/archive", h.archiveRepo)
+      .add("DELETE", "/api/repos/:owner/:name/archive", h.unarchiveRepo)
+      .add("GET", "/api/repos/:owner/:name/forks", forks.listForks)
+      .add("POST", "/api/repos/:owner/:name/rename", h.renameRepo)
+      .add("POST", "/api/repos/:owner/:name/transfer", h.transferRepo)
+      .add("POST", "/api/repos/:owner/:name/forks", h.forkRepo)
+      .add("POST", "/api/repos/:owner/:name/generate", generate.generateRepo)
+      .add("PUT", "/api/repos/:owner/:name/star", stars.starRepo)
+      .add("DELETE", "/api/repos/:owner/:name/star", stars.unstarRepo)
+      .add("GET", "/api/repos/:owner/:name/stargazers", stars.listStargazers)
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/contributors",
+        insights.getContributors,
+      )
+      .add("GET", "/api/repos/:owner/:name/releases", releases.listReleases)
+      .add("POST", "/api/repos/:owner/:name/releases", releases.createRelease)
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/releases/latest",
+        releases.latestRelease,
+      )
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/releases/:release",
+        releases.getRelease,
+      )
+      .add(
+        "PATCH",
+        "/api/repos/:owner/:name/releases/:release",
+        releases.updateRelease,
+      )
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/releases/:release",
+        releases.deleteRelease,
+      )
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/releases/:release/assets/:asset",
+        releases.downloadAsset,
+      )
+      .add(
+        "PUT",
+        "/api/repos/:owner/:name/releases/:release/assets/:asset",
+        releases.uploadAsset,
+      )
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/releases/:release/assets/:asset",
+        releases.deleteAsset,
+      )
+      .add("GET", "/api/repos/:owner/:name/hooks", hooks.listHooks)
+      .add("POST", "/api/repos/:owner/:name/hooks", hooks.createHook)
+      .add("PATCH", "/api/repos/:owner/:name/hooks/:hook", hooks.updateHook)
+      .add("DELETE", "/api/repos/:owner/:name/hooks/:hook", hooks.deleteHook)
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/hooks/:hook/deliveries",
+        hooks.listHookDeliveries,
+      )
+      .add("POST", "/api/repos/:owner/:name/hooks/:hook/pings", hooks.pingHook)
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/subscription",
+        notifications.getSubscription,
+      )
+      .add(
+        "PUT",
+        "/api/repos/:owner/:name/subscription",
+        notifications.watchRepo,
+      )
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/subscription",
+        notifications.unwatchRepo,
+      )
+      .add("GET", "/api/repos/:owner/:name/branch-rules", h.getBranchRules)
+      .add("PUT", "/api/repos/:owner/:name/branch-rules", h.setBranchRules)
+      .add("GET", "/api/repos/:owner/:name/collaborators", h.listCollaborators)
+      .add(
+        "PUT",
+        "/api/repos/:owner/:name/collaborators/:login",
+        h.setCollaborator,
+      )
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/collaborators/:login",
+        h.removeCollaborator,
+      )
+      .add("GET", "/api/repos/:owner/:name/teams", teams.listRepoTeams)
+      .add("PUT", "/api/repos/:owner/:name/teams/:team", teams.setRepoTeam)
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/teams/:team",
+        teams.removeRepoTeam,
+      )
+      .add("GET", "/api/repos/:owner/:name/branches", refs.listBranches)
+      .add("GET", "/api/repos/:owner/:name/branches/*branch", refs.getBranch)
+      .add("PUT", "/api/repos/:owner/:name/branches/*branch", refs.createBranch)
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/branches/*branch",
+        refs.deleteBranch,
+      )
+      .add("GET", "/api/repos/:owner/:name/tags", refs.listTags)
+      .add("GET", "/api/repos/:owner/:name/tags/*tag", refs.getTag)
+      .add("PUT", "/api/repos/:owner/:name/tags/*tag", refs.createTag)
+      .add("DELETE", "/api/repos/:owner/:name/tags/*tag", refs.deleteTag)
+      .add("GET", "/api/repos/:owner/:name/ci/runs", ci.listRuns)
+      .add("POST", "/api/repos/:owner/:name/ci/runs", ci.startRunForRef)
+      .add("GET", "/api/repos/:owner/:name/ci/runs/:run", ci.getRun)
+      .add("POST", "/api/repos/:owner/:name/ci/runs/:run/rerun", ci.rerun)
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/ci/runs/:run/steps/:step/log",
+        ci.getStepLog,
+      )
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/ci/runs/:run/steps/:step/output",
+        ci.getStepOutput,
+      )
+      .add("GET", "/api/repos/:owner/:name/ci/secrets", ci.listSecrets)
+      .add("PUT", "/api/repos/:owner/:name/ci/secrets/:secret", ci.putSecret)
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/ci/secrets/:secret",
+        ci.deleteSecret,
+      )
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/secret-scanning",
+        secretScanning.getSecretScanning,
+      )
+      .add(
+        "PUT",
+        "/api/repos/:owner/:name/secret-scanning",
+        secretScanning.setSecretScanning,
+      )
+      .add(
+        "POST",
+        "/api/repos/:owner/:name/secret-scanning/allowed",
+        secretScanning.allowSecret,
+      )
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/secret-scanning/allowed/:fingerprint",
+        secretScanning.revokeSecret,
+      )
+      // npm: the /-/ routes first, so a scope never reads them as a name.
+      .add("GET", "/api/npm/-/ping", npm.ping)
+      .add("GET", "/api/npm/-/whoami", npm.whoami)
+      .add("GET", "/api/npm/-/package/:package/dist-tags", npm.distTags)
+      .add("PUT", "/api/npm/-/package/:package/dist-tags/:tag", npm.setDistTag)
+      .add(
+        "DELETE",
+        "/api/npm/-/package/:package/dist-tags/:tag",
+        npm.setDistTag,
+      )
+      .add("GET", "/api/npm/:scope/:name/-/:file", npm.tarball)
+      .add("GET", "/api/npm/:scope/:name", npm.packument)
+      .add("GET", "/api/npm/:package", npm.packument)
+      .add("PUT", "/api/npm/:scope/:name", npm.publish)
+      .add("PUT", "/api/npm/:package", npm.publish)
+      .add("GET", "/api/repos/:owner/:name/keys", deployKeys.listDeployKeys)
+      .add("POST", "/api/repos/:owner/:name/keys", deployKeys.addDeployKey)
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/keys/:id",
+        deployKeys.deleteDeployKey,
+      )
+      .add("GET", "/api/repos/:owner/:name/mirror", ci.getMirror)
+      .add("PUT", "/api/repos/:owner/:name/mirror", ci.putMirror)
+      .add("DELETE", "/api/repos/:owner/:name/mirror", ci.deleteMirror)
+      .add("GET", "/api/repos/:owner/:name/issues", issues.listIssues)
+      .add("POST", "/api/repos/:owner/:name/issues", issues.createIssue)
+      .add("GET", "/api/repos/:owner/:name/issues/:number", issues.getIssue)
+      .add("GET", "/:owner/:name/number/:number", issues.numberPage)
+      .add(
+        "PATCH",
+        "/api/repos/:owner/:name/issues/:number",
+        issues.updateIssue,
+      )
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/issues/:number/comments",
+        issues.listComments,
+      )
+      .add(
+        "POST",
+        "/api/repos/:owner/:name/issues/:number/comments",
+        issues.addComment,
+      )
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/issues/:number/comments/:comment",
+        issues.getComment,
+      )
+      .add(
+        "PATCH",
+        "/api/repos/:owner/:name/issues/:number/comments/:comment",
+        issues.updateComment,
+      )
+      .add("GET", "/api/repos/:owner/:name/projects", projects.listProjects)
+      .add("POST", "/api/repos/:owner/:name/projects", projects.createProject)
+      .add("GET", "/api/repos/:owner/:name/projects/:id", projects.getProject)
+      .add(
+        "PATCH",
+        "/api/repos/:owner/:name/projects/:id",
+        projects.updateProject,
+      )
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/projects/:id",
+        projects.deleteProject,
+      )
+      .add(
+        "POST",
+        "/api/repos/:owner/:name/projects/:id/columns",
+        projects.addColumn,
+      )
+      .add(
+        "PATCH",
+        "/api/repos/:owner/:name/projects/:id/columns/:column",
+        projects.updateColumn,
+      )
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/projects/:id/columns/:column",
+        projects.deleteColumn,
+      )
+      .add(
+        "POST",
+        "/api/repos/:owner/:name/projects/:id/cards",
+        projects.addCard,
+      )
+      .add(
+        "PATCH",
+        "/api/repos/:owner/:name/projects/:id/cards/:card",
+        projects.updateCard,
+      )
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/projects/:id/cards/:card",
+        projects.deleteCard,
+      )
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/milestones",
+        milestones.listMilestones,
+      )
+      .add(
+        "POST",
+        "/api/repos/:owner/:name/milestones",
+        milestones.createMilestone,
+      )
+      .add(
+        "PATCH",
+        "/api/repos/:owner/:name/milestones/:id",
+        milestones.updateMilestone,
+      )
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/milestones/:id",
+        milestones.deleteMilestone,
+      )
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/discussions",
+        discussions.listDiscussions,
+      )
+      .add(
+        "POST",
+        "/api/repos/:owner/:name/discussions",
+        discussions.createDiscussion,
+      )
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/discussions/:number",
+        discussions.getDiscussion,
+      )
+      .add(
+        "PATCH",
+        "/api/repos/:owner/:name/discussions/:number",
+        discussions.updateDiscussion,
+      )
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/discussions/:number/comments",
+        discussions.listDiscussionComments,
+      )
+      .add(
+        "POST",
+        "/api/repos/:owner/:name/discussions/:number/comments",
+        discussions.addDiscussionComment,
+      )
+      .add(
+        "PATCH",
+        "/api/repos/:owner/:name/discussions/:number/comments/:comment",
+        discussions.editDiscussionComment,
+      )
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/discussions/:number/comments/:comment",
+        discussions.deleteDiscussionComment,
+      )
+      .add(
+        "PUT",
+        "/api/repos/:owner/:name/discussions/:number/answer",
+        discussions.markAnswer,
+      )
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/discussions/:number/answer",
+        discussions.unmarkAnswer,
+      )
+      .add(
+        "PUT",
+        "/api/repos/:owner/:name/discussions/:number/upvote",
+        discussions.addUpvote,
+      )
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/discussions/:number/upvote",
+        discussions.removeUpvote,
+      )
+      .add("GET", "/api/repos/:owner/:name/wiki", wiki.listWikiPages)
+      .add("POST", "/api/repos/:owner/:name/wiki", wiki.createWikiPage)
+      .add("GET", "/api/repos/:owner/:name/wiki/:page", wiki.getWikiPage)
+      .add("PUT", "/api/repos/:owner/:name/wiki/:page", wiki.updateWikiPage)
+      .add("DELETE", "/api/repos/:owner/:name/wiki/:page", wiki.deleteWikiPage)
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/wiki/:page/history",
+        wiki.getWikiHistory,
+      )
+      .add("GET", "/api/repos/:owner/:name/labels", issues.listLabels)
+      .add("GET", "/api/repos/:owner/:name/templates", templates.getTemplates)
+      .add("PUT", "/api/repos/:owner/:name/issues/:number/pin", pins.pinIssue)
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/issues/:number/pin",
+        pins.unpinIssue,
+      )
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/pinned-issues",
+        pins.listPinnedIssues,
+      )
+      .add(
+        "POST",
+        "/api/repos/:owner/:name/issues/:number/transfer",
+        transfer.transferIssue,
+      )
+      .add(
+        "PUT",
+        "/api/repos/:owner/:name/issues/:number/lock",
+        locks.lockIssue,
+      )
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/issues/:number/lock",
+        locks.unlockIssue,
+      )
+      .add("PUT", "/api/repos/:owner/:name/pulls/:number/lock", locks.lockPull)
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/pulls/:number/lock",
+        locks.unlockPull,
+      )
+      .add(
+        "PUT",
+        "/api/repos/:owner/:name/issues/:number/reactions/:reaction",
+        reactions.reactToIssue,
+      )
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/issues/:number/reactions/:reaction",
+        reactions.unreactToIssue,
+      )
+      .add(
+        "PUT",
+        "/api/repos/:owner/:name/issues/:number/comments/:comment/reactions/:reaction",
+        reactions.reactToComment,
+      )
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/issues/:number/comments/:comment/reactions/:reaction",
+        reactions.unreactToComment,
+      )
+      .add(
+        "PUT",
+        "/api/repos/:owner/:name/pulls/:number/reactions/:reaction",
+        reactions.reactToPull,
+      )
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/pulls/:number/reactions/:reaction",
+        reactions.unreactToPull,
+      )
+      .add("POST", "/api/repos/:owner/:name/labels", issues.createLabel)
+      .add("PATCH", "/api/repos/:owner/:name/labels/:label", issues.updateLabel)
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/labels/:label",
+        issues.deleteLabel,
+      )
+      .add("GET", "/api/repos/:owner/:name/pulls", pulls.listPulls)
+      .add("POST", "/api/repos/:owner/:name/pulls", pulls.createPull)
+      .add("GET", "/api/repos/:owner/:name/pulls/:number", pulls.getPull)
+      .add("PATCH", "/api/repos/:owner/:name/pulls/:number", pulls.updatePull)
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/pulls/:number/commits",
+        pulls.listPullCommits,
+      )
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/pulls/:number/files",
+        pulls.listPullFiles,
+      )
+      .add(
+        "PUT",
+        "/api/repos/:owner/:name/pulls/:number/merge",
+        pulls.mergePull,
+      )
+      .add(
+        "POST",
+        "/api/repos/:owner/:name/pulls/:number/update-branch",
+        pulls.updateBranch,
+      )
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/pulls/:number/timeline",
+        pulls.getPullTimeline,
+      )
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/issues/:number/timeline",
+        issues.getIssueTimeline,
+      )
+      .add(
+        "PUT",
+        "/api/repos/:owner/:name/pulls/:number/auto-merge",
+        automerge.enableAutoMerge,
+      )
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/pulls/:number/auto-merge",
+        automerge.disableAutoMerge,
+      )
+      .add("GET", "/api/repos/:owner/:name/merge-queue", queue.getMergeQueue)
+      .add("GET", "/api/repos/:owner/:name/events", events.listEvents)
+      .add("GET", "/api/repos/:owner/:name/commits/:sha", pulls.getCommit)
+      .add("GET", "/api/repos/:owner/:name/compare", pulls.compareRefs)
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/commits/:sha/checks",
+        checks.listChecks,
+      )
+      .add(
+        "PUT",
+        "/api/repos/:owner/:name/commits/:sha/checks/:checkName",
+        checks.putCheck,
+      )
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/commits/:sha/checks/:checkOwner/:checkName",
+        checks.getCheck,
+      )
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/pulls/:number/reviews",
+        reviews.listReviews,
+      )
+      .add(
+        "POST",
+        "/api/repos/:owner/:name/pulls/:number/reviews",
+        reviews.createReview,
+      )
+      .add(
+        "PUT",
+        "/api/repos/:owner/:name/pulls/:number/reviews/:review/dismiss",
+        reviews.dismissReview,
+      )
+      .add(
+        "POST",
+        "/api/repos/:owner/:name/pulls/:number/suggestions",
+        suggestions.applySuggestions,
+      )
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/pulls/:number/threads",
+        reviews.listThreads,
+      )
+      .add(
+        "POST",
+        "/api/repos/:owner/:name/pulls/:number/threads",
+        reviews.createThread,
+      )
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/pulls/:number/threads/:thread",
+        reviews.getThread,
+      )
+      .add(
+        "PATCH",
+        "/api/repos/:owner/:name/pulls/:number/threads/:thread",
+        reviews.updateThread,
+      )
+      .add(
+        "POST",
+        "/api/repos/:owner/:name/pulls/:number/threads/:thread/comments",
+        reviews.addComment,
+      )
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/pulls/:number/threads/:thread/comments/:comment",
+        reviews.getComment,
+      )
+      .add(
+        "PATCH",
+        "/api/repos/:owner/:name/pulls/:number/threads/:thread/comments/:comment",
+        reviews.updateComment,
+      )
+      .add("GET", "/api/repos/:owner/:name/pushes", h.listPushes)
+      .add("GET", "/api/repos/:owner/:name/tree", browse.getTree)
+      .add("GET", "/api/repos/:owner/:name/blob", browse.getBlob)
+      .add("GET", "/api/repos/:owner/:name/blame", browse.getBlame)
+      .add("GET", "/api/repos/:owner/:name/search", search.search)
+      .add("GET", "/api/repos/:owner/:name/symbols", symbols.symbols)
+      .add("GET", "/api/repos/:owner/:name/commits", h.listCommits)
+      .add("GET", "/api/repos/:owner/:name/contents/*path", h.getContents)
+      .add("GET", "/api/repos/:owner/:name/blobs/:oid", h.getBlob)
+      .add(
+        "PUT",
+        "/api/repos/:owner/:name/contents/*path",
+        contents.putContents,
+      )
+      .add("POST", "/api/repos/:owner/:name/upload", contents.uploadFiles)
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/contents/*path",
+        contents.deleteContents,
+      )
+  );
 }
 
 // Web UI forms (src/api/forms.ts): POSTs beside the pages. A table of

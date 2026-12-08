@@ -45,6 +45,7 @@ import {
   type EmailSettings,
   type SshKeyClaim,
   type DeployKeyRecord,
+  type NpmPackageRecord,
   MAX_DEPLOY_KEYS,
   type SshKeyRecord,
   MAX_SSH_KEYS_PER_USER,
@@ -3806,6 +3807,82 @@ export class Catalog {
         await this.#db.delete(key, { ifMatch: current.version });
       else await this.#db.put(key, text, writeOptions(current));
       return next;
+    });
+  }
+
+  // ---- npm packages ----------------------------------------------------------
+
+  async getNpmPackage(
+    owner: string,
+    name: string,
+  ): Promise<NpmPackageRecord | null> {
+    return (
+      parse<NpmPackageRecord>(await this.#db.get(keys.npmPackage(owner, name)))
+        ?.value ?? null
+    );
+  }
+
+  // Changes a package's record: `change` sees it (null for a new one) on
+  // every attempt, and answers the record to keep; it may throw an
+  // HttpError to refuse.
+  async updateNpmPackage(
+    owner: string,
+    name: string,
+    change: (current: NpmPackageRecord | null) => NpmPackageRecord,
+  ): Promise<NpmPackageRecord> {
+    return withRetry(RETRIES, async () => {
+      const key = keys.npmPackage(owner, name);
+      const current = parse<NpmPackageRecord>(await this.#db.get(key));
+      const next = change(current?.value ?? null);
+      if (next === current?.value) return next;
+      await this.#db.put(key, JSON.stringify(next), writeOptions(current));
+      return next;
+    });
+  }
+
+  // A version's manifest, as published (its dist rewritten by ore).
+  async getNpmManifest(
+    owner: string,
+    name: string,
+    version: string,
+  ): Promise<Record<string, unknown> | null> {
+    return (
+      parse<Record<string, unknown>>(
+        await this.#db.get(keys.npmManifest(owner, name, version)),
+      )?.value ?? null
+    );
+  }
+
+  async putNpmManifest(
+    owner: string,
+    name: string,
+    version: string,
+    manifest: Record<string, unknown>,
+  ): Promise<void> {
+    await this.#db.put(
+      keys.npmManifest(owner, name, version),
+      JSON.stringify(manifest),
+    );
+  }
+
+  // The names of the packages linked to a repository.
+  async listRepoPackages(repo: RepoRef): Promise<string[]> {
+    return (
+      parse<string[]>(await this.#db.get(keys.repoPackages(repo)))?.value ?? []
+    );
+  }
+
+  async addRepoPackage(repo: RepoRef, name: string): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const key = keys.repoPackages(repo);
+      const current = parse<string[]>(await this.#db.get(key));
+      const list = current?.value ?? [];
+      if (list.includes(name)) return;
+      await this.#db.put(
+        key,
+        JSON.stringify([...list, name].sort()),
+        writeOptions(current),
+      );
     });
   }
 
