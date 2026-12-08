@@ -257,6 +257,7 @@ export const AppRoute = Route.union({
     // An opaque cursor: the previous page's `next`.
     search: { before: Schema.optional(Schema.String) },
   }),
+  Packages: Route.make("/:owner/:name/packages", { params: repo }),
   Insights: Route.make("/:owner/:name/insights", {
     params: repo,
     search: { ref: Schema.optional(Schema.String) },

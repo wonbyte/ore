@@ -332,7 +332,8 @@ export function buildRouter(): Router<h.ApiHandler> {
       .add("GET", "/api/npm/:package", npm.packument)
       .add("PUT", "/api/npm/:scope/:name", npm.publish)
       .add("PUT", "/api/npm/:package", npm.publish)
-      .add("GET", "/api/repos/:owner/:name/keys", deployKeys.listDeployKeys)
+      .add("GET", "/api/repos/:owner/:name/packages", npm.repoPackages)
+    .add("GET", "/api/repos/:owner/:name/keys", deployKeys.listDeployKeys)
       .add("POST", "/api/repos/:owner/:name/keys", deployKeys.addDeployKey)
       .add(
         "DELETE",

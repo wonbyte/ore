@@ -34,6 +34,7 @@ import {
   Branches,
   CiSecrets,
   DeployKeys,
+  RepoPackages,
   Hooks,
   Releases,
   Release,
@@ -1167,6 +1168,25 @@ export class RepoDeployKeys extends Query.Service<RepoDeployKeys>()(
       const ore = yield* Ore;
       return ({ owner, name }) =>
         ore.get(`${repoPath(owner, name)}/keys`, DeployKeys);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// The npm packages linked to a repository.
+export class RepoPackageList extends Query.Service<RepoPackageList>()(
+  "ore/RepoPackageList",
+  {
+    args: RepoArgs,
+    success: RepoPackages,
+    error: ApiError,
+    staleTime: "0 millis",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name }) =>
+        ore.get(`${repoPath(owner, name)}/packages`, RepoPackages);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

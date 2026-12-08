@@ -567,3 +567,51 @@ export const setDistTag: ApiHandler = async (context) => {
   );
   return json(updated.distTags);
 };
+
+// GET /api/repos/:owner/:name/packages: the packages linked to a
+// repository, for its readers, with the registry's address to install
+// from.
+export const repoPackages: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "read");
+  const names = await context.catalog.listRepoPackages(repo);
+  const records = await Promise.all(
+    names.map((full) => {
+      const parsed = /^@([^/]+)\/([^/]+)$/.exec(full);
+      return parsed === null
+        ? Promise.resolve(null)
+        : context.catalog.getNpmPackage(
+            parsed[1] as string,
+            parsed[2] as string,
+          );
+    }),
+  );
+  return json({
+    registry: `${context.url.origin}/api/npm/`,
+    packages: records
+      .filter(
+        (record): record is NpmPackageRecord =>
+          record !== null && record.repo.generation === repo.generation,
+      )
+      .map((record) => {
+        const versions = Object.entries(record.versions)
+          .sort(([, a], [, b]) => b.publishedAt.localeCompare(a.publishedAt))
+          .slice(0, 20)
+          .map(([version, summary]) => ({
+            version,
+            publishedAt: summary.publishedAt,
+            by: summary.by,
+            size: summary.size,
+          }));
+        return {
+          name: record.name,
+          ...(record.description !== undefined
+            ? { description: record.description }
+            : {}),
+          distTags: record.distTags,
+          versionCount: Object.keys(record.versions).length,
+          versions,
+          updatedAt: record.updatedAt,
+        };
+      }),
+  });
+};

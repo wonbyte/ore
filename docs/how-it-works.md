@@ -1695,6 +1695,39 @@ repository may be kept by shared caches, for a minute. Deleting a
 release deletes its files but keeps its tag. Deleting the repository
 purges every file with its LFS objects.
 
+## Packages
+
+ore is an npm registry at `/api/npm/` (src/api/npm.ts) for packages named
+`@<owner>/<name>`: an owner's scope is theirs alone, and unscoped names
+are not served. Each package is linked to one of the owner's
+repositories and takes its access: anyone who can read the repository
+installs (a public repository's packages install without a token), and
+its writers publish. The first publish links it, to the repository its
+package.json `repository` names (an address on this ore, or
+`owner/name`), else to the owner's repository named like the package;
+it must be the scope owner's, and the publisher must be able to write
+to it. If that repository is deleted, its packages stop answering and
+the name is free for another.
+
+A project points npm at ore for the scope in its `.npmrc`:
+
+```
+@alice:registry=https://git.wonbyte.dev/api/npm/
+//git.wonbyte.dev/api/npm/:_authToken=${ORE_TOKEN}
+```
+
+then `npm install @alice/tools` and `npm publish` work as usual, as do
+`npm dist-tag` and `npm whoami`. A publish carries one version and its
+tarball (up to 20 MB); the version must be semver and new, since a
+published version is never replaced, and its tarball must match the
+integrity its manifest states. ore records the tarball's SHA-1 and
+SHA-512, keeps it in the LFS bucket under the repository, and serves it
+as a download. Up to 200 versions per package and 50 packages per
+repository; manifests are kept without their readme (up to 64 KiB each),
+and the latest version's readme is shown with the package. The
+repository's Packages tab lists its packages, their versions and tags,
+and how to install them.
+
 ## Webhooks
 
 A repository's admins can add up to 10 webhooks (on its settings page or
