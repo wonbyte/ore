@@ -66,7 +66,7 @@ export const STEP_OUTPUT_BYTES = 250_000;
 export const LIVE_SECONDS = 10;
 export const LIVE_BYTES = 64 * 1024;
 
-// The command a step runs: its own, in a subshell (so an `exit` inside it
+// The command a step runs: its own, in a new shell (so an `exit` inside it
 // still reaches the tail), with stdout and stderr together in a file, then
 // the tail of that file, then its test reports whatever its outcome, then,
 // if it passed, keeping its outputs (outputs.ts), then the command's exit
@@ -83,7 +83,8 @@ export const LIVE_BYTES = 64 * 1024;
 //
 // The upload URLs are moved out of the environment before the command
 // runs (`env` or `printenv` in a step does not show them; they stay in
-// unexported shell variables for ore's own lines), and the live loop
+// unexported shell variables for ore's own lines, which the command's new
+// shell does not inherit), and the live loop
 // stops at the command's deadline even if the shell is killed without
 // reaching the end, so a hung attempt cannot write over its retry's.
 export function boundedCommand(
@@ -93,7 +94,15 @@ export function boundedCommand(
   live = false,
   deadlineSeconds = 3600,
   reports: readonly string[] = [],
+  commandSeconds?: number,
 ): string {
+  // The command, as a script run by a new shell: it inherits the exported
+  // matrix and input values but none of the wrapper's own variables (the
+  // upload URLs). Base64 keeps every character of it literal.
+  let binary = "";
+  for (const byte of new TextEncoder().encode(`${run}\n`))
+    binary += String.fromCharCode(byte);
+  const script = btoa(binary);
   return [
     ...Object.entries(env).map(([name, value]) => `export ${name}='${value}'`),
     `ore_outputs_url="\${ORE_OUTPUTS_URL:-}"; unset ORE_OUTPUTS_URL`,
@@ -108,9 +117,18 @@ export function boundedCommand(
           `trap 'kill $ore_live 2>/dev/null' EXIT TERM INT`,
         ]
       : []),
-    `( ${run}`,
-    `) > /tmp/ore-step-output 2>&1`,
+    `printf '%s' '${script}' | base64 -d > /tmp/ore-step.sh`,
+    // With a deadline of its own (a step with reports), the command stops
+    // there, its whole process group, so the time after it is the reports'.
+    commandSeconds === undefined
+      ? `sh /tmp/ore-step.sh > /tmp/ore-step-output 2>&1`
+      : `timeout -k 10 ${commandSeconds} sh /tmp/ore-step.sh > /tmp/ore-step-output 2>&1`,
     `ore_status=$?`,
+    ...(commandSeconds === undefined
+      ? []
+      : [
+          `if [ $ore_status -eq 124 ] || [ $ore_status -eq 137 ]; then echo "ore: the command did not finish within ${Math.round(commandSeconds / 60)} minutes" >> /tmp/ore-step-output; fi`,
+        ]),
     ...(live ? [`kill $ore_live 2>/dev/null`] : []),
     `tail -c ${STEP_OUTPUT_BYTES} /tmp/ore-step-output`,
     ...(reports.length === 0 ? [] : [reportsCommand(reports)]),
@@ -173,6 +191,7 @@ export function runnerOptions(
       live,
       Math.ceil(timeoutMs / 1000),
       reports,
+      reports.length > 0 ? spec.timeoutMinutes * 60 : undefined,
     ),
     ...(spec.sourceControl === true ? { sourceControlCredentials: true } : {}),
     env,

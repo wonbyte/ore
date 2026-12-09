@@ -7,7 +7,11 @@
 // The Workflow instance knows whether a run passed; these records add
 // which step failed, how long each took and what it printed.
 
-import type { CiStepRecord, CiStepStatus } from "../../src/ci/contract";
+import {
+  MAX_CI_REPORT_BYTES,
+  type CiStepRecord,
+  type CiStepStatus,
+} from "../../src/ci/contract";
 import {
   liveKey,
   outputKey,
@@ -184,10 +188,15 @@ export async function recordStepEnd(
         JSON.stringify({ etag: head.etag, startedAt: record.startedAt }),
       );
   }
-  // Test reports, likewise pinned, whatever the outcome.
+  // Test reports, likewise pinned, whatever the outcome, if no larger
+  // than the runner packs (the upload URL takes any size).
   {
     const head = await bucket.head(reportKey(runId, step));
-    if (head !== null && head.uploaded.toISOString() >= record.startedAt)
+    if (
+      head !== null &&
+      head.uploaded.toISOString() >= record.startedAt &&
+      head.size <= MAX_CI_REPORT_BYTES
+    )
       await bucket.put(
         reportPinKey(runId, step),
         JSON.stringify({ etag: head.etag, startedAt: record.startedAt }),

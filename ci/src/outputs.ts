@@ -37,11 +37,18 @@ export const REPORTS_ALLOWANCE_MS = 2 * 60_000;
 export function reportsCommand(paths: readonly string[]): string {
   const archive = "/tmp/ore-reports.tar.gz";
   return [
-    `ore_reports=""`,
-    `for ore_path in ${paths.join(" ")}; do [ -f "$ore_path" ] && ore_reports="$ore_reports $ore_path"; done`,
-    `if [ -z "$ore_reports" ]; then`,
+    // Each file once, however many patterns match it, kept as one
+    // argument whatever its name.
+    `set --`,
+    `for ore_path in ${paths.join(" ")}; do`,
+    `  [ -f "$ore_path" ] || continue`,
+    `  ore_seen=""`,
+    `  for ore_kept in "$@"; do [ "$ore_kept" = "$ore_path" ] && ore_seen=1; done`,
+    `  [ -n "$ore_seen" ] || set -- "$@" "$ore_path"`,
+    `done`,
+    `if [ $# -eq 0 ]; then`,
     `  echo "ore: no test reports were written"`,
-    `elif ! tar -czf ${archive} -- $ore_reports >/dev/null 2>&1; then`,
+    `elif ! tar -czf ${archive} -- "$@" >/dev/null 2>&1; then`,
     `  echo "ore: the step's test reports could not be packed"`,
     `elif [ "$(wc -c < ${archive})" -gt ${MAX_CI_REPORT_BYTES} ]; then`,
     `  echo "ore: the step's test reports are over the limit of ${MAX_CI_REPORT_BYTES} bytes packed, and were not kept"`,

@@ -16,6 +16,7 @@ import {
   CI_STEP_NAME,
   isValidSecretName,
   MAX_CI_INPUTS,
+  MAX_CI_REPORT_BYTES,
   MAX_STATUS_IDS,
   type CiRunSummary,
 } from "../ci/contract";
@@ -160,6 +161,14 @@ export const getStepReport: ApiHandler = async (context) => {
   const packed = await client(context).report(record.id, step);
   if (packed === null || packed.body === null)
     throw new HttpError("not_found", "no test reports for that step");
+  const length = Number(packed.headers.get("content-length"));
+  if (!Number.isFinite(length) || length > MAX_CI_REPORT_BYTES) {
+    await packed.body.cancel();
+    throw new HttpError(
+      "unprocessable",
+      "the test reports are larger than ore reads",
+    );
+  }
   try {
     return json({ step, ...(await readTestReport(packed.body)) });
   } catch (error) {

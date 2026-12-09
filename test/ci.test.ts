@@ -619,6 +619,7 @@ describe("the runs API", () => {
       reports: {
         test: base64(await gzip(tar({ "junit.xml": xml }))),
         lint: base64(new TextEncoder().encode("not gzip")),
+        big: base64(new Uint8Array(2 * 1024 * 1024 + 1)),
       },
     });
     const base = `/api/repos/${owner.login}/${name}/ci/runs/${id}`;
@@ -640,6 +641,11 @@ describe("the runs API", () => {
       token: owner.token,
     });
     expect(broken.status).toBe(422);
+    // Larger than the runner packs (written straight to the URL): not read.
+    expect(
+      (await call("GET", `${base}/steps/big/report`, { token: owner.token }))
+        .status,
+    ).toBe(422);
     expect(
       (await call("GET", `${base}/steps/build/report`, { token: owner.token }))
         .status,

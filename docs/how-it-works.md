@@ -1952,17 +1952,22 @@ form as `outputs` (`junit.xml`, `test-results/*.xml`):
 
 After the step's command ends, passed or failed, the Sandbox packs the
 files that exist into one `.tar.gz` and uploads it through a presigned
-URL (`ORE_REPORTS_URL`), like outputs, with two minutes of its own
-beyond `timeoutMinutes`. None of this changes the step's outcome: no
+URL (`ORE_REPORTS_URL`), like outputs. The command itself stops at
+`timeoutMinutes` (its whole process group), and packing and uploading
+get two minutes after that, so a hung test run still keeps the reports
+it wrote. None of this changes the step's outcome: no
 report written, an archive over 2 MB packed or a failed upload is a line
 at the end of its log. ore-ci pins the upload by its etag when the step
-finishes, so only what that step wrote is read.
+finishes, and only an upload no larger than 2 MB, so only what that
+step wrote is read. A step's command runs as a script in a new shell,
+which inherits the exported matrix and input values but not the upload
+URLs.
 
 The run's page links the step's test results: ore unpacks the archive
 (at most 16 MB unpacked, 200 files), reads each file's `<testcase>`
 elements and shows how many passed, failed, errored and were skipped,
 then each case that failed or errored (the first 50) with its message
-and output (the first 4,000 characters). Any JUnit producer works:
+(the first 500 characters) and output (the first 4,000). Any JUnit producer works:
 vitest, jest-junit, pytest `--junitxml`, `go-junit-report`, Gradle and
 Maven. A file that is not XML is named and skipped. The summary has the
 code's access, and like outputs a step with `reports` cannot have

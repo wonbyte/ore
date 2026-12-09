@@ -6,6 +6,8 @@ import { parseCiConfig } from "../src/ci/config";
 import {
   MAX_DETAIL_CHARS,
   MAX_FAILED_CASES,
+  MAX_MESSAGE_CHARS,
+  MAX_NAME_CHARS,
   readTestReport,
   ReportError,
 } from "../src/ci/junit";
@@ -92,6 +94,49 @@ describe("reading JUnit reports", () => {
     expect(report.unreadable).toEqual(["notes.txt", "binary.xml"]);
   });
 
+  it("reads hostile reports in time proportional to their size", async () => {
+    const run = "a".repeat(1_000_000);
+    const long = "N".repeat(100_000);
+    const started = Date.now();
+    const report = await readTestReport(
+      await packed({
+        "a.xml": `<testsuite name="${long}"><testcase ${run}/><testcase name="${long}" classname="${long}"><failure message="${long}"/></testcase></testsuite>`,
+        // A case with no suite round it is still a report.
+        "bare.xml": `<testcase name="x"><failure/></testcase>`,
+      }),
+    );
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(report.tests).toBe(3);
+    expect(report.unreadable).toEqual([]);
+    const [first] = report.failed;
+    expect(first?.suite.length).toBe(MAX_NAME_CHARS + 1);
+    expect(first?.name.length).toBe(MAX_NAME_CHARS + 1);
+    expect(first?.classname?.length).toBe(MAX_NAME_CHARS + 1);
+    expect(first?.message?.length).toBe(MAX_MESSAGE_CHARS + 1);
+  });
+
+  it("names files by their pax path, and GNU headers without a prefix", async () => {
+    const path = `deep/${"d".repeat(120)}/junit.txt`;
+    const record = (key: string, value: string) => {
+      const body = ` ${key}=${value}\n`;
+      let length = body.length;
+      while (`${length}${body}`.length !== length) length++;
+      return `${length}${body}`;
+    };
+    const archive = tar({ PaxHeader: record("path", path), "short.txt": "x" });
+    // Mark the first entry as a pax header ("x").
+    archive[156] = "x".charCodeAt(0);
+    let sum = 0;
+    for (let i = 0; i < 512; i++)
+      sum += i >= 148 && i < 156 ? 32 : (archive[i] ?? 0);
+    archive.set(
+      new TextEncoder().encode(`${sum.toString(8).padStart(6, "0")}\0 `),
+      148,
+    );
+    const report = await readTestReport(streamOf(await gzip(archive)));
+    expect(report.unreadable).toEqual([path]);
+  });
+
   it("refuses what is not a gzip-compressed tar", async () => {
     await expect(
       readTestReport(streamOf(new TextEncoder().encode("not gzip"))),
@@ -101,6 +146,16 @@ describe("reading JUnit reports", () => {
         streamOf(await gzip(new TextEncoder().encode("x".repeat(600)))),
       ),
     ).rejects.toBeInstanceOf(ReportError);
+    await expect(
+      readTestReport(streamOf(await gzip(new TextEncoder().encode("tiny")))),
+    ).rejects.toBeInstanceOf(ReportError);
+    // A failure reading the archive is not called "not gzip".
+    const broken = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.error(new Error("connection lost"));
+      },
+    });
+    await expect(readTestReport(broken)).rejects.toThrow("connection lost");
   });
 });
 
