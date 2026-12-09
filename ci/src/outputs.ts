@@ -9,7 +9,10 @@
 // They live under runs/<run id>/outputs/, so the bucket's lifecycle rule
 // removes them with the rest of the run's records (14 days).
 
-import { MAX_CI_OUTPUT_BYTES } from "../../src/ci/contract";
+import {
+  MAX_CI_OUTPUT_BYTES,
+  MAX_CI_REPORT_BYTES,
+} from "../../src/ci/contract";
 
 export const outputKey = (runId: string, step: string) =>
   `runs/${runId}/outputs/${step}.tar.gz`;
@@ -17,6 +20,38 @@ export const outputKey = (runId: string, step: string) =>
 // seconds (steps.ts) and the log route serves until the step ends.
 export const liveKey = (runId: string, step: string) =>
   `runs/${runId}/live/${step}`;
+
+// A step's test reports: kept whether the step passed or failed.
+export const reportKey = (runId: string, step: string) =>
+  `runs/${runId}/reports/${step}.tar.gz`;
+export const reportPinKey = (runId: string, step: string) =>
+  `runs/${runId}/reports/${step}.json`;
+
+// Extra time a step with reports gets to pack and upload them.
+export const REPORTS_ALLOWANCE_MS = 2 * 60_000;
+
+// The shell that follows a step's command, passed or failed, when it has
+// reports: pack the report files that exist (a test run that crashed may
+// have written none), refuse an archive over the limit, upload it. None of
+// this changes the step's outcome: a line says what happened.
+export function reportsCommand(paths: readonly string[]): string {
+  const archive = "/tmp/ore-reports.tar.gz";
+  return [
+    `ore_reports=""`,
+    `for ore_path in ${paths.join(" ")}; do [ -f "$ore_path" ] && ore_reports="$ore_reports $ore_path"; done`,
+    `if [ -z "$ore_reports" ]; then`,
+    `  echo "ore: no test reports were written"`,
+    `elif ! tar -czf ${archive} -- $ore_reports >/dev/null 2>&1; then`,
+    `  echo "ore: the step's test reports could not be packed"`,
+    `elif [ "$(wc -c < ${archive})" -gt ${MAX_CI_REPORT_BYTES} ]; then`,
+    `  echo "ore: the step's test reports are over the limit of ${MAX_CI_REPORT_BYTES} bytes packed, and were not kept"`,
+    `elif ! curl -fsS --retry 3 -X PUT -H "content-type: application/gzip" --upload-file ${archive} "$ore_reports_url" >/dev/null; then`,
+    `  echo "ore: the step's test reports could not be uploaded"`,
+    `else`,
+    `  echo "ore: kept the step's test reports"`,
+    `fi`,
+  ].join("\n");
+}
 
 // Which upload the step's pass kept (records.ts).
 export const outputPinKey = (runId: string, step: string) =>
@@ -123,6 +158,16 @@ export function outputsUrl(
   now = new Date(),
 ): Promise<string> {
   return uploadUrl(env, outputKey(runId, step), expiresSeconds, now);
+}
+
+export function reportsUrl(
+  env: UploadEnv,
+  runId: string,
+  step: string,
+  expiresSeconds: number,
+  now = new Date(),
+): Promise<string> {
+  return uploadUrl(env, reportKey(runId, step), expiresSeconds, now);
 }
 
 export function liveUrl(

@@ -180,6 +180,70 @@ describe("bounded step output", () => {
   });
 });
 
+describe("a step's test reports", () => {
+  const run = async (script: string, cwd: string) => {
+    const { spawnSync } = await import("node:child_process");
+    return spawnSync("sh", ["-c", script], {
+      encoding: "utf8",
+      cwd,
+      env: {
+        PATH: process.env["PATH"] ?? "",
+        ORE_REPORTS_URL: "http://127.0.0.1:9/unreachable",
+      } as unknown as NodeJS.ProcessEnv,
+    });
+  };
+
+  it("are packed after the command whatever its outcome, keeping its status", async () => {
+    const { mkdtempSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "ore-reports-"));
+    const none = await run(
+      boundedCommand("exit 4", [], {}, false, 60, ["junit.xml"]),
+      dir,
+    );
+    expect(none.status).toBe(4);
+    expect(none.stdout).toContain("ore: no test reports were written");
+    writeFileSync(join(dir, "junit.xml"), "<testsuite/>");
+    const failed = await run(
+      boundedCommand("echo testing; exit 2", [], {}, false, 60, [
+        "*.xml",
+        "missing.xml",
+      ]),
+      dir,
+    );
+    expect(failed.status).toBe(2);
+    expect(failed.stdout).toContain("testing");
+    // Packed, then the upload fails: said, and the status stands.
+    expect(failed.stdout).toContain(
+      "ore: the step's test reports could not be uploaded",
+    );
+    const passed = await run(
+      boundedCommand("true", [], {}, false, 60, ["junit.xml"]),
+      dir,
+    );
+    expect(passed.status).toBe(0);
+  });
+
+  it("get the upload URL and extra time", () => {
+    const spec = {
+      name: "test",
+      run: "npm test",
+      timeoutMinutes: 5,
+      reports: ["junit.xml"],
+    };
+    const options = runnerOptions(
+      spec,
+      {},
+      undefined,
+      undefined,
+      "https://example/r",
+    );
+    expect(options.env).toMatchObject({ ORE_REPORTS_URL: "https://example/r" });
+    expect(options.config?.commandTimeoutMs).toBe(7 * 60_000);
+  });
+});
+
 describe("a step's outputs", () => {
   it("are packed and uploaded only after the command passes", () => {
     const command = boundedCommand("npm run build", [

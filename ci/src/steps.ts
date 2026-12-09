@@ -9,7 +9,12 @@ import {
   type CiStepSpec,
 } from "../../src/ci/contract";
 import { open, runSecretsContext } from "../../src/ci/sealed";
-import { OUTPUTS_ALLOWANCE_MS, outputsCommand } from "./outputs";
+import {
+  OUTPUTS_ALLOWANCE_MS,
+  outputsCommand,
+  REPORTS_ALLOWANCE_MS,
+  reportsCommand,
+} from "./outputs";
 
 // How long a step's workspace snapshot stays restorable: long enough to
 // restart a run the next day, short enough not to pile up in R2.
@@ -63,8 +68,9 @@ export const LIVE_BYTES = 64 * 1024;
 
 // The command a step runs: its own, in a subshell (so an `exit` inside it
 // still reaches the tail), with stdout and stderr together in a file, then
-// the tail of that file, then, if it passed, keeping its outputs
-// (outputs.ts), then the command's exit status.
+// the tail of that file, then its test reports whatever its outcome, then,
+// if it passed, keeping its outputs (outputs.ts), then the command's exit
+// status.
 //
 // A matrix step's values are exported first, in the command rather than
 // the runner's environment: @cloudflare/ci redacts every value of that
@@ -86,10 +92,12 @@ export function boundedCommand(
   env: Readonly<Record<string, string>> = {},
   live = false,
   deadlineSeconds = 3600,
+  reports: readonly string[] = [],
 ): string {
   return [
     ...Object.entries(env).map(([name, value]) => `export ${name}='${value}'`),
     `ore_outputs_url="\${ORE_OUTPUTS_URL:-}"; unset ORE_OUTPUTS_URL`,
+    `ore_reports_url="\${ORE_REPORTS_URL:-}"; unset ORE_REPORTS_URL`,
     `ore_live_url="\${ORE_LIVE_URL:-}"; unset ORE_LIVE_URL`,
     ...(live
       ? [
@@ -105,6 +113,7 @@ export function boundedCommand(
     `ore_status=$?`,
     ...(live ? [`kill $ore_live 2>/dev/null`] : []),
     `tail -c ${STEP_OUTPUT_BYTES} /tmp/ore-step-output`,
+    ...(reports.length === 0 ? [] : [reportsCommand(reports)]),
     ...(outputs.length === 0
       ? []
       : [`if [ $ore_status -eq 0 ]; then`, outputsCommand(outputs), `fi`]),
@@ -124,16 +133,24 @@ export function runnerOptions(
   secrets: Readonly<Record<string, string>> = {},
   outputsUrl?: string,
   liveUrl?: string,
+  reportsUrl?: string,
 ): RunnerOptions {
   const outputs = spec.outputs ?? [];
+  const reports = spec.reports ?? [];
   const timeoutMs =
     spec.timeoutMinutes * 60_000 +
-    (outputs.length > 0 ? OUTPUTS_ALLOWANCE_MS : 0);
+    (outputs.length > 0 ? OUTPUTS_ALLOWANCE_MS : 0) +
+    (reports.length > 0 ? REPORTS_ALLOWANCE_MS : 0);
   const env: Record<string, string> = { PATH: STEP_PATH };
   if (outputs.length > 0) {
     if (outputsUrl === undefined)
       throw new Error(`step ${spec.name}: no place for its outputs`);
     env["ORE_OUTPUTS_URL"] = outputsUrl;
+  }
+  if (reports.length > 0) {
+    if (reportsUrl === undefined)
+      throw new Error(`step ${spec.name}: no place for its test reports`);
+    env["ORE_REPORTS_URL"] = reportsUrl;
   }
   // Nor one with source-control credentials (ARTIFACTS_TOKEN).
   const live =
@@ -155,6 +172,7 @@ export function runnerOptions(
       spec.env,
       live,
       Math.ceil(timeoutMs / 1000),
+      reports,
     ),
     ...(spec.sourceControl === true ? { sourceControlCredentials: true } : {}),
     env,

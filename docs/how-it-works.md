@@ -1697,7 +1697,9 @@ are done run at the same time (at most two per run). Without `needs`, a
 step waits for the step before it. ore's own pipeline runs `check` and
 `e2e` side by side after `install`, then the test suite's two halves,
 then `deploy` (docs/development.md, "ore on ore"). `outputs`
-names files a step keeps once it passes (see "CI outputs" below), and
+names files a step keeps once it passes (see "CI outputs" below),
+`reports` JUnit XML files it keeps whatever its outcome ("CI test
+reports"), and
 `matrix` runs a step once per combination of values ("CI matrix").
 
 1. The push queue's consumer records a push, then reads `.ore/ci.json` at
@@ -1934,6 +1936,37 @@ A step with `outputs` cannot have `cache`, since a cache hit runs
 nothing and would keep nothing, nor `secrets`: anyone who can read the
 repository downloads its outputs, and nothing in them is redacted. A
 path segment that starts with `.` cannot glob (`.*` would match `..`).
+
+### CI test reports
+
+A step's `reports` lists up to ten paths of JUnit XML files, in the same
+form as `outputs` (`junit.xml`, `test-results/*.xml`):
+
+```json
+{
+  "name": "test",
+  "run": "npx vitest run --reporter=junit --outputFile=junit.xml",
+  "reports": ["junit.xml"]
+}
+```
+
+After the step's command ends, passed or failed, the Sandbox packs the
+files that exist into one `.tar.gz` and uploads it through a presigned
+URL (`ORE_REPORTS_URL`), like outputs, with two minutes of its own
+beyond `timeoutMinutes`. None of this changes the step's outcome: no
+report written, an archive over 2 MB packed or a failed upload is a line
+at the end of its log. ore-ci pins the upload by its etag when the step
+finishes, so only what that step wrote is read.
+
+The run's page links the step's test results: ore unpacks the archive
+(at most 16 MB unpacked, 200 files), reads each file's `<testcase>`
+elements and shows how many passed, failed, errored and were skipped,
+then each case that failed or errored (the first 50) with its message
+and output (the first 4,000 characters). Any JUnit producer works:
+vitest, jest-junit, pytest `--junitxml`, `go-junit-report`, Gradle and
+Maven. A file that is not XML is named and skipped. The summary has the
+code's access, and like outputs a step with `reports` cannot have
+`secrets`.
 
 ## Mirroring
 

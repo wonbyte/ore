@@ -11,6 +11,7 @@ import {
   CurrentSession,
   GetCiInputs,
   GetCiRun,
+  GetCiTestReport,
   GetRepo,
   ListBranches,
   ListCiRuns,
@@ -437,6 +438,25 @@ export const CiRunPage = Html.component({
                                   `Download outputs (${size(step.output.bytes)})`,
                                 ),
                             ],
+                        step.report === undefined
+                          ? null
+                          : [
+                              " · ",
+                              h.a
+                                .attr(
+                                  "href",
+                                  AppRoute.CiTests.href({
+                                    params: {
+                                      owner,
+                                      name,
+                                      run: value.id,
+                                      step: step.name,
+                                    },
+                                    search: {},
+                                  }),
+                                )
+                                .children("Test results"),
+                            ],
                         step.error === undefined
                           ? null
                           : h.p.class("muted").children(step.error),
@@ -475,3 +495,142 @@ export const CiRunPage = Html.component({
   .pipe(
     Component.provide([CurrentSession.layer, GetRepo.layer, GetCiRun.layer]),
   );
+
+function plural(count: number, one: string): string {
+  return `${count} ${one}${count === 1 ? "" : "s"}`;
+}
+
+// One step's test reports: the counts, then each case that failed with
+// its message and output. All of it is the repository's own text, shown
+// as text.
+export const CiTestsPage = Html.component({
+  name: "CiTestsPage",
+  props: Schema.Struct({
+    owner: Schema.String,
+    name: Schema.String,
+    run: Schema.String,
+    step: Schema.String,
+  }),
+  model: Schema.Null,
+  message: Schema.Never,
+  queries: {
+    repo: {
+      query: GetRepo,
+      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+    },
+    report: {
+      query: GetCiTestReport,
+      args: ({ props }) => ({
+        owner: props.owner,
+        name: props.name,
+        run: props.run,
+        step: props.step,
+      }),
+    },
+  },
+})
+  .make({
+    init: () => null,
+    update: () => null,
+    head: ({ props }) => [
+      Head.title(`Tests · ${props.step} · ${props.owner}/${props.name}`),
+    ],
+    view: (h) => {
+      const { owner, name, run, step } = h.props;
+      const here = AppRoute.CiTests.href({
+        params: { owner, name, run, step },
+        search: {},
+      });
+      const back = AppRoute.CiRun.href({
+        params: { owner, name, run },
+        search: {},
+      });
+      return h.section(
+        repoHeader(h, owner, name, "ci", h.queries.repo),
+        AsyncResult.match(h.queries.report, {
+          onInitial: () => loading(h, "test results"),
+          onFailure: (result) => failed(h, result, "test results", here),
+          onSuccess: ({ value }) => {
+            const broken = value.failures + value.errors;
+            return [
+              h.h2(
+                statusBadge(h, broken > 0 ? "failed" : "passed"),
+                " ",
+                "Tests · ",
+                step,
+              ),
+              h.p
+                .class("muted")
+                .children(
+                  [
+                    plural(value.tests, "test"),
+                    `${value.passed} passed`,
+                    value.failures > 0 ? `${value.failures} failed` : null,
+                    value.errors > 0 ? plural(value.errors, "error") : null,
+                    value.skipped > 0 ? `${value.skipped} skipped` : null,
+                    value.timeMs > 0 ? seconds(value.timeMs) : null,
+                    plural(value.files, "report"),
+                  ]
+                    .filter((part) => part !== null)
+                    .join(" · "),
+                ),
+              value.tests === 0
+                ? h.p.class("muted").children("The reports hold no test cases.")
+                : null,
+              value.failed.length === 0
+                ? null
+                : h.ol.class("list").children(
+                    ...value.failed.map((each, index) =>
+                      h.li.key(String(index)).children(
+                        statusBadge(h, "failed"),
+                        " ",
+                        h.strong(each.name),
+                        h.span.class("muted").children(
+                          [
+                            each.classname ?? each.suite,
+                            each.file,
+                            each.kind === "error" ? "error" : null,
+                          ]
+                            .filter(
+                              (part): part is string =>
+                                part !== undefined &&
+                                part !== null &&
+                                part !== "",
+                            )
+                            .map((part) => ` · ${part}`)
+                            .join(""),
+                        ),
+                        each.message === undefined
+                          ? null
+                          : h.p.children(each.message),
+                        each.detail === undefined
+                          ? null
+                          : h.details(
+                              h.summary("Output"),
+                              h.pre.children(h.code(each.detail)),
+                            ),
+                      ),
+                    ),
+                  ),
+              value.truncated
+                ? h.p
+                    .class("muted")
+                    .children(
+                      "Only part of the reports is shown: they hold more than ore reads.",
+                    )
+                : null,
+              value.unreadable.length === 0
+                ? null
+                : h.p
+                    .class("muted")
+                    .children(
+                      `Not JUnit XML, so skipped: ${value.unreadable.join(", ")}`,
+                    ),
+            ];
+          },
+        }),
+        h.p(h.a.attr("href", back).children("Back to the run")),
+      );
+    },
+  })
+  .pipe(Component.provide([GetRepo.layer, GetCiTestReport.layer]));

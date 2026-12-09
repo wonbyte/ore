@@ -29,7 +29,13 @@ import {
   recordStepStart,
 } from "./records";
 import { planSteps } from "../../src/ci/plan";
-import { liveUrl, OUTPUTS_ALLOWANCE_MS, outputsUrl } from "./outputs";
+import {
+  liveUrl,
+  OUTPUTS_ALLOWANCE_MS,
+  outputsUrl,
+  REPORTS_ALLOWANCE_MS,
+  reportsUrl,
+} from "./outputs";
 import { openSecrets, runnerOptions, STEP_MARGIN_MS } from "./steps";
 
 // @cloudflare/ci's runtime contract plus this Worker's own bindings. Its
@@ -166,6 +172,7 @@ export class OreCI extends CIWorkflow<CloudflareArtifacts, Bindings> {
             (2 *
               (spec.timeoutMinutes * 60_000 +
                 OUTPUTS_ALLOWANCE_MS +
+                REPORTS_ALLOWANCE_MS +
                 STEP_MARGIN_MS)) /
               1000,
           ) +
@@ -178,7 +185,11 @@ export class OreCI extends CIWorkflow<CloudflareArtifacts, Bindings> {
           spec.secrets === undefined && spec.sourceControl !== true
             ? await liveUrl(this.env, event.instanceId, spec.name, expires)
             : undefined;
-        const options = runnerOptions(spec, secrets, url, live);
+        const reports =
+          spec.reports === undefined
+            ? undefined
+            : await reportsUrl(this.env, event.instanceId, spec.name, expires);
+        const options = runnerOptions(spec, secrets, url, live, reports);
         if (stepPlan.workspaceFrom === null) return ci.runner(options);
         const parent = waited[stepPlan.waitFor.indexOf(stepPlan.workspaceFrom)];
         return (parent as CiRunnerResult).runner(options);

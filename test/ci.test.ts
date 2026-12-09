@@ -5,6 +5,7 @@
 import { env, runDurableObjectAlarm } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { artifactsRepoName } from "../src/catalog/model";
+import { base64, gzip, tar } from "./helpers/tar";
 import { ciRunsOn, parseCiConfig } from "../src/ci/config";
 import type { CiStartRequest } from "../src/ci/contract";
 import {
@@ -592,6 +593,58 @@ describe("the runs API", () => {
     ).toBe(404);
     // Private repositories' outputs are as private as their code.
     expect((await call("GET", `${base}/steps/build/output`)).status).toBe(401);
+  });
+
+  it("summarises a step's test reports for readers only", async () => {
+    const { owner, reader, name, id } = await repoWithRun();
+    const xml = `<testsuite name="s"><testcase name="ok"/><testcase name="bad"><failure message="no">trace</failure></testcase></testsuite>`;
+    await control(`runs/${id}`, {
+      status: "failed",
+      steps: [
+        {
+          name: "test",
+          status: "failed",
+          startedAt: "2026-12-02T00:00:00.000Z",
+          durationMs: 1000,
+          report: { bytes: 100 },
+        },
+        {
+          name: "lint",
+          status: "failed",
+          startedAt: "2026-12-02T00:00:00.000Z",
+          durationMs: 1000,
+          report: { bytes: 8 },
+        },
+      ],
+      reports: {
+        test: base64(await gzip(tar({ "junit.xml": xml }))),
+        lint: base64(new TextEncoder().encode("not gzip")),
+      },
+    });
+    const base = `/api/repos/${owner.login}/${name}/ci/runs/${id}`;
+    expect(
+      await (await call("GET", base, { token: owner.token })).json(),
+    ).toMatchObject({ steps: [{ name: "test", report: { bytes: 100 } }, {}] });
+    const report = await call("GET", `${base}/steps/test/report`, {
+      token: reader.token,
+    });
+    expect(report.status).toBe(200);
+    expect(await report.json()).toMatchObject({
+      step: "test",
+      tests: 2,
+      passed: 1,
+      failures: 1,
+      failed: [{ name: "bad", message: "no", detail: "trace" }],
+    });
+    const broken = await call("GET", `${base}/steps/lint/report`, {
+      token: owner.token,
+    });
+    expect(broken.status).toBe(422);
+    expect(
+      (await call("GET", `${base}/steps/build/report`, { token: owner.token }))
+        .status,
+    ).toBe(404);
+    expect((await call("GET", `${base}/steps/test/report`)).status).toBe(401);
   });
 
   it("shows each branch tip's run in the refs API", async () => {

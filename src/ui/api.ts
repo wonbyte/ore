@@ -42,6 +42,7 @@ import {
   Release,
   Mirror,
   CiRunDetail,
+  CiTestReport,
   CiInputs,
   CiRuns,
   Deployments,
@@ -690,6 +691,28 @@ export class ListCiRuns extends Query.Service<ListCiRuns>()("ore/ListCiRuns", {
       const ore = yield* Ore;
       return ({ owner, name }) =>
         ore.get(`${repoPath(owner, name)}/ci/runs`, CiRuns);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// One CI step's test reports, summarised.
+export class GetCiTestReport extends Query.Service<GetCiTestReport>()(
+  "ore/GetCiTestReport",
+  {
+    args: { ...RepoArgs, run: Schema.String, step: Schema.String },
+    success: CiTestReport,
+    error: ApiError,
+    staleTime: "1 minute",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name, run, step }) =>
+        ore.get(
+          `${repoPath(owner, name)}/ci/runs/${encodeURIComponent(run)}/steps/${encodeURIComponent(step)}/report`,
+          CiTestReport,
+        );
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

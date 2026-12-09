@@ -26,7 +26,9 @@
 // clean checkout instead of the previous step's workspace, and "needs"
 // lists earlier steps it waits for (plan.ts): steps whose needs are done
 // run at the same time. "outputs" names paths kept after the step passes,
-// downloadable from the run's page (ci/src/outputs.ts), and "matrix" runs
+// downloadable from the run's page (ci/src/outputs.ts), "reports" names
+// JUnit XML files kept whether it passes or fails, read into a summary of
+// its tests (junit.ts), and "matrix" runs
 // a step once per combination of values (matrix.ts). "environment" names
 // the deployment environment a step deploys to (environments.ts): its
 // rules, approvals, secrets and history. "inputs" declares
@@ -42,6 +44,7 @@ import {
   isValidOutputPath,
   isValidSecretName,
   MAX_CI_OUTPUT_PATHS,
+  MAX_CI_REPORT_PATHS,
   MAX_CI_STEP_SECRETS,
   MAX_CI_CACHE_PATHS,
   MAX_CI_RUN_CHARS,
@@ -295,6 +298,7 @@ function parseSteps(value: unknown): CiConfigStep[] {
         "fresh",
         "needs",
         "outputs",
+        "reports",
         "matrix",
         "environment",
       ],
@@ -371,6 +375,13 @@ function parseSteps(value: unknown): CiConfigStep[] {
         );
       spec = { ...spec, outputs: outputPaths(step["outputs"], what) };
     }
+    if (step["reports"] !== undefined) {
+      if (spec.secrets !== undefined)
+        throw new Invalid(
+          `${what}: a step with "reports" cannot have "secrets" (anyone who can read the repository sees its test reports, and nothing in them is redacted)`,
+        );
+      spec = { ...spec, reports: reportPaths(step["reports"], what) };
+    }
     if (step["matrix"] !== undefined) {
       const matrix = parseMatrix(step["matrix"], what);
       for (const [key] of matrix)
@@ -432,6 +443,19 @@ function outputPaths(value: unknown, what: string): string[] {
   )
     throw new Invalid(
       `${what}: "outputs" must be a list of 1 to ${MAX_CI_OUTPUT_PATHS} relative paths inside the repository, of letters, digits, ".", "_", "-", "/" and "*"`,
+    );
+  return [...new Set(value as string[])];
+}
+
+function reportPaths(value: unknown, what: string): string[] {
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    value.length > MAX_CI_REPORT_PATHS ||
+    !value.every((path) => typeof path === "string" && isValidOutputPath(path))
+  )
+    throw new Invalid(
+      `${what}: "reports" must be a list of 1 to ${MAX_CI_REPORT_PATHS} relative paths of JUnit XML files inside the repository, of letters, digits, ".", "_", "-", "/" and "*"`,
     );
   return [...new Set(value as string[])];
 }

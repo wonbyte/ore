@@ -17,6 +17,7 @@ import {
   MAX_CI_INPUTS,
   MAX_CI_MATRIX_KEYS,
   MAX_CI_OUTPUT_PATHS,
+  MAX_CI_REPORT_PATHS,
   MAX_CI_STEP_SECRETS,
   MAX_CI_CACHE_PATHS,
   MAX_CI_RUN_CHARS,
@@ -37,6 +38,7 @@ import {
   readStepLog,
   readResult,
   readStepOutput,
+  readStepReport,
   type RecordBucket,
 } from "./records";
 
@@ -128,6 +130,18 @@ export async function handle(
         headers: {
           "content-type": "application/gzip",
           "content-length": String(output.bytes),
+        },
+      });
+    }
+    if (parts.length === 5 && parts[2] === "steps" && parts[4] === "report") {
+      const step = parts[3] ?? "";
+      if (!CI_STEP_NAME.test(step)) return error(404, "no such step");
+      const report = await readStepReport(deps.bucket, id, step);
+      if (report === null) return error(404, "no test reports for that step");
+      return new Response(report.body, {
+        headers: {
+          "content-type": "application/gzip",
+          "content-length": String(report.bytes),
         },
       });
     }
@@ -231,6 +245,15 @@ function parseStart(value: unknown): CiStartRequest {
           step.cache !== undefined ||
           step.secrets !== undefined ||
           !step.outputs.every(
+            (path: unknown) =>
+              typeof path === "string" && isValidOutputPath(path),
+          ))) ||
+      (step.reports !== undefined &&
+        (!Array.isArray(step.reports) ||
+          step.reports.length === 0 ||
+          step.reports.length > MAX_CI_REPORT_PATHS ||
+          step.secrets !== undefined ||
+          !step.reports.every(
             (path: unknown) =>
               typeof path === "string" && isValidOutputPath(path),
           )))
