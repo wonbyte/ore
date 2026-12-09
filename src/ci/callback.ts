@@ -74,7 +74,7 @@ export async function reportRunFinished(
   // the commit's ore/ci check alone.
   if (recorded.trigger === "bisect") {
     try {
-      await advanceBisects({ env, catalog, logger }, repo);
+      if (!repo.archived) await advanceBisects({ env, catalog, logger }, repo);
     } catch (error) {
       logger.error("ci.bisect_not_advanced", {
         owner: repo.owner,
@@ -83,6 +83,23 @@ export async function reportRunFinished(
       });
     }
     return true;
+  }
+  // A bisect may be waiting on this run (one it reused, a push's or a
+  // scheduled run's of the same steps).
+  try {
+    if (
+      !repo.archived &&
+      (await catalog.listBisects(repo)).some(
+        (entry) => entry.state === "running" && entry.probe?.run === run.id,
+      )
+    )
+      await advanceBisects({ env, catalog, logger }, repo);
+  } catch (error) {
+    logger.error("ci.bisect_not_advanced", {
+      owner: repo.owner,
+      repo: repo.name,
+      message: error instanceof Error ? error.message : String(error),
+    });
   }
   if (recorded.trigger === "schedule") {
     logger.info("ci.run_finished", {
@@ -122,21 +139,6 @@ export async function reportRunFinished(
   await env.REPO_OBJECT.getByName(repo.artifactsName).enqueuePushEvents([
     event,
   ]);
-  // A bisect may be waiting on this run (one it reused).
-  try {
-    if (
-      (await catalog.listBisects(repo)).some(
-        (entry) => entry.state === "running" && entry.probe?.run === run.id,
-      )
-    )
-      await advanceBisects({ env, catalog, logger }, repo);
-  } catch (error) {
-    logger.error("ci.bisect_not_advanced", {
-      owner: repo.owner,
-      repo: repo.name,
-      message: error instanceof Error ? error.message : String(error),
-    });
-  }
   logger.info("ci.run_finished", {
     owner: repo.owner,
     repo: repo.name,

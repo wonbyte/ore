@@ -3,7 +3,9 @@
 // given); ore takes the commits between them on the bad commit's
 // first-parent line (each merge counts as one commit, as the branch saw
 // it), runs CI at the middle one, keeps the half its outcome points to,
-// and repeats until one commit is left: the first whose run fails. Each
+// and repeats until one commit is left: the first whose run fails. The
+// bad commit runs first, so a failure that only the dropped steps show
+// (or a flaky one) stops the bisect instead of naming the tip. Each
 // run is the branch's pipeline less the steps that hold credentials
 // (queueSteps): an old commit deploys, publishes and pushes nothing. A
 // commit that already ran those steps reuses its run.
@@ -42,6 +44,22 @@ interface Deps {
   readonly logger: RequestLogger;
 }
 
+interface LineWords {
+  // Refusals when `from` is not an ancestor, or not on the line.
+  readonly notAncestor: string;
+  readonly offLine: string;
+  // The most commits allowed, and the refusal past them.
+  readonly cap: number;
+  readonly tooMany: string;
+}
+
+const BISECT_LINE: LineWords = {
+  notAncestor: "the good commit is not an ancestor of the bad one",
+  offLine: "the good commit is not on the bad one's first-parent line",
+  cap: MAX_BISECT_COMMITS,
+  tooMany: `more than ${MAX_BISECT_COMMITS} commits lie between them; choose a later good commit`,
+};
+
 // The commits after `good` up to `bad` on bad's first-parent line, oldest
 // first; refused when good is not on that line.
 async function firstParentLine(
@@ -50,6 +68,7 @@ async function firstParentLine(
   repo: RepoRecord,
   good: string,
   bad: string,
+  words: LineWords = BISECT_LINE,
 ): Promise<string[]> {
   let result: Awaited<ReturnType<typeof compareCommits>>;
   try {
@@ -66,10 +85,7 @@ async function firstParentLine(
   if (result.kind === "unreadable")
     throw new HttpError("unprocessable", `no commit ${result.hash}`);
   if (result.mergeBase !== good)
-    throw new HttpError(
-      "unprocessable",
-      "the good commit is not an ancestor of the bad one",
-    );
+    throw new HttpError("unprocessable", words.notAncestor);
   const ahead = new Map(result.ahead.map((commit) => [commit.hash, commit]));
   const line: string[] = [];
   let at: string | undefined = bad;
@@ -77,18 +93,11 @@ async function firstParentLine(
     const commit = ahead.get(at);
     if (commit === undefined) break;
     line.push(at);
-    if (line.length > MAX_BISECT_COMMITS)
-      throw new HttpError(
-        "unprocessable",
-        `more than ${MAX_BISECT_COMMITS} commits lie between them; choose a later good commit`,
-      );
+    if (line.length > words.cap)
+      throw new HttpError("unprocessable", words.tooMany);
     at = commit.parents[0];
   }
-  if (at !== good)
-    throw new HttpError(
-      "unprocessable",
-      "the good commit is not on the bad one's first-parent line",
-    );
+  if (at !== good) throw new HttpError("unprocessable", words.offLine);
   return line.reverse();
 }
 
@@ -97,7 +106,7 @@ function settle(
   changes: Partial<BisectRecord>,
 ): BisectRecord {
   const next = { ...bisect, ...changes };
-  if (next.state === "running" && next.hi - next.lo <= 1) {
+  if (next.state === "running" && next.confirmed && next.hi - next.lo <= 1) {
     const { probe: _probe, ...rest } = next;
     return {
       ...rest,
@@ -198,14 +207,24 @@ async function nextState(
     const index = bisect.commits.indexOf(probe.sha);
     const passed = status === "passed";
     const { probe: _probe, ...rest } = bisect;
+    const tried = [...bisect.tried, { sha: probe.sha, run: probe.run, passed }];
+    if (!bisect.confirmed)
+      return passed
+        ? stopped(
+            { ...(rest as BisectRecord), tried },
+            `the bad commit ${probe.sha.slice(0, 7)} passes without the steps that hold credentials: nothing to find`,
+          )
+        : settle(rest as BisectRecord, { tried, confirmed: true });
     return settle(rest as BisectRecord, {
-      tried: [...bisect.tried, { sha: probe.sha, run: probe.run, passed }],
+      tried,
       ...(passed ? { lo: index } : { hi: index }),
     });
   }
   const settled = settle(bisect, {});
   if (settled.state !== "running") return settled;
-  const sha = bisect.commits[Math.floor((bisect.lo + bisect.hi) / 2)];
+  const sha = bisect.confirmed
+    ? bisect.commits[Math.floor((bisect.lo + bisect.hi) / 2)]
+    : bisect.commits[bisect.hi];
   if (sha === undefined) return stopped(bisect, "the search lost its place");
   const run = await startRun(
     deps.env,
@@ -254,17 +273,36 @@ function view(bisect: BisectRecord) {
     ...(bisect.state === "running"
       ? {
           remaining: hi - lo,
-          stepsLeft: Math.ceil(Math.log2(Math.max(hi - lo, 1))),
+          stepsLeft:
+            Math.ceil(Math.log2(Math.max(hi - lo, 1))) +
+            (bisect.confirmed ? 0 : 1),
         }
       : {}),
   };
+}
+
+// Moves the running bisect on when a request reads or starts one; a
+// failure is logged and waits for the next report or read, so the page
+// (and its Stop button) still loads. An archived repository starts
+// nothing.
+async function advanceQuietly(deps: Deps, repo: RepoRecord): Promise<void> {
+  if (repo.archived) return;
+  try {
+    await advanceBisects(deps, repo);
+  } catch (error) {
+    deps.logger.error("ci.bisect_not_advanced", {
+      owner: repo.owner,
+      repo: repo.name,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
 }
 
 // GET /api/repos/:owner/:name/ci/bisects (readers): newest first, the
 // running one moved on first.
 export const listBisects: ApiHandler = async (context) => {
   const { repo } = await loadRepo(context, "read");
-  await advanceBisects(context, repo);
+  await advanceQuietly(context, repo);
   const bisects = await context.catalog.listBisects(repo);
   return json({ bisects: bisects.map(view) });
 };
@@ -298,7 +336,12 @@ export const startBisect: ApiHandler = async (context) => {
     throw new HttpError("unprocessable", "good and bad are the same commit");
   // The bad commit must be on the branch: its tip or behind it.
   if (bad !== tip)
-    await firstParentLine(context.env, context.logger, repo, bad, tip);
+    await firstParentLine(context.env, context.logger, repo, bad, tip, {
+      notAncestor: `the bad commit is not on ${branch}`,
+      offLine: `the bad commit is not on ${branch}'s first-parent line`,
+      cap: Number.POSITIVE_INFINITY,
+      tooMany: "",
+    });
   const commits = await firstParentLine(
     context.env,
     context.logger,
@@ -336,7 +379,7 @@ export const startBisect: ApiHandler = async (context) => {
     bisect: bisect.id,
     commits: commits.length,
   });
-  await advanceBisects(context, repo);
+  await advanceQuietly(context, repo);
   const saved = (await context.catalog.listBisects(repo)).find(
     (entry) => entry.id === bisect.id,
   );

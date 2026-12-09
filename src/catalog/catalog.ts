@@ -2195,7 +2195,8 @@ export class Catalog {
 
   // Adds a run to the repository's run history, newest first. A run id
   // already in the history (the same commit pushed to another ref, or a
-  // redelivered event) is not added twice. Stale like recordPushes when
+  // redelivered event) is not added twice; one a bisect recorded takes
+  // the new trigger. Stale like recordPushes when
   // the repository is gone or re-created.
   async recordCiRun(
     repo: RepoRef,
@@ -2217,9 +2218,20 @@ export class Catalog {
       )
         return "stale";
       const existing = runs?.value ?? [];
-      if (run.id !== null && existing.some((entry) => entry.id === run.id))
-        return "recorded";
-      const next = trimRuns([run, ...existing]);
+      const same =
+        run.id === null
+          ? -1
+          : existing.findIndex((entry) => entry.id === run.id);
+      // A bisect's run reused by a push (or any other trigger) becomes
+      // that run, so the commit's ore/ci check and tip runs see it.
+      const upgrade =
+        same >= 0 &&
+        existing[same]!.trigger === "bisect" &&
+        run.trigger !== "bisect";
+      if (same >= 0 && !upgrade) return "recorded";
+      const next = upgrade
+        ? existing.map((entry, at) => (at === same ? run : entry))
+        : trimRuns([run, ...existing]);
       await this.#db.commit(
         [
           { key: metaKey, version: meta.version },

@@ -169,6 +169,8 @@ describe("CI bisect", () => {
         })
       ).status,
     ).toBe(409);
+    // The bad commit runs first.
+    expect(bisect.probe?.sha).toBe(commits[5]);
     for (let rounds = 0; bisect.state === "running" && rounds < 6; rounds++) {
       const probe = bisect.probe!;
       const request = (await started()).find(
@@ -184,7 +186,7 @@ describe("CI bisect", () => {
     }
     expect(bisect.state).toBe("found");
     expect(bisect.culprit).toBe(commits[3]);
-    expect(bisect.tried.length).toBeLessThanOrEqual(3);
+    expect(bisect.tried.length).toBeLessThanOrEqual(4);
     // A bisect's runs are not the branch's status.
     const runs = (await (
       await call("GET", `/api/repos/${repo}/ci/runs`, { token: owner.token })
@@ -239,6 +241,28 @@ describe("CI bisect", () => {
     expect(((await stop.json()) as { bisect: Bisect }).bisect.state).toBe(
       "stopped",
     );
+  });
+
+  it("stops when the bad commit passes", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const repo = `${owner.login}/${name}`;
+    const commits = await chain(owner, repo, 2);
+    // One commit between them still runs the bad one before naming it.
+    const bisect = (
+      (await (
+        await call("POST", `/api/repos/${repo}/ci/bisects`, {
+          token: owner.token,
+          body: { good: commits[0] },
+        })
+      ).json()) as { bisect: Bisect }
+    ).bisect;
+    expect(bisect).toMatchObject({ state: "running" });
+    expect(bisect.probe?.sha).toBe(commits[1]);
+    await settle(bisect.probe!.run as string, "passed");
+    const [after] = await list(repo, owner);
+    expect(after?.state).toBe("stopped");
+    expect(after?.reason).toContain("nothing to find");
   });
 
   it("refuses commits off the branch's first-parent line", async () => {

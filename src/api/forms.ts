@@ -88,6 +88,8 @@ export type FormError =
   | "cannot-merge"
   | "update-conflict"
   | "bisect-running"
+  | "bisect-branch"
+  | "bisect-range"
   | "files-changed"
   | "branch-kept"
   | "pull-exists"
@@ -780,7 +782,14 @@ export const startBisect = formRoute({
   }),
   back: (params) => `${ciPath(params)}/bisect`,
   done: (params) => `${ciPath(params)}/bisect`,
-  refusal: (status) => (status === 409 ? "bisect-running" : undefined),
+  refusal: (status, message) =>
+    status === 409 && /already running/.test(message)
+      ? "bisect-running"
+      : status !== 422
+        ? undefined
+        : /branch|bad commit is not on|^bad /.test(message)
+          ? "bisect-branch"
+          : "bisect-range",
 });
 
 // POST /<owner>/<name>/ci/bisects/<id>/stop.

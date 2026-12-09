@@ -371,7 +371,7 @@ export interface CiRunRecord {
   // (src/ci/schedule.ts); `by` is who last pushed that pipeline.
   // "preview": a merge preview of a pull request (src/api/preview.ts),
   // like "queue" a commit no branch holds, run as its base branch.
-  // "bisect": one commit of a CI bisect (src/ci/bisect.ts), run as its
+  // "bisect": one commit of a CI bisect (src/api/bisect.ts), run as its
   // branch without the steps that hold credentials.
   readonly trigger:
     "push" | "api" | "mirror" | "queue" | "schedule" | "preview" | "bisect";
@@ -1543,10 +1543,12 @@ export const MAX_ENVIRONMENTS = 10;
 export const MAX_ENVIRONMENT_REFS = 10;
 export const MAX_ENVIRONMENT_REVIEWERS = 6;
 export const MAX_ENVIRONMENT_SECRETS = 20;
-// A CI bisect (src/ci/bisect.ts): the first commit on a branch's
+// A CI bisect (src/api/bisect.ts): the first commit on a branch's
 // first-parent line between a good and a bad commit whose run fails.
 // `commits` runs oldest first, after `good` and ending at `bad`; the culprit
-// lies in commits (lo, hi], lo -1 standing for `good`. One runs at a time.
+// lies in commits (lo, hi], lo -1 standing for `good`. The bad commit
+// runs first: until its run fails (`confirmed`), nothing is narrowed. One
+// runs at a time.
 export interface BisectRecord {
   readonly id: string;
   readonly branch: string;
@@ -1557,6 +1559,8 @@ export interface BisectRecord {
   readonly commits: readonly string[];
   readonly lo: number;
   readonly hi: number;
+  // Whether the bad commit's run failed.
+  readonly confirmed?: boolean;
   // The commit being tested and its run (null when it never got an id).
   readonly probe?: { readonly sha: string; readonly run: string | null };
   // Each tested commit's outcome, in the order tested.

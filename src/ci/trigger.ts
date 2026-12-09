@@ -354,7 +354,9 @@ export async function startRun(
       id: null,
       error: "CI could not be reached; start the run again through the API",
     };
-    await save(record);
+    // A bisect tries again on its next report or read: its attempts
+    // would only crowd the history.
+    if (run.trigger !== "bisect") await save(record);
     await deployed({ error: record.error ?? "" });
     return { kind: "failed", record };
   }

@@ -2009,18 +2009,23 @@ The good commit must be an ancestor of the bad one; ore lists the
 first-parent line from just after good up to bad (at most 500 commits),
 so a merged branch counts as the one merge commit that brought it in.
 
-ore then runs the pipeline at the middle commit of what is left (trigger
-`bisect`, run as the branch, without secrets, source control or
-environment steps, like a merge queue run). A run that passes moves the
-good end up to it, one that fails moves the bad end down, and the next
-middle commit runs, so 500 commits take at most nine runs. When one
+ore runs the pipeline at the bad commit first (trigger `bisect`, run as
+the branch, without secrets, source control or environment steps, like a
+merge queue run): if that passes, the failure needs the steps a bisect
+leaves out (or was a flake), and the bisect stops saying so. The good
+commit is taken as given. Then it runs the middle commit of what is
+left: a run that passes moves the good end up to it, one that fails
+moves the bad end down, and the next middle commit runs, so 500 commits
+take at most ten runs. When one
 commit is left it is the culprit, shown with the runs that were tried. A
 run that is cancelled or cannot start stops the bisect with the reason,
 and a writer can stop it at any time. Each run's result advances the
 bisect as it finishes, and opening the bisect page advances it too, so a
-lost callback only waits until the next look. One bisect runs per
-repository at a time, and the last ten are kept. A bisect run reports no
-commit status and is not a branch's latest run.
+lost callback only waits until the next look (an archived repository's
+bisect does not move). One bisect runs per repository at a time, and the
+last ten are kept. A bisect run reports no commit status and is not a
+branch's latest run, until a push or another trigger reuses the same run:
+then it is that run.
 
 ## Mirroring
 

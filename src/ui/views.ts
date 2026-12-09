@@ -370,6 +370,10 @@ const FORM_ERRORS: Record<string, string> = {
   "cannot-merge":
     "This cannot merge now: see what blocks it, or reload the page if the branch moved.",
   "bisect-running": "A bisect is already running here: stop it first.",
+  "bisect-branch":
+    "No such branch, or the bad commit is not on its first-parent line.",
+  "bisect-range":
+    "The good commit must be a full commit id on the bad one's first-parent line, before it, with at most 500 commits between them.",
   "update-conflict":
     "The base branch cannot be merged in: files changed on both branches, or the branch moved. Merge them locally.",
   "files-changed":
