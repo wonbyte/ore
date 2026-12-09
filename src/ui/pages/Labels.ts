@@ -90,88 +90,94 @@ export const LabelsPage = Html.component({
                   )
               : h.ul.class("list").children(
                   ...value.labels.map((label, i) =>
-                    h.li.key(label.name).children(
-                      h.span
-                        .class("label")
-                        .attr("style", `--label: #${colour(label.color)}`)
-                        .children(label.name),
-                      label.description === ""
-                        ? null
-                        : h.p.class("muted").children(label.description),
-                      csrf === null
-                        ? null
-                        : [
-                            writeForm(
-                              h,
-                              `${base}/labels/edit`,
-                              csrf,
-                              h.input.attrs({
-                                type: "hidden",
-                                name: "name",
-                                value: label.name,
-                              }),
-                              // What the page showed: only changes go.
-                              h.input.attrs({
-                                type: "hidden",
-                                name: "shownColor",
-                                value: `#${colour(label.color)}`,
-                              }),
-                              h.input.attrs({
-                                type: "hidden",
-                                name: "shownDescription",
-                                value: label.description,
-                              }),
-                              h.label
-                                .attr("for", `label-description-${i}`)
-                                .children("Description"),
-                              h.input.attrs({
-                                id: `label-description-${i}`,
-                                name: "description",
-                                value: label.description,
-                                maxlength: String(MAX_LABEL_DESCRIPTION),
-                              }),
-                              h.input.attrs({
-                                type: "color",
-                                name: "color",
-                                value: `#${colour(label.color)}`,
-                                "aria-label": `Colour of ${label.name}`,
-                              }),
-                              h.button
-                                .class("primary")
-                                .attrs({
-                                  type: "submit",
-                                  "aria-label": `Save ${label.name}`,
-                                })
-                                .children("Save"),
-                            ),
-                            // Deleting takes it off every issue for good:
-                            // one step further away than Save.
-                            h.details.children(
-                              h.summary(`Delete ${label.name}…`),
-                              h.p
-                                .class("muted")
-                                .children(
-                                  "This takes the label off every issue that has it. Making it again does not put it back.",
-                                ),
+                    h.li
+                      .key(label.name)
+                      .class("label-row")
+                      .children(
+                        h.span
+                          .class("label")
+                          .attr("style", `--label: #${colour(label.color)}`)
+                          .children(label.name),
+                        label.description === ""
+                          ? null
+                          : h.p.class("muted").children(label.description),
+                        csrf === null
+                          ? null
+                          : h.details.class("label-edit").children(
+                              h.summary
+                                .attr("aria-label", `Edit ${label.name}`)
+                                .children("Edit"),
                               writeForm(
                                 h,
-                                `${base}/labels/delete`,
+                                `${base}/labels/edit`,
                                 csrf,
                                 h.input.attrs({
                                   type: "hidden",
                                   name: "name",
                                   value: label.name,
                                 }),
+                                // What the page showed: only changes go.
+                                h.input.attrs({
+                                  type: "hidden",
+                                  name: "shownColor",
+                                  value: `#${colour(label.color)}`,
+                                }),
+                                h.input.attrs({
+                                  type: "hidden",
+                                  name: "shownDescription",
+                                  value: label.description,
+                                }),
+                                h.label
+                                  .attr("for", `label-description-${i}`)
+                                  .children("Description"),
+                                h.input.attrs({
+                                  id: `label-description-${i}`,
+                                  name: "description",
+                                  value: label.description,
+                                  maxlength: String(MAX_LABEL_DESCRIPTION),
+                                }),
+                                h.input.attrs({
+                                  type: "color",
+                                  name: "color",
+                                  value: `#${colour(label.color)}`,
+                                  "aria-label": `Colour of ${label.name}`,
+                                }),
                                 h.button
+                                  .class("primary")
                                   .attrs({
                                     type: "submit",
-                                    "aria-label": `Delete ${label.name}`,
+                                    "aria-label": `Save ${label.name}`,
                                   })
-                                  .children("Delete"),
+                                  .children("Save"),
+                              ),
+                              // Deleting takes it off every issue for good:
+                              // one step further away than Save.
+                              h.details.children(
+                                h.summary(`Delete ${label.name}…`),
+                                h.p
+                                  .class("muted")
+                                  .children(
+                                    "This takes the label off every issue that has it. Making it again does not put it back.",
+                                  ),
+                                writeForm(
+                                  h,
+                                  `${base}/labels/delete`,
+                                  csrf,
+                                  h.input.attrs({
+                                    type: "hidden",
+                                    name: "name",
+                                    value: label.name,
+                                  }),
+                                  h.button
+                                    .attrs({
+                                      type: "submit",
+                                      "aria-label": `Delete ${label.name}`,
+                                    })
+                                    .children("Delete"),
+                                ),
                               ),
                             ),
-                          ],
-                    ),
+                      ),
                   ),
                 ),
         }),

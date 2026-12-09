@@ -104,6 +104,7 @@ export const ReleasesPage = Html.component({
         writes(session, role)
           ? h.p(
               h.a
+                .class("button", "primary")
                 .attr(
                   "href",
                   AppRoute.NewRelease.href({
@@ -247,7 +248,9 @@ export const ReleasePage = Html.component({
                       )
                       .children("Browse files"),
               ),
-              markdown(h, release.body, { owner, name }),
+              h.div
+                .class("release-notes")
+                .children(markdown(h, release.body, { owner, name })),
               h.h3("Files"),
               release.assets.length === 0
                 ? h.p.class("muted").children("No files.")
@@ -312,57 +315,79 @@ export const ReleasePage = Html.component({
                           .attr("type", "submit")
                           .children("Upload"),
                       ),
-                    h.h3("Edit"),
-                    writeForm(
-                      h,
-                      `${base}/edit`,
-                      csrf,
-                      h.label.attr("for", "release-name").children("Name"),
-                      h.input.attrs({
-                        id: "release-name",
-                        name: "name",
-                        maxlength: "100",
-                        value: release.name,
-                      }),
-                      h.label.attr("for", "release-body").children("Notes"),
-                      h.textarea
-                        .attrs({ id: "release-body", name: "body", rows: "8" })
-                        .value(release.body)
-                        .onMount(
-                          RestoreText({ text: release.body }).pipe(
-                            Mount.map(() => Component.noop),
+                    h.details
+                      .class("release-edit")
+                      // A refused save opens it again, where the fix goes.
+                      .attrs(h.props.error === undefined ? {} : { open: "" })
+                      .children(
+                        h.summary("Edit release"),
+                        writeForm(
+                          h,
+                          `${base}/edit`,
+                          csrf,
+                          h.label.attr("for", "release-name").children("Name"),
+                          h.input.attrs({
+                            id: "release-name",
+                            name: "name",
+                            maxlength: "100",
+                            value: release.name,
+                          }),
+                          h.label.attr("for", "release-body").children("Notes"),
+                          h.textarea
+                            .attrs({
+                              id: "release-body",
+                              name: "body",
+                              rows: "8",
+                            })
+                            .value(release.body)
+                            .onMount(
+                              RestoreText({ text: release.body }).pipe(
+                                Mount.map(() => Component.noop),
+                              ),
+                            ),
+                          h.label.class("check").children(
+                            h.input.attrs({
+                              type: "checkbox",
+                              name: "draft",
+                              ...(release.draft ? { checked: "" } : {}),
+                            }),
+                            " Draft",
                           ),
+                          h.label.class("check").children(
+                            h.input.attrs({
+                              type: "checkbox",
+                              name: "prerelease",
+                              ...(release.prerelease ? { checked: "" } : {}),
+                            }),
+                            " Prerelease",
+                          ),
+                          h.button
+                            .class("primary")
+                            .attr("type", "submit")
+                            .children("Save"),
                         ),
-                      h.label.class("check").children(
-                        h.input.attrs({
-                          type: "checkbox",
-                          name: "draft",
-                          ...(release.draft ? { checked: "" } : {}),
-                        }),
-                        " Draft",
                       ),
-                      h.label.class("check").children(
-                        h.input.attrs({
-                          type: "checkbox",
-                          name: "prerelease",
-                          ...(release.prerelease ? { checked: "" } : {}),
-                        }),
-                        " Prerelease",
+                    // Deleting a release removes its files too: one step
+                    // further away than Save.
+                    h.details
+                      .class("danger-zone")
+                      .children(
+                        h.summary("Delete release…"),
+                        writeForm(
+                          h,
+                          `${base}/delete`,
+                          csrf,
+                          h.p
+                            .class("muted")
+                            .children(
+                              "This deletes the release and its files. The tag stays.",
+                            ),
+                          h.button
+                            .attr("type", "submit")
+                            .class("danger")
+                            .children("Delete release"),
+                        ),
                       ),
-                      h.button
-                        .class("primary")
-                        .attr("type", "submit")
-                        .children("Save"),
-                    ),
-                    writeForm(
-                      h,
-                      `${base}/delete`,
-                      csrf,
-                      h.button
-                        .attr("type", "submit")
-                        .class("danger")
-                        .children("Delete release"),
-                    ),
                   ]),
             );
           },
