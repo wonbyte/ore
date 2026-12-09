@@ -591,7 +591,7 @@ export const SettingsPage = Html.component({
                   }),
                 ),
             ),
-        h.h2("Two-factor sign-in"),
+        h.h2.id("two-factor").children("Two-factor sign-in"),
         AsyncResult.match(h.queries.twoFactor, {
           onInitial: () => loading(h, "your two-factor sign-in"),
           onFailure: (result) =>

@@ -23,6 +23,9 @@ const DONE: Record<string, string> = {
   created: "Organization created. You are its admin.",
   members: "Members updated.",
   "team-deleted": "Team deleted.",
+  "two-factor-on":
+    "Two-factor sign-in is now required: members without it keep their membership but lose access until they turn it on.",
+  "two-factor-off": "Two-factor sign-in is no longer required.",
 };
 
 const ROLES = ["member", "admin"] as const;
@@ -96,6 +99,22 @@ export const OrgMembersPage = Html.component({
         ),
         formError(h, h.props.error),
         done === undefined ? null : h.p.attr("role", "status").children(done),
+        AsyncResult.isSuccess(h.queries.org) &&
+          h.queries.org.value.twoFactorBlocked
+          ? h.p
+              .class("warning-banner")
+              .attr("role", "note")
+              .children(
+                `${org} requires two-factor sign-in. Until you `,
+                h.a
+                  .attr(
+                    "href",
+                    `${AppRoute.Settings.href({ search: {} })}#two-factor`,
+                  )
+                  .children("turn it on"),
+                ", you keep your membership but have no access to its repositories, teams or settings.",
+              )
+          : null,
         AsyncResult.isSuccess(h.queries.org) && h.queries.org.value.mayManage
           ? h.p
               .class("crumbs")
@@ -137,6 +156,18 @@ export const OrgMembersPage = Html.component({
                         .children(h.strong(member.login)),
                       " ",
                       h.span.class("badge").children(member.role),
+                      member.twoFactor === false
+                        ? [
+                            " ",
+                            h.span
+                              .class("badge warn")
+                              .attr(
+                                "title",
+                                "Their sign-ins take no second factor",
+                              )
+                              .children("no two-factor"),
+                          ]
+                        : null,
                       csrf === null
                         ? null
                         : [
@@ -177,6 +208,63 @@ export const OrgMembersPage = Html.component({
                     ),
                   ),
                 ),
+                csrf === null || !AsyncResult.isSuccess(h.queries.org)
+                  ? null
+                  : (() => {
+                      const required = h.queries.org.value.twoFactorRequired;
+                      const without = value.members.filter(
+                        (member) => member.twoFactor === false,
+                      );
+                      return h.details
+                        .class(required ? null : "danger-zone")
+                        .id("two-factor")
+                        .children(
+                          h.summary(
+                            required
+                              ? "Two-factor sign-in is required"
+                              : "Require two-factor sign-in…",
+                          ),
+                          h.p.children(
+                            required
+                              ? "Members and outside collaborators whose sign-ins take no second factor keep their membership and grants, but have no access to the organization's private repositories, teams or settings until they turn it on."
+                              : "Members and outside collaborators who have not turned on two-factor sign-in will keep their membership but lose access to the organization's private repositories, teams and settings until they do.",
+                          ),
+                          h.p
+                            .class("muted")
+                            .children(
+                              "Outside collaborators on its repositories are held to it too, and agents follow their owner's two-factor. Any admin can lift it again, even one it holds back.",
+                            ),
+                          without.length === 0
+                            ? h.p
+                                .class("muted")
+                                .children(
+                                  "Every member has two-factor sign-in on.",
+                                )
+                            : h.p
+                                .class(required ? "muted" : "warning-banner")
+                                .children(
+                                  `${without.length} member${without.length === 1 ? "" : "s"} without it: ${without.map((member) => member.login).join(", ")}.`,
+                                ),
+                          writeForm(
+                            h,
+                            `${base}/two-factor`,
+                            csrf,
+                            h.input.attrs({
+                              type: "hidden",
+                              name: "required",
+                              value: required ? "false" : "true",
+                            }),
+                            h.button
+                              .class(required ? null : "primary")
+                              .attr("type", "submit")
+                              .children(
+                                required
+                                  ? "Stop requiring it"
+                                  : "Require two-factor sign-in",
+                              ),
+                          ),
+                        );
+                    })(),
                 csrf === null
                   ? h.p
                       .class("muted")
@@ -305,6 +393,10 @@ export function auditText(org: string, entry: AuditEntry): string {
       return "created the organization";
     case "member.added":
       return `added ${entry.subject} as ${detail === "admin" ? "an admin" : "a member"}`;
+    case "org.two_factor_required":
+      return "required two-factor sign-in of its members";
+    case "org.two_factor_optional":
+      return "stopped requiring two-factor sign-in";
     case "member.joined": {
       const as = who === "admin" ? "an admin" : "a member";
       return role === ""

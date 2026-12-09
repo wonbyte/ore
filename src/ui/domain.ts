@@ -508,6 +508,10 @@ export const Org = Schema.Struct({
   yourRole: Schema.NullOr(Schema.Literals(["member", "admin"])),
   // Whether you may manage its members: its admins, and site admins.
   mayManage: Schema.Boolean,
+  // Whether it requires two-factor sign-in, and whether that holds your
+  // access back (you are a member without it).
+  twoFactorRequired: Schema.Boolean,
+  twoFactorBlocked: Schema.Boolean,
 });
 
 export const OrgMembers = Schema.Struct({
@@ -515,6 +519,8 @@ export const OrgMembers = Schema.Struct({
     Schema.Struct({
       login: Schema.String,
       role: Schema.Literals(["member", "admin"]),
+      // For its admins: whether their sign-ins take a second factor.
+      twoFactor: Schema.optional(Schema.Boolean),
     }),
   ),
 });

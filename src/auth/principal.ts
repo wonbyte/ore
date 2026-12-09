@@ -12,11 +12,12 @@
 // authenticated).
 
 import type { Catalog } from "../catalog/catalog";
-import type {
-  GithubLink,
-  PasskeyRecord,
-  SessionRecord,
-  UserRecord,
+import {
+  isLineageLive,
+  isPasskeyLive,
+  type GithubLink,
+  type SessionRecord,
+  type UserRecord,
 } from "../catalog/model";
 import { unauthorized } from "../errors";
 import type { Role } from "../git/policy";
@@ -167,27 +168,10 @@ async function tokenLives(
   );
 }
 
-// Whether a passkey may still sign in: a revoke-all ends every passkey
-// added before it, as it does tokens, SSH keys and GitHub links.
-export function isPasskeyLive(
-  passkey: PasskeyRecord,
-  user: UserRecord,
-): boolean {
-  return (
-    user.tokensValidFrom === undefined ||
-    Date.parse(passkey.lineageAt ?? passkey.createdAt) >=
-      Date.parse(user.tokensValidFrom)
-  );
-}
-
-// Whether a second factor added under a token of this lineage still
-// counts: a revoke-all ends every factor added before it.
-export function isLineageLive(lineageAt: string, user: UserRecord): boolean {
-  return (
-    user.tokensValidFrom === undefined ||
-    Date.parse(lineageAt) >= Date.parse(user.tokensValidFrom)
-  );
-}
+// Whether a passkey or another second factor still counts after a
+// revoke-all: one rule, kept with the catalog model so the sign-in path
+// and organisations' two-factor rule never drift apart.
+export { isLineageLive, isPasskeyLive };
 
 // Whether a linked GitHub account may still sign in: revoking all of the
 // user's tokens also revokes every link made before, so an account an

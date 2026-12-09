@@ -50,6 +50,8 @@ import {
 import type { Catalog } from "../catalog/catalog";
 import { MAX_PASSKEY_NAME } from "../catalog/limits";
 import {
+  canAnswerSecondFactor,
+  twoFactorOn,
   type PasskeyRecord,
   type PasskeySet,
   type UserRecord,
@@ -193,12 +195,7 @@ function view(passkey: PasskeyRecord) {
 
 // Whether the user's factors can answer two-factor sign-in: a live
 // passkey or a live authenticator app (recovery codes only stand in).
-export function canAnswer(set: PasskeySet, user: UserRecord): boolean {
-  return (
-    set.passkeys.some((passkey) => isPasskeyLive(passkey, user)) ||
-    (set.totp !== undefined && isLineageLive(set.totp.lineageAt, user))
-  );
-}
+export const canAnswer = canAnswerSecondFactor;
 
 // Deletes the user's passkeys a revoke-all ended. Failures are left: those
 // passkeys already let no one in, and the next list tries again.
@@ -253,8 +250,7 @@ export async function needsSecondFactor(
   catalog: Catalog,
   user: UserRecord,
 ): Promise<boolean> {
-  const set = await catalog.getPasskeys(user.login);
-  return set.required === true && canAnswer(set, user);
+  return twoFactorOn(await catalog.getPasskeys(user.login), user);
 }
 
 // A redirect that sets several cookies.

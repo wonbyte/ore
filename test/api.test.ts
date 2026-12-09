@@ -543,7 +543,7 @@ describe("repository lifecycle", () => {
       token: founder.token,
     });
     expect(await members.json()).toEqual({
-      members: [{ login: founder.login, role: "admin" }],
+      members: [{ login: founder.login, role: "admin", twoFactor: false }],
     });
     expect(
       (await call("GET", `/api/orgs/${org}/members`, { token: outsider.token }))
