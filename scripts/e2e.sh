@@ -393,17 +393,31 @@ probe -o /dev/null "${base}/ui/client.js" || fail "the browser bundle is not ser
 
 # -- the web UI's layout in a real browser -----------------------------------
 # Every page at desktop and phone widths and in dark mode (scripts/ui-audit.mjs
-# seeds its own users and repository). Needs the playwright package and its
-# Chromium, which the CI runner image does not carry yet.
+# seeds its own users and repository). Needs the playwright package (a
+# devDependency) and its Chromium. ore-ci's runner image (ci/Dockerfile)
+# carries that Chromium in /opt/pw-browsers with a marker naming its
+# playwright version: there a check that cannot run fails e2e. Elsewhere,
+# without a browser, it is skipped.
+image_playwright=""
+if [ -f /opt/pw-browsers/ore-ci-playwright ]; then
+  image_playwright="$(cat /opt/pw-browsers/ore-ci-playwright)"
+  export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-/opt/pw-browsers}"
+fi
 if (cd "${root}" && node -e 'require.resolve("playwright")') > /dev/null 2>&1; then
   say "checking the web UI's layout in a browser"
   audit=0
   (cd "${root}" && UI_AUDIT_URL="${base}" UI_AUDIT_ADMIN_TOKEN=e2e-ore-admin node scripts/ui-audit.mjs) || audit=$?
   case "${audit}" in
     0) ;;
-    2) say "skipping the layout check: it could not run (see above)" ;;
+    2)
+      [ -z "${image_playwright}" ] \
+        || fail "the layout check could not run in the runner image, whose Chromium is playwright ${image_playwright}'s; ci/Dockerfile's PLAYWRIGHT_VERSION must be package.json's playwright"
+      say "skipping the layout check: it could not run (see above)"
+      ;;
     *) fail "the web UI layout check found faults" ;;
   esac
+elif [ -n "${image_playwright}" ]; then
+  fail "the runner image carries Chromium but the playwright package is not installed"
 else
   say "skipping the layout check: the playwright package is not installed"
 fi

@@ -48,7 +48,7 @@ with the real git-lfs client (skipped where it is not installed), and a sign-in 
 the web UI's form followed by a server-rendered repository page. CI runs
 it after the gate.
 
-Where the `playwright` package and its Chromium are installed, e2e ends
+Where Chromium is installed for the `playwright` devDependency, e2e ends
 with `scripts/ui-audit.mjs`, the web UI's layout in a real browser. It
 seeds its own users, organisation and repository through the API, then
 loads about 70 pages at desktop and phone widths and in dark mode, each
@@ -58,11 +58,21 @@ once as it loads and once with every disclosure open, and fails on:
 - a short control (button, tab, badge, table heading) whose label wraps;
 - buttons and fields side by side at different heights or off centre;
 - table cells not laid out as cells, or a row whose cells end unevenly;
-- a script or console error.
+- a script or console error, or a stylesheet, script, image or font that
+  is missing;
+- an axe-core (WCAG 2.1 AA) violation, light and dark;
+- a button, link or field that shows no focus ring when tabbed to.
 
 It also checks that a `#L120-L130` link lands below the sticky header and
-that clicking or shift-clicking a line number never moves the page. Run it
-alone against any local ore:
+that clicking or shift-clicking a line number never moves the page.
+
+ore-ci's runner image carries the Chromium build of the pinned playwright
+version (`PLAYWRIGHT_VERSION` in `ci/Dockerfile`), so ore's own pipeline
+runs the check on every push and fails e2e when it cannot start a browser
+there. Elsewhere, without a browser, e2e skips it (`npx playwright install
+chromium` adds one). Dependabot leaves playwright alone: bump the
+devDependency and `PLAYWRIGHT_VERSION` together. Run it alone against any
+local ore:
 
 ```sh
 UI_AUDIT_URL=http://127.0.0.1:8797 UI_AUDIT_ADMIN_TOKEN=<ADMIN_TOKEN> node scripts/ui-audit.mjs
@@ -230,8 +240,8 @@ has since reserved for its own pages (such as `gists` or `work`), and
 warns without failing if one does. The deploy updates the ore Worker alone: a CI step has no Docker to
 build ore-ci's image, and must not redeploy the CI Worker it runs on, so
 ore-ci keeps deploying from GitHub Actions. The runner image
-(`ci/Dockerfile`) adds Node.js 26 to Cloudflare's Sandbox image, which
-ships Node.js 22; step commands run with it first on `PATH`, while the
+(`ci/Dockerfile`) adds Node.js 26 and the layout check's Chromium to
+Cloudflare's Sandbox image, which ships Node.js 22; step commands run with it first on `PATH`, while the
 Sandbox's own processes keep the base image's Node.js.
 
 The halves are split by time, not by file count (`test/sequencer.ts`,
