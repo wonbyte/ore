@@ -527,6 +527,13 @@ try {
     for (const [key, path] of chosen) {
       errors = [];
       await page.goto(base + path, { waitUntil: "networkidle" });
+      // The page as a visitor first sees it: before the checks below tab
+      // through it and open its disclosures.
+      if (shots !== null)
+        await page.screenshot({
+          path: `${shots}/${key}-${view.tag}.png`,
+          fullPage: true,
+        });
       const faults = await page.evaluate(findFaults, view.tag !== "phone");
       const access =
         axeSource !== null && view.tag !== "phone"
@@ -550,11 +557,6 @@ try {
         ...errors,
       ])
         findings.push(`${view.tag} ${key} (${path}): ${fault}`);
-      if (shots !== null)
-        await page.screenshot({
-          path: `${shots}/${key}-${view.tag}.png`,
-          fullPage: true,
-        });
     }
     if (view.tag === "desktop" && (only === null || only.includes("blob")))
       findings.push(...(await checkLines(page, `${base}${all.blob}`)));
