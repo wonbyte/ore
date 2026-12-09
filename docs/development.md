@@ -61,7 +61,11 @@ once as it loads and once with every disclosure open, and fails on:
 - a script or console error, or a stylesheet, script, image or font that
   is missing;
 - an axe-core (WCAG 2.1 AA) violation, light and dark;
-- a button, link or field that shows no focus ring when tabbed to.
+- a button, link or field that shows no focus ring when tabbed to;
+- a first Tab stop that is not the skip link, or a skip link that leaves
+  focus behind; focus left on the page body after the client moves to
+  another page; and a command palette or shortcuts dialog that lets Tab
+  out while open or does not give focus back when closed.
 
 It also checks that a `#L120-L130` link lands below the sticky header and
 that clicking or shift-clicking a line number never moves the page.

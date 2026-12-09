@@ -192,6 +192,11 @@ export const App = Html.component({
     ],
     view: (h, { route }) =>
       h.div.class("app").children(
+        // The first Tab stop: past the header to the page itself.
+        h.a
+          .class("skip-link")
+          .attr("href", "#main")
+          .children("Skip to content"),
         h.header.class("top").children(
           h.a
             .class("brand")
@@ -303,503 +308,515 @@ export const App = Html.component({
                   ),
           }),
         ),
-        h.main(
-          AppRoute.match(route, {
-            Home: (r) =>
-              HomePage(h, {
-                key: AppRoute.printPath(r),
-                props: { error: r.search.error, done: r.search.done },
-              }),
-            Login: (r) =>
-              LoginPage(h, {
-                key: AppRoute.printPath(r),
-                props: { error: r.search.error, next: r.search.next },
-              }),
-            Admin: (r) =>
-              AdminPage(h, {
-                key: AppRoute.printPath(r),
-                props: {
-                  error: r.search.error,
-                  done: r.search.done,
-                  after: r.search.after,
-                },
-              }),
-            Join: (r) =>
-              JoinPage(h, {
-                key: AppRoute.printPath(r),
-                props: { error: r.search.error },
-              }),
-            LoginVerify: (r) =>
-              LoginVerifyPage(h, {
-                key: AppRoute.printPath(r),
-                props: { error: r.search.error, next: r.search.next },
-              }),
-            Settings: (r) =>
-              SettingsPage(h, {
-                key: AppRoute.printPath(r),
-                props: { error: r.search.error, done: r.search.done },
-              }),
-            SavedReplies: (r) =>
-              SavedRepliesPage(h, {
-                key: AppRoute.printPath(r),
-                props: { error: r.search.error, done: r.search.done },
-              }),
-            Notifications: (r) =>
-              NotificationsPage(h, { key: AppRoute.print(r), props: {} }),
-            Work: (r) =>
-              WorkPage(h, {
-                key: AppRoute.print(r),
-                props: {
-                  kind: r.search.kind,
-                  role: r.search.role,
-                  state: r.search.state,
-                  before: r.search.before,
-                },
-              }),
-            Explore: (r) =>
-              ExplorePage(h, {
-                key: AppRoute.print(r),
-                props: { topic: r.search.topic, page: r.search.page },
-              }),
-            Status: () => StatusPage(h, { key: "status", props: {} }),
-            SiteSearch: (r) =>
-              SiteSearchPage(h, {
-                key: AppRoute.print(r),
-                props: {
-                  // An empty field is no query.
-                  q: r.search.q === "" ? undefined : r.search.q,
-                  // From the header, with no type: repo: and is: ask for
-                  // issues and pull requests.
-                  type:
-                    r.search.type ??
-                    (/(^|\s)(repo|is):/i.test(r.search.q ?? "")
-                      ? "issues"
-                      : "repositories"),
-                  before: r.search.before,
-                  offset: r.search.offset,
-                },
-              }),
-            Stars: (r) =>
-              StarsPage(h, {
-                key: AppRoute.print(r),
-                props: { before: r.search.before },
-              }),
-            Releases: (r) =>
-              ReleasesPage(h, {
-                key: AppRoute.print(r),
-                props: {
-                  ...r.params,
-                  error: r.search.error,
-                  done: r.search.done,
-                },
-              }),
-            NewRelease: (r) =>
-              NewReleasePage(h, {
-                key: AppRoute.print(r),
-                props: { ...r.params, error: r.search.error },
-              }),
-            Release: (r) =>
-              ReleasePage(h, {
-                key: AppRoute.print(r),
-                props: {
-                  ...r.params,
-                  error: r.search.error,
-                  done: r.search.done,
-                },
-              }),
-            Projects: (r) =>
-              ProjectsPage(h, {
-                key: AppRoute.print(r),
-                props: {
-                  ...r.params,
-                  state: r.search.state ?? "open",
-                  error: r.search.error,
-                  done: r.search.done,
-                },
-              }),
-            Project: (r) =>
-              ProjectPage(h, {
-                key: AppRoute.print(r),
-                props: {
-                  ...r.params,
-                  error: r.search.error,
-                  done: r.search.done,
-                },
-              }),
-            Milestones: (r) =>
-              MilestonesPage(h, {
-                key: AppRoute.print(r),
-                props: {
-                  ...r.params,
-                  state: r.search.state ?? "open",
-                  error: r.search.error,
-                  done: r.search.done,
-                },
-              }),
-            Gists: (r) =>
-              GistsPage(h, {
-                key: AppRoute.print(r),
-                props: { done: r.search.done },
-              }),
-            GistNew: (r) =>
-              GistEditPage(h, {
-                key: AppRoute.print(r),
-                props: { error: r.search.error },
-              }),
-            UserGists: (r) =>
-              UserGistsPage(h, {
-                key: AppRoute.print(r),
-                props: { login: r.params.login, done: r.search.done },
-              }),
-            Gist: (r) =>
-              GistPage(h, {
-                key: AppRoute.print(r),
-                props: {
-                  ...r.params,
-                  version: r.search.version,
-                  error: r.search.error,
-                },
-              }),
-            GistEdit: (r) =>
-              GistEditPage(h, {
-                key: AppRoute.print(r),
-                props: { ...r.params, error: r.search.error },
-              }),
-            GistRevisions: (r) =>
-              GistRevisionsPage(h, {
-                key: AppRoute.print(r),
-                props: r.params,
-              }),
-            Owner: (r) =>
-              OwnerPage(h, {
-                key: AppRoute.printPath(r),
-                props: { owner: r.params.owner },
-              }),
-            Repo: (r) =>
-              TreePage(h, {
-                key: AppRoute.printPath(r),
-                props: { ...r.params, ref: undefined, path: "" },
-              }),
-            Tree: (r) =>
-              TreePage(h, { key: AppRoute.print(r), props: treeProps(r) }),
-            Blob: (r) =>
-              BlobPage(h, { key: AppRoute.print(r), props: blobProps(r) }),
-            Search: (r) =>
-              SearchPage(h, {
-                key: AppRoute.print(r),
-                props: {
-                  ...r.params,
-                  // An empty field is no query; the text is searched as
-                  // typed, spaces included.
-                  q: r.search.q === "" ? undefined : r.search.q,
-                  ref: r.search.ref?.trim() || undefined,
-                  path: r.search.path?.trim() || undefined,
-                  sensitive: r.search.case === "sensitive",
-                },
-              }),
-            Blame: (r) =>
-              BlamePage(h, {
-                key: AppRoute.print(r),
-                props: {
-                  ...r.params,
-                  ref: r.search.ref,
-                  path: r.search.path ?? "",
-                },
-              }),
-            Pulls: (r) =>
-              PullsPage(h, {
-                key: AppRoute.printPath(r),
-                props: pullsProps(r),
-              }),
-            Pull: (r) =>
-              PullPage(h, { key: AppRoute.printPath(r), props: pullProps(r) }),
-            Issues: (r) =>
-              IssuesPage(h, {
-                key: AppRoute.printPath(r),
-                props: issuesProps(r),
-              }),
-            Issue: (r) =>
-              IssuePage(h, {
-                key: AppRoute.printPath(r),
-                props: issueProps(r),
-              }),
-            IssueEdit: (r) =>
-              EditPage(h, {
-                key: AppRoute.printPath(r),
-                props: { ...r.params, kind: "issue", error: r.search.error },
-              }),
-            IssueCommentEdit: (r) =>
-              EditPage(h, {
-                key: AppRoute.printPath(r),
-                props: { ...r.params, kind: "comment", error: r.search.error },
-              }),
-            PullEdit: (r) =>
-              EditPage(h, {
-                key: AppRoute.printPath(r),
-                props: { ...r.params, kind: "pull", error: r.search.error },
-              }),
-            Activity: (r) =>
-              ActivityPage(h, {
-                key: AppRoute.print(r),
-                props: { ...r.params, ...r.search },
-              }),
-            ThreadEdit: (r) =>
-              EditPage(h, {
-                key: AppRoute.printPath(r),
-                props: { ...r.params, kind: "thread", error: r.search.error },
-              }),
-            ThreadReplyEdit: (r) =>
-              EditPage(h, {
-                key: AppRoute.printPath(r),
-                props: { ...r.params, kind: "reply", error: r.search.error },
-              }),
-            CiRuns: (r) =>
-              CiRunsPage(h, {
-                key: AppRoute.printPath(r),
-                props: { ...r.params, error: r.search.error },
-              }),
-            Environments: (r) =>
-              EnvironmentsPage(h, {
-                key: AppRoute.printPath(r),
-                props: {
-                  ...r.params,
-                  error: r.search.error,
-                  done: r.search.done,
-                },
-              }),
-            CiRun: (r) =>
-              CiRunPage(h, {
-                key: AppRoute.printPath(r),
-                props: { ...r.params, error: r.search.error },
-              }),
-            CiBisect: (r) =>
-              CiBisectPage(h, {
-                key: AppRoute.printPath(r),
-                props: { ...r.params, error: r.search.error },
-              }),
-            CiTests: (r) =>
-              CiTestsPage(h, {
-                key: AppRoute.printPath(r),
-                props: r.params,
-              }),
-            Commits: (r) =>
-              CommitsPage(h, {
-                key: AppRoute.print(r),
-                // An empty ref is no ref: the default branch.
-                props: {
-                  ...r.params,
-                  ref: r.search.ref || undefined,
-                  from: r.search.from || undefined,
-                  // As the API reads it: "/" or "a/" is the same as none or "a".
-                  path: r.search.path?.replace(/^\/+|\/+$/g, "") || undefined,
-                },
-              }),
-            Compare: (r) =>
-              ComparePage(h, {
-                key: AppRoute.print(r),
-                props: {
-                  ...r.params,
-                  // An empty field is no side.
-                  base: r.search.base?.trim() || undefined,
-                  head: r.search.head?.trim() || undefined,
-                  error: r.search.error,
-                },
-              }),
-            Stargazers: (r) =>
-              StargazersPage(h, {
-                key: AppRoute.print(r),
-                props: { ...r.params, before: r.search.before },
-              }),
-            Wiki: (r) =>
-              WikiHomePage(h, {
-                key: AppRoute.print(r),
-                props: { ...r.params, done: r.search.done },
-              }),
-            WikiNew: (r) =>
-              WikiEditPage(h, {
-                key: AppRoute.print(r),
-                props: {
-                  ...r.params,
-                  title: r.search.title,
-                  error: r.search.error,
-                },
-              }),
-            WikiPage: (r) =>
-              WikiPageView(h, {
-                key: AppRoute.print(r),
-                props: {
-                  ...r.params,
-                  version: r.search.version,
-                  error: r.search.error,
-                },
-              }),
-            WikiEdit: (r) =>
-              WikiEditPage(h, {
-                key: AppRoute.print(r),
-                props: { ...r.params, error: r.search.error },
-              }),
-            WikiHistory: (r) =>
-              WikiHistoryPage(h, {
-                key: AppRoute.print(r),
-                props: r.params,
-              }),
-            Discussions: (r) =>
-              DiscussionsPage(h, {
-                key: AppRoute.print(r),
-                props: { ...r.params, ...r.search },
-              }),
-            DiscussionNew: (r) =>
-              DiscussionFormPage(h, {
-                key: AppRoute.print(r),
-                props: { ...r.params, ...r.search },
-              }),
-            Discussion: (r) =>
-              DiscussionPage(h, {
-                key: AppRoute.print(r),
-                props: { ...r.params, ...r.search },
-              }),
-            DiscussionEdit: (r) =>
-              DiscussionFormPage(h, {
-                key: AppRoute.print(r),
-                props: { ...r.params, ...r.search },
-              }),
-            Packages: (r) =>
-              PackagesPage(h, {
-                key: AppRoute.print(r),
-                props: r.params,
-              }),
-            Insights: (r) =>
-              InsightsPage(h, {
-                key: AppRoute.print(r),
-                props: { ...r.params, ref: r.search.ref || undefined },
-              }),
-            Forks: (r) =>
-              ForksPage(h, {
-                key: AppRoute.print(r),
-                props: { ...r.params, before: r.search.before },
-              }),
-            RepoFork: (r) =>
-              ForkPage(h, {
-                key: AppRoute.print(r),
-                props: { ...r.params, error: r.search.error },
-              }),
-            RepoGenerate: (r) =>
-              GeneratePage(h, {
-                key: AppRoute.print(r),
-                props: { ...r.params, error: r.search.error },
-              }),
-            FileEdit: (r) =>
-              FileEditPage(h, {
-                key: AppRoute.print(r),
-                props: {
-                  ...r.params,
-                  ref: r.search.ref,
-                  path: r.search.path ?? "",
-                  editing: true,
-                  error: r.search.error,
-                },
-              }),
-            Workspace: (r) =>
-              WorkspacePage(h, {
-                // One instance per branch: moving between its files keeps
-                // the changes in the page's model.
-                key: `workspace:${r.params.owner}/${r.params.name}:${r.search.ref ?? ""}:${r.search.done ?? ""}`,
-                props: { ...r.params, ...r.search },
-              }),
-            FileNew: (r) =>
-              FileEditPage(h, {
-                key: AppRoute.print(r),
-                props: {
-                  ...r.params,
-                  ref: r.search.ref,
-                  path: r.search.dir ?? "",
-                  editing: false,
-                  error: r.search.error,
-                },
-              }),
-            FileUpload: (r) =>
-              UploadPage(h, {
-                key: AppRoute.print(r),
-                props: { ...r.params, ...r.search },
-              }),
-            Commit: (r) =>
-              CommitPage(h, { key: AppRoute.printPath(r), props: r.params }),
-            Check: (r) =>
-              CheckPage(h, { key: AppRoute.printPath(r), props: r.params }),
-            Branches: (r) =>
-              BranchesPage(h, {
-                key: AppRoute.printPath(r),
-                props: {
-                  ...r.params,
-                  error: r.search.error,
-                  done: r.search.done,
-                },
-              }),
-            PullCommits: (r) =>
-              PullCommitsPage(h, {
-                key: AppRoute.printPath(r),
-                props: r.params,
-              }),
-            PullFiles: (r) =>
-              PullFilesPage(h, {
-                key: AppRoute.printPath(r),
-                props: { ...r.params, ...r.search },
-              }),
-            Labels: (r) =>
-              LabelsPage(h, {
-                key: AppRoute.printPath(r),
-                props: { ...r.params, ...r.search },
-              }),
-            Security: (r) =>
-              SecurityPage(h, {
-                key: AppRoute.printPath(r),
-                props: { ...r.params, ...r.search },
-              }),
-            OrgMembers: (r) =>
-              OrgMembersPage(h, {
-                key: AppRoute.printPath(r),
-                props: { ...r.params, ...r.search },
-              }),
-            OrgAudit: (r) =>
-              OrgAuditPage(h, {
-                key: AppRoute.printPath(r),
-                props: { ...r.params, ...r.search },
-              }),
-            OrgTeam: (r) =>
-              OrgTeamPage(h, {
-                key: AppRoute.printPath(r),
-                props: { ...r.params, ...r.search },
-              }),
-            RepoDelete: (r) =>
-              RepoDeletePage(h, {
-                key: AppRoute.printPath(r),
-                props: { ...r.params, ...r.search },
-              }),
-            GithubImport: (r) =>
-              GithubImportPage(h, {
-                key: AppRoute.printPath(r),
-                props: {
-                  ...r.params,
-                  error: r.search.error,
-                  done: r.search.done,
-                },
-              }),
-            RepoSettings: (r) =>
-              RepoSettingsPage(h, {
-                key: AppRoute.printPath(r),
-                props: {
-                  ...r.params,
-                  error: r.search.error,
-                  done: r.search.done,
-                },
-              }),
-            NotFound: () =>
-              h.section(
-                h.h1("Page not found"),
-                h.p(h.a.attr("href", AppRoute.Home.href()).children("Go home")),
-              ),
-          }),
-        ),
+        h.main
+          .attr("id", "main")
+          .attr("tabindex", "-1")
+          .children(
+            AppRoute.match(route, {
+              Home: (r) =>
+                HomePage(h, {
+                  key: AppRoute.printPath(r),
+                  props: { error: r.search.error, done: r.search.done },
+                }),
+              Login: (r) =>
+                LoginPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: { error: r.search.error, next: r.search.next },
+                }),
+              Admin: (r) =>
+                AdminPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: {
+                    error: r.search.error,
+                    done: r.search.done,
+                    after: r.search.after,
+                  },
+                }),
+              Join: (r) =>
+                JoinPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: { error: r.search.error },
+                }),
+              LoginVerify: (r) =>
+                LoginVerifyPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: { error: r.search.error, next: r.search.next },
+                }),
+              Settings: (r) =>
+                SettingsPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: { error: r.search.error, done: r.search.done },
+                }),
+              SavedReplies: (r) =>
+                SavedRepliesPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: { error: r.search.error, done: r.search.done },
+                }),
+              Notifications: (r) =>
+                NotificationsPage(h, { key: AppRoute.print(r), props: {} }),
+              Work: (r) =>
+                WorkPage(h, {
+                  key: AppRoute.print(r),
+                  props: {
+                    kind: r.search.kind,
+                    role: r.search.role,
+                    state: r.search.state,
+                    before: r.search.before,
+                  },
+                }),
+              Explore: (r) =>
+                ExplorePage(h, {
+                  key: AppRoute.print(r),
+                  props: { topic: r.search.topic, page: r.search.page },
+                }),
+              Status: () => StatusPage(h, { key: "status", props: {} }),
+              SiteSearch: (r) =>
+                SiteSearchPage(h, {
+                  key: AppRoute.print(r),
+                  props: {
+                    // An empty field is no query.
+                    q: r.search.q === "" ? undefined : r.search.q,
+                    // From the header, with no type: repo: and is: ask for
+                    // issues and pull requests.
+                    type:
+                      r.search.type ??
+                      (/(^|\s)(repo|is):/i.test(r.search.q ?? "")
+                        ? "issues"
+                        : "repositories"),
+                    before: r.search.before,
+                    offset: r.search.offset,
+                  },
+                }),
+              Stars: (r) =>
+                StarsPage(h, {
+                  key: AppRoute.print(r),
+                  props: { before: r.search.before },
+                }),
+              Releases: (r) =>
+                ReleasesPage(h, {
+                  key: AppRoute.print(r),
+                  props: {
+                    ...r.params,
+                    error: r.search.error,
+                    done: r.search.done,
+                  },
+                }),
+              NewRelease: (r) =>
+                NewReleasePage(h, {
+                  key: AppRoute.print(r),
+                  props: { ...r.params, error: r.search.error },
+                }),
+              Release: (r) =>
+                ReleasePage(h, {
+                  key: AppRoute.print(r),
+                  props: {
+                    ...r.params,
+                    error: r.search.error,
+                    done: r.search.done,
+                  },
+                }),
+              Projects: (r) =>
+                ProjectsPage(h, {
+                  key: AppRoute.print(r),
+                  props: {
+                    ...r.params,
+                    state: r.search.state ?? "open",
+                    error: r.search.error,
+                    done: r.search.done,
+                  },
+                }),
+              Project: (r) =>
+                ProjectPage(h, {
+                  key: AppRoute.print(r),
+                  props: {
+                    ...r.params,
+                    error: r.search.error,
+                    done: r.search.done,
+                  },
+                }),
+              Milestones: (r) =>
+                MilestonesPage(h, {
+                  key: AppRoute.print(r),
+                  props: {
+                    ...r.params,
+                    state: r.search.state ?? "open",
+                    error: r.search.error,
+                    done: r.search.done,
+                  },
+                }),
+              Gists: (r) =>
+                GistsPage(h, {
+                  key: AppRoute.print(r),
+                  props: { done: r.search.done },
+                }),
+              GistNew: (r) =>
+                GistEditPage(h, {
+                  key: AppRoute.print(r),
+                  props: { error: r.search.error },
+                }),
+              UserGists: (r) =>
+                UserGistsPage(h, {
+                  key: AppRoute.print(r),
+                  props: { login: r.params.login, done: r.search.done },
+                }),
+              Gist: (r) =>
+                GistPage(h, {
+                  key: AppRoute.print(r),
+                  props: {
+                    ...r.params,
+                    version: r.search.version,
+                    error: r.search.error,
+                  },
+                }),
+              GistEdit: (r) =>
+                GistEditPage(h, {
+                  key: AppRoute.print(r),
+                  props: { ...r.params, error: r.search.error },
+                }),
+              GistRevisions: (r) =>
+                GistRevisionsPage(h, {
+                  key: AppRoute.print(r),
+                  props: r.params,
+                }),
+              Owner: (r) =>
+                OwnerPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: { owner: r.params.owner },
+                }),
+              Repo: (r) =>
+                TreePage(h, {
+                  key: AppRoute.printPath(r),
+                  props: { ...r.params, ref: undefined, path: "" },
+                }),
+              Tree: (r) =>
+                TreePage(h, { key: AppRoute.print(r), props: treeProps(r) }),
+              Blob: (r) =>
+                BlobPage(h, { key: AppRoute.print(r), props: blobProps(r) }),
+              Search: (r) =>
+                SearchPage(h, {
+                  key: AppRoute.print(r),
+                  props: {
+                    ...r.params,
+                    // An empty field is no query; the text is searched as
+                    // typed, spaces included.
+                    q: r.search.q === "" ? undefined : r.search.q,
+                    ref: r.search.ref?.trim() || undefined,
+                    path: r.search.path?.trim() || undefined,
+                    sensitive: r.search.case === "sensitive",
+                  },
+                }),
+              Blame: (r) =>
+                BlamePage(h, {
+                  key: AppRoute.print(r),
+                  props: {
+                    ...r.params,
+                    ref: r.search.ref,
+                    path: r.search.path ?? "",
+                  },
+                }),
+              Pulls: (r) =>
+                PullsPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: pullsProps(r),
+                }),
+              Pull: (r) =>
+                PullPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: pullProps(r),
+                }),
+              Issues: (r) =>
+                IssuesPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: issuesProps(r),
+                }),
+              Issue: (r) =>
+                IssuePage(h, {
+                  key: AppRoute.printPath(r),
+                  props: issueProps(r),
+                }),
+              IssueEdit: (r) =>
+                EditPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: { ...r.params, kind: "issue", error: r.search.error },
+                }),
+              IssueCommentEdit: (r) =>
+                EditPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: {
+                    ...r.params,
+                    kind: "comment",
+                    error: r.search.error,
+                  },
+                }),
+              PullEdit: (r) =>
+                EditPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: { ...r.params, kind: "pull", error: r.search.error },
+                }),
+              Activity: (r) =>
+                ActivityPage(h, {
+                  key: AppRoute.print(r),
+                  props: { ...r.params, ...r.search },
+                }),
+              ThreadEdit: (r) =>
+                EditPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: { ...r.params, kind: "thread", error: r.search.error },
+                }),
+              ThreadReplyEdit: (r) =>
+                EditPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: { ...r.params, kind: "reply", error: r.search.error },
+                }),
+              CiRuns: (r) =>
+                CiRunsPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: { ...r.params, error: r.search.error },
+                }),
+              Environments: (r) =>
+                EnvironmentsPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: {
+                    ...r.params,
+                    error: r.search.error,
+                    done: r.search.done,
+                  },
+                }),
+              CiRun: (r) =>
+                CiRunPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: { ...r.params, error: r.search.error },
+                }),
+              CiBisect: (r) =>
+                CiBisectPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: { ...r.params, error: r.search.error },
+                }),
+              CiTests: (r) =>
+                CiTestsPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: r.params,
+                }),
+              Commits: (r) =>
+                CommitsPage(h, {
+                  key: AppRoute.print(r),
+                  // An empty ref is no ref: the default branch.
+                  props: {
+                    ...r.params,
+                    ref: r.search.ref || undefined,
+                    from: r.search.from || undefined,
+                    // As the API reads it: "/" or "a/" is the same as none or "a".
+                    path: r.search.path?.replace(/^\/+|\/+$/g, "") || undefined,
+                  },
+                }),
+              Compare: (r) =>
+                ComparePage(h, {
+                  key: AppRoute.print(r),
+                  props: {
+                    ...r.params,
+                    // An empty field is no side.
+                    base: r.search.base?.trim() || undefined,
+                    head: r.search.head?.trim() || undefined,
+                    error: r.search.error,
+                  },
+                }),
+              Stargazers: (r) =>
+                StargazersPage(h, {
+                  key: AppRoute.print(r),
+                  props: { ...r.params, before: r.search.before },
+                }),
+              Wiki: (r) =>
+                WikiHomePage(h, {
+                  key: AppRoute.print(r),
+                  props: { ...r.params, done: r.search.done },
+                }),
+              WikiNew: (r) =>
+                WikiEditPage(h, {
+                  key: AppRoute.print(r),
+                  props: {
+                    ...r.params,
+                    title: r.search.title,
+                    error: r.search.error,
+                  },
+                }),
+              WikiPage: (r) =>
+                WikiPageView(h, {
+                  key: AppRoute.print(r),
+                  props: {
+                    ...r.params,
+                    version: r.search.version,
+                    error: r.search.error,
+                  },
+                }),
+              WikiEdit: (r) =>
+                WikiEditPage(h, {
+                  key: AppRoute.print(r),
+                  props: { ...r.params, error: r.search.error },
+                }),
+              WikiHistory: (r) =>
+                WikiHistoryPage(h, {
+                  key: AppRoute.print(r),
+                  props: r.params,
+                }),
+              Discussions: (r) =>
+                DiscussionsPage(h, {
+                  key: AppRoute.print(r),
+                  props: { ...r.params, ...r.search },
+                }),
+              DiscussionNew: (r) =>
+                DiscussionFormPage(h, {
+                  key: AppRoute.print(r),
+                  props: { ...r.params, ...r.search },
+                }),
+              Discussion: (r) =>
+                DiscussionPage(h, {
+                  key: AppRoute.print(r),
+                  props: { ...r.params, ...r.search },
+                }),
+              DiscussionEdit: (r) =>
+                DiscussionFormPage(h, {
+                  key: AppRoute.print(r),
+                  props: { ...r.params, ...r.search },
+                }),
+              Packages: (r) =>
+                PackagesPage(h, {
+                  key: AppRoute.print(r),
+                  props: r.params,
+                }),
+              Insights: (r) =>
+                InsightsPage(h, {
+                  key: AppRoute.print(r),
+                  props: { ...r.params, ref: r.search.ref || undefined },
+                }),
+              Forks: (r) =>
+                ForksPage(h, {
+                  key: AppRoute.print(r),
+                  props: { ...r.params, before: r.search.before },
+                }),
+              RepoFork: (r) =>
+                ForkPage(h, {
+                  key: AppRoute.print(r),
+                  props: { ...r.params, error: r.search.error },
+                }),
+              RepoGenerate: (r) =>
+                GeneratePage(h, {
+                  key: AppRoute.print(r),
+                  props: { ...r.params, error: r.search.error },
+                }),
+              FileEdit: (r) =>
+                FileEditPage(h, {
+                  key: AppRoute.print(r),
+                  props: {
+                    ...r.params,
+                    ref: r.search.ref,
+                    path: r.search.path ?? "",
+                    editing: true,
+                    error: r.search.error,
+                  },
+                }),
+              Workspace: (r) =>
+                WorkspacePage(h, {
+                  // One instance per branch: moving between its files keeps
+                  // the changes in the page's model.
+                  key: `workspace:${r.params.owner}/${r.params.name}:${r.search.ref ?? ""}:${r.search.done ?? ""}`,
+                  props: { ...r.params, ...r.search },
+                }),
+              FileNew: (r) =>
+                FileEditPage(h, {
+                  key: AppRoute.print(r),
+                  props: {
+                    ...r.params,
+                    ref: r.search.ref,
+                    path: r.search.dir ?? "",
+                    editing: false,
+                    error: r.search.error,
+                  },
+                }),
+              FileUpload: (r) =>
+                UploadPage(h, {
+                  key: AppRoute.print(r),
+                  props: { ...r.params, ...r.search },
+                }),
+              Commit: (r) =>
+                CommitPage(h, { key: AppRoute.printPath(r), props: r.params }),
+              Check: (r) =>
+                CheckPage(h, { key: AppRoute.printPath(r), props: r.params }),
+              Branches: (r) =>
+                BranchesPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: {
+                    ...r.params,
+                    error: r.search.error,
+                    done: r.search.done,
+                  },
+                }),
+              PullCommits: (r) =>
+                PullCommitsPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: r.params,
+                }),
+              PullFiles: (r) =>
+                PullFilesPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: { ...r.params, ...r.search },
+                }),
+              Labels: (r) =>
+                LabelsPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: { ...r.params, ...r.search },
+                }),
+              Security: (r) =>
+                SecurityPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: { ...r.params, ...r.search },
+                }),
+              OrgMembers: (r) =>
+                OrgMembersPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: { ...r.params, ...r.search },
+                }),
+              OrgAudit: (r) =>
+                OrgAuditPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: { ...r.params, ...r.search },
+                }),
+              OrgTeam: (r) =>
+                OrgTeamPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: { ...r.params, ...r.search },
+                }),
+              RepoDelete: (r) =>
+                RepoDeletePage(h, {
+                  key: AppRoute.printPath(r),
+                  props: { ...r.params, ...r.search },
+                }),
+              GithubImport: (r) =>
+                GithubImportPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: {
+                    ...r.params,
+                    error: r.search.error,
+                    done: r.search.done,
+                  },
+                }),
+              RepoSettings: (r) =>
+                RepoSettingsPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: {
+                    ...r.params,
+                    error: r.search.error,
+                    done: r.search.done,
+                  },
+                }),
+              NotFound: () =>
+                h.section(
+                  h.h1("Page not found"),
+                  h.p(
+                    h.a.attr("href", AppRoute.Home.href()).children("Go home"),
+                  ),
+                ),
+            }),
+          ),
         h.footer.class("site-footer").children(
           h.a.attr("href", AppRoute.Status.href()).children("Status"),
           // Shown once the script runs, which is what handles the keys.

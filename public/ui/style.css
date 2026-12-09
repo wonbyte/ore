@@ -5335,3 +5335,30 @@ ol.comments > li[id^="review-"] > :not(:first-child) {
   margin: 0;
   padding: 0.75rem 1rem;
 }
+
+/* ---- skip link ------------------------------------------------------------------ */
+
+/* The first Tab stop, out of sight until it has focus. */
+.skip-link {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 100;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: 0 1px 6px rgb(0 0 0 / 0.2);
+  transform: translateY(-200%);
+}
+.skip-link:focus-visible {
+  transform: none;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+/* <main> takes focus from the skip link and after a move to another page;
+   the page itself is the cue, not a ring around all of it. */
+main:focus {
+  outline: none;
+}
