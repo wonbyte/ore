@@ -9,8 +9,9 @@ import { execFileSync } from "node:child_process";
 //   1. Mints a one-day, admin-scoped token for ORE_LOGIN with the operator
 //      token (masked in the log at once, revoked at the end).
 //   2. Imports github.com/SOURCE_REPO as ORE_LOGIN/<name> unless it exists,
-//      public, with GitHub's description and its issues and pull requests
-//      (copied once, on import), and waits for the copy to finish.
+//      public, with GitHub's description, and waits for the copy to finish.
+//   2b. Copies its issues and pull requests from GitHub, once: started on
+//      each run until a copy has finished.
 //   3. Makes it public if it is not.
 //   4. Pushes the checkout's default branch and tags to it (never forced:
 //      a ref ore has moved on its own is reported, not overwritten).
@@ -104,42 +105,19 @@ console.log(
 try {
   // 2. Import, unless the repository exists.
   let current = await call("GET", repoPath, { token });
-  let copyingIssues = false;
   if (current.status === 404) {
-    const body = {
-      name,
-      source: { url: `https://github.com/${env.SOURCE_REPO}.git` },
-      description: (source.description ?? "").slice(0, 300),
-      visibility: "public",
-    };
-    // With its issues and pull requests, which ore reads from GitHub's API
-    // (with this job's token, for its rate limit); where GitHub refuses
-    // that, the code alone.
-    let imported = await call("POST", "/api/repos/import", {
+    const imported = await call("POST", "/api/repos/import", {
       token,
       body: {
-        ...body,
-        github: env.GITHUB_TOKEN ? { token: env.GITHUB_TOKEN } : {},
+        name,
+        source: { url: `https://github.com/${env.SOURCE_REPO}.git` },
+        description: (source.description ?? "").slice(0, 300),
+        visibility: "public",
       },
     });
-    if (
-      imported.status >= 400 &&
-      imported.status < 500 &&
-      /github/i.test(JSON.stringify(imported.json ?? ""))
-    ) {
-      console.log(
-        `issues and pull requests not copied (${imported.status}): importing the code alone`,
-      );
-      imported = await call("POST", "/api/repos/import", { token, body });
-    }
     if (imported.status !== 202 && imported.status !== 201)
       fail("starting the import", imported);
     console.log(`importing ${env.SOURCE_REPO} as ${login}/${name}`);
-    if (imported.json?.githubImport?.error)
-      console.log(
-        `issues and pull requests not copied: ${imported.json.githubImport.error}`,
-      );
-    copyingIssues = imported.json?.githubImport?.import !== undefined;
   } else if (current.status !== 200 && current.status !== 503) {
     fail("reading the repository", current);
   }
@@ -154,16 +132,34 @@ try {
   }
   console.log(`${login}/${name} is active`);
 
-  // The issues and pull requests follow the code. Waited for, as the job's
-  // token they are read with ends with the job.
-  if (copyingIssues) {
+  // 2b. Its issues and pull requests, copied once from GitHub's API (with
+  // this job's token, for its rate limit): started until one copy has
+  // finished, and waited for, as the token ends with the job. ore refuses
+  // it once the repository has issues of its own.
+  const issuesPath = `${repoPath}/import/github`;
+  const before = await call("GET", issuesPath, { token });
+  if (before.status !== 200) fail("reading the issue import", before);
+  let job = before.json?.import ?? null;
+  if (job === null || job.state === "failed") {
+    const started = await call("POST", issuesPath, {
+      token,
+      body: {
+        source: env.SOURCE_REPO,
+        ...(env.GITHUB_TOKEN ? { token: env.GITHUB_TOKEN } : {}),
+      },
+    });
+    job = started.status === 202 ? started.json.import : null;
+    if (job === null)
+      console.log(
+        `issues and pull requests not copied (${started.status}): ${started.json?.reason ?? "no reason given"}`,
+      );
+  }
+  if (job !== null) {
     const until = Date.now() + 15 * 60_000;
-    let job = null;
-    for (;;) {
-      const read = await call("GET", `${repoPath}/import/github`, { token });
-      job = read.status === 200 ? read.json?.import : null;
-      if (job?.state !== "running" || Date.now() > until) break;
+    while (job?.state === "running" && Date.now() < until) {
       await new Promise((resolve) => setTimeout(resolve, 5_000));
+      const read = await call("GET", issuesPath, { token });
+      job = read.status === 200 ? read.json?.import : null;
     }
     console.log(
       `issues and pull requests: ${job?.state ?? "unknown"}${job?.error ? ` (${job.error})` : ""}`,
