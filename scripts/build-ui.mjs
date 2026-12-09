@@ -81,12 +81,24 @@ async function stored() {
 async function main() {
   const force = process.argv.includes("--force");
   const want = await inputsHash();
-  if (!force && existsSync(bundle) && (await stored()) === want) {
+  // The bundle and the chunks it loads (public/ui/chunks/) are one output.
+  if (
+    !force &&
+    existsSync(bundle) &&
+    existsSync(join(root, "public", "ui", "chunks")) &&
+    (await stored()) === want
+  ) {
     console.log("build-ui: up to date");
     return;
   }
   // A build that fails part way leaves no hash claiming its output.
   await rm(stamp, { force: true });
+  // Chunks are named after their contents, so each build writes new names:
+  // the last build's would otherwise pile up and be deployed with it.
+  await rm(join(root, "public", "ui", "chunks"), {
+    recursive: true,
+    force: true,
+  });
   const built = spawnSync(
     "npx",
     ["vite", "build", "-c", "ui/vite.config.ts", "--logLevel", "warn"],

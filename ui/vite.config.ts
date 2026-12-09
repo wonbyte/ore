@@ -1,11 +1,16 @@
-// Builds the web UI's browser bundle: one ES module with its imports
-// inlined, written where Workers static assets serve it (/ui/client.js).
+// Builds the web UI's browser bundle: an ES module (/ui/client.js) and the
+// chunks it loads as pages open (/ui/chunks/), written where Workers static
+// assets serve them.
 
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 
 export default defineConfig({
   publicDir: false,
+  // Chunks are found beside the bundle, wherever it was loaded from (the
+  // plain /ui/client.js, or a versioned /ui/v/<version>/client.js), and so
+  // are the preloads of a chunk's own imports.
+  base: "./",
   build: {
     outDir: fileURLToPath(new URL("../public/ui", import.meta.url)),
     emptyOutDir: false,
@@ -20,7 +25,9 @@ export default defineConfig({
       output: {
         format: "es",
         entryFileNames: "client.js",
-        codeSplitting: false,
+        // A page's code is a chunk of its own (src/ui/App.ts), named after
+        // a hash of its contents, so it is kept a year like the bundle.
+        chunkFileNames: "chunks/[name]-[hash].js",
       },
     },
   },

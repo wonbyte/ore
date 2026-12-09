@@ -4,3 +4,4 @@ node_modules/
 *.tsbuildinfo
 # The web UI's built bundle (npm run build:ui)
 public/ui/client.js
+public/ui/chunks/
