@@ -197,6 +197,7 @@ export default {
           request,
           url,
           inProcessApi(request, url, services),
+          env.ASSETS,
         );
       } else {
         ({ route, response } = await dispatch(request, url, {

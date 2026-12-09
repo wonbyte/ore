@@ -154,4 +154,22 @@ describe("versioned assets", () => {
     expect(page).toContain('<link rel="modulepreload" href="/ui/client.js">');
     expect(page).toContain('<script type="module" src="/ui/client.js">');
   });
+
+  it("preloads the chunks of the page shown, from the build's list", async () => {
+    // npm test builds the bundle first, which writes public/ui/pages.json.
+    const page = await (await call("GET", "/explore")).text();
+    const preloads = [
+      ...page.matchAll(/<link rel="modulepreload" href="([^"]+)">/g),
+    ].map((match) => match[1]);
+    expect(preloads[0]).toBe("/ui/client.js");
+    expect(
+      preloads.some((href) =>
+        /^\/ui\/chunks\/Explore-[\w-]+\.js$/.test(href ?? ""),
+      ),
+    ).toBe(true);
+    // Only that page's: not another page's chunk.
+    expect(preloads.some((href) => /\/chunks\/Issues-/.test(href ?? ""))).toBe(
+      false,
+    );
+  });
 });

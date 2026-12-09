@@ -70,3 +70,45 @@ export async function serveVersionedAsset(
     headers,
   });
 }
+
+// The address of a chunk of the bundle (`chunks/<name>.js`), beside it.
+export function chunkPath(
+  file: string,
+  version: string | null = stamped(),
+): string {
+  return version === null ? `/ui/${file}` : `/ui/v/${version}/${file}`;
+}
+
+// For each page component src/ui/App.ts loads lazily, the chunks it needs,
+// as the build listed them (public/ui/pages.json, scripts/build-ui.mjs).
+// Read once per isolate from the static assets, which are always the
+// same deploy as this Worker. Only the table read is kept, not a read in
+// progress: a request waits on its own fetch (I/O started by another
+// request is tied to that one, and ends with it). A read that fails leaves
+// pages without the preloads (they still load, a moment later) and is
+// tried again next time.
+let pageChunks: Record<string, readonly string[]> | null = null;
+
+export async function chunksOfPages(
+  assets: Fetcher | undefined,
+  origin: string,
+  pages: Iterable<string>,
+): Promise<string[]> {
+  if (assets === undefined) return [];
+  if (pageChunks === null) {
+    try {
+      const response = await assets.fetch(new URL("/ui/pages.json", origin));
+      if (!response.ok) return [];
+      pageChunks = (await response.json()) as Record<string, readonly string[]>;
+    } catch {
+      return [];
+    }
+  }
+  const table = pageChunks;
+  const files = new Set<string>();
+  for (const page of pages)
+    if (Object.hasOwn(table, page))
+      for (const file of table[page] ?? [])
+        if (/^chunks\/[A-Za-z0-9_.-]+\.js$/.test(file)) files.add(file);
+  return [...files];
+}
