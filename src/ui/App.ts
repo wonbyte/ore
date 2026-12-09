@@ -31,7 +31,7 @@ import {
   RepoMilestones,
   RepoSymbols,
   RepoTemplates,
-} from "./api";
+} from "./api/base";
 import { SHORTCUTS } from "./shortcuts";
 import { AppRoute } from "./routes";
 
