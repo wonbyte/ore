@@ -171,6 +171,41 @@ read storage lets the push through and logs `git.secret_scan_failed`:
 scanning is a safety net, and a push is never refused because the net
 could not be checked.
 
+### Dependency alerts
+
+`src/security/dependencies.ts` checks a repository's npm dependencies
+against the [OSV](https://osv.dev) advisory database. A scan reads
+`package-lock.json` at the head of the default branch (lockfile versions 1
+to 3, up to 16 MiB), lists each package and version it pins once (linked
+workspace packages, git URLs and tarballs are skipped), and asks OSV's
+batch query which advisories affect them, then each advisory's record for
+its summary, severity, first fixed version and aliases (up to 100 records a
+scan). Severity is the word GitHub's advisories give (critical, high,
+moderate, low); others are `unknown` (shown as "Unrated"). Records are
+fetched ten at a time; an alert whose record was not fetched ranks below
+high and above moderate, so a missing detail never hides it. Alerts are sorted most severe first
+and capped at 150, the rest counted as omitted, so the scan stays one
+catalog value.
+
+A scan runs when a push moves the default branch, when a writer presses
+"Scan now" (at most once a minute), and daily for every repository with a
+lockfile, as advisories are published every day. The queue's settled step
+only marks a pushed repository due; the scheduled handler takes the marked
+ones first, then those whose last scan is a day old, claiming each before it
+scans so a slow or failed scan is not picked again at once. Each minute at
+most one scan looks advisories up; a push that left the lockfile's SHA-256
+unchanged since a good scan that day costs only a read. The rescan list
+holds up to 250 repositories (and one catalog value); past it, a repository
+is scanned when a writer asks. A scan that fails (OSV unreachable, a lockfile that is
+not JSON) is recorded with its error and keeps the previous alerts.
+
+Alerts are shown to writers on the Security page. A writer dismisses one
+with a reason (not used, tolerable, no fix, inaccurate) and an optional
+comment; the dismissal holds while the same advisory affects the same
+version, so an upgrade that still carries it alerts again, and dismissals
+of alerts gone from the scan are dropped. Dismissing and reopening are in
+an organisation's audit log.
+
 ## Authentication and authorisation
 
 - Users are created by an operator (`POST /admin/users` with the

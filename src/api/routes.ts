@@ -6,6 +6,7 @@ import * as queue from "./queue";
 import * as ci from "./ci";
 import * as environments from "./environments";
 import * as githubImport from "./githubimport";
+import * as dependencyAlerts from "./dependencyalerts";
 import * as secretScanning from "./secretscanning";
 import * as h from "./handlers";
 import * as sitesearch from "./sitesearch";
@@ -380,6 +381,26 @@ export function buildRouter(): Router<h.ApiHandler> {
         "DELETE",
         "/api/repos/:owner/:name/secret-scanning/allowed/:fingerprint",
         secretScanning.revokeSecret,
+      )
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/dependency-alerts",
+        dependencyAlerts.getDependencyAlerts,
+      )
+      .add(
+        "POST",
+        "/api/repos/:owner/:name/dependency-alerts/scan",
+        dependencyAlerts.scanDependencyAlerts,
+      )
+      .add(
+        "POST",
+        "/api/repos/:owner/:name/dependency-alerts/dismiss",
+        dependencyAlerts.dismissDependencyAlert,
+      )
+      .add(
+        "POST",
+        "/api/repos/:owner/:name/dependency-alerts/reopen",
+        dependencyAlerts.reopenDependencyAlert,
       )
       // npm: the /-/ routes first, so a scope never reads them as a name.
       .add("GET", "/api/npm/-/ping", npm.ping)
@@ -840,6 +861,21 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/:owner/:name/security/allow", forms.allowSecret)
     .add("POST", "/:owner/:name/security/revoke", forms.revokeSecret)
     .add("POST", "/:owner/:name/security/scanning", forms.setSecretScanning)
+    .add(
+      "POST",
+      "/:owner/:name/security/dependencies/scan",
+      forms.scanDependencies,
+    )
+    .add(
+      "POST",
+      "/:owner/:name/security/dependencies/dismiss",
+      forms.dismissDependencyAlert,
+    )
+    .add(
+      "POST",
+      "/:owner/:name/security/dependencies/reopen",
+      forms.reopenDependencyAlert,
+    )
     .add("POST", "/:owner/:name/labels/edit", forms.updateLabel)
     .add("POST", "/:owner/:name/labels/delete", forms.deleteLabel)
     .add("POST", "/:owner/:name/settings", forms.updateRepo)

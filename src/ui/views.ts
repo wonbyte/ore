@@ -501,6 +501,10 @@ const FORM_ERRORS: Record<string, string> = {
     "That adds what looks like a secret (a token or a private key), so it was not saved. Remove it; if it is not a secret, a writer can allow it on the repository's Security page.",
   "too-many-allowed":
     "Too many findings are allowed already: an admin can revoke some first.",
+  "too-many-dismissed":
+    "Too many alerts are dismissed already: reopen some, or upgrade the packages they name.",
+  "alert-gone":
+    "That alert is no longer in the last scan: the package may have been upgraded.",
   "secret-in-use":
     "The mirror pushes with that secret: change or remove the mirror first.",
   "ci-inputs":

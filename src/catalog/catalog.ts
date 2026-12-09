@@ -101,6 +101,11 @@ import {
   type AutoMergeEntry,
   type CiScheduleEntry,
   type GithubImportEntry,
+  type DependencyDismissal,
+  type DependencyScan,
+  type DependencyScanEntry,
+  MAX_DEPENDENCY_DISMISSALS,
+  MAX_DEPENDENCY_SCANNED_REPOS,
   type GithubImportJob,
   MAX_GITHUB_IMPORTS,
   type ExploreEntry,
@@ -3798,6 +3803,135 @@ export class Catalog {
           "the site's list of repositories with CI schedules is full",
         );
       await this.#db.put(key, next, writeOptions(current));
+    });
+  }
+
+  // ---- dependency alerts -----------------------------------------------------
+
+  async getDependencyScan(repo: RepoRef): Promise<DependencyScan | null> {
+    return (
+      parse<DependencyScan>(await this.#db.get(keys.repoDependencyScan(repo)))
+        ?.value ?? null
+    );
+  }
+
+  async putDependencyScan(repo: RepoRef, scan: DependencyScan): Promise<void> {
+    await this.#db.put(keys.repoDependencyScan(repo), JSON.stringify(scan));
+  }
+
+  async getDependencyDismissals(
+    repo: RepoRef,
+  ): Promise<Record<string, DependencyDismissal>> {
+    return (
+      parse<Record<string, DependencyDismissal>>(
+        await this.#db.get(keys.repoDependencyDismissals(repo)),
+      )?.value ?? {}
+    );
+  }
+
+  // Sets aside an alert (`dismissal` null puts it back). `keep` names the
+  // keys still alerting: dismissals of alerts gone since are dropped, so
+  // the value never fills with old ones.
+  async setDependencyDismissal(
+    repo: RepoRef,
+    key: string,
+    dismissal: DependencyDismissal | null,
+    keep: ReadonlySet<string>,
+  ): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const valueKey = keys.repoDependencyDismissals(repo);
+      const current = parse<Record<string, DependencyDismissal>>(
+        await this.#db.get(valueKey),
+      );
+      const next: Record<string, DependencyDismissal> = {};
+      for (const [each, entry] of Object.entries(current?.value ?? {}))
+        if (each !== key && keep.has(each)) next[each] = entry;
+      if (dismissal !== null) {
+        if (Object.keys(next).length >= MAX_DEPENDENCY_DISMISSALS)
+          throw new HttpError(
+            "unprocessable",
+            `at most ${MAX_DEPENDENCY_DISMISSALS} alerts can be dismissed`,
+          );
+        next[key] = dismissal;
+      }
+      const value = JSON.stringify(next);
+      if (dismissal !== null && byteLength(value) > MAX_VALUE_BYTES - 1024)
+        throw new HttpError(
+          "unprocessable",
+          "at most this many alerts can be dismissed with their comments; reopen some first",
+        );
+      await this.#db.put(valueKey, value, writeOptions(current));
+    });
+  }
+
+  async listDependencyScans(): Promise<DependencyScanEntry[]> {
+    return (
+      parse<DependencyScanEntry[]>(await this.#db.get(keys.dependencyScans()))
+        ?.value ?? []
+    );
+  }
+
+  // Keeps a repository on the daily rescan list with its last scan time
+  // (`scannedAt` null takes it off), clearing a push's mark. Past the
+  // limit, in entries or bytes, a new one is left off: it is scanned when
+  // a writer asks.
+  async indexDependencyScan(
+    repo: RepoRef,
+    scannedAt: string | null,
+  ): Promise<void> {
+    await this.#changeDependencyScans(repo, () =>
+      scannedAt === null
+        ? null
+        : {
+            owner: repo.owner,
+            name: repo.name,
+            generation: repo.generation,
+            scannedAt,
+          },
+    );
+  }
+
+  // Marks a repository whose default branch moved, for the scheduled
+  // handler to scan (src/security/dependencies.ts).
+  async markDependencyScanDue(repo: RepoRef): Promise<void> {
+    await this.#changeDependencyScans(repo, (entry) => ({
+      owner: repo.owner,
+      name: repo.name,
+      generation: repo.generation,
+      scannedAt: entry?.scannedAt ?? new Date(0).toISOString(),
+      pushed: true,
+    }));
+  }
+
+  async #changeDependencyScans(
+    repo: RepoRef,
+    change: (
+      entry: DependencyScanEntry | undefined,
+    ) => DependencyScanEntry | null,
+  ): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const key = keys.dependencyScans();
+      const current = parse<DependencyScanEntry[]>(await this.#db.get(key));
+      const entries = current?.value ?? [];
+      const entry = entries.find((each) => each.generation === repo.generation);
+      const others = entries.filter((each) => each !== entry);
+      const changed = change(entry);
+      if (changed === null && entry === undefined) return;
+      if (
+        changed !== null &&
+        entry === undefined &&
+        others.length >= MAX_DEPENDENCY_SCANNED_REPOS
+      )
+        return;
+      const next = changed === null ? others : [...others, changed];
+      const value = JSON.stringify(next);
+      if (
+        changed !== null &&
+        entry === undefined &&
+        byteLength(value) > MAX_VALUE_BYTES - 1024
+      )
+        return;
+      await this.#db.put(key, value, writeOptions(current));
     });
   }
 

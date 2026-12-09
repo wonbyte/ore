@@ -57,6 +57,7 @@ import * as releases from "./releases";
 import * as suggestions from "./suggestions";
 import type { RouteParams } from "./router";
 import * as replies from "./replies";
+import * as dependencyAlerts from "./dependencyalerts";
 import * as secretScanning from "./secretscanning";
 import * as sshkeys from "./sshkeys";
 import * as passkeys from "./passkeys";
@@ -169,7 +170,9 @@ export type FormError =
   | "secret-found"
   // With the finding's fingerprint, for the Security page's allow form.
   | `secret-found-${string}`
-  | "too-many-allowed";
+  | "too-many-allowed"
+  | "too-many-dismissed"
+  | "alert-gone";
 
 // A commit ore would make that adds a credential (refuseSecrets in
 // src/api/secretscanning.ts): its first finding's fingerprint goes back
@@ -1133,6 +1136,43 @@ export const setSecretScanning = formRoute({
   back: securityPath,
   done: (params, _answer, form) =>
     `${securityPath(params)}?done=${form?.get("enabled") === "true" ? "on" : "off"}`,
+});
+
+// POST /<owner>/<name>/security/dependencies/scan: scan the lockfile
+// now (writers).
+export const scanDependencies = formRoute({
+  handler: dependencyAlerts.scanDependencyAlerts,
+  body: () => ({}),
+  back: securityPath,
+  done: (params) => `${securityPath(params)}?done=scanned#dependencies`,
+});
+
+// POST /<owner>/<name>/security/dependencies/dismiss: dismiss an alert,
+// saying why (writers).
+export const dismissDependencyAlert = formRoute({
+  handler: dependencyAlerts.dismissDependencyAlert,
+  body: (form) => ({
+    alert: form.get("alert") ?? "",
+    reason: form.get("reason") ?? "",
+    comment: field(form, "comment"),
+  }),
+  back: securityPath,
+  done: (params) => `${securityPath(params)}?done=dismissed#dependencies`,
+  refusal: (status, message) =>
+    status === 404
+      ? "alert-gone"
+      : status === 422 && message.startsWith("at most")
+        ? "too-many-dismissed"
+        : undefined,
+});
+
+// POST /<owner>/<name>/security/dependencies/reopen: reopen a dismissed
+// alert (writers).
+export const reopenDependencyAlert = formRoute({
+  handler: dependencyAlerts.reopenDependencyAlert,
+  body: (form) => ({ alert: form.get("alert") ?? "" }),
+  back: securityPath,
+  done: (params) => `${securityPath(params)}?done=reopened#dependencies`,
 });
 
 function milestonesPath(params: RouteParams): string {

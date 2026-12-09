@@ -75,6 +75,7 @@ import {
   Teams,
   Labels,
   SecretScanning,
+  DependencyAlerts,
   Templates,
   Timeline,
   Explored,
@@ -1466,6 +1467,25 @@ export class RepoSecretScanning extends Query.Service<RepoSecretScanning>()(
       const ore = yield* Ore;
       return ({ owner, name }) =>
         ore.get(`${repoPath(owner, name)}/secret-scanning`, SecretScanning);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A repository's dependency alerts (writers).
+export class RepoDependencyAlerts extends Query.Service<RepoDependencyAlerts>()(
+  "ore/RepoDependencyAlerts",
+  {
+    args: RepoArgs,
+    success: DependencyAlerts,
+    error: ApiError,
+    staleTime: "15 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name }) =>
+        ore.get(`${repoPath(owner, name)}/dependency-alerts`, DependencyAlerts);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

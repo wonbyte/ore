@@ -365,6 +365,10 @@ export function auditText(org: string, entry: AuditEntry): string {
       return `turned off secret scanning for ${repo}`;
     case "repo.secret_scanning_enabled":
       return `turned on secret scanning for ${repo}`;
+    case "repo.dependency_alert_dismissed":
+      return `dismissed the dependency alert ${detail} in ${repo}`;
+    case "repo.dependency_alert_reopened":
+      return `reopened the dependency alert ${detail} in ${repo}`;
     case "repo.deploy_key_added":
       return `added the deploy key ${detail} to ${repo}`;
     case "repo.deploy_key_removed":

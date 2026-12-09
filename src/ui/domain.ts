@@ -708,6 +708,48 @@ export const SecretScanning = Schema.Struct({
   ),
 });
 
+// A repository's dependency alerts (src/api/dependencyalerts.ts).
+export const DependencyAlerts = Schema.Struct({
+  path: Schema.String,
+  scan: Schema.NullOr(
+    Schema.Struct({
+      scannedAt: Schema.String,
+      sha: Schema.String,
+      found: Schema.Boolean,
+      packages: Schema.Number,
+      omitted: Schema.Number,
+      error: Schema.optional(Schema.String),
+    }),
+  ),
+  alerts: Schema.Array(
+    Schema.Struct({
+      key: Schema.String,
+      id: Schema.String,
+      package: Schema.String,
+      version: Schema.String,
+      severity: Schema.Literals([
+        "critical",
+        "high",
+        "moderate",
+        "low",
+        "unknown",
+      ]),
+      summary: Schema.String,
+      fixed: Schema.optional(Schema.String),
+      aliases: Schema.optional(Schema.Array(Schema.String)),
+      dev: Schema.optional(Schema.Boolean),
+      dismissed: Schema.optional(
+        Schema.Struct({
+          by: Schema.String,
+          at: Schema.String,
+          reason: Schema.String,
+          comment: Schema.optional(Schema.String),
+        }),
+      ),
+    }),
+  ),
+});
+
 // A repository's issue and pull request templates (src/api/templates.ts).
 const Template = Schema.Struct({ path: Schema.String, body: Schema.String });
 export const Templates = Schema.Struct({

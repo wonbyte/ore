@@ -2,13 +2,20 @@
 // scanning"), for those who can push. A push that adds a credential is
 // refused with a link here (`?allow=<fingerprint>`), where a writer can
 // allow it, saying why. Admins also revoke allowances and turn scanning
-// off or on (form posts, src/api/forms.ts).
+// off or on (form posts, src/api/forms.ts). Below it, dependency alerts:
+// advisories against the packages package-lock.json pins, which writers
+// dismiss with a reason or scan for again.
 
 import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { CurrentSession, GetRepo, RepoSecretScanning } from "../api";
+import {
+  CurrentSession,
+  GetRepo,
+  RepoDependencyAlerts,
+  RepoSecretScanning,
+} from "../api";
 import { AppRoute } from "../routes";
 import {
   failed,
@@ -24,7 +31,29 @@ const DONE: Record<string, string> = {
   revoked: "Allowance revoked: that finding is refused again.",
   on: "Secret scanning is on.",
   off: "Secret scanning is off.",
+  scanned: "Dependencies scanned.",
+  dismissed: "Alert dismissed.",
+  reopened: "Alert reopened.",
 };
+
+const REASONS: readonly (readonly [string, string])[] = [
+  ["not_used", "The vulnerable code is not used"],
+  ["tolerable", "The risk is tolerable here"],
+  ["no_fix", "No fixed version yet"],
+  ["inaccurate", "The advisory is inaccurate"],
+];
+
+const SEVERITY_LABEL: Record<string, string> = {
+  critical: "Critical",
+  high: "High",
+  moderate: "Moderate",
+  low: "Low",
+  unknown: "Unrated",
+};
+
+function advisoryUrl(id: string): string {
+  return `https://osv.dev/vulnerability/${encodeURIComponent(id)}`;
+}
 
 const FINGERPRINT = /^[0-9a-f]{20}$/;
 const MAX_REASON = 500;
@@ -48,6 +77,10 @@ export const SecurityPage = Html.component({
     },
     scanning: {
       query: RepoSecretScanning,
+      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+    },
+    dependencies: {
+      query: RepoDependencyAlerts,
       args: ({ props }) => ({ owner: props.owner, name: props.name }),
     },
   },
@@ -298,6 +331,198 @@ export const SecurityPage = Html.component({
             ];
           },
         }),
+        h.section
+          .id("dependencies")
+          .class("dependency-alerts")
+          .attr("aria-labelledby", "dependencies-heading")
+          .children(
+            h.h2.id("dependencies-heading").children("Dependency alerts"),
+            AsyncResult.match(h.queries.dependencies, {
+              onInitial: () => loading(h, "dependency alerts"),
+              onFailure: (result) =>
+                failed(h, result, "dependency alerts", here),
+              onSuccess: ({ value }) => {
+                const scan = value.scan;
+                const open = value.alerts.filter(
+                  (alert) => alert.dismissed === undefined,
+                );
+                const dismissed = value.alerts.filter(
+                  (alert) => alert.dismissed !== undefined,
+                );
+                const card = (
+                  alert: (typeof value.alerts)[number],
+                  index: number,
+                ) => {
+                  const slug = `${alert.dismissed === undefined ? "o" : "d"}${index}`;
+                  return h.li.key(alert.key).children(
+                    h.p.class("dependency-alert-head").children(
+                      h.span
+                        .class(`badge severity-${alert.severity}`)
+                        .children(SEVERITY_LABEL[alert.severity] ?? "Unrated"),
+                      " ",
+                      h.code(`${alert.package}@${alert.version}`),
+                      alert.dev === true
+                        ? [" ", h.span.class("badge").children("dev")]
+                        : null,
+                      " · ",
+                      h.a
+                        .attrs({
+                          href: advisoryUrl(alert.id),
+                          rel: "noopener noreferrer external",
+                          target: "_blank",
+                        })
+                        .children(alert.id),
+                    ),
+                    h.p(
+                      alert.summary === ""
+                        ? "No summary was fetched: see the advisory."
+                        : alert.summary,
+                    ),
+                    h.p
+                      .class("muted")
+                      .children(
+                        alert.fixed === undefined
+                          ? "No fixed version is known."
+                          : `Fixed in ${alert.fixed}: upgrade ${alert.package} to it or later.`,
+                        (alert.aliases ?? []).length === 0
+                          ? null
+                          : ` Also known as ${(alert.aliases ?? []).join(", ")}.`,
+                      ),
+                    alert.dismissed === undefined
+                      ? csrf === null
+                        ? null
+                        : h.details.children(
+                            h.summary("Dismiss…"),
+                            writeForm(
+                              h,
+                              `${base}/security/dependencies/dismiss`,
+                              csrf,
+                              h.input.attrs({
+                                type: "hidden",
+                                name: "alert",
+                                value: alert.key,
+                              }),
+                              h.label
+                                .attr("for", `dismiss-reason-${slug}`)
+                                .children("Why"),
+                              h.select
+                                .attrs({
+                                  id: `dismiss-reason-${slug}`,
+                                  name: "reason",
+                                  required: "",
+                                })
+                                .children(
+                                  ...REASONS.map(([reason, label]) =>
+                                    h.option
+                                      .key(reason)
+                                      .attr("value", reason)
+                                      .children(label),
+                                  ),
+                                ),
+                              h.label
+                                .attr("for", `dismiss-comment-${slug}`)
+                                .children("Comment (optional)"),
+                              h.input.attrs({
+                                id: `dismiss-comment-${slug}`,
+                                name: "comment",
+                                maxlength: "280",
+                                autocomplete: "off",
+                              }),
+                              h.button
+                                .attr("type", "submit")
+                                .children("Dismiss alert"),
+                            ),
+                          )
+                      : [
+                          h.p
+                            .class("muted")
+                            .children(
+                              `Dismissed by ${alert.dismissed.by === "" ? "someone" : alert.dismissed.by} on ${alert.dismissed.at.slice(0, 10)}: ${REASONS.find(([reason]) => reason === alert.dismissed?.reason)?.[1] ?? alert.dismissed.reason}.`,
+                              alert.dismissed.comment === undefined
+                                ? null
+                                : ` “${alert.dismissed.comment}”`,
+                            ),
+                          csrf === null
+                            ? null
+                            : writeForm(
+                                h,
+                                `${base}/security/dependencies/reopen`,
+                                csrf,
+                                h.input.attrs({
+                                  type: "hidden",
+                                  name: "alert",
+                                  value: alert.key,
+                                }),
+                                h.button
+                                  .attrs({
+                                    type: "submit",
+                                    "aria-label": `Reopen ${alert.id} in ${alert.package}@${alert.version}`,
+                                  })
+                                  .children("Reopen"),
+                              ),
+                        ],
+                  );
+                };
+                return [
+                  scan?.error !== undefined
+                    ? null
+                    : h.p.children(
+                        scan === null
+                          ? `Not scanned yet. Pushes to the default branch scan ${value.path} against the OSV advisory database, and every scanned repository is checked again daily.`
+                          : !scan.found
+                            ? `No ${value.path} at the head of the default branch, so there is nothing to check. Only npm lockfiles are read for now.`
+                            : `${scan.packages} package${scan.packages === 1 ? "" : "s"} in ${value.path} checked against the OSV advisory database on ${scan.scannedAt.slice(0, 16).replace("T", " ")} UTC.`,
+                      ),
+                  scan?.error === undefined
+                    ? null
+                    : h.p
+                        .class("warning-banner")
+                        .attr("role", "note")
+                        .children(
+                          `The last scan, on ${scan.scannedAt.slice(0, 16).replace("T", " ")} UTC, failed: ${scan.error}.${value.alerts.length > 0 ? " The alerts below are from the scan before it." : ""}`,
+                        ),
+                  scan === null ||
+                  !scan.found ||
+                  (scan.error !== undefined && value.alerts.length === 0)
+                    ? null
+                    : open.length === 0
+                      ? h.p
+                          .class("muted")
+                          .children(
+                            dismissed.length === 0
+                              ? "No known vulnerabilities."
+                              : "No open alerts.",
+                          )
+                      : h.ul
+                          .class("list dependency-alert-list")
+                          .children(...open.map(card)),
+                  scan !== null && scan.omitted > 0
+                    ? h.p
+                        .class("muted")
+                        .children(
+                          `${scan.omitted} less severe alert${scan.omitted === 1 ? "" : "s"} not shown: fix those above first.`,
+                        )
+                    : null,
+                  dismissed.length === 0
+                    ? null
+                    : h.details.children(
+                        h.summary(`Dismissed (${dismissed.length})`),
+                        h.ul
+                          .class("list dependency-alert-list")
+                          .children(...dismissed.map(card)),
+                      ),
+                  csrf === null
+                    ? null
+                    : writeForm(
+                        h,
+                        `${base}/security/dependencies/scan`,
+                        csrf,
+                        h.button.attr("type", "submit").children("Scan now"),
+                      ),
+                ];
+              },
+            }),
+          ),
       );
     },
   })
@@ -306,5 +531,6 @@ export const SecurityPage = Html.component({
       CurrentSession.layer,
       GetRepo.layer,
       RepoSecretScanning.layer,
+      RepoDependencyAlerts.layer,
     ]),
   );
