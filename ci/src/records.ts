@@ -7,8 +7,18 @@
 // The Workflow instance knows whether a run passed; these records add
 // which step failed, how long each took and what it printed.
 
-import type { CiStepRecord, CiStepStatus } from "../../src/ci/contract";
-import { liveKey, outputKey, outputPinKey } from "./outputs";
+import {
+  MAX_CI_REPORT_BYTES,
+  type CiStepRecord,
+  type CiStepStatus,
+} from "../../src/ci/contract";
+import {
+  liveKey,
+  outputKey,
+  outputPinKey,
+  reportKey,
+  reportPinKey,
+} from "./outputs";
 
 // The slice of R2Bucket this module uses, so tests can pass a fake.
 export interface RecordBucket {
@@ -178,6 +188,20 @@ export async function recordStepEnd(
         JSON.stringify({ etag: head.etag, startedAt: record.startedAt }),
       );
   }
+  // Test reports, likewise pinned, whatever the outcome, if no larger
+  // than the runner packs (the upload URL takes any size).
+  {
+    const head = await bucket.head(reportKey(runId, step));
+    if (
+      head !== null &&
+      head.uploaded.toISOString() >= record.startedAt &&
+      head.size <= MAX_CI_REPORT_BYTES
+    )
+      await bucket.put(
+        reportPinKey(runId, step),
+        JSON.stringify({ etag: head.etag, startedAt: record.startedAt }),
+      );
+  }
   await Promise.all([
     bucket.put(logKey(runId, step), log),
     bucket.put(stepKey(runId, step), JSON.stringify(record)),
@@ -224,8 +248,15 @@ export async function listStepsWithOutputs(
         return (await liveFresh(bucket, runId, step))
           ? { ...step, live: true }
           : step;
-      const output = await currentOutput(bucket, runId, step);
-      return output === null ? step : { ...step, output: { bytes: output } };
+      const [output, report] = await Promise.all([
+        currentOutput(bucket, runId, step),
+        currentReport(bucket, runId, step),
+      ]);
+      return {
+        ...step,
+        ...(output === null ? {} : { output: { bytes: output } }),
+        ...(report === null ? {} : { report: { bytes: report } }),
+      };
     }),
   );
 }
@@ -284,6 +315,54 @@ export async function readStepOutput(
   const etag = await pinnedEtag(bucket, runId, record);
   if (etag === null) return null;
   const object = await bucket.get(outputKey(runId, step));
+  if (object === null) return null;
+  if (object.etag !== etag) {
+    await object.body.cancel();
+    return null;
+  }
+  return { body: object.body, bytes: object.size };
+}
+
+async function reportEtag(
+  bucket: RecordBucket,
+  runId: string,
+  step: CiStepRecord,
+): Promise<string | null> {
+  if (step.status === "running") return null;
+  const pin = await bucket.get(reportPinKey(runId, step.name));
+  if (pin === null) return null;
+  const { etag, startedAt } = JSON.parse(await pin.text()) as {
+    etag: string;
+    startedAt: string;
+  };
+  return startedAt === step.startedAt ? etag : null;
+}
+
+async function currentReport(
+  bucket: RecordBucket,
+  runId: string,
+  step: CiStepRecord,
+): Promise<number | null> {
+  const etag = await reportEtag(bucket, runId, step);
+  if (etag === null) return null;
+  const head = await bucket.head(reportKey(runId, step.name));
+  return head !== null && head.etag === etag ? head.size : null;
+}
+
+// A step's test reports, if it finished in the current attempt and kept
+// some.
+export async function readStepReport(
+  bucket: RecordBucket,
+  runId: string,
+  step: string,
+): Promise<{ body: ReadableStream; bytes: number } | null> {
+  const record = (await listSteps(bucket, runId)).find(
+    (each) => each.name === step,
+  );
+  if (record === undefined) return null;
+  const etag = await reportEtag(bucket, runId, record);
+  if (etag === null) return null;
+  const object = await bucket.get(reportKey(runId, step));
   if (object === null) return null;
   if (object.etag !== etag) {
     await object.body.cancel();

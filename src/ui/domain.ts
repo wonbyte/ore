@@ -158,8 +158,33 @@ export const CiStep = Schema.Struct({
   cacheHit: Schema.optional(Schema.Boolean),
   error: Schema.optional(Schema.String),
   output: Schema.optional(Schema.Struct({ bytes: Schema.Number })),
+  report: Schema.optional(Schema.Struct({ bytes: Schema.Number })),
   live: Schema.optional(Schema.Boolean),
 });
+export const CiTestReport = Schema.Struct({
+  step: Schema.String,
+  files: Schema.Number,
+  tests: Schema.Number,
+  passed: Schema.Number,
+  failures: Schema.Number,
+  errors: Schema.Number,
+  skipped: Schema.Number,
+  timeMs: Schema.Number,
+  failed: Schema.Array(
+    Schema.Struct({
+      suite: Schema.String,
+      name: Schema.String,
+      classname: Schema.optional(Schema.String),
+      file: Schema.optional(Schema.String),
+      kind: Schema.String,
+      message: Schema.optional(Schema.String),
+      detail: Schema.optional(Schema.String),
+    }),
+  ),
+  truncated: Schema.Boolean,
+  unreadable: Schema.Array(Schema.String),
+});
+export type CiTestReport = typeof CiTestReport.Type;
 export const CiRunDetail = Schema.Struct({
   ...CiRun.fields,
   id: Schema.String,

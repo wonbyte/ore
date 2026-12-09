@@ -319,6 +319,11 @@ export function buildRouter(): Router<h.ApiHandler> {
       )
       .add(
         "GET",
+        "/api/repos/:owner/:name/ci/runs/:run/steps/:step/report",
+        ci.getStepReport,
+      )
+      .add(
+        "GET",
         "/api/repos/:owner/:name/environments",
         environments.listEnvironments,
       )

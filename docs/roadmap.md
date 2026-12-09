@@ -124,6 +124,7 @@ ore was built in numbered steps; each row is one shipped piece.
 | 6ct  | GitHub import of labels, milestones, issues, pull requests and comments, under their GitHub numbers               | done  |
 | 6cu  | Dependency alerts: package-lock.json checked against OSV advisories on push and daily, dismissed with a reason    | done  |
 | 6cv  | Organisations that require two-factor sign-in: access held back, membership kept, until it is on                  | done  |
+| 6cw  | CI test reports: JUnit XML from a step, passed or failed, read into counts and failed cases on the run's page     | done  |
 | 6ck  | Static sites: a public repository's branch folder served at `<owner>.wonbyte.dev/<repo>/`                         | done  |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)

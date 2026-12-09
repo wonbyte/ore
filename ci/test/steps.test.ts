@@ -159,12 +159,13 @@ describe("bounded step output", () => {
 
   it("hides the upload URLs from the command's environment", async () => {
     const { spawnSync } = await import("node:child_process");
-    const run = spawnSync("sh", ["-c", boundedCommand("env")], {
+    const run = spawnSync("sh", ["-c", boundedCommand("env; set")], {
       encoding: "utf8",
       env: {
         PATH: process.env["PATH"] ?? "",
         ORE_LIVE_URL: "https://example/live?X-Amz-Signature=abc",
         ORE_OUTPUTS_URL: "https://example/upload?X-Amz-Signature=def",
+        ORE_REPORTS_URL: "https://example/reports?X-Amz-Signature=ghi",
       } as unknown as NodeJS.ProcessEnv,
     });
     expect(run.status).toBe(0);
@@ -177,6 +178,107 @@ describe("bounded step output", () => {
     expect(failed.stdout).toBe("out\nerr\n");
     const multiline = await sh(boundedCommand("echo one\necho two"));
     expect(multiline.stdout).toBe("one\ntwo\n");
+  });
+});
+
+describe("a step's test reports", () => {
+  const run = async (script: string, cwd: string) => {
+    const { spawnSync } = await import("node:child_process");
+    return spawnSync("sh", ["-c", script], {
+      encoding: "utf8",
+      cwd,
+      env: {
+        PATH: process.env["PATH"] ?? "",
+        ORE_REPORTS_URL: "http://127.0.0.1:9/unreachable",
+      } as unknown as NodeJS.ProcessEnv,
+    });
+  };
+
+  it("are packed after the command whatever its outcome, keeping its status", async () => {
+    const { mkdtempSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "ore-reports-"));
+    const none = await run(
+      boundedCommand("exit 4", [], {}, false, 60, ["junit.xml"]),
+      dir,
+    );
+    expect(none.status).toBe(4);
+    expect(none.stdout).toContain("ore: no test reports were written");
+    writeFileSync(join(dir, "junit.xml"), "<testsuite/>");
+    const failed = await run(
+      boundedCommand("echo testing; exit 2", [], {}, false, 60, [
+        "*.xml",
+        "missing.xml",
+      ]),
+      dir,
+    );
+    expect(failed.status).toBe(2);
+    expect(failed.stdout).toContain("testing");
+    // Packed, then the upload fails: said, and the status stands.
+    expect(failed.stdout).toContain(
+      "ore: the step's test reports could not be uploaded",
+    );
+    // Overlapping patterns and a name with a space: each file packed once.
+    writeFileSync(join(dir, "unit tests.xml"), "<testsuite/>");
+    const listed = await run(
+      boundedCommand("true", [], {}, false, 60, ["*.xml", "junit.xml"]).replace(
+        /curl [^\n]*>\/dev\/null/,
+        "tar -tzf /tmp/ore-reports.tar.gz >&2; false",
+      ),
+      dir,
+    );
+    expect(listed.stderr.trim().split("\n").sort()).toEqual([
+      "junit.xml",
+      "unit tests.xml",
+    ]);
+    const passed = await run(
+      boundedCommand("true", [], {}, false, 60, ["junit.xml"]),
+      dir,
+    );
+    expect(passed.status).toBe(0);
+  });
+
+  it("are packed even when the command runs out of time", async () => {
+    const { mkdtempSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "ore-reports-"));
+    const hung = await run(
+      boundedCommand(
+        "echo '<testsuite/>' > junit.xml; sh -c 'sleep 30'",
+        [],
+        {},
+        false,
+        60,
+        ["junit.xml"],
+        1,
+      ),
+      dir,
+    );
+    expect(hung.status).toBe(124);
+    expect(hung.stdout).toContain("ore: the command did not finish within");
+    expect(hung.stdout).toContain(
+      "ore: the step's test reports could not be uploaded",
+    );
+  });
+
+  it("get the upload URL and extra time", () => {
+    const spec = {
+      name: "test",
+      run: "npm test",
+      timeoutMinutes: 5,
+      reports: ["junit.xml"],
+    };
+    const options = runnerOptions(
+      spec,
+      {},
+      undefined,
+      undefined,
+      "https://example/r",
+    );
+    expect(options.env).toMatchObject({ ORE_REPORTS_URL: "https://example/r" });
+    expect(options.config?.commandTimeoutMs).toBe(7 * 60_000);
   });
 });
 
@@ -265,7 +367,9 @@ describe("a matrix step's values", () => {
     });
     expect(options.env).toEqual({ PATH: STEP_PATH });
     expect(options.command.startsWith("export MATRIX_NODE='20'\n")).toBe(true);
-    expect(options.command).toContain("\n( npm test");
+    expect(options.command).toContain(
+      `${btoa("npm test\n")}' | base64 -d > /tmp/ore-step.sh`,
+    );
   });
 });
 
@@ -281,7 +385,7 @@ describe("live output", () => {
     const command = options.command;
     const loop = command.indexOf("while [");
     expect(loop).toBeGreaterThan(-1);
-    expect(loop).toBeLessThan(command.indexOf("( npm test"));
+    expect(loop).toBeLessThan(command.indexOf("sh /tmp/ore-step.sh"));
     // Its own output goes nowhere, so the step never waits on it.
     expect(command).toContain("done ) >/dev/null 2>&1 &");
     expect(command.lastIndexOf("kill $ore_live")).toBeGreaterThan(

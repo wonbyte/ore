@@ -5,7 +5,7 @@
 //
 // Tests steer it through routes of its own under /__test/:
 //   GET  /__test/started            every start request, oldest first
-//   POST /__test/runs/<id>          { status, error?, steps?, logs?, outputs? }
+//   POST /__test/runs/<id>          { status, error?, steps?, logs?, outputs?, reports? }
 //   POST /__test/outage             { down, artifactsName } -> every route
 //                                   touching that repository 503s. Scoped to
 //                                   one repository because the fake is shared
@@ -29,6 +29,8 @@ interface Run {
   logs: Record<string, string>;
   // A step's outputs, as text standing in for the archive.
   outputs?: Record<string, string>;
+  // A step's packed test reports, base64.
+  reports?: Record<string, string>;
   restarts: number;
 }
 
@@ -120,6 +122,17 @@ export class FakeCi {
               "content-length": String(output.length),
             },
           });
+    }
+    if (parts[2] === "steps" && parts[4] === "report") {
+      const report = run.reports?.[parts[3] ?? ""];
+      if (report === undefined) return json({ error: "no reports" }, 404);
+      const bytes = Buffer.from(report, "base64");
+      return new Response(bytes, {
+        headers: {
+          "content-type": "application/gzip",
+          "content-length": String(bytes.byteLength),
+        },
+      });
     }
     return json({ error: "no route" }, 404);
   }

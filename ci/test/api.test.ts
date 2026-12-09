@@ -442,6 +442,52 @@ describe("restarting runs", () => {
     );
   });
 
+  it("serves a finished step's test reports, failed or passed", async () => {
+    const { bucket, call, instances } = setup();
+    instances.set(ID, new FakeInstance("complete"));
+    const finish = async (
+      step: string,
+      status: "passed" | "failed",
+      at: string,
+    ) => {
+      await recordStepStart(bucket, ID, step, new Date(at));
+      await recordStepEnd(
+        bucket,
+        ID,
+        step,
+        status,
+        { cacheHit: false, durationMs: 1000, logs: { stdout: "", stderr: "" } },
+        new Date(new Date(at).getTime() + 1000),
+      );
+    };
+    const upload = (step: string, value: string, at: string) => {
+      bucket.objects.set(`runs/${ID}/reports/${step}.tar.gz`, value);
+      bucket.uploaded.set(`runs/${ID}/reports/${step}.tar.gz`, new Date(at));
+    };
+    upload("test", "junit", "2026-12-02T00:00:00.500Z");
+    await finish("test", "failed", "2026-12-02T00:00:00Z");
+    upload("old", "stale", "2026-12-01T00:00:00Z");
+    await finish("old", "passed", "2026-12-02T00:00:00Z");
+    upload("swap", "first", "2026-12-02T00:00:00.500Z");
+    await finish("swap", "passed", "2026-12-02T00:00:00Z");
+    upload("swap", "second", "2026-12-02T00:30:00Z");
+    const view = (await (await call("GET", `/runs/${ID}`)).json()) as {
+      steps: { name: string; report?: { bytes: number } }[];
+    };
+    const reportOf = (name: string) =>
+      view.steps.find((step) => step.name === name)?.report;
+    expect(reportOf("test")).toEqual({ bytes: 5 });
+    expect(reportOf("old")).toBeUndefined();
+    expect(reportOf("swap")).toBeUndefined();
+    const report = await call("GET", `/runs/${ID}/steps/test/report`);
+    expect(report.headers.get("content-type")).toBe("application/gzip");
+    expect(await report.text()).toBe("junit");
+    for (const step of ["old", "swap", "nope"])
+      expect(
+        (await call("GET", `/runs/${ID}/steps/${step}/report`)).status,
+      ).toBe(404);
+  });
+
   it("serves a running step's output so far, from this run of it", async () => {
     const { bucket, call, instances } = setup();
     instances.set(ID, new FakeInstance("running"));
@@ -584,6 +630,10 @@ describe("restarting runs", () => {
       { ...step, outputs: [".*"] },
       { ...step, outputs: ["a/..*"] },
       { ...step, outputs: ["dist"], secrets: ["TOKEN"] },
+      { ...step, reports: ["junit.xml"], secrets: ["TOKEN"] },
+      { ...step, reports: [] },
+      { ...step, reports: ["../junit.xml"] },
+      { ...step, reports: "junit.xml" },
       { ...step, env: { PATH: "/evil" } },
       { ...step, env: { MATRIX_V: 1 } },
       { ...step, env: ["MATRIX_V"] },

@@ -15,6 +15,8 @@
 //                                         marked x-ore-live: true)
 //   GET  /runs/:id/steps/:step/output  -> application/gzip (the step's
 //                                         outputs, once it passed)
+//   GET  /runs/:id/steps/:step/report  -> application/gzip (the step's
+//                                         test reports, passed or failed)
 //   POST /runs/:id/restart             -> CiStartResponse; 409 while the run
 //                                         is queued or running
 
@@ -47,6 +49,11 @@ export interface CiStepSpec {
   // (ci/src/outputs.ts). Never with `cache` (a cache hit runs nothing) or
   // `secrets` (readers of the repository download outputs, unredacted).
   readonly outputs?: readonly string[];
+  // Paths (shell globs with "*") of JUnit XML test reports, packed into one
+  // .tar.gz once the step's command ends, whether it passed or failed;
+  // ore reads them into a summary of the tests (src/ci/junit.ts). Never
+  // with `secrets`, for the reason outputs are not.
+  readonly reports?: readonly string[];
   // Environment variables the step's command runs with: a matrix step's
   // values (MATRIX_<KEY>, src/ci/matrix.ts).
   readonly env?: Readonly<Record<string, string>>;
@@ -128,6 +135,8 @@ export interface CiStepRecord {
   readonly error?: string;
   // The step's outputs, when it passed with some kept.
   readonly output?: { readonly bytes: number };
+  // The step's test reports, when it finished with some kept.
+  readonly report?: { readonly bytes: number };
   // A running step with output so far (the log route serves it).
   readonly live?: boolean;
 }
@@ -155,6 +164,7 @@ export const MAX_CI_RUN_CHARS = 8 * 1024;
 export const MAX_CI_CACHE_PATHS = 10;
 export const MAX_CI_TIMEOUT_MINUTES = 60;
 export const MAX_CI_OUTPUT_PATHS = 10;
+export const MAX_CI_REPORT_PATHS = 10;
 
 // A step's env: matrix values (MATRIX_<KEY>) and the run's inputs
 // (INPUT_<NAME>), of characters the shell takes literally inside single
@@ -170,6 +180,10 @@ export const MAX_CI_INPUTS = 5;
 export const MAX_CI_ENV_ENTRIES = MAX_CI_MATRIX_KEYS + MAX_CI_INPUTS;
 // The largest packed outputs one step keeps.
 export const MAX_CI_OUTPUT_BYTES = 250 * 1024 * 1024;
+// The largest packed test reports one step keeps, and the most ore reads
+// out of them once unpacked.
+export const MAX_CI_REPORT_BYTES = 2 * 1024 * 1024;
+export const MAX_CI_REPORT_UNPACKED_BYTES = 16 * 1024 * 1024;
 
 // An output path: relative, inside the repository, of characters the shell
 // takes literally except "*", which globs.
