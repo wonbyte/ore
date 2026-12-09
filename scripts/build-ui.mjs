@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Builds the web UI's browser bundle (npm run build:ui) unless the bundle
-// already on disk was built from the same inputs.
+// Builds the web UI's browser bundle and its minified stylesheet
+// (npm run build:ui) unless those on disk were built from the same inputs.
 //
 //   node scripts/build-ui.mjs           # build when an input changed
 //   node scripts/build-ui.mjs --force   # always build
@@ -30,6 +30,9 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const bundle = join(root, "public", "ui", "client.js");
+// The stylesheet's source is ui/style.css; browsers get it minified.
+const styleSource = join(root, "ui", "style.css");
+const style = join(root, "public", "ui", "style.css");
 const stamp = join(root, "node_modules", ".cache", "ore-ui-build.hash");
 const DIRS = ["ui", "src"];
 // tsconfig.json: ui/tsconfig.json extends it, and Vite compiles with it.
@@ -86,6 +89,7 @@ async function main() {
     !force &&
     existsSync(bundle) &&
     existsSync(join(root, "public", "ui", "chunks")) &&
+    existsSync(style) &&
     (await stored()) === want
   ) {
     console.log("build-ui: up to date");
@@ -106,6 +110,18 @@ async function main() {
   );
   if (built.error) throw built.error;
   if (built.status !== 0) process.exit(built.status ?? 1);
+  // Comments and white space out; nothing else changes (no targets, so
+  // modern syntax such as color-mix() and nesting stays as written).
+  const { transform } = await import("lightningcss");
+  const minified = transform({
+    filename: "style.css",
+    code: await readFile(styleSource),
+    minify: true,
+  });
+  for (const warning of minified.warnings)
+    console.warn(`build-ui: ui/style.css: ${warning.message}`);
+  await writeFile(`${style}.tmp`, minified.code);
+  await rename(`${style}.tmp`, style);
   // The inputs as they were when the build started: an edit made during
   // it rebuilds next time.
   await mkdir(join(root, "node_modules", ".cache"), { recursive: true });
