@@ -30,19 +30,25 @@ const catalog = new Catalog(new StrataClient(env.STRATADB, env.STRATADB_TOKEN));
 const logger = requestLogger("test");
 
 // Runs the scheduled handler's minute, a day ahead, until it has scanned
-// this repository: other tests' repositories share the rescan list.
+// this repository afresh. Other tests' repositories share the rescan
+// list, so they are taken off it first, and this one is made due as if
+// its last scan were long ago (a push mark would only reuse that scan).
 async function rescanUntil(owner: string, name: string): Promise<void> {
-  const before = await catalog.getRepo(owner, name);
-  if (before === null) throw new Error("no such repository");
-  const was = (await catalog.getDependencyScan(before))?.scannedAt;
-  for (let minute = 1; minute <= 40; minute += 1) {
+  const repo = await catalog.getRepo(owner, name);
+  if (repo === null) throw new Error("no such repository");
+  for (const entry of await catalog.listDependencyScans())
+    if (entry.generation !== repo.generation)
+      await catalog.indexDependencyScan(entry, null);
+  await catalog.indexDependencyScan(repo, new Date(0).toISOString());
+  const was = (await catalog.getDependencyScan(repo))?.scannedAt;
+  for (let minute = 1; minute <= 20; minute += 1) {
     await rescanDependencies(
       env,
       catalog,
       logger,
       new Date(Date.now() + RESCAN_AFTER_MS + minute * 60_000),
     );
-    if ((await catalog.getDependencyScan(before))?.scannedAt !== was) return;
+    if ((await catalog.getDependencyScan(repo))?.scannedAt !== was) return;
   }
   throw new Error("the rescan never reached the repository");
 }
