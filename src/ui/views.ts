@@ -369,6 +369,7 @@ const FORM_ERRORS: Record<string, string> = {
   "too-large": "That is too long or too big.",
   "cannot-merge":
     "This cannot merge now: see what blocks it, or reload the page if the branch moved.",
+  "bisect-running": "A bisect is already running here: stop it first.",
   "update-conflict":
     "The base branch cannot be merged in: files changed on both branches, or the branch moved. Merge them locally.",
   "files-changed":

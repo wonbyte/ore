@@ -159,7 +159,12 @@ export async function tipRuns(
   refs: readonly UpstreamRef[],
 ): Promise<Map<string, { id: string | null; status: string; error?: string }>> {
   const runs = (await context.catalog.listCiRuns(repo)).filter(
-    (run) => run.trigger !== "mirror" && run.trigger !== "schedule",
+    // A bisect's run tests an old commit without the steps that hold
+    // credentials: never the branch's own status.
+    (run) =>
+      run.trigger !== "mirror" &&
+      run.trigger !== "schedule" &&
+      run.trigger !== "bisect",
   );
   const chosen = new Map<string, (typeof runs)[number]>();
   for (const ref of refs) {

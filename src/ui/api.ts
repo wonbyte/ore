@@ -43,6 +43,7 @@ import {
   Mirror,
   CiRunDetail,
   CiTestReport,
+  CiBisects,
   CiInputs,
   CiRuns,
   Deployments,
@@ -691,6 +692,25 @@ export class ListCiRuns extends Query.Service<ListCiRuns>()("ore/ListCiRuns", {
       const ore = yield* Ore;
       return ({ owner, name }) =>
         ore.get(`${repoPath(owner, name)}/ci/runs`, CiRuns);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A repository's CI bisects, newest first.
+export class ListCiBisects extends Query.Service<ListCiBisects>()(
+  "ore/ListCiBisects",
+  {
+    args: RepoArgs,
+    success: CiBisects,
+    error: ApiError,
+    staleTime: "5 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ owner, name }) =>
+        ore.get(`${repoPath(owner, name)}/ci/bisects`, CiBisects);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

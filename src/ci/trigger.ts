@@ -197,7 +197,8 @@ export async function startRun(
   let steps =
     run.trigger === "queue" ||
     run.trigger === "schedule" ||
-    run.trigger === "preview"
+    run.trigger === "preview" ||
+    run.trigger === "bisect"
       ? queueSteps(forRef)
       : forRef;
   if (steps.length === 0) return { kind: "no_steps" };

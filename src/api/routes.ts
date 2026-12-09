@@ -2,6 +2,7 @@
 // src/index.ts) because they share the "/<owner>/<repo>" shape.
 
 import * as automerge from "./automerge";
+import * as bisect from "./bisect";
 import * as preview from "./preview";
 import * as queue from "./queue";
 import * as ci from "./ci";
@@ -306,6 +307,13 @@ export function buildRouter(): Router<h.ApiHandler> {
       .add("GET", "/api/repos/:owner/:name/ci/runs", ci.listRuns)
       .add("POST", "/api/repos/:owner/:name/ci/runs", ci.startRunForRef)
       .add("GET", "/api/repos/:owner/:name/ci/inputs", ci.pipelineInputs)
+      .add("GET", "/api/repos/:owner/:name/ci/bisects", bisect.listBisects)
+      .add("POST", "/api/repos/:owner/:name/ci/bisects", bisect.startBisect)
+      .add(
+        "POST",
+        "/api/repos/:owner/:name/ci/bisects/:id/stop",
+        bisect.stopBisect,
+      )
       .add("GET", "/api/repos/:owner/:name/ci/runs/:run", ci.getRun)
       .add("POST", "/api/repos/:owner/:name/ci/runs/:run/rerun", ci.rerun)
       .add(
@@ -1015,6 +1023,8 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/:owner/:name/mirror", forms.setMirror)
     .add("POST", "/:owner/:name/mirror/remove", forms.removeMirror)
     .add("POST", "/:owner/:name/ci", forms.startRun)
+    .add("POST", "/:owner/:name/ci/bisects", forms.startBisect)
+    .add("POST", "/:owner/:name/ci/bisects/:id/stop", forms.stopBisect)
     .add("POST", "/:owner/:name/environments", forms.setEnvironment)
     .add(
       "POST",

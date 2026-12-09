@@ -41,6 +41,7 @@ import { LOCKED_REASON } from "./locks";
 import * as reactions from "./reactions";
 import * as issues from "./issues";
 import * as automerge from "./automerge";
+import * as bisect from "./bisect";
 import * as preview from "./preview";
 import * as pulls from "./pulls";
 import * as refs from "./refs";
@@ -86,6 +87,7 @@ export type FormError =
   | "too-large"
   | "cannot-merge"
   | "update-conflict"
+  | "bisect-running"
   | "files-changed"
   | "branch-kept"
   | "pull-exists"
@@ -764,6 +766,30 @@ function ciRefusal(status: number): FormError | undefined {
 // The API's refusals of the inputs a run was started with (src/api/ci.ts
 // inputsParam, src/ci/inputs.ts resolveInputs, src/ci/trigger.ts).
 const CI_INPUTS_REFUSAL = /^(inputs |input "|the pipeline has no input )/;
+
+// POST /<owner>/<name>/ci/bisects: find the commit that broke a branch's
+// pipeline between a good commit and the tip (or a bad commit).
+export const startBisect = formRoute({
+  handler: bisect.startBisect,
+  body: (form) => ({
+    good: (form.get("good") ?? "").trim(),
+    ...(form.get("bad")?.trim() ? { bad: form.get("bad")!.trim() } : {}),
+    ...(form.get("branch")?.trim()
+      ? { branch: form.get("branch")!.trim() }
+      : {}),
+  }),
+  back: (params) => `${ciPath(params)}/bisect`,
+  done: (params) => `${ciPath(params)}/bisect`,
+  refusal: (status) => (status === 409 ? "bisect-running" : undefined),
+});
+
+// POST /<owner>/<name>/ci/bisects/<id>/stop.
+export const stopBisect = formRoute({
+  handler: bisect.stopBisect,
+  body: () => ({}),
+  back: (params) => `${ciPath(params)}/bisect`,
+  done: (params) => `${ciPath(params)}/bisect`,
+});
 
 // POST /<owner>/<name>/ci: run the pipeline at a branch's or tag's tip
 // (or find the run its commit already has).

@@ -41,6 +41,7 @@ import {
   type OwnerRecord,
   type CiRunRecord,
   type CiSecretIndex,
+  type BisectRecord,
   type DeploymentRecord,
   type EnvironmentConfig,
   type EnvironmentIndex,
@@ -63,6 +64,7 @@ import {
   type MirrorConfig,
   MAX_CI_SECRETS,
   MAX_DEPLOYMENT_HISTORY_BYTES,
+  MAX_BISECT_RECORDS,
   MAX_DEPLOYMENT_RECORDS,
   MAX_ENVIRONMENT_SECRETS,
   MAX_ENVIRONMENTS,
@@ -2533,6 +2535,39 @@ export class Catalog {
         ],
       );
       return true;
+    });
+  }
+
+  // ---- CI bisects -----------------------------------------------------------
+
+  async listBisects(repo: RepoRef): Promise<BisectRecord[]> {
+    return (
+      parse<BisectRecord[]>(await this.#db.get(keys.repoBisects(repo)))
+        ?.value ?? []
+    );
+  }
+
+  // Changes the repository's bisects (newest first): `change` returns the
+  // next list, or null to leave it. Finished bisects drop their commit
+  // lists; the list keeps MAX_BISECT_RECORDS.
+  async updateBisects(
+    repo: RepoRef,
+    change: (current: readonly BisectRecord[]) => BisectRecord[] | null,
+  ): Promise<BisectRecord[]> {
+    return withRetry(RETRIES, async () => {
+      const key = keys.repoBisects(repo);
+      const current = parse<BisectRecord[]>(await this.#db.get(key));
+      const changed = change(current?.value ?? []);
+      if (changed === null) return current?.value ?? [];
+      const next = changed
+        .slice(0, MAX_BISECT_RECORDS)
+        .map((entry) =>
+          entry.state === "running" ? entry : { ...entry, commits: [] },
+        );
+      if (byteLength(JSON.stringify(next)) > MAX_VALUE_BYTES)
+        throw new HttpError("unprocessable", "the bisect is too large to keep");
+      await this.#db.put(key, JSON.stringify(next), writeOptions(current));
+      return next;
     });
   }
 

@@ -12,6 +12,7 @@ import {
   GetCiInputs,
   GetCiRun,
   GetCiTestReport,
+  ListCiBisects,
   GetRepo,
   ListBranches,
   ListCiRuns,
@@ -189,6 +190,13 @@ export const CiRunsPage = Html.component({
               }),
             )
             .children("Environments and deployments"),
+          " · ",
+          h.a
+            .attr(
+              "href",
+              AppRoute.CiBisect.href({ params: { owner, name }, search: {} }),
+            )
+            .children("Bisect a failure"),
         ),
         session === null || !canWrite(h.queries.session, h.queries.repo)
           ? null
@@ -639,3 +647,199 @@ export const CiTestsPage = Html.component({
     },
   })
   .pipe(Component.provide([GetRepo.layer, GetCiTestReport.layer]));
+
+function commitLink<Msg>(
+  h: Html.H<Msg>,
+  owner: string,
+  name: string,
+  sha: string,
+) {
+  return h.a
+    .attr("href", AppRoute.Commit.href({ params: { owner, name, sha } }))
+    .children(h.code(sha.slice(0, 7)));
+}
+
+// CI bisects: which commit broke a branch's pipeline. Writers name a good
+// commit (and a bad one, or the branch's tip); ore runs the middle commit
+// and halves until one is left.
+export const CiBisectPage = Html.component({
+  name: "CiBisectPage",
+  props: Props,
+  model: Schema.Null,
+  message: Schema.Never,
+  queries: {
+    session: { query: CurrentSession, args: () => ({}) },
+    repo: {
+      query: GetRepo,
+      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+    },
+    bisects: {
+      query: ListCiBisects,
+      args: ({ props }) => ({ owner: props.owner, name: props.name }),
+    },
+  },
+})
+  .make({
+    init: () => null,
+    update: () => null,
+    head: ({ props }) => [Head.title(`Bisect · ${props.owner}/${props.name}`)],
+    view: (h) => {
+      const { owner, name } = h.props;
+      const here = AppRoute.CiBisect.href({
+        params: { owner, name },
+        search: {},
+      });
+      const base = `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
+      const session = AsyncResult.isSuccess(h.queries.session)
+        ? h.queries.session.value
+        : null;
+      const writer =
+        session !== null && canWrite(h.queries.session, h.queries.repo);
+      return h.section(
+        repoHeader(h, owner, name, "ci", h.queries.repo),
+        formError(h, h.props.error),
+        h.h2("Bisect a failure"),
+        h.p
+          .class("muted")
+          .children(
+            "Find the first commit on a branch whose CI run fails: ore runs the commit halfway between a good one and a bad one, keeps the half the result points to, and repeats. Steps that hold credentials are left out.",
+          ),
+        !writer || session === null
+          ? null
+          : writeForm(
+              h,
+              `${base}/ci/bisects`,
+              session.csrf,
+              h.label.children(
+                "Good commit ",
+                h.input.attrs({
+                  name: "good",
+                  required: "required",
+                  pattern: "[0-9a-f]{40}",
+                  placeholder: "full commit id whose run passed",
+                  size: "42",
+                }),
+              ),
+              h.label.children(
+                "Bad commit ",
+                h.input.attrs({
+                  name: "bad",
+                  pattern: "[0-9a-f]{40}",
+                  placeholder: "the branch's tip",
+                  size: "42",
+                }),
+              ),
+              h.label.children(
+                "Branch ",
+                h.input.attrs({
+                  name: "branch",
+                  placeholder: "the default branch",
+                }),
+              ),
+              h.button
+                .class("primary")
+                .attr("type", "submit")
+                .children("Start bisecting"),
+            ),
+        AsyncResult.match(h.queries.bisects, {
+          onInitial: () => loading(h, "bisects"),
+          onFailure: (result) => failed(h, result, "bisects", here),
+          onSuccess: ({ value }) =>
+            value.bisects.length === 0
+              ? h.p.class("muted").children("No bisects yet.")
+              : h.ol.class("list").children(
+                  ...value.bisects.map((bisect) =>
+                    h.li.key(bisect.id).children(
+                      ciBadge(
+                        h,
+                        bisect.state === "found"
+                          ? "failed"
+                          : bisect.state === "running"
+                            ? "running"
+                            : "cancelled",
+                      ),
+                      " ",
+                      h.strong(bisect.branch),
+                      " ",
+                      commitLink(h, owner, name, bisect.good),
+                      "..",
+                      commitLink(h, owner, name, bisect.bad),
+                      h.span
+                        .class("muted")
+                        .children(` · by ${bisect.by} · ${when(bisect.at)}`),
+                      bisect.state === "found" && bisect.culprit !== undefined
+                        ? h.p.children(
+                            "First failing commit: ",
+                            commitLink(h, owner, name, bisect.culprit),
+                          )
+                        : null,
+                      bisect.state === "running"
+                        ? h.p
+                            .class("muted")
+                            .children(
+                              `${bisect.remaining ?? 0} commits suspected, at most ${bisect.stepsLeft ?? 0} more runs.`,
+                              bisect.probe === undefined
+                                ? ""
+                                : ` Testing ${bisect.probe.sha.slice(0, 7)}.`,
+                            )
+                        : null,
+                      bisect.reason === undefined
+                        ? null
+                        : h.p.class("muted").children(bisect.reason),
+                      bisect.tried.length === 0
+                        ? null
+                        : h.ul.children(
+                            ...bisect.tried.map((tried) =>
+                              h.li.key(tried.sha).children(
+                                ciBadge(h, tried.passed ? "passed" : "failed"),
+                                " ",
+                                tried.run === null
+                                  ? h.code(tried.sha.slice(0, 7))
+                                  : h.a
+                                      .attr(
+                                        "href",
+                                        AppRoute.CiRun.href({
+                                          params: {
+                                            owner,
+                                            name,
+                                            run: tried.run,
+                                          },
+                                          search: {},
+                                        }),
+                                      )
+                                      .children(h.code(tried.sha.slice(0, 7))),
+                              ),
+                            ),
+                          ),
+                      bisect.state !== "running" || !writer || session === null
+                        ? null
+                        : writeForm(
+                            h,
+                            `${base}/ci/bisects/${encodeURIComponent(bisect.id)}/stop`,
+                            session.csrf,
+                            h.button.attr("type", "submit").children("Stop"),
+                          ),
+                    ),
+                  ),
+                ),
+        }),
+        h.p(
+          h.a.attr("href", here).children("Refresh"),
+          " · ",
+          h.a
+            .attr(
+              "href",
+              AppRoute.CiRuns.href({ params: { owner, name }, search: {} }),
+            )
+            .children("All runs"),
+        ),
+      );
+    },
+  })
+  .pipe(
+    Component.provide([
+      CurrentSession.layer,
+      GetRepo.layer,
+      ListCiBisects.layer,
+    ]),
+  );

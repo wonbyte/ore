@@ -8,6 +8,7 @@
 // minute's sweep (which still catches anything this misses).
 
 import { WorkerEntrypoint } from "cloudflare:workers";
+import { advanceBisects } from "../api/bisect";
 import { ORE_CI } from "../api/checks";
 import { Catalog } from "../catalog/catalog";
 import { StrataClient } from "../catalog/stratadb";
@@ -69,6 +70,20 @@ export async function reportRunFinished(
   // A scheduled run tests a commit its push already checked, without the
   // steps that hold credentials: it must not overwrite that commit's
   // ore/ci check (a nightly pass turning a failed deploy green).
+  // A bisect's run moves the bisect on, and like a scheduled one leaves
+  // the commit's ore/ci check alone.
+  if (recorded.trigger === "bisect") {
+    try {
+      await advanceBisects({ env, catalog, logger }, repo);
+    } catch (error) {
+      logger.error("ci.bisect_not_advanced", {
+        owner: repo.owner,
+        repo: repo.name,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+    return true;
+  }
   if (recorded.trigger === "schedule") {
     logger.info("ci.run_finished", {
       owner: repo.owner,
@@ -107,6 +122,21 @@ export async function reportRunFinished(
   await env.REPO_OBJECT.getByName(repo.artifactsName).enqueuePushEvents([
     event,
   ]);
+  // A bisect may be waiting on this run (one it reused).
+  try {
+    if (
+      (await catalog.listBisects(repo)).some(
+        (entry) => entry.state === "running" && entry.probe?.run === run.id,
+      )
+    )
+      await advanceBisects({ env, catalog, logger }, repo);
+  } catch (error) {
+    logger.error("ci.bisect_not_advanced", {
+      owner: repo.owner,
+      repo: repo.name,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
   logger.info("ci.run_finished", {
     owner: repo.owner,
     repo: repo.name,
