@@ -344,6 +344,24 @@ admin-scoped personal access token:
 While both remotes deploy, a commit reaching both deploys twice; both
 deploys are of the same commit, so the second changes nothing.
 
+### The demo repositories
+
+ember and stratadb are public on ore beside ore itself
+(`git.wonbyte.dev/greg/ember`, `/greg/stratadb`), so anyone can browse
+them there without an account. GitHub stays where their commits land:
+the "demo repositories" workflow (`.github/workflows/demo-repos.yml`,
+hourly and by hand) imports a repository that is not on ore yet (public,
+with GitHub's description and its issues and pull requests, copied once),
+makes it public if it is not, and pushes GitHub's default branch and tags
+to it, never forced (`scripts/demo-repos.mjs`). It mints a one-day token
+for `greg` with the operator token and revokes it at the end; nothing is
+stored in ember or stratadb. To add a repository, add it to the
+workflow's matrix; to start a sync now:
+
+```sh
+gh api -X POST repos/wonbyte/ore/actions/workflows/demo-repos.yml/dispatches -f ref=main
+```
+
 ## Code layout
 
 | File                                                                   | Purpose                                                        |
