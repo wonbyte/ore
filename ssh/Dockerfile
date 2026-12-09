@@ -2,7 +2,7 @@
 # run by Cloudflare Containers behind the Worker's connect handler. Base
 # images are pinned by digest so a re-pushed tag cannot change what runs;
 # Dependabot keeps them current.
-FROM docker.io/library/golang:1.24-alpine@sha256:8bee1901f1e530bfb4a7850aa7a479d17ae3a18beb6e09064ed54cfd245b7191 AS build
+FROM docker.io/library/golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -13,7 +13,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags=-s -o /ore-ssh .
 FROM build AS test
 RUN go vet ./... && go test -count=1 ./...
 
-FROM docker.io/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+FROM docker.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 RUN adduser -D -H -s /sbin/nologin ore
 COPY --from=build /ore-ssh /usr/local/bin/ore-ssh
 USER ore
