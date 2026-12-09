@@ -602,6 +602,8 @@ try {
     }
     if (view.tag === "desktop" && (only === null || only.includes("blob")))
       findings.push(...(await checkLines(page, `${base}${all.blob}`)));
+    if (view.tag === "desktop" && (only === null || only.includes("repo")))
+      findings.push(...(await checkKeyboard(page, all)));
     await context.close();
   }
 } finally {
@@ -723,3 +725,80 @@ if (findings.length > 0) {
 console.log(
   `ui-audit: ${chosen.length} pages at ${views.length} views, no findings`,
 );
+
+// Keyboard and screen-reader paths axe cannot see: the skip link, where
+// focus lands after the client moves to another page, and the two dialogs
+// (command palette, keyboard shortcuts) holding focus while open and
+// giving it back when closed.
+async function checkKeyboard(page, all) {
+  const out = [];
+  const active = () =>
+    page.evaluate(() => {
+      const a = document.activeElement;
+      if (a === null || a === document.body) return "body";
+      const text = (a.textContent ?? "").trim().replace(/\s+/g, " ");
+      return `${a.tagName.toLowerCase()}${a.id ? "#" + a.id : ""}${
+        a.className && typeof a.className === "string"
+          ? "." + a.className.trim().split(/\s+/).join(".")
+          : ""
+      }|${text.slice(0, 40)}|${a.closest("dialog[open]")?.id ?? ""}`;
+    });
+
+  // The first Tab stop is a skip link, and following it puts focus on the
+  // main region.
+  await page.goto(`${base}${all.repo}`, { waitUntil: "networkidle" });
+  await page.keyboard.press("Tab");
+  const first = await active();
+  if (!first.startsWith("a") || !first.includes("skip"))
+    out.push(`keyboard: the first Tab stop is ${first}, not a skip link`);
+  else {
+    await page.keyboard.press("Enter");
+    const after = await active();
+    if (!after.startsWith("main"))
+      out.push(`keyboard: the skip link leaves focus on ${after}`);
+  }
+
+  // Moving to another page in the client puts focus on its heading, so a
+  // screen reader reads where the user arrived.
+  await page.goto(`${base}${all.repo}`, { waitUntil: "networkidle" });
+  await page.focus(`nav.tabs a[href$="/issues"]`);
+  await page.keyboard.press("Enter");
+  await page.waitForURL((url) => url.pathname.endsWith("/issues"));
+  await page.waitForTimeout(800);
+  const landed = await active();
+  if (!landed.startsWith("h1") && !landed.startsWith("main"))
+    out.push(`keyboard: after moving to Issues, focus is on ${landed}`);
+
+  // Each dialog holds focus while open and returns it on Escape.
+  for (const [what, open] of [
+    ["command palette", () => page.keyboard.press("Control+k")],
+    ["keyboard shortcuts", () => page.keyboard.press("Shift+Slash")],
+  ]) {
+    await page.goto(`${base}${all.repo}`, { waitUntil: "networkidle" });
+    await page.focus(`nav.tabs a[href$="/issues"]`);
+    const before = await active();
+    await open();
+    await page.waitForTimeout(200);
+    const inside = await active();
+    if (inside.split("|")[2] === "") {
+      out.push(`keyboard: opening the ${what} leaves focus on ${inside}`);
+      continue;
+    }
+    for (let i = 0; i < 25; i++) {
+      await page.keyboard.press("Tab");
+      const now = await active();
+      if (now.split("|")[2] === "") {
+        out.push(`keyboard: Tab leaves the open ${what} for ${now}`);
+        break;
+      }
+    }
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(200);
+    const back = await active();
+    if (back !== before)
+      out.push(
+        `keyboard: closing the ${what} puts focus on ${back}, not ${before}`,
+      );
+  }
+  return out;
+}

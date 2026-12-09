@@ -9,6 +9,7 @@ import { ApiFetch } from "../src/ui/api";
 import { App } from "../src/ui/App";
 import { AppRoute } from "../src/ui/routes";
 import { installBoard } from "./board";
+import { installRouteFocus } from "./focus";
 import { installJoin } from "./join";
 import { installLines } from "./lines";
 import { installPalette } from "./palette";
@@ -37,6 +38,7 @@ if (root !== null && stateNode?.textContent) {
   installLines(root);
   revealActiveTab(root);
   installShortcuts();
+  installRouteFocus();
   installSavedReplies();
   installPalette();
   installPasskeys();
