@@ -315,54 +315,58 @@ export const ReleasePage = Html.component({
                           .attr("type", "submit")
                           .children("Upload"),
                       ),
-                    h.details.class("release-edit").children(
-                      h.summary("Edit release"),
-                      writeForm(
-                        h,
-                        `${base}/edit`,
-                        csrf,
-                        h.label.attr("for", "release-name").children("Name"),
-                        h.input.attrs({
-                          id: "release-name",
-                          name: "name",
-                          maxlength: "100",
-                          value: release.name,
-                        }),
-                        h.label.attr("for", "release-body").children("Notes"),
-                        h.textarea
-                          .attrs({
-                            id: "release-body",
-                            name: "body",
-                            rows: "8",
-                          })
-                          .value(release.body)
-                          .onMount(
-                            RestoreText({ text: release.body }).pipe(
-                              Mount.map(() => Component.noop),
+                    h.details
+                      .class("release-edit")
+                      // A refused save opens it again, where the fix goes.
+                      .attrs(h.props.error === undefined ? {} : { open: "" })
+                      .children(
+                        h.summary("Edit release"),
+                        writeForm(
+                          h,
+                          `${base}/edit`,
+                          csrf,
+                          h.label.attr("for", "release-name").children("Name"),
+                          h.input.attrs({
+                            id: "release-name",
+                            name: "name",
+                            maxlength: "100",
+                            value: release.name,
+                          }),
+                          h.label.attr("for", "release-body").children("Notes"),
+                          h.textarea
+                            .attrs({
+                              id: "release-body",
+                              name: "body",
+                              rows: "8",
+                            })
+                            .value(release.body)
+                            .onMount(
+                              RestoreText({ text: release.body }).pipe(
+                                Mount.map(() => Component.noop),
+                              ),
                             ),
+                          h.label.class("check").children(
+                            h.input.attrs({
+                              type: "checkbox",
+                              name: "draft",
+                              ...(release.draft ? { checked: "" } : {}),
+                            }),
+                            " Draft",
                           ),
-                        h.label.class("check").children(
-                          h.input.attrs({
-                            type: "checkbox",
-                            name: "draft",
-                            ...(release.draft ? { checked: "" } : {}),
-                          }),
-                          " Draft",
+                          h.label.class("check").children(
+                            h.input.attrs({
+                              type: "checkbox",
+                              name: "prerelease",
+                              ...(release.prerelease ? { checked: "" } : {}),
+                            }),
+                            " Prerelease",
+                          ),
+                          h.button
+                            .class("primary")
+                            .attr("type", "submit")
+                            .children("Save"),
                         ),
-                        h.label.class("check").children(
-                          h.input.attrs({
-                            type: "checkbox",
-                            name: "prerelease",
-                            ...(release.prerelease ? { checked: "" } : {}),
-                          }),
-                          " Prerelease",
-                        ),
-                        h.button
-                          .class("primary")
-                          .attr("type", "submit")
-                          .children("Save"),
                       ),
-                    ),
                     // Deleting a release removes its files too: one step
                     // further away than Save.
                     h.details

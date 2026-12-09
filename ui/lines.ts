@@ -31,11 +31,19 @@ export function installLines(root: HTMLElement): void {
 
   const key = () => `${location.pathname}${location.search}${location.hash}`;
 
-  const current = (): LineRange | null =>
-    parseLineRange(decodeURIComponent(location.hash.slice(1)));
+  const current = (): LineRange | null => {
+    try {
+      return parseLineRange(decodeURIComponent(location.hash.slice(1)));
+    } catch {
+      return null; // a malformed escape selects nothing
+    }
+  };
 
   const mark = () => {
     queued = false;
+    // Another page or hash since the last scroll (a link away, a link
+    // back): arriving there scrolls again.
+    if (scrolledFor !== null && scrolledFor !== key()) scrolledFor = null;
     const range = current();
     const wanted = new Set<Element>();
     if (range !== null)
@@ -45,15 +53,8 @@ export function installLines(root: HTMLElement): void {
         wanted.add(line);
       }
     for (const line of document.querySelectorAll(".line.selected"))
-      if (!wanted.has(line))
-        line.classList.remove("selected", "range-start", "range-end");
-    let index = 0;
-    for (const line of wanted) {
-      line.classList.add("selected");
-      line.classList.toggle("range-start", index === 0);
-      line.classList.toggle("range-end", index === wanted.size - 1);
-      index++;
-    }
+      if (!wanted.has(line)) line.classList.remove("selected");
+    for (const line of wanted) line.classList.add("selected");
     const first = wanted.values().next().value;
     if (first === undefined || scrolledFor === key()) return;
     scrolledFor = key();

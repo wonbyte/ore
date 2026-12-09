@@ -128,8 +128,9 @@
 * {
   box-sizing: border-box;
 }
-/* Anchors (#comment-…, #file-…, headings) land below the sticky header
-   instead of under it. */
+/* Anchors (#comment-…, #file-…, a discussion's threads, headings) land
+   below the sticky header instead of under it: the one offset, so no
+   target adds a scroll-margin of its own on top. */
 html {
   scroll-padding-top: 4.5rem;
 }
@@ -1383,6 +1384,7 @@ pre.text {
 /* Task lists (- [ ] and - [x]): the box on its item's first line. */
 .markdown li:has(> input[type="checkbox"]:first-child) {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 0.5em;
   list-style: none;
@@ -1395,6 +1397,11 @@ pre.text {
 .markdown li > input[type="checkbox"]:first-child + * {
   flex: 1;
   min-width: 0;
+}
+/* What follows the item's first line (a nested list) goes under it. */
+.markdown li > input[type="checkbox"]:first-child + * ~ * {
+  flex-basis: 100%;
+  margin-top: 0;
 }
 /* A table written without header text has no header row to show. */
 .markdown thead:not(:has(th:not(:empty))) {
@@ -1583,7 +1590,6 @@ ol.files.diffs > li {
   border-radius: var(--radius);
   background: var(--bg);
   overflow: hidden;
-  scroll-margin-top: 4.5rem;
 }
 ol.files.diffs > li:hover {
   background: var(--bg);
@@ -4087,9 +4093,6 @@ form.write label.category-choice {
   flex-direction: column;
   gap: 1rem;
 }
-.discussion-thread {
-  scroll-margin-top: 5rem;
-}
 .discussion-thread.is-answer > .comment-card {
   border-color: var(--open);
   box-shadow: 0 0 0 1px var(--open);
@@ -4101,9 +4104,6 @@ form.write label.category-choice {
   margin: 0.75rem 0 0 1.5rem;
   padding-left: 1rem;
   border-left: 2px solid var(--line-soft);
-}
-.discussion-reply {
-  scroll-margin-top: 5rem;
 }
 .discussion-reply .comment-card {
   box-shadow: none;
@@ -4367,7 +4367,6 @@ main details.edit-comment > summary:hover {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   overflow: hidden;
-  scroll-margin-top: 4.5rem;
 }
 .gist-file-head {
   display: flex;
@@ -4626,6 +4625,7 @@ table.admin-users tbody tr:last-child td {
     display: block;
     padding-top: 0.5rem;
     text-align: left;
+    white-space: normal;
   }
   table.admin-users td.actions form {
     margin: 0 0.375rem 0 0;
@@ -5223,8 +5223,9 @@ ul.list > li.label-row > details.label-edit > details {
   }
 }
 
-/* A list row's own actions (milestones): one line of buttons. An opened
-   form takes the full width under its own button, which stays put. */
+/* A list row's own actions (milestones): one line of buttons. The first
+   (Edit) opens its form full width under itself, which stays put; a
+   later one (Delete) opens in place. */
 .actions.row-actions {
   align-items: flex-start;
   margin-top: 0.75rem;
@@ -5233,7 +5234,7 @@ ul.list > li.label-row > details.label-edit > details {
 .actions.row-actions > form {
   margin: 0;
 }
-.actions.row-actions > details[open] {
+.actions.row-actions > details[open]:first-child {
   flex-basis: 100%;
 }
 .actions.row-actions > details[open] > form {
