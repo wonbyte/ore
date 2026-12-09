@@ -1998,6 +1998,35 @@ Maven. A file that is not XML is named and skipped. The summary has the
 code's access, and like outputs a step with `reports` cannot have
 `secrets`.
 
+### CI bisect
+
+When a branch's pipeline passed at one commit and fails at a later one,
+a bisect finds the commit that broke it. On the CI page, "Bisect a
+failure" takes the branch, the last good commit and the first bad one
+(any writer, through the form or
+`POST /api/repos/:owner/:name/ci/bisects` with `{ branch, good, bad }`).
+The good commit must be an ancestor of the bad one; ore lists the
+first-parent line from just after good up to bad (at most 500 commits),
+so a merged branch counts as the one merge commit that brought it in.
+
+ore runs the pipeline at the bad commit first (trigger `bisect`, run as
+the branch, without secrets, source control or environment steps, like a
+merge queue run): if that passes, the failure needs the steps a bisect
+leaves out (or was a flake), and the bisect stops saying so. The good
+commit is taken as given. Then it runs the middle commit of what is
+left: a run that passes moves the good end up to it, one that fails
+moves the bad end down, and the next middle commit runs, so 500 commits
+take at most ten runs. When one
+commit is left it is the culprit, shown with the runs that were tried. A
+run that is cancelled or cannot start stops the bisect with the reason,
+and a writer can stop it at any time. Each run's result advances the
+bisect as it finishes, and opening the bisect page advances it too, so a
+lost callback only waits until the next look (an archived repository's
+bisect does not move). One bisect runs per repository at a time, and the
+last ten are kept. A bisect run reports no commit status and is not a
+branch's latest run, until a push or another trigger reuses the same run:
+then it is that run.
+
 ## Mirroring
 
 A repository can copy every push to another git remote, which keeps

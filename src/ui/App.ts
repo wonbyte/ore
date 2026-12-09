@@ -86,7 +86,7 @@ import { SiteSearchPage } from "./pages/SiteSearch";
 import { NotificationsPage } from "./pages/Notifications";
 import { WorkPage } from "./pages/Work";
 import { NewReleasePage, ReleasePage, ReleasesPage } from "./pages/Releases";
-import { CiRunPage, CiRunsPage, CiTestsPage } from "./pages/Ci";
+import { CiBisectPage, CiRunPage, CiRunsPage, CiTestsPage } from "./pages/Ci";
 import { EnvironmentsPage } from "./pages/Environments";
 import { GithubImportPage } from "./pages/GithubImport";
 import { EditPage } from "./pages/Edit";
@@ -565,6 +565,11 @@ export const App = Html.component({
               }),
             CiRun: (r) =>
               CiRunPage(h, {
+                key: AppRoute.printPath(r),
+                props: { ...r.params, error: r.search.error },
+              }),
+            CiBisect: (r) =>
+              CiBisectPage(h, {
                 key: AppRoute.printPath(r),
                 props: { ...r.params, error: r.search.error },
               }),

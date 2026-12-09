@@ -410,6 +410,10 @@ export const AppRoute = Route.union({
     params: repo,
     search: { ...formResult, done: Schema.optional(Schema.String) },
   }),
+  CiBisect: Route.make("/:owner/:name/ci/bisect", {
+    params: repo,
+    search: formResult,
+  }),
   CiRun: Route.make("/:owner/:name/ci/:run", {
     params: { ...repo, run: Schema.String },
     search: formResult,

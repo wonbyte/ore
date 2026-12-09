@@ -371,8 +371,10 @@ export interface CiRunRecord {
   // (src/ci/schedule.ts); `by` is who last pushed that pipeline.
   // "preview": a merge preview of a pull request (src/api/preview.ts),
   // like "queue" a commit no branch holds, run as its base branch.
+  // "bisect": one commit of a CI bisect (src/api/bisect.ts), run as its
+  // branch without the steps that hold credentials.
   readonly trigger:
-    "push" | "api" | "mirror" | "queue" | "schedule" | "preview";
+    "push" | "api" | "mirror" | "queue" | "schedule" | "preview" | "bisect";
   // A run started by hand with inputs other than the defaults: all of the
   // run's inputs (src/ci/inputs.ts).
   readonly inputs?: Readonly<Record<string, string>>;
@@ -1541,6 +1543,43 @@ export const MAX_ENVIRONMENTS = 10;
 export const MAX_ENVIRONMENT_REFS = 10;
 export const MAX_ENVIRONMENT_REVIEWERS = 6;
 export const MAX_ENVIRONMENT_SECRETS = 20;
+// A CI bisect (src/api/bisect.ts): the first commit on a branch's
+// first-parent line between a good and a bad commit whose run fails.
+// `commits` runs oldest first, after `good` and ending at `bad`; the culprit
+// lies in commits (lo, hi], lo -1 standing for `good`. The bad commit
+// runs first: until its run fails (`confirmed`), nothing is narrowed. One
+// runs at a time.
+export interface BisectRecord {
+  readonly id: string;
+  readonly branch: string;
+  readonly good: string;
+  readonly bad: string;
+  readonly by: string;
+  readonly at: string;
+  readonly commits: readonly string[];
+  readonly lo: number;
+  readonly hi: number;
+  // Whether the bad commit's run failed.
+  readonly confirmed?: boolean;
+  // The commit being tested and its run (null when it never got an id).
+  readonly probe?: { readonly sha: string; readonly run: string | null };
+  // Each tested commit's outcome, in the order tested.
+  readonly tried: readonly {
+    readonly sha: string;
+    readonly run: string | null;
+    readonly passed: boolean;
+  }[];
+  readonly state: "running" | "found" | "stopped";
+  readonly culprit?: string;
+  readonly reason?: string;
+  readonly finishedAt?: string;
+}
+
+// The most commits one bisect searches, and the bisects a repository's
+// history keeps (finished ones drop their commit list).
+export const MAX_BISECT_COMMITS = 500;
+export const MAX_BISECT_RECORDS = 10;
+
 export const MAX_DEPLOYMENT_RECORDS = 100;
 // Runs held for approval at once: each is at most 10 entries, so the
 // pending ones (never trimmed) stay under the history's bounds.
@@ -1952,6 +1991,8 @@ export const keys = {
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:environment:${environment}:secret:${secret}`,
   repoDeployments: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:deployments`,
+  repoBisects: (repo: RepoRef) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:bisects`,
   repoMirror: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:mirror`,
   repoNumbers: (repo: RepoRef) =>

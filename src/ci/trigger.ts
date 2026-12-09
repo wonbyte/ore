@@ -197,7 +197,8 @@ export async function startRun(
   let steps =
     run.trigger === "queue" ||
     run.trigger === "schedule" ||
-    run.trigger === "preview"
+    run.trigger === "preview" ||
+    run.trigger === "bisect"
       ? queueSteps(forRef)
       : forRef;
   if (steps.length === 0) return { kind: "no_steps" };
@@ -353,7 +354,9 @@ export async function startRun(
       id: null,
       error: "CI could not be reached; start the run again through the API",
     };
-    await save(record);
+    // A bisect tries again on its next report or read: its attempts
+    // would only crowd the history.
+    if (run.trigger !== "bisect") await save(record);
     await deployed({ error: record.error ?? "" });
     return { kind: "failed", record };
   }

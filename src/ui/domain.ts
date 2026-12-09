@@ -161,6 +161,31 @@ export const CiStep = Schema.Struct({
   report: Schema.optional(Schema.Struct({ bytes: Schema.Number })),
   live: Schema.optional(Schema.Boolean),
 });
+export const CiBisect = Schema.Struct({
+  id: Schema.String,
+  branch: Schema.String,
+  good: Schema.String,
+  bad: Schema.String,
+  by: Schema.String,
+  at: Schema.String,
+  state: Schema.String,
+  culprit: Schema.optional(Schema.String),
+  reason: Schema.optional(Schema.String),
+  probe: Schema.optional(
+    Schema.Struct({ sha: Schema.String, run: Schema.NullOr(Schema.String) }),
+  ),
+  tried: Schema.Array(
+    Schema.Struct({
+      sha: Schema.String,
+      run: Schema.NullOr(Schema.String),
+      passed: Schema.Boolean,
+    }),
+  ),
+  remaining: Schema.optional(Schema.Number),
+  stepsLeft: Schema.optional(Schema.Number),
+});
+export type CiBisect = typeof CiBisect.Type;
+export const CiBisects = Schema.Struct({ bisects: Schema.Array(CiBisect) });
 export const CiTestReport = Schema.Struct({
   step: Schema.String,
   files: Schema.Number,

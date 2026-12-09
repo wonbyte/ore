@@ -41,6 +41,7 @@ import {
   type OwnerRecord,
   type CiRunRecord,
   type CiSecretIndex,
+  type BisectRecord,
   type DeploymentRecord,
   type EnvironmentConfig,
   type EnvironmentIndex,
@@ -63,6 +64,7 @@ import {
   type MirrorConfig,
   MAX_CI_SECRETS,
   MAX_DEPLOYMENT_HISTORY_BYTES,
+  MAX_BISECT_RECORDS,
   MAX_DEPLOYMENT_RECORDS,
   MAX_ENVIRONMENT_SECRETS,
   MAX_ENVIRONMENTS,
@@ -2193,7 +2195,8 @@ export class Catalog {
 
   // Adds a run to the repository's run history, newest first. A run id
   // already in the history (the same commit pushed to another ref, or a
-  // redelivered event) is not added twice. Stale like recordPushes when
+  // redelivered event) is not added twice; one a bisect recorded takes
+  // the new trigger. Stale like recordPushes when
   // the repository is gone or re-created.
   async recordCiRun(
     repo: RepoRef,
@@ -2215,9 +2218,20 @@ export class Catalog {
       )
         return "stale";
       const existing = runs?.value ?? [];
-      if (run.id !== null && existing.some((entry) => entry.id === run.id))
-        return "recorded";
-      const next = trimRuns([run, ...existing]);
+      const same =
+        run.id === null
+          ? -1
+          : existing.findIndex((entry) => entry.id === run.id);
+      // A bisect's run reused by a push (or any other trigger) becomes
+      // that run, so the commit's ore/ci check and tip runs see it.
+      const upgrade =
+        same >= 0 &&
+        existing[same]!.trigger === "bisect" &&
+        run.trigger !== "bisect";
+      if (same >= 0 && !upgrade) return "recorded";
+      const next = upgrade
+        ? existing.map((entry, at) => (at === same ? run : entry))
+        : trimRuns([run, ...existing]);
       await this.#db.commit(
         [
           { key: metaKey, version: meta.version },
@@ -2533,6 +2547,39 @@ export class Catalog {
         ],
       );
       return true;
+    });
+  }
+
+  // ---- CI bisects -----------------------------------------------------------
+
+  async listBisects(repo: RepoRef): Promise<BisectRecord[]> {
+    return (
+      parse<BisectRecord[]>(await this.#db.get(keys.repoBisects(repo)))
+        ?.value ?? []
+    );
+  }
+
+  // Changes the repository's bisects (newest first): `change` returns the
+  // next list, or null to leave it. Finished bisects drop their commit
+  // lists; the list keeps MAX_BISECT_RECORDS.
+  async updateBisects(
+    repo: RepoRef,
+    change: (current: readonly BisectRecord[]) => BisectRecord[] | null,
+  ): Promise<BisectRecord[]> {
+    return withRetry(RETRIES, async () => {
+      const key = keys.repoBisects(repo);
+      const current = parse<BisectRecord[]>(await this.#db.get(key));
+      const changed = change(current?.value ?? []);
+      if (changed === null) return current?.value ?? [];
+      const next = changed
+        .slice(0, MAX_BISECT_RECORDS)
+        .map((entry) =>
+          entry.state === "running" ? entry : { ...entry, commits: [] },
+        );
+      if (byteLength(JSON.stringify(next)) > MAX_VALUE_BYTES)
+        throw new HttpError("unprocessable", "the bisect is too large to keep");
+      await this.#db.put(key, JSON.stringify(next), writeOptions(current));
+      return next;
     });
   }
 
