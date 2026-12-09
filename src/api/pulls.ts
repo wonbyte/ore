@@ -88,6 +88,7 @@ import { checkView, checksView, commitChecks, type CheckState } from "./checks";
 import { closeLinkedIssues } from "./issues";
 import { queueView } from "./queue";
 import { leftQueue } from "./automerge";
+import { previewView, releasePreview } from "./preview";
 import { retargetStacked, stackOf } from "./stack";
 import {
   blockers,
@@ -419,8 +420,9 @@ async function liveViewOf(
     headRepoName(context, pull),
   ]);
   if (pull.state === "merged" || tips.base === null || tips.head === null) {
+    const { preview: _preview, ...rest } = pull;
     return {
-      ...pull,
+      ...rest,
       ...named,
       baseSha: tips.base,
       headSha: tips.head,
@@ -440,7 +442,7 @@ async function liveViewOf(
         : null;
     return { comparison, current, merge };
   });
-  const [ci, mergeQueue, stack] = await Promise.all([
+  const [ci, mergeQueue, stack, preview] = await Promise.all([
     tipRuns(context, repo, [{ name: headRefOf(pull), oid: head }]).then(
       (runs) => runs.get(headRefOf(pull)),
     ),
@@ -448,7 +450,11 @@ async function liveViewOf(
       ? queueView(context.catalog, repo, result.current)
       : null,
     stackOf(context.catalog, repo, result.current),
+    result.current.state === "open"
+      ? previewView(context, repo, result.current, tips)
+      : null,
   ]);
+  const { preview: _preview, ...current } = result.current;
   const review =
     result.current.state === "open"
       ? await reviewSummary(
@@ -468,7 +474,7 @@ async function liveViewOf(
       : // A closed pull request still shows its head's checks.
         { checks: await checksView(context, repo, head, ci?.status ?? null) };
   return {
-    ...result.current,
+    ...current,
     ...named,
     baseSha: base,
     headSha: head,
@@ -479,6 +485,7 @@ async function liveViewOf(
     ...(ci !== undefined ? { ci } : {}),
     ...(mergeQueue !== null ? { mergeQueue } : {}),
     ...(stack !== null ? { stack } : {}),
+    ...(preview !== null ? { preview } : {}),
     ...review,
   };
 }
@@ -1201,7 +1208,8 @@ export const listPulls: ApiHandler = async (context) => {
 
 // A pull request in a list: a fork's head named as it was when opened.
 export function listed(pull: PullRequestRecord) {
-  const { headRepo, ...rest } = pull;
+  // A merge preview is shown live (previewView), not as recorded.
+  const { headRepo, preview: _preview, ...rest } = pull;
   return headRepo === undefined
     ? rest
     : { ...rest, headRepo: `${headRepo.owner}/${headRepo.name}` };
@@ -1432,6 +1440,8 @@ export const updatePull: ApiHandler = async (context) => {
     await emit(context, repo, updated, "auto_merge_disabled", "");
     await leftQueue(context, repo, pull);
   }
+  if (pull.state === "open" && updated.state === "closed")
+    await releasePreview(context, repo, updated);
   return json(await liveView(context, repo, updated));
 };
 
@@ -2063,6 +2073,9 @@ export async function planMerge(
   pull: PullRequestRecord,
   tips: { readonly base: string; readonly head: string },
   input: MergeInput,
+  // false for a merge preview: the commit as it would be made, whatever
+  // blocks the merge itself.
+  gated = true,
 ): Promise<
   | { readonly kind: "planned"; readonly plan: PlannedMerge }
   | { readonly kind: "refused"; readonly response: Response }
@@ -2070,9 +2083,15 @@ export async function planMerge(
   const { method, by, title, message } = input;
   const baseOid = tips.base;
   const headOid = tips.head;
-  const decided = await mergeDecision(context, repo, role, pull, tips);
-  if (decided.kind === "refused") return decided;
-  const { comparison } = decided;
+  let comparison: Compared;
+  if (gated) {
+    const decided = await mergeDecision(context, repo, role, pull, tips);
+    if (decided.kind === "refused") return decided;
+    comparison = decided.comparison;
+  } else
+    comparison = await withArtifacts(context, repo, (artifacts) =>
+      compare(artifacts, baseOid, headOid),
+    );
 
   const now = Math.floor(Date.now() / 1000);
   const planned = await withArtifacts(context, repo, async (artifacts) => {
@@ -2219,6 +2238,7 @@ export async function landMerge(
     }),
   );
   await emit(context, repo, merged, "merged", by);
+  await releasePreview(context, repo, pull);
   await closeLinkedIssues(
     context.env,
     context.catalog,

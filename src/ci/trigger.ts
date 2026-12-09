@@ -195,7 +195,9 @@ export async function startRun(
   // and a scheduled one also leave out the steps that hold credentials.
   const forRef = stepsFor(parsed.config, run.ref);
   const steps =
-    run.trigger === "queue" || run.trigger === "schedule"
+    run.trigger === "queue" ||
+    run.trigger === "schedule" ||
+    run.trigger === "preview"
       ? queueSteps(forRef)
       : forRef;
   if (steps.length === 0) return { kind: "no_steps" };

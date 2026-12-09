@@ -369,7 +369,10 @@ export interface CiRunRecord {
   // holds yet.
   // "schedule": a cron schedule of the default branch's pipeline
   // (src/ci/schedule.ts); `by` is who last pushed that pipeline.
-  readonly trigger: "push" | "api" | "mirror" | "queue" | "schedule";
+  // "preview": a merge preview of a pull request (src/api/preview.ts),
+  // like "queue" a commit no branch holds, run as its base branch.
+  readonly trigger:
+    "push" | "api" | "mirror" | "queue" | "schedule" | "preview";
   // A run started by hand with inputs other than the defaults: all of the
   // run's inputs (src/ci/inputs.ts).
   readonly inputs?: Readonly<Record<string, string>>;
@@ -529,6 +532,21 @@ export interface QueueBuild {
   readonly ci: boolean;
 }
 
+// A merge preview (src/api/preview.ts): the merge commit of the pull
+// request's head into its base as both stood at `at`, kept on a hidden ref
+// and tested by CI as the base branch would test it. `conflicts` instead
+// when files changed on both branches; `error` when no run could start.
+export interface MergePreview {
+  readonly base: string;
+  readonly head: string;
+  readonly at: string;
+  readonly by: string;
+  readonly commit?: string;
+  readonly ci?: boolean;
+  readonly conflicts?: readonly string[];
+  readonly error?: string;
+}
+
 // One pull request waiting to merge on its own, in the site-wide list the
 // sweep reads. The list is written first and pruned on read, so an entry
 // may name a pull request that no longer waits.
@@ -588,6 +606,8 @@ export interface PullRequestRecord {
   // Merge on its own once nothing blocks it, as `by` with `method`
   // (src/api/automerge.ts). Dropped when the pull request closes.
   readonly autoMerge?: AutoMerge;
+  // The latest merge preview a writer asked for.
+  readonly preview?: MergePreview;
   // The merge commits "update branch" made on the head, each with the
   // head it merged the base into (the last MAX_BASE_MERGES): an approval
   // of that head still counts for them, as only the base came in.

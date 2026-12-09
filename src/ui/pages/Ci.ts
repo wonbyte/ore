@@ -19,7 +19,14 @@ import {
 } from "../api";
 import type { CiInputs, CiRun } from "../domain";
 import { AppRoute } from "../routes";
-import { failed, formError, loading, repoHeader, writeForm } from "../views";
+import {
+  ciBadge,
+  failed,
+  formError,
+  loading,
+  repoHeader,
+  writeForm,
+} from "../views";
 import { size } from "./Releases";
 
 const Props = Schema.Struct({
@@ -41,9 +48,7 @@ function seconds(ms: number): string {
   return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
 }
 
-function statusBadge<Msg>(h: Html.H<Msg>, status: string) {
-  return h.span.class("badge", `ci-${status}`).children(status);
-}
+const statusBadge = ciBadge;
 
 // Who may start and re-run: as the API, writers with a token that writes
 // (the repository's yourRole is already the token's effective role).
