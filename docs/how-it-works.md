@@ -181,16 +181,22 @@ workspace packages, git URLs and tarballs are skipped), and asks OSV's
 batch query which advisories affect them, then each advisory's record for
 its summary, severity, first fixed version and aliases (up to 100 records a
 scan). Severity is the word GitHub's advisories give (critical, high,
-moderate, low); others are "unrated". Alerts are sorted most severe first
+moderate, low); others are `unknown` (shown as "Unrated"). Records are
+fetched ten at a time; an alert whose record was not fetched ranks below
+high and above moderate, so a missing detail never hides it. Alerts are sorted most severe first
 and capped at 150, the rest counted as omitted, so the scan stays one
 catalog value.
 
-A scan runs when a push moves the default branch (the queue's settled
-step; a lockfile whose SHA-256 is unchanged since a good scan that day is
-not looked up again), when a writer presses "Scan now" (at most once a
-minute), and daily for every repository with a lockfile: the scheduled
-handler rescans two a minute whose last scan is a day old, as advisories are
-published every day. A scan that fails (OSV unreachable, a lockfile that is
+A scan runs when a push moves the default branch, when a writer presses
+"Scan now" (at most once a minute), and daily for every repository with a
+lockfile, as advisories are published every day. The queue's settled step
+only marks a pushed repository due; the scheduled handler takes the marked
+ones first, then those whose last scan is a day old, claiming each before it
+scans so a slow or failed scan is not picked again at once. Each minute at
+most one scan looks advisories up; a push that left the lockfile's SHA-256
+unchanged since a good scan that day costs only a read. The rescan list
+holds up to 250 repositories (and one catalog value); past it, a repository
+is scanned when a writer asks. A scan that fails (OSV unreachable, a lockfile that is
 not JSON) is recorded with its error and keeps the previous alerts.
 
 Alerts are shown to writers on the Security page. A writer dismisses one

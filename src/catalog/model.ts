@@ -762,17 +762,21 @@ export function dependencyAlertKey(alert: {
   return `${alert.id} ${alert.package}@${alert.version}`;
 }
 
-// Repositories with a lockfile, for the daily rescan.
+// Repositories with a lockfile, for the daily rescan; `pushed` marks one
+// whose default branch moved since its last scan.
 export interface DependencyScanEntry {
   readonly owner: string;
   readonly name: string;
   readonly generation: string;
   readonly scannedAt: string;
+  readonly pushed?: true;
 }
 
 export const MAX_DEPENDENCY_ALERTS = 150;
 export const MAX_DEPENDENCY_DISMISSALS = 100;
-export const MAX_DEPENDENCY_SCANNED_REPOS = 400;
+// About 230 bytes an entry at worst (two 63-character names), so the
+// list stays one catalog value; it is also checked in bytes when written.
+export const MAX_DEPENDENCY_SCANNED_REPOS = 250;
 export type IssueCloseReason = "completed" | "not_planned";
 
 // An issue: a bug, a task or a question, with labels and assignees.

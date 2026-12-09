@@ -8,10 +8,10 @@
 // severity and fixed version. The result replaces the repository's last
 // scan (catalog.putDependencyScan).
 //
-// Scans run after a push moves the default branch (the queue's settled
-// step), when a writer asks, and once a day for every repository that has
-// a lockfile (the scheduled handler), as new advisories are published
-// every day. A daily scan of an unchanged lockfile reads it again only to
+// Scans run after a push moves the default branch (marked by the queue's
+// settled step, run by the scheduled handler), when a writer asks, and
+// once a day for every repository that has a lockfile, as new advisories
+// are published every day. A daily scan of an unchanged lockfile reads it again only to
 // hash it; the advisories are asked for anew.
 //
 // Writers dismiss an alert with a reason; the dismissal holds while the
@@ -21,6 +21,7 @@
 import { errorMessage } from "../artifacts/errors";
 import type { Catalog } from "../catalog/catalog";
 import {
+  dependencyAlertKey,
   MAX_DEPENDENCY_ALERTS,
   type AlertSeverity,
   type DependencyAlert,
@@ -38,16 +39,18 @@ export const LOCKFILE_PATH = "package-lock.json";
 export const MAX_LOCKFILE_BYTES = 16 * 1024 * 1024;
 const OSV = "https://api.osv.dev/v1";
 const BATCH = 1000;
-// Advisories whose records are fetched in one scan; past it an alert has
-// its id but no summary.
-const MAX_ADVISORY_DETAILS = 100;
+// Advisories whose records are fetched in one scan, so many at a time;
+// past it an alert has its id but no summary or severity, and is ranked
+// below high but above moderate, so no lack of detail hides it.
+const MAX_ADVISORY_DETAILS = 200;
+const DETAILS_AT_ONCE = 10;
 const MAX_SUMMARY_CHARS = 160;
 const MAX_ALIASES = 3;
 // The scan value stays under stratadb's value cap with room to spare.
 const MAX_SCAN_BYTES = MAX_VALUE_BYTES - 4096;
-// Repositories the scheduled handler rescans in one minute, and how old
-// a scan is before it is due.
-export const RESCANS_PER_MINUTE = 2;
+// Repositories the scheduled handler takes in one minute (only one of
+// them looking advisories up), and how old a scan is before it is due.
+export const MAX_RESCANS_PER_MINUTE = 5;
 export const RESCAN_AFTER_MS = 24 * 60 * 60 * 1000;
 
 export interface LockedPackage {
@@ -95,7 +98,11 @@ export function lockedPackages(lockfile: unknown): LockedPackage[] {
       if (at === -1) continue;
       const name =
         text(entry["name"]) || path.slice(at + "node_modules/".length);
-      add(name, text(entry["version"]), entry["dev"] === true);
+      add(
+        name,
+        text(entry["version"]),
+        entry["dev"] === true || entry["devOptional"] === true,
+      );
     }
   } else {
     // Version 1: nested "dependencies".
@@ -142,7 +149,13 @@ async function osv(path: string, body?: unknown): Promise<unknown> {
     await response.body?.cancel();
     throw new OsvError(`osv.dev answered ${response.status}`);
   }
-  return response.json();
+  try {
+    return await response.json();
+  } catch (error) {
+    throw new OsvError(
+      `osv.dev's answer could not be read: ${errorMessage(error)}`,
+    );
+  }
 }
 
 const SEVERITIES: readonly AlertSeverity[] = [
@@ -163,28 +176,82 @@ function severityOf(advisory: Record<string, unknown>): AlertSeverity {
   return SEVERITIES.find((each) => each === words) ?? "unknown";
 }
 
-// The first version that fixes the advisory for this package, if any.
-function fixedIn(
+// Semver precedence: -1, 0 or 1. Build metadata is ignored; a version
+// that does not parse sorts as 0.0.0.
+export function compareVersions(a: string, b: string): number {
+  const parse = (value: string) => {
+    const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/.exec(value);
+    return {
+      core: match
+        ? [Number(match[1]), Number(match[2]), Number(match[3])]
+        : [0, 0, 0],
+      pre: match?.[4]?.split(".") ?? [],
+    };
+  };
+  const x = parse(a);
+  const y = parse(b);
+  for (let i = 0; i < 3; i += 1) {
+    const d = (x.core[i] ?? 0) - (y.core[i] ?? 0);
+    if (d !== 0) return Math.sign(d);
+  }
+  if (x.pre.length === 0 || y.pre.length === 0)
+    return Math.sign(y.pre.length - x.pre.length);
+  for (let i = 0; i < Math.max(x.pre.length, y.pre.length); i += 1) {
+    const p = x.pre[i];
+    const q = y.pre[i];
+    if (p === undefined) return -1;
+    if (q === undefined) return 1;
+    if (p === q) continue;
+    const pn = /^\d+$/.test(p);
+    const qn = /^\d+$/.test(q);
+    if (pn && qn) return Math.sign(Number(p) - Number(q));
+    if (pn !== qn) return pn ? -1 : 1;
+    return p < q ? -1 : 1;
+  }
+  return 0;
+}
+
+// The version that fixes the advisory for this package at `version`: the
+// fix of the range the version falls in, else the lowest fix above it.
+export function fixedIn(
   advisory: Record<string, unknown>,
   name: string,
+  version: string,
 ): string | undefined {
   const affected = Array.isArray(advisory["affected"])
     ? advisory["affected"]
     : [];
+  const above: string[] = [];
   for (const entry of affected) {
     const pkg = record(record(entry)["package"]);
     if (text(pkg["name"]) !== name || text(pkg["ecosystem"]) !== "npm")
       continue;
     const ranges = record(entry)["ranges"];
     for (const range of Array.isArray(ranges) ? ranges : []) {
+      const type = text(record(range)["type"]);
+      if (type !== "SEMVER" && type !== "ECOSYSTEM") continue;
       const events = record(range)["events"];
+      let introduced: string | null = null;
       for (const event of Array.isArray(events) ? events : []) {
-        const fixed = text(record(event)["fixed"]);
-        if (fixed !== "") return fixed;
+        const each = record(event);
+        const start = text(each["introduced"]);
+        const fixed = text(each["fixed"]);
+        if (start !== "") introduced = start;
+        else if (fixed !== "") {
+          if (compareVersions(version, fixed) < 0) {
+            if (
+              introduced !== null &&
+              (introduced === "0" || compareVersions(version, introduced) >= 0)
+            )
+              return fixed;
+            above.push(fixed);
+          }
+          introduced = null;
+        } else if (text(each["last_affected"]) !== "") introduced = null;
       }
     }
   }
-  return undefined;
+  return above.sort(compareVersions)[0];
 }
 
 function oneLine(value: string, max: number): string {
@@ -221,47 +288,72 @@ export async function advisoriesFor(
   }
   const ids = [...new Set(hits.map((hit) => hit.id))];
   const details = new Map<string, Record<string, unknown>>();
-  for (const id of ids.slice(0, MAX_ADVISORY_DETAILS))
-    details.set(id, record(await osv(`/vulns/${encodeURIComponent(id)}`)));
-  const alerts = hits.map(({ pkg, id }): DependencyAlert => {
-    const advisory = details.get(id) ?? {};
-    const aliases = (
-      Array.isArray(advisory["aliases"]) ? advisory["aliases"] : []
+  const fetched = ids.slice(0, MAX_ADVISORY_DETAILS);
+  for (let at = 0; at < fetched.length; at += DETAILS_AT_ONCE) {
+    const batch = fetched.slice(at, at + DETAILS_AT_ONCE);
+    const records = await Promise.all(
+      batch.map(async (id) =>
+        record(await osv(`/vulns/${encodeURIComponent(id)}`)),
+      ),
+    );
+    batch.forEach((id, index) => details.set(id, records[index] ?? {}));
+  }
+  const rank = (alert: DependencyAlert, detailed: boolean) =>
+    detailed ? SEVERITIES.indexOf(alert.severity) * 2 : 3;
+  const ranked = hits.map(({ pkg, id }) => {
+    const advisory = details.get(id);
+    const listed = (
+      Array.isArray(advisory?.["aliases"]) ? advisory["aliases"] : []
     )
       .map(text)
-      .filter((alias) => /^[A-Za-z0-9._:-]{1,64}$/.test(alias))
-      .slice(0, MAX_ALIASES);
+      .filter((alias) => /^[A-Za-z0-9._:-]{1,64}$/.test(alias));
     // A GHSA id is the one most people know; OSV lists it as an alias of
-    // some of its own ids.
-    const ghsa = aliases.find((alias) => alias.startsWith("GHSA-"));
-    const fixed = fixedIn(advisory, pkg.name);
-    return {
-      id: id.startsWith("GHSA-") || ghsa === undefined ? id : ghsa,
+    // some of its own ids, which then stays an alias.
+    const ghsa = id.startsWith("GHSA-")
+      ? undefined
+      : listed.find((alias) => alias.startsWith("GHSA-"));
+    const shown = ghsa ?? id;
+    const aliases = [...new Set([...listed, id])]
+      .filter((alias) => alias !== shown)
+      .slice(0, MAX_ALIASES);
+    const fixed =
+      advisory === undefined
+        ? undefined
+        : fixedIn(advisory, pkg.name, pkg.version);
+    const alert: DependencyAlert = {
+      id: shown,
       package: pkg.name,
       version: pkg.version,
-      severity: severityOf(advisory),
-      summary: oneLine(
-        text(advisory["summary"]) || text(advisory["details"]),
-        MAX_SUMMARY_CHARS,
-      ),
+      severity: advisory === undefined ? "unknown" : severityOf(advisory),
+      summary:
+        advisory === undefined
+          ? ""
+          : oneLine(
+              text(advisory["summary"]) || text(advisory["details"]),
+              MAX_SUMMARY_CHARS,
+            ),
       ...(fixed !== undefined ? { fixed } : {}),
       ...(aliases.length > 0 ? { aliases } : {}),
       ...(pkg.dev ? { dev: true as const } : {}),
     };
+    return { alert, order: rank(alert, advisory !== undefined) };
   });
   // One alert per advisory and package version.
   const unique = new Map(
-    alerts.map((alert) => [
-      `${alert.id} ${alert.package}@${alert.version}`,
-      alert,
-    ]),
+    ranked.map((each) => [dependencyAlertKey(each.alert), each]),
   );
-  const sorted = [...unique.values()].sort(
-    (a, b) =>
-      SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) ||
-      (a.package < b.package ? -1 : a.package > b.package ? 1 : 0) ||
-      (a.id < b.id ? -1 : 1),
-  );
+  const sorted = [...unique.values()]
+    .sort(
+      (a, b) =>
+        a.order - b.order ||
+        (a.alert.package < b.alert.package
+          ? -1
+          : a.alert.package > b.alert.package
+            ? 1
+            : 0) ||
+        (a.alert.id < b.alert.id ? -1 : 1),
+    )
+    .map((each) => each.alert);
   const kept = sorted.slice(0, MAX_DEPENDENCY_ALERTS);
   return { alerts: kept, omitted: sorted.length - kept.length };
 }
@@ -286,11 +378,16 @@ export async function scanDependencies(
 ): Promise<DependencyScan> {
   const now = new Date().toISOString();
   const previous = await catalog.getDependencyScan(repo);
-  const failedWith = async (error: string): Promise<DependencyScan> => {
+  // `digest` is the lockfile's when one was found ("" when it was not
+  // hashed), so the page does not say there is none.
+  const failedWith = async (
+    error: string,
+    digest: string | null = previous?.digest ?? null,
+  ): Promise<DependencyScan> => {
     const scan: DependencyScan = {
       scannedAt: now,
       sha: previous?.sha ?? "",
-      digest: previous?.digest ?? null,
+      digest,
       packages: previous?.packages ?? 0,
       alerts: previous?.alerts ?? [],
       ...(previous?.omitted !== undefined ? { omitted: previous.omitted } : {}),
@@ -328,6 +425,7 @@ export async function scanDependencies(
   if (tooLarge)
     return failedWith(
       `${LOCKFILE_PATH} is over ${MAX_LOCKFILE_BYTES / 1024 / 1024} MiB and was not read`,
+      "",
     );
   if (sha === null || bytes === null) {
     // No lockfile (or no commits): nothing to alert on, nothing to rescan.
@@ -358,13 +456,13 @@ export async function scanDependencies(
   try {
     packages = lockedPackages(JSON.parse(new TextDecoder().decode(bytes)));
   } catch {
-    return failedWith(`${LOCKFILE_PATH} is not valid JSON`);
+    return failedWith(`${LOCKFILE_PATH} is not valid JSON`, digest);
   }
   let found: { alerts: DependencyAlert[]; omitted: number };
   try {
     found = await advisoriesFor(packages);
   } catch (error) {
-    if (error instanceof OsvError) return failedWith(error.message);
+    if (error instanceof OsvError) return failedWith(error.message, digest);
     throw error;
   }
   let alerts = found.alerts;
@@ -400,9 +498,10 @@ export async function scanDependencies(
 }
 
 // The queue's settled step: a push that moved a repository's default
-// branch scans it (src/index.ts).
+// branch marks it due, and the scheduled handler scans it within a
+// minute or two (src/index.ts). The scan's lookups stay out of the
+// queue, whose other steps (webhooks, auto-merge) share its subrequests.
 export async function recordDependencyScans(
-  env: Pick<Env, "ARTIFACTS">,
   catalog: Catalog,
   logger: RequestLogger,
   events: readonly OreEvent[],
@@ -425,9 +524,9 @@ export async function recordDependencyScans(
         push.ref !== `refs/heads/${repo.defaultBranch}`
       )
         continue;
-      await scanDependencies(env, catalog, repo, logger, RESCAN_AFTER_MS);
+      await catalog.markDependencyScanDue(repo);
     } catch (error) {
-      logger.error("dependencies.scan_failed", {
+      logger.error("dependencies.mark_failed", {
         owner: push.owner,
         repo: push.repo,
         message: errorMessage(error),
@@ -436,8 +535,11 @@ export async function recordDependencyScans(
   }
 }
 
-// The scheduled handler's minute: the repositories whose last scan is a
-// day old, oldest first, a few at a time.
+// The scheduled handler's minute: repositories pushed to first, then
+// those whose last scan is a day old, oldest first. Each is claimed (its
+// time set to now) before it is scanned, so one that fails or outlasts
+// the minute is not picked again at once. At most one scan a minute looks
+// advisories up; pushes that left the lockfile alone cost a read each.
 export async function rescanDependencies(
   env: Env,
   catalog: Catalog,
@@ -446,11 +548,18 @@ export async function rescanDependencies(
 ): Promise<void> {
   const due = (await catalog.listDependencyScans())
     .filter(
-      (entry) => now.getTime() - Date.parse(entry.scannedAt) >= RESCAN_AFTER_MS,
+      (entry) =>
+        entry.pushed === true ||
+        now.getTime() - Date.parse(entry.scannedAt) >= RESCAN_AFTER_MS,
     )
-    .sort((a, b) => (a.scannedAt < b.scannedAt ? -1 : 1))
-    .slice(0, RESCANS_PER_MINUTE);
+    .sort(
+      (a, b) =>
+        Number(b.pushed === true) - Number(a.pushed === true) ||
+        (a.scannedAt < b.scannedAt ? -1 : 1),
+    )
+    .slice(0, MAX_RESCANS_PER_MINUTE);
   for (const entry of due) {
+    let looked = false;
     try {
       const repo = await catalog.findRepo(
         entry.owner,
@@ -465,13 +574,24 @@ export async function rescanDependencies(
         await catalog.indexDependencyScan(entry, null);
         continue;
       }
-      await scanDependencies(env, catalog, repo, logger);
+      await catalog.indexDependencyScan(repo, now.toISOString());
+      const started = Date.now();
+      const scan = await scanDependencies(
+        env,
+        catalog,
+        repo,
+        logger,
+        entry.pushed === true ? RESCAN_AFTER_MS : 0,
+      );
+      looked = Date.parse(scan.scannedAt) >= started - 1000;
     } catch (error) {
+      looked = true;
       logger.error("dependencies.rescan_failed", {
         owner: entry.owner,
         repo: entry.name,
         message: errorMessage(error),
       });
     }
+    if (looked) break;
   }
 }

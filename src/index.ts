@@ -289,7 +289,7 @@ export default {
           await recordSearch(env.SEARCH, catalog, events);
           await recordCodeIndex(env, catalog, events);
           await recordContributions(env, catalog, events);
-          await recordDependencyScans(env, catalog, logger, events);
+          await recordDependencyScans(catalog, logger, events);
           await deliverEvents(env, catalog, events);
           await autoMergeAfterEvents(env, catalog, logger, ctx, events);
           await snapshotsAfterPushes(

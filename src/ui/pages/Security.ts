@@ -349,8 +349,11 @@ export const SecurityPage = Html.component({
                 const dismissed = value.alerts.filter(
                   (alert) => alert.dismissed !== undefined,
                 );
-                const card = (alert: (typeof value.alerts)[number]) => {
-                  const slug = alert.key.replace(/[^A-Za-z0-9_-]+/g, "-");
+                const card = (
+                  alert: (typeof value.alerts)[number],
+                  index: number,
+                ) => {
+                  const slug = `${alert.dismissed === undefined ? "o" : "d"}${index}`;
                   return h.li.key(alert.key).children(
                     h.p.class("dependency-alert-head").children(
                       h.span
@@ -370,17 +373,20 @@ export const SecurityPage = Html.component({
                         })
                         .children(alert.id),
                     ),
-                    alert.summary === "" ? null : h.p(alert.summary),
+                    h.p(
+                      alert.summary === ""
+                        ? "No summary was fetched: see the advisory."
+                        : alert.summary,
+                    ),
                     h.p
                       .class("muted")
                       .children(
                         alert.fixed === undefined
                           ? "No fixed version is known."
                           : `Fixed in ${alert.fixed}: upgrade ${alert.package} to it or later.`,
-                        alert.aliases === undefined ||
-                          alert.aliases.length === 0
+                        (alert.aliases ?? []).length === 0
                           ? null
-                          : ` Also known as ${alert.aliases.filter((alias) => alias !== alert.id).join(", ")}.`,
+                          : ` Also known as ${(alert.aliases ?? []).join(", ")}.`,
                       ),
                     alert.dismissed === undefined
                       ? csrf === null
@@ -458,22 +464,26 @@ export const SecurityPage = Html.component({
                   );
                 };
                 return [
-                  h.p.children(
-                    scan === null
-                      ? `Not scanned yet. Pushes to the default branch scan ${value.path} against the OSV advisory database, and every scanned repository is checked again daily.`
-                      : !scan.found
-                        ? `No ${value.path} at the head of the default branch, so there is nothing to check. Only npm lockfiles are read for now.`
-                        : `${scan.packages} package${scan.packages === 1 ? "" : "s"} in ${value.path} checked against the OSV advisory database on ${scan.scannedAt.slice(0, 16).replace("T", " ")} UTC.`,
-                  ),
+                  scan?.error !== undefined
+                    ? null
+                    : h.p.children(
+                        scan === null
+                          ? `Not scanned yet. Pushes to the default branch scan ${value.path} against the OSV advisory database, and every scanned repository is checked again daily.`
+                          : !scan.found
+                            ? `No ${value.path} at the head of the default branch, so there is nothing to check. Only npm lockfiles are read for now.`
+                            : `${scan.packages} package${scan.packages === 1 ? "" : "s"} in ${value.path} checked against the OSV advisory database on ${scan.scannedAt.slice(0, 16).replace("T", " ")} UTC.`,
+                      ),
                   scan?.error === undefined
                     ? null
                     : h.p
                         .class("warning-banner")
                         .attr("role", "note")
                         .children(
-                          `The last scan failed: ${scan.error}. The alerts below are from the scan before it.`,
+                          `The last scan, on ${scan.scannedAt.slice(0, 16).replace("T", " ")} UTC, failed: ${scan.error}.${value.alerts.length > 0 ? " The alerts below are from the scan before it." : ""}`,
                         ),
-                  scan === null || !scan.found
+                  scan === null ||
+                  !scan.found ||
+                  (scan.error !== undefined && value.alerts.length === 0)
                     ? null
                     : open.length === 0
                       ? h.p

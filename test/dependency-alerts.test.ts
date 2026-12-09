@@ -8,7 +8,10 @@ import { Catalog } from "../src/catalog/catalog";
 import { StrataClient } from "../src/catalog/stratadb";
 import { requestLogger } from "../src/log";
 import {
+  compareVersions,
+  fixedIn,
   lockedPackages,
+  recordDependencyScans,
   RESCAN_AFTER_MS,
   rescanDependencies,
 } from "../src/security/dependencies";
@@ -25,6 +28,24 @@ import { pushBody, ZERO } from "./helpers/push";
 
 const catalog = new Catalog(new StrataClient(env.STRATADB, env.STRATADB_TOKEN));
 const logger = requestLogger("test");
+
+// Runs the scheduled handler's minute, a day ahead, until it has scanned
+// this repository: other tests' repositories share the rescan list.
+async function rescanUntil(owner: string, name: string): Promise<void> {
+  const before = await catalog.getRepo(owner, name);
+  if (before === null) throw new Error("no such repository");
+  const was = (await catalog.getDependencyScan(before))?.scannedAt;
+  for (let minute = 1; minute <= 40; minute += 1) {
+    await rescanDependencies(
+      env,
+      catalog,
+      logger,
+      new Date(Date.now() + RESCAN_AFTER_MS + minute * 60_000),
+    );
+    if ((await catalog.getDependencyScan(before))?.scannedAt !== was) return;
+  }
+  throw new Error("the rescan never reached the repository");
+}
 
 interface Advisory {
   id: string;
@@ -214,6 +235,14 @@ describe("dependency alerts", () => {
     ]);
     expect(
       lockedPackages({
+        lockfileVersion: 3,
+        packages: {
+          "node_modules/fsevents": { version: "2.3.3", devOptional: true },
+        },
+      }),
+    ).toEqual([{ name: "fsevents", version: "2.3.3", dev: true }]);
+    expect(
+      lockedPackages({
         lockfileVersion: 1,
         dependencies: {
           a: {
@@ -227,6 +256,36 @@ describe("dependency alerts", () => {
       { name: "b", version: "3.1.4", dev: true },
     ]);
     expect(lockedPackages("nonsense")).toEqual([]);
+  });
+
+  it("name the fix of the release line the version is on", () => {
+    expect(compareVersions("1.2.3", "1.2.10")).toBe(-1);
+    expect(compareVersions("2.0.0-rc.1", "2.0.0")).toBe(-1);
+    expect(compareVersions("2.0.0-rc.10", "2.0.0-rc.2")).toBe(1);
+    expect(compareVersions("1.0.0+build", "1.0.0")).toBe(0);
+    const advisory = {
+      affected: [
+        {
+          package: { name: "lib", ecosystem: "npm" },
+          ranges: [
+            {
+              type: "SEMVER",
+              events: [{ introduced: "0" }, { fixed: "1.2.6" }],
+            },
+            {
+              type: "SEMVER",
+              events: [{ introduced: "2.0.0" }, { fixed: "2.0.3" }],
+            },
+          ],
+        },
+      ],
+    };
+    expect(fixedIn(advisory, "lib", "2.0.1")).toBe("2.0.3");
+    expect(fixedIn(advisory, "lib", "1.0.0")).toBe("1.2.6");
+    // Between the lines: the lowest fix above it.
+    expect(fixedIn(advisory, "lib", "1.5.0")).toBe("2.0.3");
+    expect(fixedIn(advisory, "lib", "3.0.0")).toBeUndefined();
+    expect(fixedIn(advisory, "other", "1.0.0")).toBeUndefined();
   });
 
   it("are found, dismissed with a reason, and reopened", async () => {
@@ -315,12 +374,7 @@ describe("dependency alerts", () => {
     });
 
     // A rescan keeps the dismissal while the same version is pinned.
-    await rescanDependencies(
-      env,
-      catalog,
-      logger,
-      new Date(Date.now() + RESCAN_AFTER_MS + 60_000),
-    );
+    await rescanUntil(owner.login, name);
     response = await call("GET", api, { token: owner.token });
     view = (await response.json()) as AlertsView;
     expect(view.alerts[1]?.dismissed?.reason).toBe("not_used");
@@ -357,16 +411,72 @@ describe("dependency alerts", () => {
     expect(((await response.json()) as AlertsView).alerts).toHaveLength(1);
 
     osv.down = true;
-    await rescanDependencies(
-      env,
-      catalog,
-      logger,
-      new Date(Date.now() + RESCAN_AFTER_MS + 60_000),
-    );
+    await rescanUntil(owner.login, name);
     response = await call("GET", api, { token: owner.token });
     const view = (await response.json()) as AlertsView;
     expect(view.scan?.error).toBe("osv.dev answered 503");
     expect(view.alerts.map((alert) => alert.id)).toEqual(["OSV-2026-1"]);
+  });
+
+  it("record an answer from OSV that is not JSON as a failed scan", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const api = `/api/repos/${owner.login}/${name}/dependency-alerts`;
+    await push(
+      owner,
+      name,
+      "package-lock.json",
+      lockfile({ "node_modules/a": { version: "1.0.0" } }),
+    );
+    const real = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      async (input: RequestInfo | URL, init?: RequestInit) =>
+        new URL(new Request(input, init).url).host === "api.osv.dev"
+          ? new Response("<html>proxy</html>", { status: 200 })
+          : real(input, init),
+    );
+    const response = await call("POST", `${api}/scan`, { token: owner.token });
+    expect(response.status).toBe(200);
+    const view = (await response.json()) as AlertsView;
+    expect(view.scan?.error).toMatch(/^osv\.dev's answer could not be read/);
+    // The lockfile was there: the page must not say there is none.
+    expect(view.scan?.found).toBe(true);
+  });
+
+  it("are marked due by a push to the default branch only", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const repo = await catalog.getRepo(owner.login, name);
+    if (repo === null) throw new Error("no repository");
+    const event = (ref: string) => ({
+      type: "push" as const,
+      owner: owner.login,
+      repo: name,
+      generation: repo.generation,
+      by: owner.login,
+      at: new Date().toISOString(),
+      ref,
+      before: "0".repeat(40),
+      after: "1".repeat(40),
+      kind: "update" as const,
+      requestId: "test",
+    });
+    const entry = async () =>
+      (await catalog.listDependencyScans()).find(
+        (each) => each.generation === repo.generation,
+      );
+    await catalog.indexDependencyScan(repo, null);
+    await recordDependencyScans(catalog, logger, [event("refs/heads/feature")]);
+    expect(await entry()).toBeUndefined();
+    await recordDependencyScans(catalog, logger, [
+      event(`refs/heads/${repo.defaultBranch}`),
+    ]);
+    expect((await entry())?.pushed).toBe(true);
+    // The scheduled handler takes it, and a repository with no lockfile
+    // leaves the list.
+    await rescanUntil(owner.login, name);
+    expect(await entry()).toBeUndefined();
   });
 
   it("say so when there is no lockfile", async () => {

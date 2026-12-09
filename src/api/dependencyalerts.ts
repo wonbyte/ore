@@ -30,7 +30,8 @@ const REASONS: readonly DependencyDismissal["reason"][] = [
 ];
 const MAX_COMMENT = 280;
 const MAX_KEY = 400;
-// A scan asked for this soon after the last one answers with that one.
+// A scan asked for this soon after the last one, failed or not, answers
+// with that one.
 const SCAN_COOLDOWN_MS = 60_000;
 
 async function view(
@@ -75,9 +76,7 @@ export const scanDependencyAlerts: ApiHandler = async (context) => {
   const { repo } = await loadRepo(context, "write");
   const last = await context.catalog.getDependencyScan(repo);
   const scan =
-    last !== null &&
-    last.error === undefined &&
-    Date.now() - Date.parse(last.scannedAt) < SCAN_COOLDOWN_MS
+    last !== null && Date.now() - Date.parse(last.scannedAt) < SCAN_COOLDOWN_MS
       ? last
       : await scanDependencies(
           context.env,

@@ -3854,7 +3854,13 @@ export class Catalog {
           );
         next[key] = dismissal;
       }
-      await this.#db.put(valueKey, JSON.stringify(next), writeOptions(current));
+      const value = JSON.stringify(next);
+      if (dismissal !== null && byteLength(value) > MAX_VALUE_BYTES - 1024)
+        throw new HttpError(
+          "unprocessable",
+          "at most this many alerts can be dismissed with their comments; reopen some first",
+        );
+      await this.#db.put(valueKey, value, writeOptions(current));
     });
   }
 
@@ -3866,39 +3872,66 @@ export class Catalog {
   }
 
   // Keeps a repository on the daily rescan list with its last scan time
-  // (`scannedAt` null takes it off). Past the limit a new one is left off:
-  // it is still scanned on each push to its default branch.
+  // (`scannedAt` null takes it off), clearing a push's mark. Past the
+  // limit, in entries or bytes, a new one is left off: it is scanned when
+  // a writer asks.
   async indexDependencyScan(
     repo: RepoRef,
     scannedAt: string | null,
+  ): Promise<void> {
+    await this.#changeDependencyScans(repo, () =>
+      scannedAt === null
+        ? null
+        : {
+            owner: repo.owner,
+            name: repo.name,
+            generation: repo.generation,
+            scannedAt,
+          },
+    );
+  }
+
+  // Marks a repository whose default branch moved, for the scheduled
+  // handler to scan (src/security/dependencies.ts).
+  async markDependencyScanDue(repo: RepoRef): Promise<void> {
+    await this.#changeDependencyScans(repo, (entry) => ({
+      owner: repo.owner,
+      name: repo.name,
+      generation: repo.generation,
+      scannedAt: entry?.scannedAt ?? new Date(0).toISOString(),
+      pushed: true,
+    }));
+  }
+
+  async #changeDependencyScans(
+    repo: RepoRef,
+    change: (
+      entry: DependencyScanEntry | undefined,
+    ) => DependencyScanEntry | null,
   ): Promise<void> {
     await withRetry(RETRIES, async () => {
       const key = keys.dependencyScans();
       const current = parse<DependencyScanEntry[]>(await this.#db.get(key));
       const entries = current?.value ?? [];
-      const others = entries.filter(
-        (entry) => entry.generation !== repo.generation,
-      );
-      if (scannedAt === null) {
-        if (others.length === entries.length) return;
-      } else if (
-        others.length === entries.length &&
+      const entry = entries.find((each) => each.generation === repo.generation);
+      const others = entries.filter((each) => each !== entry);
+      const changed = change(entry);
+      if (changed === null && entry === undefined) return;
+      if (
+        changed !== null &&
+        entry === undefined &&
         others.length >= MAX_DEPENDENCY_SCANNED_REPOS
       )
         return;
-      const next =
-        scannedAt === null
-          ? others
-          : [
-              ...others,
-              {
-                owner: repo.owner,
-                name: repo.name,
-                generation: repo.generation,
-                scannedAt,
-              } satisfies DependencyScanEntry,
-            ];
-      await this.#db.put(key, JSON.stringify(next), writeOptions(current));
+      const next = changed === null ? others : [...others, changed];
+      const value = JSON.stringify(next);
+      if (
+        changed !== null &&
+        entry === undefined &&
+        byteLength(value) > MAX_VALUE_BYTES - 1024
+      )
+        return;
+      await this.#db.put(key, value, writeOptions(current));
     });
   }
 
