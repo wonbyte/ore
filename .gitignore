@@ -5,5 +5,6 @@ node_modules/
 # The web UI's built bundle (npm run build:ui)
 public/ui/client.js
 public/ui/chunks/
+public/ui/pages.json
 # and its stylesheet, minified from ui/style.css
 public/ui/style.css

@@ -1666,7 +1666,11 @@ Speed is held four ways (src/ui/assets.ts, src/ui/App.ts, `ui/budget.json`):
   bundle finds its chunks beside it, `/ui/v/<hash>/chunks/`), which the
   Worker answers from its static assets (the `ASSETS` binding) with a
   year's `immutable` caching: a returning browser loads a page with no
-  asset requests at all, and the bundle is preloaded. Only the deployed
+  asset requests at all, and the bundle is preloaded, with the chunks of
+  the page shown (the build lists each page's chunks in
+  `public/ui/pages.json`, from Vite's manifest, and the Worker reads it
+  once per isolate), so a first visit fetches them alongside the bundle
+  instead of after it. Only the deployed
   hash is served: a page from another deploy (from before it, or from a
   newer version while a deploy spreads) gets not found and stays a plain
   server-rendered page, never running a bundle built for other server

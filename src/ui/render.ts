@@ -9,7 +9,7 @@ import { HtmlServer } from "effect/ui/html";
 import { ApiFetch } from "./api";
 import { App } from "./App";
 import { AppRoute } from "./routes";
-import { assetPath } from "./assets";
+import { assetPath, chunkPath, chunksOfPages } from "./assets";
 
 // The longest a render waits for the API. Whatever misses it renders its
 // loading state, and the browser fetches it after hydration.
@@ -79,6 +79,7 @@ export async function renderPage(
   request: Request,
   url: URL,
   apiFetch: (path: string) => Promise<Response>,
+  assets?: Fetcher,
 ): Promise<Response> {
   const target = url.pathname + url.search;
   const resolved = AppRoute.resolve(target);
@@ -147,6 +148,17 @@ export async function renderPage(
         "cache-control": "no-store",
       },
     });
+  // The page's own code, preloaded beside the bundle: the page's chunks
+  // (src/ui/App.ts loads each page lazily) would otherwise be found only
+  // once the bundle runs. The state names each page rendered at the top
+  // level ("/App/ExplorePage[/explore]").
+  const pages = Object.keys(rendered.state).flatMap((key) => {
+    const page = /^\/App\/(\w+)\[/.exec(key);
+    return page === null ? [] : [page[1] as string];
+  });
+  const preloads = (await chunksOfPages(assets, url.origin, pages))
+    .map((file) => `<link rel="modulepreload" href="${chunkPath(file)}">\n`)
+    .join("");
   const html = `<!doctype html>
 <html ${rendered.htmlAttributes}>
 <head>
@@ -155,7 +167,7 @@ export async function renderPage(
 <link rel="icon" href="/ui/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="${assetPath("style.css")}">
 <link rel="modulepreload" href="${assetPath("client.js")}">
-${rendered.head}
+${preloads}${rendered.head}
 </head>
 <body ${rendered.bodyAttributes}>
 <div id="app">${rendered.html}</div>

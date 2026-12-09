@@ -90,6 +90,7 @@ async function main() {
     existsSync(bundle) &&
     existsSync(join(root, "public", "ui", "chunks")) &&
     existsSync(style) &&
+    existsSync(join(root, "public", "ui", "pages.json")) &&
     (await stored()) === want
   ) {
     console.log("build-ui: up to date");
@@ -110,6 +111,7 @@ async function main() {
   );
   if (built.error) throw built.error;
   if (built.status !== 0) process.exit(built.status ?? 1);
+  await writePageChunks();
   // Comments and white space out; nothing else changes (no targets, so
   // modern syntax such as color-mix() and nesting stays as written).
   const { transform } = await import("lightningcss");
@@ -127,6 +129,54 @@ async function main() {
   await mkdir(join(root, "node_modules", ".cache"), { recursive: true });
   await writeFile(`${stamp}.tmp`, `${want}\n`);
   await rename(`${stamp}.tmp`, stamp);
+}
+
+// public/ui/pages.json: for each page component that src/ui/App.ts loads
+// lazily, the chunks it needs (its own and the ones it imports), so the
+// server can preload them in the page's HTML beside the bundle instead of
+// the browser finding them only once the bundle runs. Read from Vite's
+// manifest, which is removed after.
+async function writePageChunks() {
+  const out = join(root, "public", "ui");
+  const manifestPath = join(out, "manifest.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  await rm(manifestPath, { force: true });
+  const app = await readFile(join(root, "src", "ui", "App.ts"), "utf8");
+  const declared = [
+    ...app.matchAll(
+      /const (\w+) = Component\.lazy\(\s*"\w+",\s*\(\) =>\s*import\("\.\/pages\/(\w+)"\)/g,
+    ),
+  ];
+  if (declared.length === 0)
+    throw new Error("build-ui: found no lazy pages in src/ui/App.ts");
+  const chunksOf = (key, seen = new Set()) => {
+    const entry = manifest[key];
+    if (entry === undefined || seen.has(key) || entry.isEntry) return [];
+    seen.add(key);
+    return [
+      entry.file,
+      ...(entry.imports ?? []).flatMap((each) => chunksOf(each, seen)),
+    ];
+  };
+  const pages = {};
+  for (const [, name, module] of declared) {
+    // A page module only App.ts imports is listed by its source path; one
+    // other pages import too (Blob, Search) became a shared chunk, listed
+    // under its chunk's name.
+    const key =
+      `src/ui/pages/${module}.ts` in manifest
+        ? `src/ui/pages/${module}.ts`
+        : Object.keys(manifest).find(
+            (each) => each.startsWith("_") && manifest[each].name === module,
+          );
+    const files = key === undefined ? [] : chunksOf(key);
+    if (files.length === 0)
+      throw new Error(
+        `build-ui: no chunk for ${name} (src/ui/pages/${module}.ts)`,
+      );
+    pages[name] = files;
+  }
+  await writeFile(join(out, "pages.json"), `${JSON.stringify(pages)}\n`);
 }
 
 await main();

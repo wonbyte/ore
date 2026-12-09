@@ -16,6 +16,9 @@ export default defineConfig({
     emptyOutDir: false,
     target: "es2022",
     sourcemap: false,
+    // Which chunk each module became, for scripts/build-ui.mjs to name each
+    // page's chunks in public/ui/pages.json (then this file is removed).
+    manifest: "manifest.json",
     // Sizes are held by the budget (ui/budget.json, scripts/budget.mjs),
     // compressed as browsers fetch them; rollup's own warning measures the
     // raw file and says nothing more.
