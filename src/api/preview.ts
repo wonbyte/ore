@@ -23,7 +23,7 @@ import { json } from "../http";
 import { loadRepo, type ApiContext, type ApiHandler } from "./handlers";
 import { loadPull, login, openTips, planMerge } from "./pulls";
 import { hold, release } from "./queue";
-import { tipRuns } from "./refs";
+import { exactRefs, tipRuns } from "./refs";
 
 export function previewRef(number: number): string {
   return `refs/ore/preview/${number}`;
@@ -58,10 +58,16 @@ export async function previewView(
   const preview = pull.preview;
   if (preview === undefined) return null;
   const { commit: _commit, ci: _ci, ...rest } = preview;
+  const { branch: _branch, ...shown } = rest;
   const view = {
-    ...rest,
+    ...shown,
     ...(preview.commit === undefined ? {} : { commit: preview.commit }),
-    stale: preview.base !== tips.base || preview.head !== tips.head,
+    // A retarget onto another branch at the same commit is another merge
+    // too: that branch's pipeline decides.
+    stale:
+      preview.base !== tips.base ||
+      preview.head !== tips.head ||
+      (preview.branch !== undefined && preview.branch !== pull.base),
   };
   if (preview.commit === undefined || preview.ci !== true) return view;
   const ref = `refs/heads/${pull.base}`;
@@ -87,12 +93,21 @@ export const startPreview: ApiHandler = async (context) => {
     last !== undefined &&
     last.base === tips.base &&
     last.head === tips.head &&
+    last.branch === pull.base &&
     last.error === undefined
-  )
-    return json(
-      { preview: await previewView(context, repo, pull, tips) },
-      last.conflicts === undefined ? 200 : 409,
-    );
+  ) {
+    const current = await previewView(context, repo, pull, tips);
+    // Answered again while its run goes or passed, or its files clash; a
+    // run that failed, was cancelled or is lost may be tested again.
+    if (
+      last.conflicts !== undefined ||
+      (current?.ci !== undefined && STANDING.has(current.ci.status))
+    )
+      return json(
+        { preview: current },
+        last.conflicts === undefined ? 200 : 409,
+      );
+  }
 
   const planned = await planMerge(
     context,
@@ -112,18 +127,13 @@ export const startPreview: ApiHandler = async (context) => {
     const saved = await record(context, repo, pull.number, {
       base: tips.base,
       head: tips.head,
+      branch: pull.base,
       at,
       by,
       conflicts: answer.conflicts,
     });
-    if (last?.commit !== undefined)
-      await release(
-        context,
-        repo,
-        pull.number,
-        last.commit,
-        previewRef(pull.number),
-      );
+    // Nothing to keep: whatever the ref held goes.
+    await releasePreview(context, repo, saved);
     return json(
       { preview: await previewView(context, repo, saved, tips) },
       409,
@@ -156,11 +166,20 @@ export const startPreview: ApiHandler = async (context) => {
     },
     false,
   );
-  if (run.kind === "failed")
+  if (run.kind === "failed") {
+    await release(
+      context,
+      repo,
+      pull.number,
+      plan.newOid,
+      previewRef(pull.number),
+    );
     throw new HttpError("upstream_error", "CI is unavailable");
+  }
   const preview: MergePreview = {
     base: tips.base,
     head: tips.head,
+    branch: pull.base,
     at,
     by,
     commit: plan.newOid,
@@ -178,6 +197,22 @@ export const startPreview: ApiHandler = async (context) => {
             : {}),
   };
   const saved = await record(context, repo, pull.number, preview);
+  // Lost to another ask, or the pull request closed or merged meanwhile:
+  // this commit is no one's to keep (release refuses if the ref moved on).
+  if (saved.state !== "open" || saved.preview?.commit !== plan.newOid) {
+    await release(
+      context,
+      repo,
+      pull.number,
+      plan.newOid,
+      previewRef(pull.number),
+    );
+    if (saved.state !== "open")
+      throw new HttpError(
+        "unprocessable",
+        `the pull request is ${saved.state}`,
+      );
+  }
   context.logger.info("pulls.preview.started", {
     owner: repo.owner,
     repo: repo.name,
@@ -205,14 +240,40 @@ async function record(
   );
 }
 
-// Drops the hidden ref of a pull request that closed or merged (best
-// effort, as the queue's).
+// The statuses of a preview's run that asking again does not replace.
+const STANDING = new Set(["queued", "running", "passed"]);
+
+// Drops a pull request's hidden ref, whatever it holds now (best effort,
+// as the queue's), and with `forget` its recorded preview: a pull request
+// that closed or merged previews nothing, and one reopened starts afresh.
 export async function releasePreview(
-  context: Pick<ApiContext, "env" | "logger" | "ctx">,
+  context: ApiContext,
   repo: RepoRecord,
   pull: PullRequestRecord,
+  forget = false,
 ): Promise<void> {
-  const commit = pull.preview?.commit;
-  if (commit === undefined) return;
-  await release(context, repo, pull.number, commit, previewRef(pull.number));
+  const ref = previewRef(pull.number);
+  try {
+    const held = (await exactRefs(context, repo, [ref])).get(ref)?.oid;
+    if (held !== undefined)
+      await release(context, repo, pull.number, held, ref);
+    if (forget && pull.preview !== undefined)
+      await context.catalog.updatePull(
+        repo,
+        pull.number,
+        (current) => {
+          if (current.preview === undefined) return current;
+          const { preview: _preview, ...rest } = current;
+          return rest;
+        },
+        { touch: false },
+      );
+  } catch (error) {
+    context.logger.warn("pulls.preview.release_failed", {
+      owner: repo.owner,
+      repo: repo.name,
+      number: pull.number,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
 }

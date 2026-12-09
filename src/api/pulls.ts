@@ -364,6 +364,7 @@ async function reconcile(
   );
   if (updated.state === "merged" && pull.state === "open") {
     await emit(context, repo, updated, "merged", "");
+    await releasePreview(context, repo, updated, true);
     await closeLinkedIssues(
       context.env,
       context.catalog,
@@ -1441,7 +1442,7 @@ export const updatePull: ApiHandler = async (context) => {
     await leftQueue(context, repo, pull);
   }
   if (pull.state === "open" && updated.state === "closed")
-    await releasePreview(context, repo, updated);
+    await releasePreview(context, repo, updated, true);
   return json(await liveView(context, repo, updated));
 };
 
@@ -2238,7 +2239,7 @@ export async function landMerge(
     }),
   );
   await emit(context, repo, merged, "merged", by);
-  await releasePreview(context, repo, pull);
+  await releasePreview(context, repo, merged, true);
   await closeLinkedIssues(
     context.env,
     context.catalog,

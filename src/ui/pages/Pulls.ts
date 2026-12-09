@@ -972,9 +972,14 @@ export const PullPage = Html.component({
                   ),
               csrf === null ||
                 !writer ||
+                // Standing: its files clash, or its run goes or passed.
                 (preview !== undefined &&
                   !preview.stale &&
-                  preview.error === undefined)
+                  preview.error === undefined &&
+                  (preview.conflicts !== undefined ||
+                    ["queued", "running", "passed"].includes(
+                      preview.ci?.status ?? "",
+                    )))
                 ? null
                 : writeForm(
                     h,

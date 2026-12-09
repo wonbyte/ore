@@ -29,7 +29,7 @@ const catalog = new Catalog(new StrataClient(env.STRATADB, env.STRATADB_TOKEN));
 // queue's runs leave the deploy out.
 const PIPELINE = JSON.stringify({
   steps: [
-    { name: "test", run: "npm test" },
+    { name: "test", run: "npm test", cache: ["shared.txt"] },
     {
       name: "deploy",
       run: "npm run deploy",
@@ -191,6 +191,8 @@ describe("merge previews", () => {
     const request = (await started()).find((each) => each.sha === commitOid);
     expect(request?.ref).toBe("refs/heads/main");
     expect(request?.steps.map((step) => step.name)).toEqual(["test"]);
+    // No cache: a head no rule vetted writes nothing the branch restores.
+    expect(request?.steps.every((step) => step.cache === undefined)).toBe(true);
     expect(
       await catalog
         .listCiRuns((await catalog.getRepo(f.owner.login, f.name))!)
@@ -210,6 +212,16 @@ describe("merge previews", () => {
     const shown = await previewOf(f, number);
     expect(shown?.commit).toBe(commitOid);
     expect(shown?.ci?.status).toBeDefined();
+
+    // A run that failed may be tested again with the same tips.
+    const runId = shown?.ci?.id as string;
+    await env.CI.fetch(`http://ci/__test/runs/${runId}`, {
+      method: "POST",
+      body: JSON.stringify({ status: "failed" }),
+    });
+    expect((await previewOf(f, number))?.ci?.status).toBe("failed");
+    const retried = await ask(f, number);
+    expect(retried.status).toBe(202);
 
     // main moves: the preview is stale, and a new one is made.
     await push(
@@ -266,5 +278,16 @@ describe("merge previews", () => {
     ).toBe(200);
     expect((await ask(f, number)).status).toBe(422);
     expect(await previewOf(f, number)).toBeUndefined();
+    // Reopened, it starts afresh: the old preview was forgotten.
+    expect(
+      (
+        await call("PATCH", `/api/repos/${f.repo}/pulls/${number}`, {
+          token: f.author.token,
+          body: { state: "open" },
+        })
+      ).status,
+    ).toBe(200);
+    expect(await previewOf(f, number)).toBeUndefined();
+    expect((await ask(f, number)).status).toBe(202);
   });
 });

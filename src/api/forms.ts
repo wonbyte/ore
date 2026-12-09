@@ -1872,7 +1872,10 @@ export const startPreview = formRoute({
   body: () => ({}),
   back: pullPath,
   done: pullPath,
-  refusal: (status) => (status === 409 || status === 422 ? "done" : undefined),
+  // Answered, not thrown: the preview recorded it. A thrown 409 or 422
+  // (a race, a branch gone) is the error it is.
+  refusal: (status, message) =>
+    message === "" && (status === 409 || status === 422) ? "done" : undefined,
 });
 
 // POST /<owner>/<name>/pulls/<number>/auto-merge: merge on its own once

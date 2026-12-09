@@ -194,13 +194,19 @@ export async function startRun(
   // pipeline with none left has nothing to run here. A merge queue's run
   // and a scheduled one also leave out the steps that hold credentials.
   const forRef = stepsFor(parsed.config, run.ref);
-  const steps =
+  let steps =
     run.trigger === "queue" ||
     run.trigger === "schedule" ||
     run.trigger === "preview"
       ? queueSteps(forRef)
       : forRef;
   if (steps.length === 0) return { kind: "no_steps" };
+  // A merge preview runs a head no rule vetted (a fork's, or a writer's
+  // the branch's rules bar from it) as the base branch, whose cache scope
+  // its steps would write to (and a later push of the branch restore):
+  // its steps keep no cache and always run.
+  if (run.trigger === "preview")
+    steps = steps.map(({ cache: _cache, ...step }) => step);
   // Leaving steps out can change who waits for whom; the plan for this ref
   // must still fit.
   const plan = planSteps(steps);

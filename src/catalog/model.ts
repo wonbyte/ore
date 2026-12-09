@@ -539,6 +539,8 @@ export interface QueueBuild {
 export interface MergePreview {
   readonly base: string;
   readonly head: string;
+  // The base branch's name: a retarget makes the preview stale.
+  readonly branch?: string;
   readonly at: string;
   readonly by: string;
   readonly commit?: string;
