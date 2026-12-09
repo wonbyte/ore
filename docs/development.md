@@ -355,7 +355,7 @@ deploys are of the same commit, so the second changes nothing.
 | `src/ui/api.ts`, `domain.ts`, `views.ts`                               | The UI's API queries and their schemas; shared views           |
 | `src/ui/render.ts`                                                     | Server rendering of a page request                             |
 | `ui/client.ts`, `ui/vite.config.ts`                                    | The browser entry (hydration) and its build                    |
-| `public/ui/style.css`                                                  | The UI's stylesheet, served as a static asset                  |
+| `ui/style.css`                                                         | The UI's stylesheet, minified into `public/ui/` by the build   |
 | `src/catalog/stratadb.ts`                                              | The catalog's stratadb client, over `@wonbyte/stratadb-client` |
 | `src/catalog/model.ts`                                                 | Records and key layout                                         |
 | `src/catalog/catalog.ts`                                               | Every catalog read and write                                   |

@@ -1639,7 +1639,8 @@ deleted). Pages are `no-store` and send a Content-Security-Policy that
 allows scripts and styles from ore only.
 
 The browser bundle is built by `npm run build:ui` (Vite, `ui/`) into
-`public/ui/`, which Workers static assets serve; `check`, `test`, `dev`,
+`public/ui/`, with the stylesheet (`ui/style.css`) minified beside it
+by lightningcss, which Workers static assets serve; `check`, `test`, `dev`,
 `scripts/deploy.sh` and `scripts/e2e.sh` build it first (all but the
 deploy skip the build when its inputs are unchanged, `scripts/build-ui.mjs`).
 
