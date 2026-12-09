@@ -35,8 +35,8 @@ export const SavedRepliesMenu = Html.component({
             : "Manage saved replies",
         );
       return h.details.class("saved-replies-menu").children(
+        // Named by what it shows (WCAG 2.5.3); the title says what it does.
         h.summary
-          .attr("aria-label", "Insert a saved reply")
           .attr("title", "Insert a saved reply")
           .children("Saved replies"),
         h.div

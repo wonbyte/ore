@@ -957,9 +957,10 @@ export const DiscussionPage = Html.component({
                 .attr("aria-pressed", value.upvoted ? "true" : "false")
                 .attr(
                   "aria-label",
+                  // The count it shows comes first (WCAG 2.5.3).
                   value.upvoted
-                    ? `Take back your upvote (${plural(value.upvotes, "upvote")})`
-                    : `Upvote (${plural(value.upvotes, "upvote")})`,
+                    ? `${plural(value.upvotes, "upvote")}: take back yours`
+                    : `${plural(value.upvotes, "upvote")}: upvote`,
                 )
                 .children(
                   h.span

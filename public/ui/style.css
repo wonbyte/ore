@@ -54,10 +54,11 @@
   --tok-comment: #59636e;
   --tok-string: #0a3069;
   --tok-number: #0550ae;
-  --tok-keyword: #cf222e;
+  /* 4.5:1 or more on --bg and on added, removed and selected lines. */
+  --tok-keyword: #a40e26;
   --tok-constant: #0550ae;
   --tok-type: #953800;
-  --tok-function: #8250df;
+  --tok-function: #6639ba;
   --tok-tag: #116329;
   --tok-attr: #0550ae;
   --tok-heading: #0550ae;
@@ -433,10 +434,12 @@ a.button:hover {
 button:active {
   transform: translateY(0.5px);
 }
+/* The focus ring as an outline, not a box-shadow: the many rules that
+   set a button's shadow (quiet, grouped, primary) cannot hide it. */
 button:focus-visible,
 a.button:focus-visible {
-  outline: none;
-  box-shadow: var(--ring);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 button:disabled {
   opacity: 0.55;

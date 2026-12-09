@@ -532,6 +532,7 @@ try {
         axeSource !== null && view.tag !== "phone"
           ? await checkAccess(page)
           : [];
+      const focus = view.tag === "desktop" ? await checkFocus(page) : [];
       // Again with every disclosure in the page open, outermost first, so
       // the forms behind "Edit", "Review" or "Delete…" are checked too.
       await page.evaluate(() => {
@@ -545,6 +546,7 @@ try {
           .filter((f) => !faults.includes(f))
           .map((f) => `${f} (opened)`),
         ...access,
+        ...focus,
         ...errors,
       ])
         findings.push(`${view.tag} ${key} (${path}): ${fault}`);
@@ -560,6 +562,38 @@ try {
   }
 } finally {
   await browser.close();
+}
+
+// Tabbing through the page: every stop shows where focus is (WCAG 2.4.7),
+// as an outline or a ring-like shadow, not only a colour change. The
+// first 60 stops: the header, the tabs and the page's own controls.
+async function checkFocus(page) {
+  const out = new Set();
+  await page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement)
+      document.activeElement.blur();
+  });
+  for (let i = 0; i < 60; i++) {
+    await page.keyboard.press("Tab");
+    const fault = await page.evaluate(() => {
+      const e = document.activeElement;
+      if (!(e instanceof HTMLElement) || e === document.body) return null;
+      const cs = getComputedStyle(e);
+      const outline =
+        cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) >= 1;
+      const ring = /0px 0px 0px [2-9](\.\d+)?px/.test(cs.boxShadow);
+      if (outline || ring) return null;
+      let what = e.tagName.toLowerCase();
+      if (e.classList.length) what += `.${[...e.classList].join(".")}`;
+      const label = (e.getAttribute("aria-label") ?? e.textContent ?? "")
+        .trim()
+        .replace(/\s+/g, " ")
+        .slice(0, 30);
+      return `${what} "${label}"`;
+    });
+    if (fault !== null) out.add(`focus not shown: ${fault}`);
+  }
+  return [...out];
 }
 
 // The page against WCAG 2.1 A and AA, as axe-core judges it: one line per
