@@ -393,14 +393,14 @@ async function leaveLine(
 
 // Points the pull request's hidden ref at `commit`, with its objects;
 // false when another attempt moved it meanwhile.
-async function hold(
+export async function hold(
   context: ApiContext,
   repo: RepoRecord,
   number: number,
   commit: string,
   pack: Uint8Array | undefined,
+  ref = queueRef(number),
 ): Promise<boolean> {
-  const ref = queueRef(number);
   const current = (await exactRefs(context, repo, [ref])).get(ref)?.oid;
   if (current === commit) return true;
   const token = await upstreamToken(repo, "write", context);
@@ -433,13 +433,14 @@ export async function release(
   repo: RepoRecord,
   number: number,
   commit: string,
+  ref = queueRef(number),
 ): Promise<void> {
   try {
     const token = await upstreamToken(repo, "write", context);
     await applyRefCommand(
       repo,
       token,
-      { ref: queueRef(number), oldOid: commit, newOid: ZERO, kind: "delete" },
+      { ref, oldOid: commit, newOid: ZERO, kind: "delete" },
       context,
     );
   } catch (error) {

@@ -1243,3 +1243,8 @@ export function diffCode<Msg>(
         : markedTokens(h, tokens, changed)),
     );
 }
+
+// A CI run's or step's status, coloured by its class.
+export function ciBadge<Msg>(h: Html.H<Msg>, status: string) {
+  return h.span.class("badge", `ci-${status}`).children(status);
+}

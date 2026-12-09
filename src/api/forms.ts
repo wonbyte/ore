@@ -41,6 +41,7 @@ import { LOCKED_REASON } from "./locks";
 import * as reactions from "./reactions";
 import * as issues from "./issues";
 import * as automerge from "./automerge";
+import * as preview from "./preview";
 import * as pulls from "./pulls";
 import * as refs from "./refs";
 import * as reviews from "./reviews";
@@ -1861,6 +1862,20 @@ export const updateBranch = formRoute({
   back: pullPath,
   done: pullPath,
   refusal: (status) => (status === 409 ? "update-conflict" : undefined),
+});
+
+// POST /<owner>/<name>/pulls/<number>/preview: test the merge. Files
+// changed on both branches, or a pipeline that runs nothing, are recorded
+// on the preview the page then shows.
+export const startPreview = formRoute({
+  handler: preview.startPreview,
+  body: () => ({}),
+  back: pullPath,
+  done: pullPath,
+  // Answered, not thrown: the preview recorded it. A thrown 409 or 422
+  // (a race, a branch gone) is the error it is.
+  refusal: (status, message) =>
+    message === "" && (status === 409 || status === 422) ? "done" : undefined,
 });
 
 // POST /<owner>/<name>/pulls/<number>/auto-merge: merge on its own once

@@ -999,6 +999,31 @@ the queue in order, as does `GET /api/repos/:owner/:name/merge-queue`.
 One pull request is tested at a time, which keeps within CI's two
 parallel steps.
 
+## Merge previews
+
+A pull request's own CI tests its head, not what merging it makes: a
+base that moved on can break the merge while both branches pass. A merge
+preview tests the merge itself, without merging. On the pull request, a
+writer chooses "Test the merge" (`POST
+/api/repos/:owner/:name/pulls/:number/preview`), and ore:
+
+1. makes the merge commit of the head into the base as both stand, with
+   the "merge" method, whatever blocks the merge itself (reviews, checks),
+   and keeps it on a hidden ref, `refs/ore/preview/<number>`;
+2. starts a CI run of it as the base branch, recorded with the trigger
+   `preview`, less the steps that name secrets, hold source-control
+   credentials or deploy to an environment, as a merge queue's run: a
+   commit no branch holds deploys, publishes and pushes nothing.
+
+The pull request's page shows the preview to readers: the run's status,
+linked to the run, who asked, and "stale" once either branch moves, when
+a writer can test again. Asking again with the same tips answers with
+the same preview and starts nothing. Files changed on both branches are
+a preview too: it names them and nothing runs. A fork's head merges the
+same way; a writer asking is the approval to run its code, and the run
+gets no secrets. The hidden ref goes when the pull request closes or
+merges.
+
 ## Checks
 
 A check is a result posted on a commit by a user or an agent with write

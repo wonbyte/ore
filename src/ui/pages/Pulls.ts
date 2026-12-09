@@ -24,6 +24,7 @@ import type { MergeQueue, Pull, Thread } from "../domain";
 import { checkList } from "./Checks";
 import { AppRoute } from "../routes";
 import {
+  ciBadge,
   date,
   failed,
   formError,
@@ -923,6 +924,75 @@ export const PullPage = Html.component({
               h.button.attr("type", "submit").children("Update branch"),
             );
 
+      // A merge preview: CI on the merge commit of the head into the base
+      // as both stand. Shown to readers; writers ask for a new one.
+      const preview = pull?.state === "open" ? pull.preview : undefined;
+      const previewStatus =
+        preview === undefined
+          ? null
+          : preview.conflicts !== undefined
+            ? `${plural(preview.conflicts.length, "file")} changed on both branches: ${preview.conflicts.slice(0, 5).join(", ")}${preview.conflicts.length > 5 ? ", …" : ""}`
+            : preview.error !== undefined
+              ? preview.error
+              : preview.ci === undefined
+                ? "CI has not reported on it yet"
+                : `CI ${preview.ci.status}`;
+      const previewView =
+        pull === null || pull.state !== "open"
+          ? null
+          : h.div.class("preview").children(
+              h.h3("Merge preview"),
+              preview === undefined
+                ? h.p
+                    .class("muted")
+                    .children(
+                      `Test what merging into ${pull.base} would make, before anyone merges it.`,
+                    )
+                : h.p.children(
+                    preview.ci !== undefined
+                      ? ciBadge(h, preview.ci.status)
+                      : null,
+                    " ",
+                    preview.ci?.id !== undefined && preview.ci.id !== null
+                      ? h.a
+                          .attr(
+                            "href",
+                            AppRoute.CiRun.href({
+                              params: { owner, name, run: preview.ci.id },
+                              search: {},
+                            }),
+                          )
+                          .children(previewStatus ?? "")
+                      : previewStatus,
+                    h.span
+                      .class("muted")
+                      .children(
+                        ` · asked by ${preview.by}${preview.stale ? " · stale: a branch moved since" : ""}`,
+                      ),
+                  ),
+              csrf === null ||
+                !writer ||
+                // Standing: its files clash, or its run goes or passed.
+                (preview !== undefined &&
+                  !preview.stale &&
+                  preview.error === undefined &&
+                  (preview.conflicts !== undefined ||
+                    ["queued", "running", "passed"].includes(
+                      preview.ci?.status ?? "",
+                    )))
+                ? null
+                : writeForm(
+                    h,
+                    `${base}/preview`,
+                    csrf,
+                    h.button
+                      .attr("type", "submit")
+                      .children(
+                        preview === undefined ? "Test the merge" : "Test again",
+                      ),
+                  ),
+            );
+
       const mergeForm =
         csrf === null ||
         !writer ||
@@ -1197,6 +1267,7 @@ export const PullPage = Html.component({
                                 ),
                               ),
                           updateForm,
+                          previewView,
                           autoMergeView,
                           mergeForm,
                         ),

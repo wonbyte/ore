@@ -2,6 +2,7 @@
 // src/index.ts) because they share the "/<owner>/<repo>" shape.
 
 import * as automerge from "./automerge";
+import * as preview from "./preview";
 import * as queue from "./queue";
 import * as ci from "./ci";
 import * as environments from "./environments";
@@ -692,6 +693,11 @@ export function buildRouter(): Router<h.ApiHandler> {
       )
       .add(
         "POST",
+        "/api/repos/:owner/:name/pulls/:number/preview",
+        preview.startPreview,
+      )
+      .add(
+        "POST",
         "/api/repos/:owner/:name/pulls/:number/update-branch",
         pulls.updateBranch,
       )
@@ -1083,6 +1089,7 @@ export function buildFormRouter(): Router<h.ApiHandler> {
       "/:owner/:name/pulls/:number/update-branch",
       forms.updateBranch,
     )
+    .add("POST", "/:owner/:name/pulls/:number/preview", forms.startPreview)
     .add(
       "POST",
       "/:owner/:name/pulls/:number/auto-merge",

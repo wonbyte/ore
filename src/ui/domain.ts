@@ -1092,6 +1092,23 @@ export const Pull = Schema.Struct({
   ci: Schema.optional(
     Schema.Struct({ id: Schema.NullOr(Schema.String), status: Schema.String }),
   ),
+  // The latest merge preview: CI on the merge of the head into the base.
+  preview: Schema.optional(
+    Schema.Struct({
+      at: Schema.String,
+      by: Schema.String,
+      stale: Schema.Boolean,
+      commit: Schema.optional(Schema.String),
+      conflicts: Schema.optional(Schema.Array(Schema.String)),
+      error: Schema.optional(Schema.String),
+      ci: Schema.optional(
+        Schema.Struct({
+          id: Schema.NullOr(Schema.String),
+          status: Schema.String,
+        }),
+      ),
+    }),
+  ),
   // The head commit's checks, and which the base branch's rules require.
   checks: Schema.optional(Schema.Array(CheckSummary)),
   requirements: Schema.optional(
