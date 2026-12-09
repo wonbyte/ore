@@ -1649,8 +1649,10 @@ Speed is held four ways (src/ui/assets.ts, src/ui/App.ts, `ui/budget.json`):
   whose module Vite puts in a chunk of its own (`public/ui/chunks/`,
   named after a hash of its contents), so the bundle every visit loads
   holds the app's frame, router and queries, and a page's code comes
-  when the page is first shown: with the CPU slowed four times, the main
-  thread is blocked 20-70% less while a page starts. The server renders
+  when the page is first shown. With the CPU slowed four times, the main
+  thread is blocked a quarter to almost half less while most pages start
+  (a repository: 144 to 79 ms), and its longest task is about a third
+  shorter. The server renders
   a page whole, and the browser adopts its nodes once the chunk has
   arrived. A tab opened before a deploy asks for chunks that are no
   longer served; the failed load reloads the page from the server, at
