@@ -14,6 +14,10 @@ import {
   MAX_CI_REPORT_BYTES,
 } from "../../src/ci/contract";
 
+// The step's own directory (steps.ts makes it), or /tmp when these run
+// on their own.
+const TMP = "${ore_tmp:-/tmp}";
+
 export const outputKey = (runId: string, step: string) =>
   `runs/${runId}/outputs/${step}.tar.gz`;
 // The tail of a running step's output, which it uploads every few
@@ -35,7 +39,7 @@ export const REPORTS_ALLOWANCE_MS = 2 * 60_000;
 // have written none), refuse an archive over the limit, upload it. None of
 // this changes the step's outcome: a line says what happened.
 export function reportsCommand(paths: readonly string[]): string {
-  const archive = "/tmp/ore-reports.tar.gz";
+  const archive = `"${TMP}/reports.tar.gz"`;
   return [
     // Each file once, however many patterns match it, kept as one
     // argument whatever its name.
@@ -73,11 +77,11 @@ export const OUTPUTS_ALLOWANCE_MS = 10 * 60_000;
 // characters), refuse an archive over the limit, upload it. Any failure
 // fails the step, with a line saying why.
 export function outputsCommand(paths: readonly string[]): string {
-  const archive = "/tmp/ore-outputs.tar.gz";
+  const archive = `"${TMP}/outputs.tar.gz"`;
   return [
-    `if ! tar -czf ${archive} -- ${paths.join(" ")} >/tmp/ore-outputs.log 2>&1; then`,
+    `if ! tar -czf ${archive} -- ${paths.join(" ")} >"${TMP}/outputs.log" 2>&1; then`,
     `  echo "ore: the step's outputs could not be packed:"`,
-    `  tail -c 2000 /tmp/ore-outputs.log`,
+    `  tail -c 2000 "${TMP}/outputs.log"`,
     `  exit 1`,
     `fi`,
     `ore_bytes=$(wc -c < ${archive})`,
