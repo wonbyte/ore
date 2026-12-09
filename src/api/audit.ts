@@ -17,6 +17,7 @@ import {
 import { HttpError } from "../errors";
 import { json } from "../http";
 import {
+  orgRoleOf,
   param,
   requirePrincipal,
   type ApiContext,
@@ -34,6 +35,8 @@ const ACTIONS: readonly AuditAction[] = [
   "member.joined",
   "member.role_changed",
   "member.removed",
+  "org.two_factor_required",
+  "org.two_factor_optional",
   "team.created",
   "team.updated",
   "team.deleted",
@@ -142,7 +145,7 @@ export const listAudit: ApiHandler = async (context) => {
     throw new HttpError("not_found", "organisation not found");
   const principal = await requirePrincipal(context);
   if (!principal.user.siteAdmin) {
-    const role = await context.catalog.getMembership(org, principal.user.login);
+    const role = await orgRoleOf(context, org, principal);
     // As its members list, someone outside it is told nothing; a member
     // learns that the log is its admins'.
     if (role === null)

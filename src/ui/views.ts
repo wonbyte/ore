@@ -501,6 +501,8 @@ const FORM_ERRORS: Record<string, string> = {
     "That adds what looks like a secret (a token or a private key), so it was not saved. Remove it; if it is not a secret, a writer can allow it on the repository's Security page.",
   "too-many-allowed":
     "Too many findings are allowed already: an admin can revoke some first.",
+  "two-factor-yourself":
+    "Turn on two-factor sign-in for your own account (Settings, Two-factor sign-in) before requiring it of everyone.",
   "too-many-dismissed":
     "Too many alerts are dismissed already: reopen some, or upgrade the packages they name.",
   "alert-gone":

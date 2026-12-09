@@ -13,6 +13,7 @@ import type { PatRecord } from "../auth/pat";
 import type { Sealed } from "../ci/sealed";
 import {
   isRepoAlias,
+  twoFactorOn,
   keys,
   repoHome,
   type RepoAlias,
@@ -1209,6 +1210,53 @@ export class Catalog {
     return (await this.getMembers(org))[login] ?? null;
   }
 
+  // Whether an organisation that requires two-factor sign-in holds its
+  // access back from this user: one whose sign-ins take no second factor.
+  // Site admins are not held back.
+  async twoFactorBlocks(
+    org: OrgRecord | string,
+    user: UserRecord,
+  ): Promise<boolean> {
+    if (user.siteAdmin) return false;
+    const record = typeof org === "string" ? await this.getOrg(org) : org;
+    if (record?.twoFactorRequired === undefined) return false;
+    return !twoFactorOn(await this.getPasskeys(user.login), user);
+  }
+
+  // A member's role as access goes: none while the organisation's
+  // two-factor rule holds it back (membership itself is kept).
+  async membershipFor(org: string, user: UserRecord): Promise<OrgRole | null> {
+    const [role, blocked] = await Promise.all([
+      this.getMembership(org, user.login),
+      this.twoFactorBlocks(org, user),
+    ]);
+    return blocked ? null : role;
+  }
+
+  // Makes two-factor sign-in a condition of the organisation's access
+  // (null lifts it).
+  async setOrgTwoFactor(
+    org: string,
+    required: { by: string; at: string } | null,
+  ): Promise<OrgRecord> {
+    return withRetry(RETRIES, async () => {
+      const current = parse<OrgRecord>(
+        await this.#db.get(keys.orgProfile(org)),
+      );
+      if (current === null)
+        throw new HttpError("not_found", "organisation not found");
+      const { twoFactorRequired: _was, ...rest } = current.value;
+      const next: OrgRecord =
+        required === null ? rest : { ...rest, twoFactorRequired: required };
+      await this.#db.put(
+        keys.orgProfile(org),
+        JSON.stringify(next),
+        writeOptions(current),
+      );
+      return next;
+    });
+  }
+
   // Members are one record, changed under its version, so the rule "an
   // organisation always keeps at least one admin" is checked and applied
   // atomically: two admins demoting each other at once cannot both win.
@@ -2046,6 +2094,9 @@ export class Catalog {
     ]);
     const collaborator = collaborators[user.login];
     if (owner?.kind === "org") {
+      // An organisation that requires two-factor sign-in grants nothing
+      // beyond what anyone may do to members or collaborators without it.
+      if (await this.twoFactorBlocks(repo.owner, user)) return publicRole;
       const membership = await this.getMembership(repo.owner, user.login);
       if (membership === "admin") return "admin";
       // Explicit grants (a collaborator role, the teams of a current

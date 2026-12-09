@@ -7,6 +7,7 @@ import * as ci from "./ci";
 import * as environments from "./environments";
 import * as githubImport from "./githubimport";
 import * as dependencyAlerts from "./dependencyalerts";
+import * as orgTwoFactor from "./orgtwofactor";
 import * as secretScanning from "./secretscanning";
 import * as h from "./handlers";
 import * as sitesearch from "./sitesearch";
@@ -153,6 +154,7 @@ export function buildRouter(): Router<h.ApiHandler> {
       .add("GET", "/api/orgs/:org", h.getOrg)
       .add("GET", "/api/orgs/:org/members", h.listMembers)
       .add("GET", "/api/orgs/:org/audit", audit.listAudit)
+      .add("PUT", "/api/orgs/:org/two-factor", orgTwoFactor.setOrgTwoFactor)
       .add("PUT", "/api/orgs/:org/members/:login", h.setMember)
       .add("DELETE", "/api/orgs/:org/members/:login", h.removeMember)
       .add("GET", "/api/orgs/:org/teams", teams.listTeams)
@@ -1042,6 +1044,7 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/:owner/:name/transfer", forms.transferRepo)
     .add("POST", "/settings/orgs", forms.createOrg)
     .add("POST", "/settings/orgs/:org/members", forms.setOrgMember)
+    .add("POST", "/settings/orgs/:org/two-factor", forms.setOrgTwoFactor)
     .add("POST", "/settings/orgs/:org/teams", forms.createTeam)
     .add("POST", "/settings/orgs/:org/teams/:team", forms.updateTeam)
     .add("POST", "/settings/orgs/:org/teams/:team/delete", forms.deleteTeam)

@@ -17,6 +17,7 @@ import {
   loadRepo,
   loginParam,
   optionalString,
+  orgRoleOf,
   param,
   requireOrgAdmin,
   requirePrincipal,
@@ -34,7 +35,7 @@ async function requireOrgMember(context: ApiContext, org: string) {
   const principal = await requirePrincipal(context);
   if (
     !principal.user.siteAdmin &&
-    (await context.catalog.getMembership(org, principal.user.login)) === null
+    (await orgRoleOf(context, org, principal)) === null
   )
     throw new HttpError("not_found", "organisation not found");
   return principal;
@@ -112,7 +113,7 @@ export const getTeam: ApiHandler = async (context) => {
   if (found === null) throw new HttpError("not_found", "team not found");
   const membership = principal.user.siteAdmin
     ? "admin"
-    : await context.catalog.getMembership(org, principal.user.login);
+    : await orgRoleOf(context, org, principal);
   return json({
     ...teamView(found.team),
     memberLogins: found.members,
@@ -217,9 +218,9 @@ async function seesTeams(
   return (
     access.principal?.user.siteAdmin === true ||
     (access.principal !== null &&
-      (await context.catalog.getMembership(
+      (await context.catalog.membershipFor(
         access.repo.owner,
-        access.principal.user.login,
+        access.principal.user,
       )) !== null)
   );
 }

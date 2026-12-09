@@ -149,6 +149,9 @@ export interface OrgRecord {
   readonly name: string;
   readonly createdAt: string;
   readonly createdBy: string;
+  // Who made two-factor sign-in a condition of its access, and when
+  // (src/api/orgtwofactor.ts).
+  readonly twoFactorRequired?: { readonly by: string; readonly at: string };
 }
 
 export type OrgRole = "member" | "admin";
@@ -163,6 +166,8 @@ export type AuditAction =
   | "member.joined"
   | "member.role_changed"
   | "member.removed"
+  | "org.two_factor_required"
+  | "org.two_factor_optional"
   | "team.created"
   | "team.updated"
   | "team.deleted"
@@ -1259,6 +1264,34 @@ export interface PasskeySet {
 export interface PasskeyClaim {
   readonly login: string;
   readonly id: string;
+}
+
+// Whether a second factor added under a token of this lineage still
+// counts: a revoke-all ends every factor added before it.
+function liveSince(lineageAt: string, user: UserRecord): boolean {
+  return (
+    user.tokensValidFrom === undefined ||
+    Date.parse(lineageAt) >= Date.parse(user.tokensValidFrom)
+  );
+}
+
+// Whether a live factor can answer a second-factor challenge.
+export function canAnswerSecondFactor(
+  set: PasskeySet,
+  user: UserRecord,
+): boolean {
+  return (
+    set.passkeys.some((passkey) =>
+      liveSince(passkey.lineageAt ?? passkey.createdAt, user),
+    ) ||
+    (set.totp !== undefined && liveSince(set.totp.lineageAt, user))
+  );
+}
+
+// Whether the user's token and GitHub sign-ins take a second factor: what
+// an organisation that requires two-factor asks of its members.
+export function twoFactorOn(set: PasskeySet, user: UserRecord): boolean {
+  return set.required === true && canAnswerSecondFactor(set, user);
 }
 
 export const MAX_PASSKEYS_PER_USER = 10;

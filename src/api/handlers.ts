@@ -25,6 +25,7 @@ import {
   MAX_TOPICS,
   repoHome,
   RESERVED_OWNER_NAMES,
+  twoFactorOn,
   type OwnerRecord,
   TOPIC_PATTERN,
   type CollaboratorRole,
@@ -718,13 +719,22 @@ export const getOrg: ApiHandler = async (context) => {
     principal === null
       ? null
       : await context.catalog.getMembership(name, principal.user.login);
+  // A member the two-factor rule holds back keeps the role, but no access.
+  const twoFactorBlocked =
+    principal !== null &&
+    yourRole !== null &&
+    (await context.catalog.twoFactorBlocks(org, principal.user));
   // As requireOrgAdmin, short of the token's scope.
-  const mayManage = principal?.user.siteAdmin === true || yourRole === "admin";
+  const mayManage =
+    principal?.user.siteAdmin === true ||
+    (yourRole === "admin" && !twoFactorBlocked);
   return json({
     name: org.name,
     createdAt: org.createdAt,
     yourRole,
     mayManage,
+    twoFactorRequired: org.twoFactorRequired !== undefined,
+    twoFactorBlocked,
   });
 };
 
@@ -737,12 +747,30 @@ export async function requireOrgAdmin(
   if ((await context.catalog.getOrg(org)) === null)
     throw new HttpError("not_found", "organisation not found");
   if (principal.user.siteAdmin) return principal;
-  if (
-    (await context.catalog.getMembership(org, principal.user.login)) !== "admin"
-  ) {
+  if ((await orgRoleOf(context, org, principal)) !== "admin") {
     throw new HttpError("forbidden", "organisation admin required");
   }
   return principal;
+}
+
+export const TWO_FACTOR_REFUSAL =
+  "this organisation requires two-factor sign-in: turn it on in your settings to regain access";
+
+// A member's role in an organisation, for access: a member the
+// organisation's two-factor rule holds back is refused with a 403 that
+// says why; null for anyone outside it.
+export async function orgRoleOf(
+  context: ApiContext,
+  org: string,
+  principal: Principal,
+): Promise<OrgRole | null> {
+  const role = await context.catalog.getMembership(org, principal.user.login);
+  if (
+    role !== null &&
+    (await context.catalog.twoFactorBlocks(org, principal.user))
+  )
+    throw new HttpError("forbidden", TWO_FACTOR_REFUSAL);
+  return role;
 }
 
 export const listMembers: ApiHandler = async (context) => {
@@ -753,14 +781,32 @@ export const listMembers: ApiHandler = async (context) => {
     throw new HttpError("not_found", "organisation not found");
   const principal = await requirePrincipal(context);
   const members = await context.catalog.getMembers(org);
-  if (
-    !principal.user.siteAdmin &&
-    members[principal.user.login] === undefined
-  ) {
+  const yours = principal.user.siteAdmin
+    ? "admin"
+    : await orgRoleOf(context, org, principal);
+  if (yours === null) {
     throw new HttpError("not_found", "organisation not found");
   }
+  // Its admins see who has two-factor sign-in on, to bring the others in
+  // before (or after) requiring it.
+  const twoFactor =
+    yours === "admin"
+      ? await Promise.all(
+          Object.keys(members).map(async (login) => {
+            const user = await context.catalog.getUser(login);
+            return (
+              user !== null &&
+              twoFactorOn(await context.catalog.getPasskeys(login), user)
+            );
+          }),
+        )
+      : null;
   return json({
-    members: Object.entries(members).map(([login, role]) => ({ login, role })),
+    members: Object.entries(members).map(([login, role], index) => ({
+      login,
+      role,
+      ...(twoFactor === null ? {} : { twoFactor: twoFactor[index] === true }),
+    })),
   });
 };
 
@@ -979,10 +1025,7 @@ async function authoriseOwner(
         "forbidden",
         "cannot create repositories for another user",
       );
-    if (
-      (await context.catalog.getMembership(owner, principal.user.login)) !==
-      "admin"
-    ) {
+    if ((await orgRoleOf(context, owner, principal)) !== "admin") {
       throw new HttpError("forbidden", "organisation admin required");
     }
   }

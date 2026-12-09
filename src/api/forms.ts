@@ -58,6 +58,7 @@ import * as suggestions from "./suggestions";
 import type { RouteParams } from "./router";
 import * as replies from "./replies";
 import * as dependencyAlerts from "./dependencyalerts";
+import * as orgTwoFactor from "./orgtwofactor";
 import * as secretScanning from "./secretscanning";
 import * as sshkeys from "./sshkeys";
 import * as passkeys from "./passkeys";
@@ -172,6 +173,7 @@ export type FormError =
   | `secret-found-${string}`
   | "too-many-allowed"
   | "too-many-dismissed"
+  | "two-factor-yourself"
   | "alert-gone";
 
 // A commit ore would make that adds a credential (refuseSecrets in
@@ -3037,6 +3039,20 @@ export const setOrgMember = formRoute({
   back: orgPath,
   done: (params) => `${orgPath(params)}?done=members`,
   refusal: orgRefusal,
+});
+
+// POST /settings/orgs/<org>/two-factor: require two-factor sign-in of
+// the organisation's members, or stop (organisation admins).
+export const setOrgTwoFactor = formRoute({
+  handler: orgTwoFactor.setOrgTwoFactor,
+  body: (form) => ({ required: form.get("required") === "true" }),
+  back: orgPath,
+  done: (params, _answer, form) =>
+    `${orgPath(params)}?done=${form?.get("required") === "true" ? "two-factor-on" : "two-factor-off"}`,
+  refusal: (status, message) =>
+    status === 422 && message.startsWith("turn on two-factor")
+      ? "two-factor-yourself"
+      : undefined,
 });
 
 // POST /settings/orgs/<org>/members/<login>/remove (organisation admins).
