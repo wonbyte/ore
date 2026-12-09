@@ -31,7 +31,13 @@ import { json, noContent, readJson } from "../http";
 import { roleAtLeast } from "../git/policy";
 import { recordRepoAudit } from "./audit";
 import { openOrNull, secretParam } from "./ci";
-import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
+import {
+  loadRepo,
+  param,
+  TWO_FACTOR_REFUSAL,
+  type ApiContext,
+  type ApiHandler,
+} from "./handlers";
 
 function environmentParam(context: ApiContext): string {
   const name = param(context, "environment");
@@ -288,6 +294,10 @@ async function decide(
     );
   if (repo.archived !== undefined)
     throw new HttpError("conflict", "the repository is archived");
+  // A reviewer an organisation's two-factor rule holds back decides
+  // nothing, even where reading is public.
+  if (await context.catalog.twoFactorBlocks(repo.owner, principal.user))
+    throw new HttpError("forbidden", TWO_FACTOR_REFUSAL);
   const reviewer = principal.user.login;
   const outcome: Review = await review(
     context.catalog,

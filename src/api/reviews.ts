@@ -438,7 +438,7 @@ export const createReview: ApiHandler = async (context) => {
   // teams are matched against the record as it is when written.
   const theirTeams =
     (pull.teamReviewers ?? []).length > 0 &&
-    (await context.catalog.getMembership(repo.owner, by)) !== null
+    (await context.catalog.membershipFor(repo.owner, principal.user)) !== null
       ? await context.catalog.teamsOf(repo.owner, by)
       : new Set<string>();
   if ((pull.reviewers ?? []).includes(by) || theirTeams.size > 0)

@@ -1268,11 +1268,20 @@ export interface PasskeyClaim {
 
 // Whether a second factor added under a token of this lineage still
 // counts: a revoke-all ends every factor added before it.
-function liveSince(lineageAt: string, user: UserRecord): boolean {
+export function isLineageLive(lineageAt: string, user: UserRecord): boolean {
   return (
     user.tokensValidFrom === undefined ||
     Date.parse(lineageAt) >= Date.parse(user.tokensValidFrom)
   );
+}
+
+// Whether a passkey still signs in: one registered under a token lineage
+// a revoke-all ended does not.
+export function isPasskeyLive(
+  passkey: PasskeyRecord,
+  user: UserRecord,
+): boolean {
+  return isLineageLive(passkey.lineageAt ?? passkey.createdAt, user);
 }
 
 // Whether a live factor can answer a second-factor challenge.
@@ -1281,10 +1290,8 @@ export function canAnswerSecondFactor(
   user: UserRecord,
 ): boolean {
   return (
-    set.passkeys.some((passkey) =>
-      liveSince(passkey.lineageAt ?? passkey.createdAt, user),
-    ) ||
-    (set.totp !== undefined && liveSince(set.totp.lineageAt, user))
+    set.passkeys.some((passkey) => isPasskeyLive(passkey, user)) ||
+    (set.totp !== undefined && isLineageLive(set.totp.lineageAt, user))
   );
 }
 

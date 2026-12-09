@@ -29,6 +29,7 @@ import {
   type OwnerRecord,
   TOPIC_PATTERN,
   type CollaboratorRole,
+  type OrgRecord,
   type OrgRole,
   type RepoRecord,
   type UserRecord,
@@ -744,10 +745,11 @@ export async function requireOrgAdmin(
 ): Promise<Principal> {
   const principal = await requirePrincipal(context);
   requireAdminScope(principal, "manage organisations");
-  if ((await context.catalog.getOrg(org)) === null)
+  const record = await context.catalog.getOrg(org);
+  if (record === null)
     throw new HttpError("not_found", "organisation not found");
   if (principal.user.siteAdmin) return principal;
-  if ((await orgRoleOf(context, org, principal)) !== "admin") {
+  if ((await orgRoleOf(context, record, principal)) !== "admin") {
     throw new HttpError("forbidden", "organisation admin required");
   }
   return principal;
@@ -761,10 +763,13 @@ export const TWO_FACTOR_REFUSAL =
 // says why; null for anyone outside it.
 export async function orgRoleOf(
   context: ApiContext,
-  org: string,
+  org: string | OrgRecord,
   principal: Principal,
 ): Promise<OrgRole | null> {
-  const role = await context.catalog.getMembership(org, principal.user.login);
+  const role = await context.catalog.getMembership(
+    typeof org === "string" ? org : org.name,
+    principal.user.login,
+  );
   if (
     role !== null &&
     (await context.catalog.twoFactorBlocks(org, principal.user))
@@ -773,34 +778,44 @@ export async function orgRoleOf(
   return role;
 }
 
+const MEMBER_READS = 8;
+
 export const listMembers: ApiHandler = async (context) => {
   const org = param(context, "org");
   // A missing organisation is a 404 even signed out: that one exists is
   // no secret (GET /api/orgs/:org).
-  if ((await context.catalog.getOrg(org)) === null)
+  const record = await context.catalog.getOrg(org);
+  if (record === null)
     throw new HttpError("not_found", "organisation not found");
   const principal = await requirePrincipal(context);
   const members = await context.catalog.getMembers(org);
   const yours = principal.user.siteAdmin
     ? "admin"
-    : await orgRoleOf(context, org, principal);
+    : await orgRoleOf(context, record, principal);
   if (yours === null) {
     throw new HttpError("not_found", "organisation not found");
   }
   // Its admins see who has two-factor sign-in on, to bring the others in
   // before (or after) requiring it.
-  const twoFactor =
-    yours === "admin"
-      ? await Promise.all(
-          Object.keys(members).map(async (login) => {
+  // Read a few at a time: an organisation may have hundreds of members.
+  let twoFactor: boolean[] | null = null;
+  if (yours === "admin") {
+    const logins = Object.keys(members);
+    twoFactor = [];
+    for (let at = 0; at < logins.length; at += MEMBER_READS) {
+      twoFactor.push(
+        ...(await Promise.all(
+          logins.slice(at, at + MEMBER_READS).map(async (login) => {
             const user = await context.catalog.getUser(login);
             return (
               user !== null &&
               twoFactorOn(await context.catalog.getPasskeys(login), user)
             );
           }),
-        )
-      : null;
+        )),
+      );
+    }
+  }
   return json({
     members: Object.entries(members).map(([login, role], index) => ({
       login,

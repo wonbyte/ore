@@ -250,9 +250,13 @@ an organisation's audit log.
   repositories answer as to anyone else (`catalog.resolveRole`), and its
   members list, teams, audit log and settings refuse with a 403 that says
   why. Turning two-factor on restores the access at once; nothing is
-  removed. Turning the rule on takes an admin who has two-factor on, and
-  its members list shows its admins who has it. Site admins are not held
-  back. As with two-factor sign-in itself, a token that is already issued
+  removed. Turning the rule on takes an admin who has two-factor on;
+  lifting it takes any admin, even one it holds back, so an organisation
+  whose admins lost their factors (a revoke-all ends them) is never stuck.
+  Its members list shows its admins who has it. Site admins are not held
+  back, and an agent answers to its owner's two-factor. Notifications and
+  mail for a private repository skip those it holds back, and a held-back
+  reviewer neither clears a team review request nor decides a deployment. As with two-factor sign-in itself, a token that is already issued
   keeps working for those who have it on; the rule decides access, not
   how the request is signed. People who join through an invitation join
   as usual and are held back until they turn it on.

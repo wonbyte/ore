@@ -2,9 +2,18 @@
 // members and collaborators without it keep their membership but get no
 // access from it until they turn it on.
 
+import { env, runDurableObjectAlarm } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { artifactsRepoName } from "../src/catalog/model";
 import { base32Decode, hotp, timeStep } from "../src/auth/totp";
-import { BASE, call, createUser, unique, type TestUser } from "./helpers/api";
+import {
+  BASE,
+  call,
+  createUser,
+  unique,
+  waitFor,
+  type TestUser,
+} from "./helpers/api";
 
 const FORM = "application/x-www-form-urlencoded";
 
@@ -170,9 +179,8 @@ describe("organisations requiring two-factor sign-in", () => {
       ).status,
     ).toBe(200);
     expect((await require2fa(org, admin, true)).status).toBe(200);
-    // The second admin has no two-factor: no managing, not even to lift
-    // the rule.
-    expect((await require2fa(org, second, false)).status).toBe(403);
+    // The second admin has no two-factor: no managing, but lifting the
+    // rule, so an organisation is never stuck.
     expect(
       (
         await call("POST", "/api/repos", {
@@ -181,6 +189,77 @@ describe("organisations requiring two-factor sign-in", () => {
         })
       ).status,
     ).toBe(403);
+    expect(
+      (
+        await call("PUT", `/api/orgs/${org}/members/${admin.login}`, {
+          token: second.token,
+          body: { role: "member" },
+        })
+      ).status,
+    ).toBe(403);
+    expect((await require2fa(org, second, false)).status).toBe(200);
+  });
+
+  it("let any admin lift the rule, even one it holds back", async () => {
+    const { admin, org, repo } = await fixture();
+    await turnOnTwoFactor(admin);
+    expect((await require2fa(org, admin, true)).status).toBe(200);
+    // A revoke-all ends the admin's factors: they are held back again.
+    const fresh = await call("POST", `/admin/users/${admin.login}/tokens`, {
+      admin: true,
+      body: { revokeExisting: true },
+    });
+    expect(fresh.status).toBeLessThan(300);
+    const { token } = (await fresh.json()) as { token: string };
+    const again = { login: admin.login, token };
+    expect(
+      (await call("GET", `/api/repos/${org}/${repo}`, { token })).status,
+    ).toBe(404);
+    expect((await require2fa(org, again, false)).status).toBe(200);
+    expect(
+      (await call("GET", `/api/repos/${org}/${repo}`, { token })).status,
+    ).toBe(200);
+  });
+
+  it("do not hold back site admins", async () => {
+    const { admin, org, repo } = await fixture();
+    const site = await createUser(true);
+    await turnOnTwoFactor(admin);
+    expect((await require2fa(org, admin, true)).status).toBe(200);
+    expect(
+      (await call("GET", `/api/repos/${org}/${repo}`, { token: site.token }))
+        .status,
+    ).toBe(200);
+  });
+
+  it("keep a held-back member's notifications out", async () => {
+    const { admin, member, org, repo } = await fixture();
+    const other = await createUser();
+    await call("PUT", `/api/orgs/${org}/members/${other.login}`, {
+      token: admin.token,
+      body: { role: "member" },
+    });
+    await turnOnTwoFactor(admin);
+    await turnOnTwoFactor(other);
+    expect((await require2fa(org, admin, true)).status).toBe(200);
+    const opened = await call("POST", `/api/repos/${org}/${repo}/issues`, {
+      token: admin.token,
+      body: { title: "Help", body: `cc @${member.login} @${other.login}` },
+    });
+    expect(opened.status).toBe(201);
+    await runDurableObjectAlarm(
+      env.REPO_OBJECT.getByName(artifactsRepoName(org, repo)),
+    );
+    const inbox = async (user: TestUser) =>
+      (
+        (await (
+          await call("GET", "/api/user/notifications", { token: user.token })
+        ).json()) as { notifications: unknown[] }
+      ).notifications;
+    await waitFor(async () =>
+      (await inbox(other)).length > 0 ? true : undefined,
+    );
+    expect(await inbox(member)).toEqual([]);
   });
 
   it("are set from the members page's form", async () => {

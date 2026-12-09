@@ -533,9 +533,15 @@ function readerOf(catalog: Catalog, repo: RepoRecord): Reader {
       catalog.getOwner(repo.owner),
       catalog.getCollaborators(repo),
     ]);
-    const members =
-      owner?.kind === "org" ? await catalog.getMembers(repo.owner) : {};
-    return { collaborators, members };
+    const none: Readonly<Record<string, unknown>> = {};
+    const [members, org] =
+      owner?.kind === "org"
+        ? await Promise.all([
+            catalog.getMembers(repo.owner),
+            catalog.getOrg(repo.owner),
+          ])
+        : [none, null];
+    return { collaborators, members, org };
   })();
   const answers = new Map<string, Promise<boolean>>();
   return (login) => {
@@ -543,10 +549,19 @@ function readerOf(catalog: Catalog, repo: RepoRecord): Reader {
     if (answer === undefined) {
       answer = (async () => {
         if (login === repo.owner) return true;
-        const { collaborators, members } = await records;
+        const { collaborators, members, org } = await records;
         const role = collaborators[login];
-        if (role !== undefined) return roleAtLeast(role, "read");
-        if (members[login] !== undefined) return true;
+        const granted =
+          role !== undefined
+            ? roleAtLeast(role, "read")
+            : members[login] !== undefined;
+        if (granted) {
+          // An organisation that requires two-factor sign-in holds back
+          // members and collaborators without it, mail included.
+          if (org?.twoFactorRequired === undefined) return true;
+          const user = await catalog.getUser(login);
+          return user !== null && !(await catalog.twoFactorBlocks(org, user));
+        }
         // Someone else: a site administrator, or a watcher or participant
         // who lost access.
         return (await catalog.getUser(login))?.siteAdmin === true;

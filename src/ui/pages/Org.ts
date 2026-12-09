@@ -229,6 +229,11 @@ export const OrgMembersPage = Html.component({
                               ? "Members and outside collaborators whose sign-ins take no second factor keep their membership and grants, but have no access to the organization's private repositories, teams or settings until they turn it on."
                               : "Members and outside collaborators who have not turned on two-factor sign-in will keep their membership but lose access to the organization's private repositories, teams and settings until they do.",
                           ),
+                          h.p
+                            .class("muted")
+                            .children(
+                              "Outside collaborators on its repositories are held to it too, and agents follow their owner's two-factor. Any admin can lift it again, even one it holds back.",
+                            ),
                           without.length === 0
                             ? h.p
                                 .class("muted")

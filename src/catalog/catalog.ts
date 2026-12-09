@@ -1212,7 +1212,9 @@ export class Catalog {
 
   // Whether an organisation that requires two-factor sign-in holds its
   // access back from this user: one whose sign-ins take no second factor.
-  // Site admins are not held back.
+  // Site admins are not held back. An agent, which signs in with tokens
+  // only, answers to its owner's two-factor: it is held back while they
+  // would be.
   async twoFactorBlocks(
     org: OrgRecord | string,
     user: UserRecord,
@@ -1220,32 +1222,37 @@ export class Catalog {
     if (user.siteAdmin) return false;
     const record = typeof org === "string" ? await this.getOrg(org) : org;
     if (record?.twoFactorRequired === undefined) return false;
-    return !twoFactorOn(await this.getPasskeys(user.login), user);
+    let person: UserRecord | null = user;
+    if (user.kind === "agent")
+      person = user.owner === undefined ? null : await this.getUser(user.owner);
+    if (person === null) return true;
+    if (person.siteAdmin) return false;
+    return !twoFactorOn(await this.getPasskeys(person.login), person);
   }
 
   // A member's role as access goes: none while the organisation's
   // two-factor rule holds it back (membership itself is kept).
   async membershipFor(org: string, user: UserRecord): Promise<OrgRole | null> {
-    const [role, blocked] = await Promise.all([
-      this.getMembership(org, user.login),
-      this.twoFactorBlocks(org, user),
-    ]);
-    return blocked ? null : role;
+    const role = await this.getMembership(org, user.login);
+    return role === null || (await this.twoFactorBlocks(org, user))
+      ? null
+      : role;
   }
 
   // Makes two-factor sign-in a condition of the organisation's access
-  // (null lifts it).
+  // (null lifts it). Answers whether it changed anything.
   async setOrgTwoFactor(
     org: string,
     required: { by: string; at: string } | null,
-  ): Promise<OrgRecord> {
+  ): Promise<boolean> {
     return withRetry(RETRIES, async () => {
       const current = parse<OrgRecord>(
         await this.#db.get(keys.orgProfile(org)),
       );
       if (current === null)
         throw new HttpError("not_found", "organisation not found");
-      const { twoFactorRequired: _was, ...rest } = current.value;
+      const { twoFactorRequired: was, ...rest } = current.value;
+      if ((was !== undefined) === (required !== null)) return false;
       const next: OrgRecord =
         required === null ? rest : { ...rest, twoFactorRequired: required };
       await this.#db.put(
@@ -1253,7 +1260,7 @@ export class Catalog {
         JSON.stringify(next),
         writeOptions(current),
       );
-      return next;
+      return true;
     });
   }
 
@@ -2094,10 +2101,19 @@ export class Catalog {
     ]);
     const collaborator = collaborators[user.login];
     if (owner?.kind === "org") {
+      const [membership, org] = await Promise.all([
+        this.getMembership(repo.owner, user.login),
+        this.getOrg(repo.owner),
+      ]);
       // An organisation that requires two-factor sign-in grants nothing
-      // beyond what anyone may do to members or collaborators without it.
-      if (await this.twoFactorBlocks(repo.owner, user)) return publicRole;
-      const membership = await this.getMembership(repo.owner, user.login);
+      // beyond what anyone may do to members or collaborators without it
+      // (only they need their factors read).
+      if (
+        (membership !== null || collaborator !== undefined) &&
+        org !== null &&
+        (await this.twoFactorBlocks(org, user))
+      )
+        return publicRole;
       if (membership === "admin") return "admin";
       // Explicit grants (a collaborator role, the teams of a current
       // member) override the member default, in either direction; the
