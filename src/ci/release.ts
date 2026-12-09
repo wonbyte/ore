@@ -6,8 +6,14 @@
 // this run already attached is left alone, so a repeated callback, or
 // asking again, does nothing twice.
 //
-// The callback calls this for a passed run of a tag (src/ci/callback.ts);
-// a writer can ask again from the run (POST .../ci/runs/:id/release).
+// Every tag that still names the run's commit gets its release, so a
+// second tag on a commit that already ran (an RC promoted to the final
+// version), whose push reuses the run, is released too; a tag moved away
+// meanwhile gets nothing from this run.
+//
+// The callback calls this for a passed run of a tag (src/ci/callback.ts),
+// as does a tag's push that reuses a passed run (trigger.ts); a writer can
+// ask again from the run (POST .../ci/runs/:id/release).
 
 import type { Catalog } from "../catalog/catalog";
 import {
@@ -21,9 +27,15 @@ import {
   type RepoRecord,
 } from "../catalog/model";
 import { newAssetKey } from "../api/releases";
+import { listRefs, upstreamToken, type UpstreamRef } from "../git/upstream";
 import type { RequestLogger } from "../log";
 import { CiClient } from "./client";
-import { CI_CONFIG_PATH, parseCiConfig, releaseSteps } from "./config";
+import {
+  CI_CONFIG_PATH,
+  parseCiConfig,
+  releaseSteps,
+  type CiConfig,
+} from "./config";
 import { MAX_CI_CONFIG_BYTES } from "./config";
 
 // The most commits the notes list.
@@ -33,7 +45,16 @@ interface Deps {
   readonly env: Env;
   readonly catalog: Catalog;
   readonly logger: RequestLogger;
+  readonly ctx?: Pick<ExecutionContext, "waitUntil">;
 }
+
+// For callers without a request's context: work it would hand to
+// waitUntil runs on its own.
+const NO_CONTEXT: Pick<ExecutionContext, "waitUntil"> = {
+  waitUntil: (promise) => {
+    void Promise.resolve(promise).catch(() => undefined);
+  },
+};
 
 export type ReleaseOutcome =
   // Files attached (and the release created when `created`).
@@ -51,55 +72,55 @@ export type ReleaseOutcome =
 
 // A file's name: the repository, step and tag, as a download would be
 // named, with each "/" of a tag as "-".
+// Any character a download's name may not hold (a quote, for one) becomes
+// "-" too, and a long tag is cut, so each step keeps a name of its own
+// within the 128 characters a file's name may have.
 export function releaseFileName(
   repo: string,
   step: string,
   tag: string,
 ): string {
-  return `${repo}-${step}-${tag.replaceAll("/", "-")}.tar.gz`.slice(-128);
+  const head = `${repo}-${step}-`;
+  const tail = ".tar.gz";
+  const safe = tag.replace(/[^A-Za-z0-9._+-]/g, "-");
+  return `${head}${safe.slice(0, Math.max(1, 128 - head.length - tail.length))}${tail}`;
 }
 
 // The release steps of the pipeline at the run's commit, for its tag.
-async function stepsOf(
+async function configAt(
   env: Env,
   repo: RepoRecord,
-  run: CiRunRecord,
-): Promise<string[]> {
+  sha: string,
+): Promise<CiConfig | null> {
   using artifacts = await env.ARTIFACTS.get(repo.artifactsName);
-  const file = await artifacts.readFile({ ref: run.sha, path: CI_CONFIG_PATH });
-  if (file === null || file.size > MAX_CI_CONFIG_BYTES) return [];
+  const file = await artifacts.readFile({ ref: sha, path: CI_CONFIG_PATH });
+  if (file === null || file.size > MAX_CI_CONFIG_BYTES) return null;
   const parsed = parseCiConfig(await file.text());
-  return parsed.ok ? releaseSteps(parsed.config, run.ref) : [];
+  return parsed.ok ? parsed.config : null;
 }
 
-// The commits after the previous release's tag up to `sha`, newest first,
-// as Markdown: one line per commit, its subject and short id.
+// The commits up to `sha`, newest first, back to the nearest one an
+// earlier release's tag names (at most MAX_NOTE_COMMITS), as Markdown: one
+// line per commit, its subject and short id.
 async function notes(
   env: Env,
-  catalog: Catalog,
   repo: RepoRecord,
   tag: string,
   sha: string,
+  // Each other released tag's commit, by commit.
+  released: ReadonlyMap<string, string>,
 ): Promise<string> {
   using artifacts = await env.ARTIFACTS.get(repo.artifactsName);
-  const previous = (await catalog.getReleases(repo)).find(
-    (entry) => entry.tag !== tag && !entry.draft,
-  );
-  let stop: string | undefined;
-  if (previous !== undefined) {
-    try {
-      stop = (
-        await artifacts.log({ ref: `refs/tags/${previous.tag}`, limit: 1 })
-      )[0]?.hash;
-    } catch {
-      // Its tag is gone: list from the start.
-    }
-  }
   const log = await artifacts.log({ ref: sha, limit: MAX_NOTE_COMMITS + 1 });
   const lines: string[] = [];
+  let since: string | undefined;
   let more = false;
   for (const commit of log) {
-    if (commit.hash === stop) break;
+    const previous = released.get(commit.hash);
+    if (previous !== undefined && previous !== tag) {
+      since = previous;
+      break;
+    }
     if (lines.length === MAX_NOTE_COMMITS) {
       more = true;
       break;
@@ -108,8 +129,8 @@ async function notes(
     lines.push(`- ${escapeMarkdown(subject)} (${commit.hash.slice(0, 7)})`);
   }
   const heading =
-    previous !== undefined && stop !== undefined
-      ? `Changes since ${previous.tag}:`
+    since !== undefined
+      ? `Changes since ${escapeMarkdown(since)}:`
       : "Changes:";
   const text = [
     `Built by CI from ${sha.slice(0, 7)}.`,
@@ -124,8 +145,10 @@ async function notes(
 
 // Commit subjects are text, not Markdown: a subject's brackets or
 // backticks must not turn into links or code.
+// Every ASCII punctuation character is escaped: none then starts a list,
+// link, mention, entity or emphasis.
 function escapeMarkdown(text: string): string {
-  return text.replace(/[\\`*_[\]<>#|!]/g, (char) => `\\${char}`);
+  return text.replace(/[!-/:-@[-`{-~]/g, (char) => `\\${char}`);
 }
 
 // The tag's release, created (published, a prerelease when the tag has a
@@ -136,12 +159,13 @@ async function releaseFor(
   repo: RepoRecord,
   run: CiRunRecord,
   tag: string,
+  released: ReadonlyMap<string, string>,
 ): Promise<{ id: string; created: boolean } | null> {
   const found = (await deps.catalog.getReleases(repo)).find(
     (entry) => entry.tag === tag,
   );
   if (found !== undefined) return { id: found.id, created: false };
-  const body = await notes(deps.env, deps.catalog, repo, tag, run.sha);
+  const body = await notes(deps.env, repo, tag, run.sha, released);
   const id = [...crypto.getRandomValues(new Uint8Array(6))]
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
@@ -270,64 +294,137 @@ async function attach(
   return { ok: true };
 }
 
-// Releases a passed run's outputs, as the file comment says.
-export async function releaseFromRun(
+// Which release steps of the run kept outputs a release may hold, and
+// why the others cannot be attached (too large).
+async function attachable(
   deps: Deps,
-  repo: RepoRecord,
-  run: CiRunRecord,
-): Promise<ReleaseOutcome> {
-  if (!run.ref.startsWith("refs/tags/"))
-    return { kind: "none", reason: "the run is not a tag's" };
-  if (run.id === null) return { kind: "none", reason: "the run never ran" };
-  const withId = { ...run, id: run.id };
-  const tag = run.ref.slice("refs/tags/".length);
-  const steps = await stepsOf(deps.env, repo, run);
-  if (steps.length === 0)
-    return { kind: "none", reason: "no step of the pipeline releases" };
-  // Which release steps kept outputs, before making a release for none.
+  run: string,
+  steps: readonly string[],
+): Promise<{ kept: string[]; refusals: string[] }> {
   const client = new CiClient(deps.env.CI);
   const kept: string[] = [];
+  const refusals: string[] = [];
   for (const step of steps) {
-    // One request per step, at most the pipeline's step count.
+    // One request per release step, a handful at most.
     // semguard: -no-await-in-loop -- few steps, and each stream is closed
-    const output = await client.output(withId.id, step);
-    if (output !== null) {
-      await output.body?.cancel();
-      kept.push(step);
-    }
+    const output = await client.output(run, step);
+    if (output === null) continue;
+    await output.body?.cancel();
+    const length = Number(output.headers.get("content-length") ?? "NaN");
+    if (Number.isSafeInteger(length) && length > MAX_RELEASE_ASSET_BYTES)
+      refusals.push(
+        `the outputs of ${step} are larger than ${MAX_RELEASE_ASSET_BYTES} bytes`,
+      );
+    else kept.push(step);
   }
+  return { kept, refusals };
+}
+
+// One tag's release from the run: its release steps' files.
+async function releaseTag(
+  deps: Deps,
+  repo: RepoRecord,
+  run: CiRunRecord & { readonly id: string },
+  config: CiConfig,
+  tag: string,
+  released: ReadonlyMap<string, string>,
+): Promise<ReleaseOutcome> {
+  const steps = releaseSteps(config, `refs/tags/${tag}`);
+  if (steps.length === 0)
+    return { kind: "none", reason: "no step of the pipeline releases" };
+  const { kept, refusals } = await attachable(deps, run.id, steps);
   if (kept.length === 0)
-    return { kind: "none", reason: "the release steps kept no outputs" };
-  const release = await releaseFor(deps, repo, run, tag);
+    return refusals.length > 0
+      ? { kind: "refused", reason: refusals.join("; ") }
+      : { kind: "none", reason: "the release steps kept no outputs" };
+  const release = await releaseFor(deps, repo, run, tag, released);
   if (release === null)
     return {
       kind: "refused",
       reason: `the repository has ${MAX_RELEASES_PER_REPO} releases already`,
     };
   const files: string[] = [];
-  const refusals: string[] = [];
   for (const step of kept) {
     const name = releaseFileName(repo.name, step, tag);
     // semguard: -no-await-in-loop -- each file is written in turn
-    const done = await attach(deps, repo, withId, release.id, step, name);
+    const done = await attach(deps, repo, run, release.id, step, name);
     if (done === null) continue;
     if (done.ok) files.push(name);
     else refusals.push(done.reason);
   }
+  // A release made for files none of which could be attached goes again.
+  if (release.created && files.length === 0)
+    await deps.catalog.updateRelease(repo, release.id, (current) =>
+      current !== null && current.assets.length === 0 ? null : current,
+    );
   deps.logger.info("ci.release", {
     owner: repo.owner,
     repo: repo.name,
-    run: withId.id,
+    run: run.id,
     release: release.id,
     created: release.created,
     files: files.length,
   });
-  if (files.length === 0 && refusals.length > 0)
-    return { kind: "refused", reason: refusals.join("; ") };
+  if (files.length === 0)
+    return {
+      kind: refusals.length > 0 ? "refused" : "none",
+      reason:
+        refusals.length > 0
+          ? refusals.join("; ")
+          : "the release steps kept no outputs",
+    };
   return {
     kind: "released",
     release: release.id,
     created: release.created,
     files,
   };
+}
+
+// Releases a passed run's outputs for each tag that names its commit, as
+// the file comment says: each tag's outcome, by tag.
+export async function releaseFromRun(
+  deps: Deps,
+  repo: RepoRecord,
+  run: CiRunRecord,
+): Promise<Map<string, ReleaseOutcome>> {
+  const outcomes = new Map<string, ReleaseOutcome>();
+  if (run.id === null || repo.state !== "active" || repo.archived)
+    return outcomes;
+  const withId = { ...run, id: run.id };
+  const upstream = { ...deps, ctx: deps.ctx ?? NO_CONTEXT };
+  const token = await upstreamToken(repo, "read", upstream);
+  const tags: UpstreamRef[] = await listRefs(
+    repo,
+    token,
+    ["refs/tags/"],
+    upstream,
+  );
+  const commitOf = (ref: UpstreamRef) => ref.peeled ?? ref.oid;
+  const here = tags
+    .filter(
+      (ref) => ref.name.startsWith("refs/tags/") && commitOf(ref) === run.sha,
+    )
+    .map((ref) => ref.name.slice("refs/tags/".length));
+  if (here.length === 0) return outcomes;
+  const config = await configAt(deps.env, repo, run.sha);
+  if (config === null) return outcomes;
+  // The commit each published release's tag names, for the notes.
+  const releasedTags = new Set(
+    (await deps.catalog.getReleases(repo))
+      .filter((entry) => !entry.draft)
+      .map((entry) => entry.tag),
+  );
+  const released = new Map<string, string>();
+  for (const ref of tags) {
+    const tag = ref.name.slice("refs/tags/".length);
+    if (releasedTags.has(tag)) released.set(commitOf(ref), tag);
+  }
+  for (const tag of here)
+    outcomes.set(
+      tag,
+      // semguard: -no-await-in-loop -- tags of one commit, each in turn
+      await releaseTag(deps, repo, withId, config, tag, released),
+    );
+  return outcomes;
 }

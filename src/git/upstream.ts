@@ -19,7 +19,8 @@ export type RepoStorage = Pick<RepoRecord, "artifactsName" | "artifactsRemote">;
 
 export interface UpstreamDeps {
   readonly env: Env;
-  readonly ctx: ExecutionContext;
+  // Only waitUntil: callers without a request's context pass their own.
+  readonly ctx: Pick<ExecutionContext, "waitUntil">;
   readonly logger: RequestLogger;
 }
 

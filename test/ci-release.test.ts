@@ -8,6 +8,7 @@ import { artifactsRepoName } from "../src/catalog/model";
 import { StrataClient } from "../src/catalog/stratadb";
 import { reportRunFinished } from "../src/ci/callback";
 import { parseCiConfig, releaseSteps } from "../src/ci/config";
+import { releaseFileName } from "../src/ci/release";
 import { requestLogger } from "../src/log";
 import {
   basic,
@@ -101,6 +102,16 @@ async function releases(user: TestUser, repo: string): Promise<Release[]> {
 }
 
 describe("releases from tags", () => {
+  it("names files a download can fetch, one per step", () => {
+    expect(releaseFileName("ore", "build", 'v1"beta/x')).toBe(
+      "ore-build-v1-beta-x.tar.gz",
+    );
+    const long = "v".repeat(200);
+    const linux = releaseFileName("ore", "linux", long);
+    expect(linux.length).toBeLessThanOrEqual(128);
+    expect(linux).not.toBe(releaseFileName("ore", "mac", long));
+  });
+
   it("parses release steps", () => {
     const ok = parseCiConfig(PIPELINE);
     expect(ok.ok).toBe(true);
@@ -209,6 +220,27 @@ describe("releases from tags", () => {
     const after = await releases(owner, repo);
     expect(after).toHaveLength(1);
     expect(after[0]!.assets).toHaveLength(1);
+
+    // A second tag on the same commit reuses the passed run and is
+    // released at once: no callback comes for it.
+    await push(
+      owner,
+      repo,
+      [{ ref: "refs/tags/v1.0.0", oldOid: ZERO, newOid: second.oid }],
+      [],
+    );
+    await runDurableObjectAlarm(
+      env.REPO_OBJECT.getByName(artifactsRepoName(owner.login, name)),
+    );
+    const final = await waitFor(async () =>
+      (await releases(owner, repo)).find((each) => each.tag === "v1.0.0"),
+    );
+    expect(final).toMatchObject({
+      prerelease: false,
+      assets: [{ name: `${name}-build-v1.0.0.tar.gz`, run: id }],
+    });
+    // Nothing between the two tags: no commit is listed.
+    expect(final.body).not.toContain("second change");
 
     // A branch's run makes no release.
     const branchRun = (await catalog.listCiRuns(record)).find(

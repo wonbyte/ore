@@ -41,6 +41,7 @@ import {
   waitingRun,
 } from "./environments";
 import { startMirror } from "./mirror";
+import { releaseFromRun } from "./release";
 import { planSteps } from "./plan";
 import { planRunSecrets, sealRunSecrets, secretNamesOf } from "./secrets";
 
@@ -341,6 +342,27 @@ export async function startRun(
     const existing = (await catalog.listCiRuns(repo)).find(
       (entry) => entry.id === started.id,
     );
+    // A tag on a commit whose run already passed (an RC promoted to the
+    // final version) gets its release now: no callback will come.
+    if (run.ref.startsWith("refs/tags/")) {
+      try {
+        const status = (await new CiClient(env.CI).statuses([started.id])).get(
+          started.id,
+        )?.status;
+        if (status === "passed")
+          await releaseFromRun({ env, catalog, logger }, repo, {
+            ...(existing ?? record),
+            id: started.id,
+          });
+      } catch (error) {
+        logger.error("ci.release_failed", {
+          owner: repo.owner,
+          repo: repo.name,
+          run: started.id,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
     return { kind: "existing", record: existing ?? record };
   } catch (error) {
     logger.error("ci.start_failed", {

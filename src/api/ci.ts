@@ -349,7 +349,14 @@ export const releaseRun: ApiHandler = async (context) => {
   )?.status;
   if (status !== "passed")
     throw new HttpError("unprocessable", "only a passed run makes a release");
-  const outcome = await releaseFromRun(context, repo, record);
+  const outcomes = await releaseFromRun(context, repo, record);
+  const tag = record.ref.slice("refs/tags/".length);
+  const outcome = outcomes.get(tag);
+  if (outcome === undefined)
+    throw new HttpError(
+      "unprocessable",
+      "the tag no longer names the run's commit",
+    );
   if (outcome.kind !== "released")
     throw new HttpError("unprocessable", outcome.reason);
   return json(

@@ -131,12 +131,19 @@ export function parseCiConfig(text: string): CiConfigResult {
     const inputs =
       root["inputs"] === undefined ? [] : parseInputs(root["inputs"]);
     const steps = parseSteps(root["steps"]);
-    // A release step does something only in a tag's run.
-    for (const step of steps)
-      if (step.release && tags.length === 0 && (step.tags ?? []).length === 0)
+    // A release step does something only in a tag's run, and a tag's
+    // push runs only when the pipeline's "on" names it.
+    for (const step of steps) {
+      if (!step.release) continue;
+      if (tags.length === 0)
         throw new Invalid(
-          `step "${step.name}": "release" works only for tags, so the pipeline's or the step's "on" must name tag patterns`,
+          `step "${step.name}": "release" works only for tags, so the pipeline's "on" must name tag patterns`,
         );
+      if (step.tags !== undefined && step.tags.length === 0)
+        throw new Invalid(
+          `step "${step.name}": "release" works only for tags, so the step's "on" must name tag patterns`,
+        );
+    }
     // Checked with every step and every variant: what any ref runs is a
     // part of it.
     const plan = planSteps(expandMatrices(steps.map(withoutFilters)));
