@@ -1649,8 +1649,13 @@ Speed is held four ways (src/ui/assets.ts, src/ui/App.ts, `ui/budget.json`):
 - **A page's code with the page.** Every page is a `Component.lazy`
   whose module Vite puts in a chunk of its own (`public/ui/chunks/`,
   named after a hash of its contents), so the bundle every visit loads
-  holds the app's frame, router and queries, and a page's code comes
-  when the page is first shown. With the CPU slowed four times, the main
+  holds the app's frame and router, and a page's code comes
+  when the page is first shown. Of the API's queries and schemas the
+  bundle holds only those the App itself prefetches (`src/ui/api/base.ts`,
+  `src/ui/domain/base.ts`); the rest are a chunk the pages share
+  (`src/ui/api.ts` and `domain.ts` re-export both), and the command
+  palette's workings (`ui/palette-run.ts`) load when the browser is first
+  idle or the palette first opens. With the CPU slowed four times, the main
   thread is blocked a quarter to almost half less while most pages start
   (a repository: 144 to 79 ms), and its longest task is about a third
   shorter. The server renders

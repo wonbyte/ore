@@ -5,7 +5,7 @@
 import { Effect, Layer } from "effect";
 import { Router } from "effect/ui";
 import { BrowserRouter, HtmlHydrate } from "effect/ui/html";
-import { ApiFetch } from "../src/ui/api";
+import { ApiFetch } from "../src/ui/api/base";
 import { App } from "../src/ui/App";
 import { AppRoute } from "../src/ui/routes";
 import { installBoard } from "./board";

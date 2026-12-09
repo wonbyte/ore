@@ -352,7 +352,7 @@ deploys are of the same commit, so the second changes nothing.
 | `src/search/fts.ts`, `src/events/search.ts`, `src/api/searchindex.ts`  | The full-text index of issues and pull requests                |
 | `src/auth/github.ts`, `src/api/oauth.ts`                               | Signing in with a linked GitHub account (OAuth with PKCE)      |
 | `src/ui/App.ts`, `routes.ts`, `pages/*.ts`                             | The web UI: root component, routes and pages (Effect UI)       |
-| `src/ui/api.ts`, `domain.ts`, `views.ts`                               | The UI's API queries and their schemas; shared views           |
+| `src/ui/api.ts`, `domain.ts`, `views.ts`                               | API queries, schemas (`*/base.ts` in bundle); shared views     |
 | `src/ui/render.ts`                                                     | Server rendering of a page request                             |
 | `ui/client.ts`, `ui/vite.config.ts`                                    | The browser entry (hydration) and its build                    |
 | `ui/style.css`                                                         | The UI's stylesheet, minified into `public/ui/` by the build   |

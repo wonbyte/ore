@@ -1,6 +1,6 @@
 {
   "//": "The most bytes the web UI may send, compressed as browsers fetch it (gzip -9; Brotli is smaller still). client.js is the bundle every page loads first; page is the most any one page loads (the bundle, its page's chunk and the chunks that imports). scripts/budget.mjs checks them after every build of the bundle; raise a limit only on purpose, in its own commit.",
-  "client.js": 163840,
+  "client.js": 155648,
   "style.css": 24576,
   "page": 212992
 }
