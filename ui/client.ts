@@ -22,6 +22,7 @@ const root = document.getElementById("app");
 const stateNode = document.getElementById("state");
 
 if (root !== null && stateNode?.textContent) {
+  keepServedText(root);
   const state: unknown = JSON.parse(stateNode.textContent);
   const Main = HtmlHydrate.hydrate(
     App,
@@ -45,6 +46,18 @@ if (root !== null && stateNode?.textContent) {
   installJoin();
   installBoard();
   installUpload();
+}
+
+// A text field's text as the server rendered it is the textarea's child
+// text, which hydration removes (effect/ui renders a textarea's text as its
+// value, not a child), and it writes the value only where it differs from
+// the field's, which right after rendering it never does: the field would
+// fall back to its now-empty default, so an edit form opened empty and
+// saving it would erase the text. Writing each value to itself first makes
+// it the field's own, which removing the child no longer changes.
+function keepServedText(root: HTMLElement): void {
+  for (const field of root.querySelectorAll("textarea"))
+    field.value = field.value;
 }
 
 // On a narrow screen a row of tabs scrolls sideways, and the page's own
