@@ -254,13 +254,18 @@ describe("merge previews", () => {
       await commitFiles({ "shared.txt": "ours\n" }, "ours", f.main, true),
       f.main,
     );
-    const before = (await started()).length;
+    // Only this repository's starts: other files run at the same time.
+    const mine = async () =>
+      (await started()).filter(
+        (each) => each.artifactsName === f.repo.replace("/", "--"),
+      ).length;
+    const before = await mine();
     const response = await ask(f, number);
     expect(response.status).toBe(409);
     expect(
       ((await response.json()) as { preview: Preview }).preview.conflicts,
     ).toEqual(["shared.txt"]);
-    expect((await started()).length).toBe(before);
+    expect(await mine()).toBe(before);
     expect((await previewOf(f, number))?.conflicts).toEqual(["shared.txt"]);
   });
 
