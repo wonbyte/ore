@@ -3,10 +3,15 @@
 # changes without a reviewed pull request that has passed the gate.
 version: 2
 updates:
+  # playwright is left alone: ore-ci's runner image (ci/Dockerfile) carries
+  # the Chromium build of the version pinned there, and the two move
+  # together by hand (bump PLAYWRIGHT_VERSION and the devDependency).
   - package-ecosystem: npm
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: playwright
   # ore-ci's own package (@cloudflare/ci and its toolchain).
   - package-ecosystem: npm
     directory: /ci

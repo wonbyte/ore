@@ -29,3 +29,19 @@ RUN set -eux; \
     tar -xzf /tmp/node.tar.gz -C /opt/node --strip-components=1 --no-same-owner; \
     rm /tmp/node.tar.gz; \
     /opt/node/bin/node --version | grep -qx "v${NODE_VERSION}"
+
+# Chromium for ore's own e2e, whose layout check (scripts/ui-audit.mjs)
+# loads every page of the web UI in a browser. Playwright downloads the
+# Chromium build its version names, with the system libraries and fonts it
+# needs, to the directory scripts/e2e.sh points it at; the marker tells
+# e2e that the image carries a browser, so a check that cannot start one
+# fails instead of being skipped. The version must be the playwright
+# devDependency in the root package.json (Dependabot leaves both alone):
+# a different version looks for another Chromium build and e2e fails.
+ARG PLAYWRIGHT_VERSION=1.63.0
+RUN set -eux; \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers PATH="/opt/node/bin:${PATH}" \
+      npx --yes "playwright@${PLAYWRIGHT_VERSION}" install --with-deps chromium; \
+    rm -rf /var/lib/apt/lists/* /root/.npm; \
+    echo "${PLAYWRIGHT_VERSION}" > /opt/pw-browsers/ore-ci-playwright; \
+    chmod -R a+rX /opt/pw-browsers
