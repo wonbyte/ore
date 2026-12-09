@@ -2862,8 +2862,13 @@ a.counter:hover {
 /* ---- your work ---------------------------------------------------------------- */
 
 /* A row of linked choices that reads as one control. */
+/* Never wider than its column: on a narrow screen, or with wider fonts,
+   the row scrolls sideways on its own instead of the page. */
 .segmented {
   display: inline-flex;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
   padding: 0.1875rem;
   border: 1px solid var(--line);
   border-radius: var(--radius);
