@@ -1643,12 +1643,24 @@ The browser bundle is built by `npm run build:ui` (Vite, `ui/`) into
 `scripts/deploy.sh` and `scripts/e2e.sh` build it first (all but the
 deploy skip the build when its inputs are unchanged, `scripts/build-ui.mjs`).
 
-Speed is held three ways (src/ui/assets.ts, `ui/budget.json`):
+Speed is held four ways (src/ui/assets.ts, src/ui/App.ts, `ui/budget.json`):
+
+- **A page's code with the page.** Every page is a `Component.lazy`
+  whose module Vite puts in a chunk of its own (`public/ui/chunks/`,
+  named after a hash of its contents), so the bundle every visit loads
+  holds the app's frame, router and queries, and a page's code comes
+  when the page is first shown: with the CPU slowed four times, the main
+  thread is blocked 20-70% less while a page starts. The server renders
+  a page whole, and the browser adopts its nodes once the chunk has
+  arrived. A tab opened before a deploy asks for chunks that are no
+  longer served; the failed load reloads the page from the server, at
+  most once a minute.
 
 - **Assets cached until they change.** `scripts/deploy.sh` stamps a hash
   of the bundle and stylesheet into the Worker (`wrangler deploy
 --define ASSET_VERSION`), and pages name them as
-  `/ui/v/<hash>/client.js` and `/ui/v/<hash>/style.css`, which the
+  `/ui/v/<hash>/client.js` and `/ui/v/<hash>/style.css` (and the
+  bundle finds its chunks beside it, `/ui/v/<hash>/chunks/`), which the
   Worker answers from its static assets (the `ASSETS` binding) with a
   year's `immutable` caching: a returning browser loads a page with no
   asset requests at all, and the bundle is preloaded. Only the deployed
@@ -1665,9 +1677,11 @@ Speed is held three ways (src/ui/assets.ts, `ui/budget.json`):
   seconds, after a 50 ms hover), so following it shows the page from
   data already in hand. An issue costs about four API requests, a file
   one.
-- **A size budget.** `npm test` checks the built bundle and stylesheet,
-  gzipped, against `ui/budget.json` (`npm run budget`) and fails over
-  it; a limit is raised only on purpose, in its own commit.
+- **A size budget.** `npm test` checks the built bundle, the stylesheet
+  and the most any one page loads (the bundle, the page's chunk and the
+  chunks it imports), gzipped, against `ui/budget.json` (`npm run
+budget`) and fails over any of them; a limit is raised only on purpose,
+  in its own commit.
 
 ## Event feed
 

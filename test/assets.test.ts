@@ -20,6 +20,7 @@ const assets = {
     const body: Record<string, string> = {
       "/ui/client.js": "console.log(1)",
       "/ui/style.css": "body{}",
+      "/ui/chunks/Issues-AbC_12-x.js": "export const a = 1",
     };
     const text = body[url.pathname];
     return text === undefined
@@ -46,8 +47,14 @@ describe("versioned assets", () => {
     // The tests' Worker has no stamp: the plain files.
     expect(assetPath("client.js")).toBe("/ui/client.js");
     expect(isVersionedAsset(`/ui/v/${VERSION}/style.css`)).toBe(true);
+    expect(isVersionedAsset(`/ui/v/${VERSION}/chunks/Issues-AbC_12-x.js`)).toBe(
+      true,
+    );
     for (const path of [
       "/ui/client.js",
+      `/ui/v/${VERSION}/chunks/../client.js`,
+      `/ui/v/${VERSION}/chunks/a/b.js`,
+      `/ui/v/${VERSION}/chunks/x.css`,
       `/ui/v/${VERSION}/logo.svg`,
       `/ui/v/XYZ/client.js`,
       `/ui/v/${VERSION}/../client.js`,
@@ -102,6 +109,30 @@ describe("versioned assets", () => {
       VERSION,
     );
     expect(post.status).toBe(404);
+  });
+
+  it("serves a chunk of the bundle beside it, kept a year", async () => {
+    const path = `/ui/v/${VERSION}/chunks/Issues-AbC_12-x.js`;
+    const chunk = await serveVersionedAsset(
+      get(path),
+      new URL(`https://ore.test${path}`),
+      assets,
+      VERSION,
+    );
+    expect(chunk.status).toBe(200);
+    expect(chunk.headers.get("cache-control")).toBe(
+      "public, max-age=31536000, immutable",
+    );
+    expect(await chunk.text()).toBe("export const a = 1");
+    // A chunk the build did not make: the static assets' own not found.
+    const missing = `/ui/v/${VERSION}/chunks/Gone-x.js`;
+    const gone = await serveVersionedAsset(
+      get(missing),
+      new URL(`https://ore.test${missing}`),
+      assets,
+      VERSION,
+    );
+    expect(gone.status).toBe(404);
   });
 
   it("is answered by the Worker, as any route is", async () => {

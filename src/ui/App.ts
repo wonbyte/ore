@@ -33,68 +33,343 @@ import {
   RepoTemplates,
 } from "./api";
 import { SHORTCUTS } from "./shortcuts";
-import { ActivityPage } from "./pages/Activity";
-import { BlamePage } from "./pages/Blame";
-import { SearchPage } from "./pages/Search";
-import { BlobPage } from "./pages/Blob";
-import { HomePage } from "./pages/Home";
-import { IssuePage, IssuesPage } from "./pages/Issues";
-import { LabelsPage } from "./pages/Labels";
-import { SecurityPage } from "./pages/Security";
-import { JoinPage } from "./pages/Join";
-import { AdminPage } from "./pages/Admin";
-import { LoginPage, LoginVerifyPage } from "./pages/Login";
-import { OrgAuditPage, OrgMembersPage } from "./pages/Org";
-import { UploadPage } from "./pages/Upload";
-import { OrgTeamPage } from "./pages/Team";
-import { OwnerPage } from "./pages/Owner";
-import { PullPage, PullsPage } from "./pages/Pulls";
-import { BranchesPage, CommitsPage } from "./pages/History";
-import { CheckPage } from "./pages/Checks";
-import { CommitPage } from "./pages/Commit";
-import { FileEditPage } from "./pages/FileEdit";
-import { WorkspacePage } from "./pages/Workspace";
-import { ComparePage } from "./pages/Compare";
-import { ForkPage, ForksPage, GeneratePage } from "./pages/Fork";
-import { MilestonesPage } from "./pages/Milestones";
-import { ProjectPage, ProjectsPage } from "./pages/Projects";
-import { SavedRepliesPage } from "./pages/SavedReplies";
-import { InsightsPage } from "./pages/Insights";
-import { PackagesPage } from "./pages/Packages";
-import {
-  WikiEditPage,
-  WikiHistoryPage,
-  WikiHomePage,
-  WikiPageView,
-} from "./pages/Wiki";
-import {
-  DiscussionFormPage,
-  DiscussionPage,
-  DiscussionsPage,
-} from "./pages/Discussions";
-import { StargazersPage, StarsPage } from "./pages/Stars";
-import { ExplorePage } from "./pages/Explore";
-import { StatusPage } from "./pages/Status";
-import {
-  GistEditPage,
-  GistPage,
-  GistRevisionsPage,
-  GistsPage,
-  UserGistsPage,
-} from "./pages/Gists";
-import { SiteSearchPage } from "./pages/SiteSearch";
-import { NotificationsPage } from "./pages/Notifications";
-import { WorkPage } from "./pages/Work";
-import { NewReleasePage, ReleasePage, ReleasesPage } from "./pages/Releases";
-import { CiBisectPage, CiRunPage, CiRunsPage, CiTestsPage } from "./pages/Ci";
-import { EnvironmentsPage } from "./pages/Environments";
-import { GithubImportPage } from "./pages/GithubImport";
-import { EditPage } from "./pages/Edit";
-import { PullCommitsPage, PullFilesPage } from "./pages/PullChanges";
-import { SettingsPage } from "./pages/Settings";
-import { RepoDeletePage, RepoSettingsPage } from "./pages/RepoSettings";
-import { TreePage } from "./pages/Repo";
 import { AppRoute } from "./routes";
+
+// A chunk that will not load is most often from another deploy: a tab
+// opened before it names chunks that are no longer served. The page is
+// loaded again from the server, which names the deployed ones; at most
+// once a minute, so a chunk that is truly broken shows the failure
+// instead of reloading forever.
+function reloadOnce(error: unknown): never {
+  // The browser's, typed here: the server (no DOM types) runs this file too.
+  const browser = globalThis as {
+    location?: { reload(): void };
+    sessionStorage?: {
+      getItem(key: string): string | null;
+      setItem(key: string, value: string): void;
+    };
+  };
+  const { location, sessionStorage } = browser;
+  if (location !== undefined && sessionStorage !== undefined) {
+    const key = "ore:chunk-reload";
+    const last = Number(sessionStorage.getItem(key) ?? 0);
+    if (Date.now() - last > 60_000) {
+      sessionStorage.setItem(key, String(Date.now()));
+      location.reload();
+    }
+  }
+  throw error;
+}
+
+// Each page is loaded the first time it is shown, from a chunk of its own,
+// so a visit downloads and starts only the code of the pages it opens.
+// The server renders a page whole; the browser adopts its nodes once the
+// chunk has arrived.
+const ActivityPage = Component.lazy("ActivityPage", () =>
+  import("./pages/Activity")
+    .catch(reloadOnce)
+    .then((module) => module.ActivityPage),
+);
+const BlamePage = Component.lazy("BlamePage", () =>
+  import("./pages/Blame").catch(reloadOnce).then((module) => module.BlamePage),
+);
+const SearchPage = Component.lazy("SearchPage", () =>
+  import("./pages/Search")
+    .catch(reloadOnce)
+    .then((module) => module.SearchPage),
+);
+const BlobPage = Component.lazy("BlobPage", () =>
+  import("./pages/Blob").catch(reloadOnce).then((module) => module.BlobPage),
+);
+const HomePage = Component.lazy("HomePage", () =>
+  import("./pages/Home").catch(reloadOnce).then((module) => module.HomePage),
+);
+const IssuePage = Component.lazy("IssuePage", () =>
+  import("./pages/Issues").catch(reloadOnce).then((module) => module.IssuePage),
+);
+const IssuesPage = Component.lazy("IssuesPage", () =>
+  import("./pages/Issues")
+    .catch(reloadOnce)
+    .then((module) => module.IssuesPage),
+);
+const LabelsPage = Component.lazy("LabelsPage", () =>
+  import("./pages/Labels")
+    .catch(reloadOnce)
+    .then((module) => module.LabelsPage),
+);
+const SecurityPage = Component.lazy("SecurityPage", () =>
+  import("./pages/Security")
+    .catch(reloadOnce)
+    .then((module) => module.SecurityPage),
+);
+const JoinPage = Component.lazy("JoinPage", () =>
+  import("./pages/Join").catch(reloadOnce).then((module) => module.JoinPage),
+);
+const AdminPage = Component.lazy("AdminPage", () =>
+  import("./pages/Admin").catch(reloadOnce).then((module) => module.AdminPage),
+);
+const LoginPage = Component.lazy("LoginPage", () =>
+  import("./pages/Login").catch(reloadOnce).then((module) => module.LoginPage),
+);
+const LoginVerifyPage = Component.lazy("LoginVerifyPage", () =>
+  import("./pages/Login")
+    .catch(reloadOnce)
+    .then((module) => module.LoginVerifyPage),
+);
+const OrgAuditPage = Component.lazy("OrgAuditPage", () =>
+  import("./pages/Org").catch(reloadOnce).then((module) => module.OrgAuditPage),
+);
+const OrgMembersPage = Component.lazy("OrgMembersPage", () =>
+  import("./pages/Org")
+    .catch(reloadOnce)
+    .then((module) => module.OrgMembersPage),
+);
+const UploadPage = Component.lazy("UploadPage", () =>
+  import("./pages/Upload")
+    .catch(reloadOnce)
+    .then((module) => module.UploadPage),
+);
+const OrgTeamPage = Component.lazy("OrgTeamPage", () =>
+  import("./pages/Team").catch(reloadOnce).then((module) => module.OrgTeamPage),
+);
+const OwnerPage = Component.lazy("OwnerPage", () =>
+  import("./pages/Owner").catch(reloadOnce).then((module) => module.OwnerPage),
+);
+const PullPage = Component.lazy("PullPage", () =>
+  import("./pages/Pulls").catch(reloadOnce).then((module) => module.PullPage),
+);
+const PullsPage = Component.lazy("PullsPage", () =>
+  import("./pages/Pulls").catch(reloadOnce).then((module) => module.PullsPage),
+);
+const BranchesPage = Component.lazy("BranchesPage", () =>
+  import("./pages/History")
+    .catch(reloadOnce)
+    .then((module) => module.BranchesPage),
+);
+const CommitsPage = Component.lazy("CommitsPage", () =>
+  import("./pages/History")
+    .catch(reloadOnce)
+    .then((module) => module.CommitsPage),
+);
+const CheckPage = Component.lazy("CheckPage", () =>
+  import("./pages/Checks").catch(reloadOnce).then((module) => module.CheckPage),
+);
+const CommitPage = Component.lazy("CommitPage", () =>
+  import("./pages/Commit")
+    .catch(reloadOnce)
+    .then((module) => module.CommitPage),
+);
+const FileEditPage = Component.lazy("FileEditPage", () =>
+  import("./pages/FileEdit")
+    .catch(reloadOnce)
+    .then((module) => module.FileEditPage),
+);
+const WorkspacePage = Component.lazy("WorkspacePage", () =>
+  import("./pages/Workspace")
+    .catch(reloadOnce)
+    .then((module) => module.WorkspacePage),
+);
+const ComparePage = Component.lazy("ComparePage", () =>
+  import("./pages/Compare")
+    .catch(reloadOnce)
+    .then((module) => module.ComparePage),
+);
+const ForkPage = Component.lazy("ForkPage", () =>
+  import("./pages/Fork").catch(reloadOnce).then((module) => module.ForkPage),
+);
+const ForksPage = Component.lazy("ForksPage", () =>
+  import("./pages/Fork").catch(reloadOnce).then((module) => module.ForksPage),
+);
+const GeneratePage = Component.lazy("GeneratePage", () =>
+  import("./pages/Fork")
+    .catch(reloadOnce)
+    .then((module) => module.GeneratePage),
+);
+const MilestonesPage = Component.lazy("MilestonesPage", () =>
+  import("./pages/Milestones")
+    .catch(reloadOnce)
+    .then((module) => module.MilestonesPage),
+);
+const ProjectPage = Component.lazy("ProjectPage", () =>
+  import("./pages/Projects")
+    .catch(reloadOnce)
+    .then((module) => module.ProjectPage),
+);
+const ProjectsPage = Component.lazy("ProjectsPage", () =>
+  import("./pages/Projects")
+    .catch(reloadOnce)
+    .then((module) => module.ProjectsPage),
+);
+const SavedRepliesPage = Component.lazy("SavedRepliesPage", () =>
+  import("./pages/SavedReplies")
+    .catch(reloadOnce)
+    .then((module) => module.SavedRepliesPage),
+);
+const InsightsPage = Component.lazy("InsightsPage", () =>
+  import("./pages/Insights")
+    .catch(reloadOnce)
+    .then((module) => module.InsightsPage),
+);
+const PackagesPage = Component.lazy("PackagesPage", () =>
+  import("./pages/Packages")
+    .catch(reloadOnce)
+    .then((module) => module.PackagesPage),
+);
+const WikiEditPage = Component.lazy("WikiEditPage", () =>
+  import("./pages/Wiki")
+    .catch(reloadOnce)
+    .then((module) => module.WikiEditPage),
+);
+const WikiHistoryPage = Component.lazy("WikiHistoryPage", () =>
+  import("./pages/Wiki")
+    .catch(reloadOnce)
+    .then((module) => module.WikiHistoryPage),
+);
+const WikiHomePage = Component.lazy("WikiHomePage", () =>
+  import("./pages/Wiki")
+    .catch(reloadOnce)
+    .then((module) => module.WikiHomePage),
+);
+const WikiPageView = Component.lazy("WikiPageView", () =>
+  import("./pages/Wiki")
+    .catch(reloadOnce)
+    .then((module) => module.WikiPageView),
+);
+const DiscussionFormPage = Component.lazy("DiscussionFormPage", () =>
+  import("./pages/Discussions")
+    .catch(reloadOnce)
+    .then((module) => module.DiscussionFormPage),
+);
+const DiscussionPage = Component.lazy("DiscussionPage", () =>
+  import("./pages/Discussions")
+    .catch(reloadOnce)
+    .then((module) => module.DiscussionPage),
+);
+const DiscussionsPage = Component.lazy("DiscussionsPage", () =>
+  import("./pages/Discussions")
+    .catch(reloadOnce)
+    .then((module) => module.DiscussionsPage),
+);
+const StargazersPage = Component.lazy("StargazersPage", () =>
+  import("./pages/Stars")
+    .catch(reloadOnce)
+    .then((module) => module.StargazersPage),
+);
+const StarsPage = Component.lazy("StarsPage", () =>
+  import("./pages/Stars").catch(reloadOnce).then((module) => module.StarsPage),
+);
+const ExplorePage = Component.lazy("ExplorePage", () =>
+  import("./pages/Explore")
+    .catch(reloadOnce)
+    .then((module) => module.ExplorePage),
+);
+const StatusPage = Component.lazy("StatusPage", () =>
+  import("./pages/Status")
+    .catch(reloadOnce)
+    .then((module) => module.StatusPage),
+);
+const GistEditPage = Component.lazy("GistEditPage", () =>
+  import("./pages/Gists")
+    .catch(reloadOnce)
+    .then((module) => module.GistEditPage),
+);
+const GistPage = Component.lazy("GistPage", () =>
+  import("./pages/Gists").catch(reloadOnce).then((module) => module.GistPage),
+);
+const GistRevisionsPage = Component.lazy("GistRevisionsPage", () =>
+  import("./pages/Gists")
+    .catch(reloadOnce)
+    .then((module) => module.GistRevisionsPage),
+);
+const GistsPage = Component.lazy("GistsPage", () =>
+  import("./pages/Gists").catch(reloadOnce).then((module) => module.GistsPage),
+);
+const UserGistsPage = Component.lazy("UserGistsPage", () =>
+  import("./pages/Gists")
+    .catch(reloadOnce)
+    .then((module) => module.UserGistsPage),
+);
+const SiteSearchPage = Component.lazy("SiteSearchPage", () =>
+  import("./pages/SiteSearch")
+    .catch(reloadOnce)
+    .then((module) => module.SiteSearchPage),
+);
+const NotificationsPage = Component.lazy("NotificationsPage", () =>
+  import("./pages/Notifications")
+    .catch(reloadOnce)
+    .then((module) => module.NotificationsPage),
+);
+const WorkPage = Component.lazy("WorkPage", () =>
+  import("./pages/Work").catch(reloadOnce).then((module) => module.WorkPage),
+);
+const NewReleasePage = Component.lazy("NewReleasePage", () =>
+  import("./pages/Releases")
+    .catch(reloadOnce)
+    .then((module) => module.NewReleasePage),
+);
+const ReleasePage = Component.lazy("ReleasePage", () =>
+  import("./pages/Releases")
+    .catch(reloadOnce)
+    .then((module) => module.ReleasePage),
+);
+const ReleasesPage = Component.lazy("ReleasesPage", () =>
+  import("./pages/Releases")
+    .catch(reloadOnce)
+    .then((module) => module.ReleasesPage),
+);
+const CiBisectPage = Component.lazy("CiBisectPage", () =>
+  import("./pages/Ci").catch(reloadOnce).then((module) => module.CiBisectPage),
+);
+const CiRunPage = Component.lazy("CiRunPage", () =>
+  import("./pages/Ci").catch(reloadOnce).then((module) => module.CiRunPage),
+);
+const CiRunsPage = Component.lazy("CiRunsPage", () =>
+  import("./pages/Ci").catch(reloadOnce).then((module) => module.CiRunsPage),
+);
+const CiTestsPage = Component.lazy("CiTestsPage", () =>
+  import("./pages/Ci").catch(reloadOnce).then((module) => module.CiTestsPage),
+);
+const EnvironmentsPage = Component.lazy("EnvironmentsPage", () =>
+  import("./pages/Environments")
+    .catch(reloadOnce)
+    .then((module) => module.EnvironmentsPage),
+);
+const GithubImportPage = Component.lazy("GithubImportPage", () =>
+  import("./pages/GithubImport")
+    .catch(reloadOnce)
+    .then((module) => module.GithubImportPage),
+);
+const EditPage = Component.lazy("EditPage", () =>
+  import("./pages/Edit").catch(reloadOnce).then((module) => module.EditPage),
+);
+const PullCommitsPage = Component.lazy("PullCommitsPage", () =>
+  import("./pages/PullChanges")
+    .catch(reloadOnce)
+    .then((module) => module.PullCommitsPage),
+);
+const PullFilesPage = Component.lazy("PullFilesPage", () =>
+  import("./pages/PullChanges")
+    .catch(reloadOnce)
+    .then((module) => module.PullFilesPage),
+);
+const SettingsPage = Component.lazy("SettingsPage", () =>
+  import("./pages/Settings")
+    .catch(reloadOnce)
+    .then((module) => module.SettingsPage),
+);
+const RepoDeletePage = Component.lazy("RepoDeletePage", () =>
+  import("./pages/RepoSettings")
+    .catch(reloadOnce)
+    .then((module) => module.RepoDeletePage),
+);
+const RepoSettingsPage = Component.lazy("RepoSettingsPage", () =>
+  import("./pages/RepoSettings")
+    .catch(reloadOnce)
+    .then((module) => module.RepoSettingsPage),
+);
+const TreePage = Component.lazy("TreePage", () =>
+  import("./pages/Repo").catch(reloadOnce).then((module) => module.TreePage),
+);
 
 // The props of the pages most often opened, shared by the view and the
 // prefetch that loads their data when a link to them is hovered.

@@ -87,6 +87,12 @@ async function main() {
   }
   // A build that fails part way leaves no hash claiming its output.
   await rm(stamp, { force: true });
+  // Chunks are named after their contents, so each build writes new names:
+  // the last build's would otherwise pile up and be deployed with it.
+  await rm(join(root, "public", "ui", "chunks"), {
+    recursive: true,
+    force: true,
+  });
   const built = spawnSync(
     "npx",
     ["vite", "build", "-c", "ui/vite.config.ts", "--logLevel", "warn"],
