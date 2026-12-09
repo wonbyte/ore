@@ -104,7 +104,7 @@ function isInput(target: EventTarget | null): target is HTMLInputElement {
   return target instanceof HTMLInputElement && target.id === "palette-input";
 }
 
-export function paletteDialog(): HTMLDialogElement | null {
+function paletteDialog(): HTMLDialogElement | null {
   const dialog = document.getElementById("palette");
   return dialog instanceof HTMLDialogElement ? dialog : null;
 }
@@ -131,6 +131,9 @@ function context() {
   };
 }
 
+// Opens the palette, or fills it when ui/palette.ts already showed it
+// while this chunk loaded: then what was typed meanwhile is kept and
+// acted on.
 export function open(dialog: HTMLDialogElement): void {
   const found = parts();
   if (found === null) return;
@@ -145,9 +148,14 @@ export function open(dialog: HTMLDialogElement): void {
     found: [],
     foundFor: "",
   };
-  found.input.value = "";
-  render();
-  dialog.showModal();
+  if (dialog.open) {
+    render();
+    ask();
+  } else {
+    found.input.value = "";
+    render();
+    dialog.showModal();
+  }
   found.input.focus();
 }
 

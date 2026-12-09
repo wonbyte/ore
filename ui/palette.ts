@@ -10,12 +10,15 @@ const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 
 type Run = typeof import("./palette-run");
 let run: Promise<Run> | null = null;
+// The chunk once it has loaded.
+let ready: Run | null = null;
 
 // The chunk, loaded once; a load that failed is tried again next time.
 function load(): Promise<Run> {
   run ??= import("./palette-run").then(
     (module) => {
       module.install();
+      ready = module;
       return module;
     },
     (error: unknown) => {
@@ -31,14 +34,23 @@ function dialog(): HTMLDialogElement | null {
   return found instanceof HTMLDialogElement ? found : null;
 }
 
-// Opens the palette once its chunk is here. A chunk from another deploy
-// (a tab open across one) is not found: the palette then stays shut.
+// Opens the palette. Before its chunk is here the dialog shows at once,
+// its field taking what is typed (not the page's shortcuts), and Escape
+// or Ctrl+K again closes it as ever; the chunk then fills it, if still
+// open. A chunk from another deploy (a tab open across one) is not found:
+// the palette then closes.
 function show(palette: HTMLDialogElement): void {
+  if (ready !== null) {
+    ready.open(palette);
+    return;
+  }
+  palette.showModal();
+  palette.querySelector<HTMLInputElement>("#palette-input")?.focus();
   load().then(
     (module) => {
-      if (!palette.open) module.open(palette);
+      if (palette.open) module.open(palette);
     },
-    () => {},
+    () => palette.close(),
   );
 }
 
