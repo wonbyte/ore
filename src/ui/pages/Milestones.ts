@@ -206,9 +206,9 @@ export const MilestonesPage = Html.component({
                       milestone.description === ""
                         ? null
                         : h.p(milestone.description),
-                      ...(csrf === null
-                        ? []
-                        : [
+                      csrf === null
+                        ? null
+                        : h.div.class("actions", "row-actions").children(
                             h.details.children(
                               h.summary(`Edit ${milestone.title}`),
                               writeForm(
@@ -283,7 +283,7 @@ export const MilestonesPage = Html.component({
                                   .children("Delete"),
                               ),
                             ),
-                          ]),
+                          ),
                     );
                   }),
                 ),
