@@ -1918,6 +1918,9 @@ export interface ReleaseAsset {
   readonly contentType: string;
   readonly uploadedAt: string;
   readonly uploader: string;
+  // The CI run that built it (a release step's outputs); a later run of
+  // the same tag may replace it, never a file a person uploaded.
+  readonly run?: string;
 }
 
 export interface ReleaseRecord extends ReleaseSummary {

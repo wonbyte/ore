@@ -33,6 +33,7 @@ import { startRun } from "../ci/trigger";
 import { HttpError } from "../errors";
 import { json, noContent, readJson } from "../http";
 import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
+import { releaseFromRun } from "../ci/release";
 import { exactRefs, resolveRefName } from "./refs";
 
 function client(context: ApiContext): CiClient {
@@ -332,6 +333,33 @@ export const rerun: ApiHandler = async (context) => {
     run: record.id,
   });
   return json({ ...record, status: "queued" }, 202);
+};
+
+// POST /api/repos/:owner/:name/ci/runs/:run/release (writers): attach a
+// passed tag run's release outputs to the tag's release again, as the
+// callback does (src/ci/release.ts), for when that failed or the release
+// was deleted.
+export const releaseRun: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "write");
+  const record = await ownedRun(context, repo);
+  if (!record.ref.startsWith("refs/tags/"))
+    throw new HttpError("unprocessable", "only a tag's run makes a release");
+  const status = (await client(context).statuses([record.id])).get(
+    record.id,
+  )?.status;
+  if (status !== "passed")
+    throw new HttpError("unprocessable", "only a passed run makes a release");
+  const outcome = await releaseFromRun(context, repo, record);
+  if (outcome.kind !== "released")
+    throw new HttpError("unprocessable", outcome.reason);
+  return json(
+    {
+      release: outcome.release,
+      created: outcome.created,
+      files: outcome.files,
+    },
+    outcome.created ? 201 : 200,
+  );
 };
 
 // ---- secrets ----------------------------------------------------------------

@@ -90,6 +90,7 @@ export type FormError =
   | "bisect-running"
   | "bisect-branch"
   | "bisect-range"
+  | "release-refused"
   | "files-changed"
   | "branch-kept"
   | "pull-exists"
@@ -847,6 +848,16 @@ export const rerunRun = formRoute({
   back: (params) => ciPath(params, params["run"]),
   done: (params) => ciPath(params, params["run"]),
   refusal: (status) => (status === 409 ? "run-active" : ciRefusal(status)),
+});
+
+// POST /<owner>/<name>/ci/<run>/release: attach a passed tag run's
+// release outputs to the tag's release.
+export const releaseRun = formRoute({
+  handler: ci.releaseRun,
+  body: () => ({}),
+  back: (params) => ciPath(params, params["run"]),
+  done: (params) => ciPath(params, params["run"]),
+  refusal: (status) => (status === 422 ? "release-refused" : ciRefusal(status)),
 });
 
 // POST /<owner>/<name>/pulls/<n>/threads: start a thread on a line of

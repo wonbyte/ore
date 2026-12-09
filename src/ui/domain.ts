@@ -907,6 +907,8 @@ export const Release = Schema.Struct({
       contentType: Schema.String,
       uploadedAt: Schema.String,
       uploader: Schema.String,
+      // The CI run that built it, for a release step's outputs.
+      run: Schema.optional(Schema.String),
       url: Schema.String,
     }),
   ),

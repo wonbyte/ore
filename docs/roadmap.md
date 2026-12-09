@@ -127,6 +127,7 @@ ore was built in numbered steps; each row is one shipped piece.
 | 6cx  | Merge previews: CI on the merge of a pull request into its base as both stand, without merging                    | done  |
 | 6cw  | CI test reports: JUnit XML from a step, passed or failed, read into counts and failed cases on the run's page     | done  |
 | 6cy  | CI bisect: the commit that broke a branch's pipeline, found by CI runs on halves                                  | done  |
+| 6cz  | Releases from tags: a passed tag run's release steps attach their outputs                                         | done  |
 | 6ck  | Static sites: a public repository's branch folder served at `<owner>.wonbyte.dev/<repo>/`                         | done  |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
