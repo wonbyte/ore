@@ -49,15 +49,16 @@ async function setup(token: string) {
 // Sets up an app; answers its secret and the recovery codes given.
 async function addApp(user: TestUser) {
   const started = await setup(user.token);
+  const setupCode = await codeFor(started.secret);
   const added = await call("POST", "/api/user/totp", {
     token: user.token,
-    body: { setup: started.setup, code: await codeFor(started.secret) },
+    body: { setup: started.setup, code: setupCode },
   });
   expect(added.status).toBe(201);
   const { recoveryCodes } = (await added.json()) as {
     recoveryCodes: string[] | null;
   };
-  return { secret: started.secret, recoveryCodes };
+  return { secret: started.secret, recoveryCodes, setupCode };
 }
 
 async function status(token: string) {
@@ -340,7 +341,7 @@ describe("authenticator apps", () => {
 
   it("signs in with each code once, and with recovery codes once each", async () => {
     const user = await createUser();
-    const { secret, recoveryCodes } = await addApp(user);
+    const { secret, recoveryCodes, setupCode } = await addApp(user);
     await turnOn(user);
     expect((await status(user.token)).required).toBe(true);
 
@@ -350,7 +351,8 @@ describe("authenticator apps", () => {
     });
     expect(await factors.json()).toEqual({ passkey: false, code: true });
     // The code that set the app up does not sign in.
-    const replayed = await verify(pending, await codeFor(secret));
+    // The exact code, not one recomputed now: the time step may have moved.
+    const replayed = await verify(pending, setupCode);
     expect(replayed.headers.get("location")).toBe(
       "/login/verify?next=%2Fx&error=code",
     );
