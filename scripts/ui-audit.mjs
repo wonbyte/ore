@@ -11,7 +11,8 @@
 // UI_AUDIT_ONLY and UI_AUDIT_SHOTS stand for --only and --shots (so
 // scripts/e2e.sh passes them on). UI_AUDIT_STABLE takes screenshots two
 // runs can compare (scripts/ui-compare.sh): fixed names for what it seeds,
-// times and hashes drawn as fixed text, no caret or animation.
+// a wait for ore's event queue to settle, times, hashes and latencies
+// drawn as fixed text, no caret or animation.
 //
 // It seeds its own users, organisation and repository through the API
 // (fresh names each run), so it needs a local ore with an admin token and
@@ -152,18 +153,41 @@ function pushFirstCommit(owner, token, files) {
 
 // Runs in the page, for screenshots two runs can compare: what differs
 // between any two runs of the same code is drawn as fixed text -- how long
-// ago (a time element), and commit and object hashes (hex with a digit,
-// seven characters or more), which the seeded commits' times change.
+// ago (a time element), commit and object hashes (hex with a digit, seven
+// characters or more), which the seeded commits' times change, and how
+// long a check took.
 function steady() {
   for (const time of document.querySelectorAll("time"))
     time.textContent = "a while ago";
+  // How long a check took (the status page's "12 ms").
+  const took = /\b\d+(?:\.\d+)? ?ms\b/g;
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   const hex = /\b(?=[0-9a-f]*[0-9])[0-9a-f]{7,64}\b/g;
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
     // A text field's text is its value, not something drawn.
     if (node.parentElement?.closest("textarea, script, style")) continue;
-    const fixed = node.data.replace(hex, (found) => "0".repeat(found.length));
+    const fixed = node.data
+      .replace(hex, (found) => "0".repeat(found.length))
+      .replace(took, "0 ms");
     if (fixed !== node.data) node.data = fixed;
+  }
+}
+
+// What seeding did reaches some pages through ore's event queue (your
+// work, search, timelines, contributions), which a page shown too soon
+// misses, and two runs would then differ by timing. For screenshots to
+// compare, waits until the seeded user's work list has stopped changing
+// (two reads two seconds apart alike), for at most half a minute.
+async function settle(token) {
+  const read = async () =>
+    JSON.stringify(await api(token, "GET", "/api/user/work?state=open"));
+  const until = Date.now() + 30_000;
+  let last = await read();
+  while (Date.now() < until) {
+    await new Promise((done) => setTimeout(done, 2000));
+    const now = await read();
+    if (now === last && now.includes('"number"')) return;
+    last = now;
   }
 }
 
@@ -542,6 +566,7 @@ const views = [
 let seeded;
 try {
   seeded = await seed();
+  if (stable) await settle(seeded.token);
 } catch (e) {
   console.error(`ui-audit: seeding the test data failed: ${e.message}`);
   process.exit(1);

@@ -88,8 +88,9 @@ To see what a change does to the UI's look, `npm run ui:compare`
 three views, here and at `origin/main` (or a commit given after `--`),
 and compares them pixel by pixel (`scripts/ui-compare.mjs`, in Chromium).
 It runs e2e twice, the base in a temporary worktree, both with this
-tree's audit, which seeds the same data under fixed names and draws times
-and hashes as fixed text (`UI_AUDIT_STABLE`), so only the code differs.
+tree's audit, which seeds the same data under fixed names, waits for
+ore's event queue to settle, and draws times, hashes and latencies as
+fixed text (`UI_AUDIT_STABLE`), so only the code differs.
 The pages that differ by more than `UI_COMPARE_THRESHOLD` percent of
 their pixels (default 0.1) are listed and shown in
 `ui-compare/index.html` (base, head, and the changed pixels in red), and

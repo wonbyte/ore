@@ -10,8 +10,8 @@
 # Runs scripts/e2e.sh twice, once in a worktree of the base and once here,
 # with this tree's scripts/ui-audit.mjs on both sides, so both seed the
 # same data under the same names and take their screenshots the same way
-# (UI_AUDIT_STABLE: times and hashes, which differ between any two runs,
-# are drawn as fixed text). Then scripts/ui-compare.mjs writes a report of
+# (UI_AUDIT_STABLE: the event queue settles first, and times, hashes and
+# latencies, which differ between any two runs, are drawn as fixed text). Then scripts/ui-compare.mjs writes a report of
 # the pages that differ to ui-compare/index.html (UI_COMPARE_OUT) and exits
 # 1 if any differs by more than UI_COMPARE_THRESHOLD percent of its pixels
 # (default 0.1). e2e's own needs apply (STRATADB_DIR, E2E_PORT, ...).
@@ -28,8 +28,9 @@ cleanup() {
   git -C "${root}" worktree remove --force "${base}" 2>/dev/null || rm -rf "${base}"
 }
 trap cleanup EXIT
-rm -rf "${out}"
+# Only what an earlier compare wrote there goes, never the directory.
 mkdir -p "${out}"
+rm -rf "${out}/base" "${out}/head" "${out}/diff" "${out}/index.html" "${out}/base.log" "${out}/head.log"
 
 git worktree add --quiet --detach "${base}" "${ref}"
 cp scripts/ui-audit.mjs "${base}/scripts/ui-audit.mjs"
