@@ -569,6 +569,7 @@ try {
     for (const [key, path] of chosen) {
       errors = [];
       await page.goto(base + path, { waitUntil: "networkidle" });
+      const filled = view.tag === "desktop" ? await checkFilled(page) : [];
       // The page as a visitor first sees it: before the checks below tab
       // through it and open its disclosures.
       if (shots !== null)
@@ -596,6 +597,7 @@ try {
           .map((f) => `${f} (opened)`),
         ...access,
         ...focus,
+        ...filled,
         ...errors,
       ])
         findings.push(`${view.tag} ${key} (${path}): ${fault}`);
@@ -613,6 +615,27 @@ try {
 // Tabbing through the page: every stop shows where focus is (WCAG 2.4.7),
 // as an outline or a ring-like shadow, not only a colour change. The
 // first 60 stops: the header, the tabs and the page's own controls.
+// Text fields the server filled (an edit form's text, the rules as JSON)
+// that are empty once the script has adopted the page: the page as served
+// again, beside the page as it stands.
+async function checkFilled(page) {
+  const served = await (await page.request.get(page.url())).text();
+  return page.evaluate((html) => {
+    const parsed = new DOMParser().parseFromString(html, "text/html");
+    const live = [...document.querySelectorAll("textarea")];
+    const found = [];
+    parsed.querySelectorAll("textarea").forEach((field, i) => {
+      if (field.value.trim() === "") return;
+      const now = field.id !== "" ? document.getElementById(field.id) : live[i];
+      if (now instanceof HTMLTextAreaElement && now.value === "")
+        found.push(
+          `a text field the server filled is empty: ${field.id !== "" ? `#${field.id}` : `textarea[name=${field.name}]`}`,
+        );
+    });
+    return found;
+  }, served);
+}
+
 async function checkFocus(page) {
   const out = new Set();
   await page.evaluate(() => {
