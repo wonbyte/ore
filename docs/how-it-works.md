@@ -1998,6 +1998,50 @@ Maven. A file that is not XML is named and skipped. The summary has the
 code's access, and like outputs a step with `reports` cannot have
 `secrets`.
 
+### Releases from tags
+
+A step with `"release": true` hands its `outputs` to the tag's release
+when a tag's run passes:
+
+```json
+{
+  "on": { "branches": ["main"], "tags": ["*"] },
+  "steps": [
+    { "name": "test", "run": "npm test" },
+    {
+      "name": "build",
+      "run": "npm run build",
+      "outputs": ["dist"],
+      "release": true,
+      "on": { "tags": ["*"] }
+    }
+  ]
+}
+```
+
+When ore-ci reports the run passed, ore makes the tag's release if it has
+none: published, named for the tag, a prerelease when the tag has a `-`
+(`v1.2.0-rc.1`), and its notes list the commits back to the nearest one
+an earlier release's tag names (at most 50, their subjects as text).
+Each release step's outputs become one file,
+`<repository>-<step>-<tag>.tar.gz` (a `/` in the tag, or any character a
+file name may not hold, becomes `-`), marked as built by CI and stored
+like any release file; outputs over 100 MB are refused, and a release
+made for files none of which could be attached is removed again.
+A release a person made for the tag first keeps its name and notes and
+gets the files. A later run of the same tag replaces files a run built,
+never one a person uploaded under that name, and a file already attached
+from this run is left alone, so a repeated report does nothing twice. A
+release step needs `outputs`, cannot have a `matrix`, and needs tag
+patterns on the pipeline (and on the step, if the step has its own
+`on`). Every tag that still names the run's commit gets its release, so
+tagging a commit that already passed (promoting `v1.2.0-rc.1` to
+`v1.2.0`) releases the new tag at once from the run it reuses, and a tag
+moved to another commit gets nothing from the old run. If attaching fails, a writer can ask
+again from the run's page ("Attach outputs to the release") or with
+`POST /api/repos/:owner/:name/ci/runs/:id/release`. An archived
+repository gets no release.
+
 ### CI bisect
 
 When a branch's pipeline passed at one commit and fails at a later one,
@@ -2057,7 +2101,8 @@ target branch or commit, through the same push rules as any tag, once
 the release is recorded; if the tag is refused, so is the release. A
 release saved as a draft is shown only to writers until it is published,
 and a draft's new tag is created only when it is published (the draft
-shows its `target` until then). Files are uploaded through the API (raw
+shows its `target` until then). A pipeline can make a tag's release and
+attach what it built (see "Releases from tags"). Files are uploaded through the API (raw
 bytes with a Content-Length, up to 100 MB, streamed into the R2 bucket
 that holds Git LFS objects) or from the release page (up to 25 MiB).
 Uploading a file under a name already used replaces it once the new one

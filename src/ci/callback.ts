@@ -16,6 +16,7 @@ import type { CheckEvent } from "../events/check";
 import { requestLogger, type RequestLogger } from "../log";
 import { CI_RUN_ID, type CiRunFinished } from "./contract";
 import { recordFinished } from "./environments";
+import { releaseFromRun } from "./release";
 
 export class CiCallback extends WorkerEntrypoint<Env> {
   async runFinished(run: CiRunFinished): Promise<boolean> {
@@ -121,6 +122,20 @@ export async function reportRunFinished(
       run: run.id,
       message: error instanceof Error ? error.message : String(error),
     });
+  }
+  // A passed tag run's release steps attach their outputs to its release.
+  if (run.status === "passed" && recorded.ref.startsWith("refs/tags/")) {
+    try {
+      if (!repo.archived)
+        await releaseFromRun({ env, catalog, logger }, repo, recorded);
+    } catch (error) {
+      logger.error("ci.release_failed", {
+        owner: repo.owner,
+        repo: repo.name,
+        run: run.id,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
   const event: CheckEvent = {
     type: "check",

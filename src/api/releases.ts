@@ -31,7 +31,11 @@ function releasePrefix(repo: RepoRecord, id: string): string {
 
 // Each upload gets its own key, so replacing a file never touches the
 // one it replaces until the new one is recorded.
-function newAssetKey(repo: RepoRecord, id: string, name: string): string {
+export function newAssetKey(
+  repo: RepoRecord,
+  id: string,
+  name: string,
+): string {
   const nonce = [...crypto.getRandomValues(new Uint8Array(8))]
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");

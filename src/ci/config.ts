@@ -28,7 +28,8 @@
 // run at the same time. "outputs" names paths kept after the step passes,
 // downloadable from the run's page (ci/src/outputs.ts), "reports" names
 // JUnit XML files kept whether it passes or fails, read into a summary of
-// its tests (junit.ts), and "matrix" runs
+// its tests (junit.ts), "release": true attaches a step's outputs to the
+// tag's release when a tag's run passes (release.ts), and "matrix" runs
 // a step once per combination of values (matrix.ts). "environment" names
 // the deployment environment a step deploys to (environments.ts): its
 // rules, approvals, secrets and history. "inputs" declares
@@ -85,6 +86,8 @@ export interface CiConfigStep extends CiStepSpec {
   readonly branches?: readonly string[];
   readonly tags?: readonly string[];
   readonly matrix?: Matrix;
+  // Its outputs become the tag's release files when a tag's run passes.
+  readonly release?: true;
 }
 
 export interface CiConfig {
@@ -128,6 +131,19 @@ export function parseCiConfig(text: string): CiConfigResult {
     const inputs =
       root["inputs"] === undefined ? [] : parseInputs(root["inputs"]);
     const steps = parseSteps(root["steps"]);
+    // A release step does something only in a tag's run, and a tag's
+    // push runs only when the pipeline's "on" names it.
+    for (const step of steps) {
+      if (!step.release) continue;
+      if (tags.length === 0)
+        throw new Invalid(
+          `step "${step.name}": "release" works only for tags, so the pipeline's "on" must name tag patterns`,
+        );
+      if (step.tags !== undefined && step.tags.length === 0)
+        throw new Invalid(
+          `step "${step.name}": "release" works only for tags, so the step's "on" must name tag patterns`,
+        );
+    }
     // Checked with every step and every variant: what any ref runs is a
     // part of it.
     const plan = planSteps(expandMatrices(steps.map(withoutFilters)));
@@ -198,9 +214,24 @@ export function queueSteps(steps: readonly CiStepSpec[]): CiStepSpec[] {
   });
 }
 
+// The names of the steps whose outputs a passed run for the tag `ref`
+// releases: release steps its filters keep.
+export function releaseSteps(config: CiConfig, ref: string): string[] {
+  if (!ref.startsWith("refs/tags/")) return [];
+  return config.steps
+    .filter(
+      (step) =>
+        step.release === true &&
+        ((step.branches === undefined && step.tags === undefined) ||
+          refMatches(step.branches ?? [], step.tags ?? [], ref)),
+    )
+    .map((step) => step.name);
+}
+
 function withoutFilters({
   branches: _branches,
   tags: _tags,
+  release: _release,
   ...step
 }: CiConfigStep): CiStepSpec & { readonly matrix?: Matrix } {
   return step;
@@ -301,6 +332,7 @@ function parseSteps(value: unknown): CiConfigStep[] {
         "reports",
         "matrix",
         "environment",
+        "release",
       ],
       what,
     );
@@ -381,6 +413,19 @@ function parseSteps(value: unknown): CiConfigStep[] {
           `${what}: a step with "reports" cannot have "secrets" (anyone who can read the repository sees its test reports, and nothing in them is redacted)`,
         );
       spec = { ...spec, reports: reportPaths(step["reports"], what) };
+    }
+    if (step["release"] !== undefined) {
+      if (step["release"] !== true)
+        throw new Invalid(`${what}: "release" must be true when given`);
+      if (spec.outputs === undefined)
+        throw new Invalid(
+          `${what}: a step with "release" needs "outputs", the files the release gets`,
+        );
+      if (step["matrix"] !== undefined)
+        throw new Invalid(
+          `${what}: a step with "release" cannot have "matrix" (each variant would name the same files)`,
+        );
+      spec = { ...spec, release: true };
     }
     if (step["matrix"] !== undefined) {
       const matrix = parseMatrix(step["matrix"], what);

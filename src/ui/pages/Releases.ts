@@ -263,7 +263,7 @@ export const ReleasePage = Html.component({
                         h.span
                           .class("muted")
                           .children(
-                            ` · ${size(asset.size)} · ${asset.uploader || "ore"}`,
+                            ` · ${size(asset.size)} · ${asset.run !== undefined ? "built by CI" : asset.uploader || "ore"}`,
                           ),
                         ...(csrf === null
                           ? []

@@ -370,6 +370,8 @@ const FORM_ERRORS: Record<string, string> = {
   "cannot-merge":
     "This cannot merge now: see what blocks it, or reload the page if the branch moved.",
   "bisect-running": "A bisect is already running here: stop it first.",
+  "release-refused":
+    "No release was made: the run must be a passed tag run whose release steps kept outputs, and the release must have room for its files.",
   "bisect-branch":
     "No such branch, or the bad commit is not on its first-parent line.",
   "bisect-range":

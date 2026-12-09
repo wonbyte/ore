@@ -317,6 +317,11 @@ export function buildRouter(): Router<h.ApiHandler> {
       .add("GET", "/api/repos/:owner/:name/ci/runs/:run", ci.getRun)
       .add("POST", "/api/repos/:owner/:name/ci/runs/:run/rerun", ci.rerun)
       .add(
+        "POST",
+        "/api/repos/:owner/:name/ci/runs/:run/release",
+        ci.releaseRun,
+      )
+      .add(
         "GET",
         "/api/repos/:owner/:name/ci/runs/:run/steps/:step/log",
         ci.getStepLog,
@@ -1052,6 +1057,7 @@ export function buildFormRouter(): Router<h.ApiHandler> {
       forms.rejectDeployment,
     )
     .add("POST", "/:owner/:name/ci/:run/rerun", forms.rerunRun)
+    .add("POST", "/:owner/:name/ci/:run/release", forms.releaseRun)
     .add("POST", "/:owner/:name/branches", forms.createBranch)
     .add("POST", "/:owner/:name/branches/delete", forms.deleteBranch)
     .add("POST", "/:owner/:name/tags", forms.createTag)

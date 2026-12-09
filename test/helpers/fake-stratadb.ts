@@ -88,9 +88,16 @@ export class FakeStrataDb {
   #get(key: string): Response {
     const entry = this.#store.get(key);
     if (entry === undefined) return error(404, "not_found", "no such key");
-    return new Response(entry.value, {
+    // Whole bytes with their length, not a stream: across the service
+    // binding a streamed body under load could arrive cut at its first
+    // 8 KiB chunk.
+    const body = new TextEncoder().encode(entry.value);
+    return new Response(body, {
       status: 200,
-      headers: { etag: `"${entry.version}"` },
+      headers: {
+        etag: `"${entry.version}"`,
+        "content-length": String(body.byteLength),
+      },
     });
   }
 
