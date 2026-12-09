@@ -155,13 +155,15 @@ a {
 /* A link inside a sentence is underlined, not told apart by colour alone
    (WCAG 1.4.1): softly, at full strength on hover. Links standing on
    their own (navigation, buttons, lists of names) stay plain. */
-main :is(p:not(.crumbs), h1, .small, .contrib-repos, .markdown) a:not([class]),
+main
+  :is(p:not(.crumbs, .settings-links), h1, .small, .contrib-repos, .markdown)
+  a:not([class]),
 main .markdown a {
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
 }
 main
-  :is(p:not(.crumbs), h1, .small, .contrib-repos, .markdown)
+  :is(p:not(.crumbs, .settings-links), h1, .small, .contrib-repos, .markdown)
   a:not([class]):hover,
 main .markdown a:hover {
   text-decoration-color: currentColor;

@@ -11,7 +11,7 @@
 // It seeds its own users, organisation and repository through the API
 // (fresh names each run), so it needs a local ore with an admin token and
 // nothing else; scripts/e2e.sh runs it when Playwright is installed.
-// Exits 1 with a list of findings, 2 when it cannot run.
+// Exits 1 with a list of findings or when seeding fails, 2 when it cannot run.
 
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
@@ -102,7 +102,22 @@ function pushFirstCommit(owner, token, files) {
       writeFileSync(join(dir, path), content);
     }
     const git = (...rest) =>
-      execFileSync("git", ["-C", dir, ...rest], { stdio: "pipe" });
+      execFileSync(
+        "git",
+        [
+          "-C",
+          dir,
+          // Whatever the developer's own git does on commit and push.
+          "-c",
+          "commit.gpgsign=false",
+          "-c",
+          "core.hooksPath=/dev/null",
+          "-c",
+          "credential.helper=",
+          ...rest,
+        ],
+        { stdio: "pipe", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } },
+      );
     git("init", "--quiet", "--initial-branch=main");
     git("add", ".");
     git(
@@ -205,7 +220,7 @@ async function seed() {
     body: "This adds setup notes.\n\nFixes #1",
   });
   await as("POST", `${repo}/pulls/${pull.number}/reviews`, {
-    event: "comment",
+    verdict: "comment",
     body: "Looks good overall, one nit.",
   });
   const release = await as("POST", `${repo}/releases`, {
@@ -444,15 +459,18 @@ function findFaults(desktop) {
       !shown(row)
     )
       continue;
-    const lines = new Map();
+    // Controls on one line: boxes whose vertical spans overlap.
+    const lines = [];
     for (const c of row.querySelectorAll(controls)) {
       if (!shown(c)) continue;
       const r = c.getBoundingClientRect();
-      const key = Math.round(r.top / 16);
-      if (!lines.has(key)) lines.set(key, []);
-      lines.get(key).push(r);
+      const line = lines.find((l) =>
+        l.some((b) => r.top < b.bottom && b.top < r.bottom),
+      );
+      if (line === undefined) lines.push([r]);
+      else line.push(r);
     }
-    for (const boxes of lines.values()) {
+    for (const boxes of lines) {
       if (boxes.length < 2) continue;
       const heights = boxes.map((b) => Math.round(b.height));
       const middles = boxes.map((b) => Math.round((b.top + b.bottom) / 2));
@@ -496,14 +514,28 @@ const views = [
   { tag: "dark", viewport: { width: 1280, height: 900 }, scheme: "dark" },
 ];
 
-const seeded = await seed();
+let seeded;
+try {
+  seeded = await seed();
+} catch (e) {
+  console.error(`ui-audit: seeding the test data failed: ${e.message}`);
+  process.exit(1);
+}
 const all = pages(seeded);
 const chosen = Object.entries(all).filter(
   ([key]) => only === null || only.includes(key),
 );
 if (shots !== null) mkdirSync(shots, { recursive: true });
 
-const browser = await chromium.launch();
+let browser;
+try {
+  browser = await chromium.launch();
+} catch (e) {
+  console.error(
+    `ui-audit: cannot start Chromium (npx playwright install chromium): ${e.message.split("\n")[0]}`,
+  );
+  process.exit(2);
+}
 const findings = [];
 try {
   for (const view of views) {
@@ -514,6 +546,16 @@ try {
     const page = await context.newPage();
     let errors = [];
     page.on("pageerror", (e) => errors.push(`script error: ${e.message}`));
+    // A missing stylesheet, script, image or font fails the page; a 404 from
+    // the API is often expected, and the console reports both alike.
+    page.on("response", (r) => {
+      const kind = r.request().resourceType();
+      if (
+        r.status() === 404 &&
+        ["stylesheet", "script", "image", "font"].includes(kind)
+      )
+        errors.push(`missing ${kind}: ${new URL(r.url()).pathname}`);
+    });
     page.on("console", (m) => {
       if (m.type() === "error" && !/status of 404/.test(m.text()))
         errors.push(`console error: ${m.text().slice(0, 200)}`);

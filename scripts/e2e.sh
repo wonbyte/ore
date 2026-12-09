@@ -395,10 +395,15 @@ probe -o /dev/null "${base}/ui/client.js" || fail "the browser bundle is not ser
 # Every page at desktop and phone widths and in dark mode (scripts/ui-audit.mjs
 # seeds its own users and repository). Needs the playwright package and its
 # Chromium, which the CI runner image does not carry yet.
-if node -e 'require.resolve("playwright")' > /dev/null 2>&1; then
+if (cd "${root}" && node -e 'require.resolve("playwright")') > /dev/null 2>&1; then
   say "checking the web UI's layout in a browser"
-  (cd "${root}" && UI_AUDIT_URL="${base}" UI_AUDIT_ADMIN_TOKEN=e2e-ore-admin node scripts/ui-audit.mjs) \
-    || fail "the web UI layout check found faults"
+  audit=0
+  (cd "${root}" && UI_AUDIT_URL="${base}" UI_AUDIT_ADMIN_TOKEN=e2e-ore-admin node scripts/ui-audit.mjs) || audit=$?
+  case "${audit}" in
+    0) ;;
+    2) say "skipping the layout check: it could not run (see above)" ;;
+    *) fail "the web UI layout check found faults" ;;
+  esac
 else
   say "skipping the layout check: the playwright package is not installed"
 fi
