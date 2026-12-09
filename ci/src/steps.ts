@@ -104,33 +104,43 @@ export function boundedCommand(
     binary += String.fromCharCode(byte);
   const script = btoa(binary);
   return [
+    // A directory of the step's own: two steps (or a test of this very
+    // wrapper run inside a step) never share its script or output. sh
+    // reads a script as it runs, so one overwritten under it runs the
+    // other's lines.
+    `ore_tmp=$(mktemp -d /tmp/ore-step.XXXXXX) || { echo "ore: the step's temporary directory could not be made"; exit 1; }`,
+    // Removed however the shell ends: passed, failed, an outputs refusal
+    // or a kill.
+    `ore_live=""`,
+    `trap 'if [ -n "$ore_live" ]; then kill $ore_live 2>/dev/null; fi; rm -rf "$ore_tmp"' EXIT`,
+    `trap 'exit 143' TERM`,
+    `trap 'exit 130' INT`,
     ...Object.entries(env).map(([name, value]) => `export ${name}='${value}'`),
     `ore_outputs_url="\${ORE_OUTPUTS_URL:-}"; unset ORE_OUTPUTS_URL`,
     `ore_reports_url="\${ORE_REPORTS_URL:-}"; unset ORE_REPORTS_URL`,
     `ore_live_url="\${ORE_LIVE_URL:-}"; unset ORE_LIVE_URL`,
     ...(live
       ? [
-          `: > /tmp/ore-step-output`,
+          `: > "$ore_tmp/output"`,
           `ore_live_end=$(( $(date +%s) + ${deadlineSeconds} ))`,
-          `( while [ "$(date +%s)" -lt "$ore_live_end" ] && sleep ${LIVE_SECONDS}; do tail -c ${LIVE_BYTES} /tmp/ore-step-output | curl -fsS -m 20 -X PUT -H "content-type: text/plain; charset=utf-8" --data-binary @- "$ore_live_url"; done ) >/dev/null 2>&1 &`,
+          `( while [ "$(date +%s)" -lt "$ore_live_end" ] && sleep ${LIVE_SECONDS}; do tail -c ${LIVE_BYTES} "$ore_tmp/output" | curl -fsS -m 20 -X PUT -H "content-type: text/plain; charset=utf-8" --data-binary @- "$ore_live_url"; done ) >/dev/null 2>&1 &`,
           `ore_live=$!`,
-          `trap 'kill $ore_live 2>/dev/null' EXIT TERM INT`,
         ]
       : []),
-    `printf '%s' '${script}' | base64 -d > /tmp/ore-step.sh`,
+    `printf '%s' '${script}' | base64 -d > "$ore_tmp/step.sh"`,
     // With a deadline of its own (a step with reports), the command stops
     // there, its whole process group, so the time after it is the reports'.
     commandSeconds === undefined
-      ? `sh /tmp/ore-step.sh > /tmp/ore-step-output 2>&1`
-      : `timeout -k 10 ${commandSeconds} sh /tmp/ore-step.sh > /tmp/ore-step-output 2>&1`,
+      ? `sh "$ore_tmp/step.sh" > "$ore_tmp/output" 2>&1`
+      : `timeout -k 10 ${commandSeconds} sh "$ore_tmp/step.sh" > "$ore_tmp/output" 2>&1`,
     `ore_status=$?`,
     ...(commandSeconds === undefined
       ? []
       : [
-          `if [ $ore_status -eq 124 ] || [ $ore_status -eq 137 ]; then echo "ore: the command did not finish within ${Math.round(commandSeconds / 60)} minutes" >> /tmp/ore-step-output; fi`,
+          `if [ $ore_status -eq 124 ] || [ $ore_status -eq 137 ]; then echo "ore: the command did not finish within ${Math.round(commandSeconds / 60)} minutes" >> "$ore_tmp/output"; fi`,
         ]),
     ...(live ? [`kill $ore_live 2>/dev/null`] : []),
-    `tail -c ${STEP_OUTPUT_BYTES} /tmp/ore-step-output`,
+    `tail -c ${STEP_OUTPUT_BYTES} "$ore_tmp/output"`,
     ...(reports.length === 0 ? [] : [reportsCommand(reports)]),
     ...(outputs.length === 0
       ? []

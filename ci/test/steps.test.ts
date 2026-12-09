@@ -224,7 +224,7 @@ describe("a step's test reports", () => {
     const listed = await run(
       boundedCommand("true", [], {}, false, 60, ["*.xml", "junit.xml"]).replace(
         /curl [^\n]*>\/dev\/null/,
-        "tar -tzf /tmp/ore-reports.tar.gz >&2; false",
+        'tar -tzf "$ore_tmp/reports.tar.gz" >&2; false',
       ),
       dir,
     );
@@ -291,7 +291,7 @@ describe("a step's outputs", () => {
     const pass = command.indexOf("if [ $ore_status -eq 0 ]");
     expect(pass).toBeGreaterThan(command.indexOf("tail -c"));
     expect(command).toContain(
-      "tar -czf /tmp/ore-outputs.tar.gz -- dist coverage/*.json",
+      'tar -czf "${ore_tmp:-/tmp}/outputs.tar.gz" -- dist coverage/*.json',
     );
     expect(command).toContain('"$ore_outputs_url"');
     expect(command.trimEnd().endsWith("exit $ore_status")).toBe(true);
@@ -366,9 +366,73 @@ describe("a matrix step's values", () => {
       env: { MATRIX_NODE: "20" },
     });
     expect(options.env).toEqual({ PATH: STEP_PATH });
-    expect(options.command.startsWith("export MATRIX_NODE='20'\n")).toBe(true);
+    expect(options.command).toContain("\nexport MATRIX_NODE='20'\n");
     expect(options.command).toContain(
-      `${btoa("npm test\n")}' | base64 -d > /tmp/ore-step.sh`,
+      `${btoa("npm test\n")}' | base64 -d > "$ore_tmp/step.sh"`,
+    );
+  });
+});
+
+describe("steps inside steps", () => {
+  // ore's own check runs these tests inside a step: a wrapper run there
+  // must not touch the running step's script or output.
+  it("keep their scripts apart", async () => {
+    const { spawnSync } = await import("node:child_process");
+    const { mkdtempSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "ore-nested-"));
+    writeFileSync(
+      join(dir, "inner.sh"),
+      // Longer than the outer script: an outer shell reading on into
+      // this one would run its tail as a command.
+      boundedCommand(`true ${"x".repeat(200)}`),
+    );
+    const outer = spawnSync(
+      "sh",
+      ["-c", boundedCommand("sh inner.sh >/dev/null\necho outer done")],
+      {
+        encoding: "utf8",
+        cwd: dir,
+        env: {
+          PATH: process.env["PATH"] ?? "",
+        } as unknown as NodeJS.ProcessEnv,
+      },
+    );
+    expect(outer.status).toBe(0);
+    expect(outer.stdout).toContain("outer done");
+    expect(outer.stdout).not.toContain("not found");
+  });
+
+  it("remove their directory however they end", async () => {
+    const { spawnSync } = await import("node:child_process");
+    const { mkdtempSync, readdirSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "ore-clean-"));
+    // Outputs that match nothing: the pack fails and the shell exits 1
+    // early. Its directory is made where this test can look.
+    const step = spawnSync(
+      "sh",
+      [
+        "-c",
+        boundedCommand("true", ["missing"]).replace(
+          "mktemp -d /tmp/ore-step.XXXXXX",
+          `mktemp -d ${dir}/step.XXXXXX`,
+        ),
+      ],
+      {
+        encoding: "utf8",
+        cwd: dir,
+        env: {
+          PATH: process.env["PATH"] ?? "",
+        } as unknown as NodeJS.ProcessEnv,
+      },
+    );
+    expect(step.status).toBe(1);
+    expect(step.stdout).toContain("could not be packed");
+    expect(readdirSync(dir).filter((name) => name.startsWith("step."))).toEqual(
+      [],
     );
   });
 });
@@ -385,7 +449,7 @@ describe("live output", () => {
     const command = options.command;
     const loop = command.indexOf("while [");
     expect(loop).toBeGreaterThan(-1);
-    expect(loop).toBeLessThan(command.indexOf("sh /tmp/ore-step.sh"));
+    expect(loop).toBeLessThan(command.indexOf('sh "$ore_tmp/step.sh"'));
     // Its own output goes nowhere, so the step never waits on it.
     expect(command).toContain("done ) >/dev/null 2>&1 &");
     expect(command.lastIndexOf("kill $ore_live")).toBeGreaterThan(
@@ -393,7 +457,9 @@ describe("live output", () => {
     );
     // A shell that is killed first stops it too, and it stops by itself
     // at the command's deadline.
-    expect(command).toContain("trap 'kill $ore_live 2>/dev/null' EXIT");
+    expect(command).toContain(
+      `trap 'if [ -n "$ore_live" ]; then kill $ore_live 2>/dev/null; fi; rm -rf "$ore_tmp"' EXIT`,
+    );
     expect(command).toContain("ore_live_end=$(( $(date +%s) + 300 ))");
   });
 
