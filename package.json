@@ -15,6 +15,7 @@
     "format": "prettier --write .",
     "test": "npm run build:ui:cached && npm run budget && vitest run",
     "budget": "node scripts/budget.mjs",
+    "ui:compare": "scripts/ui-compare.sh",
     "test:durations": "npm run build:ui:cached && node scripts/test-durations.mjs",
     "check": "npm run check:static && npm test",
     "check:static": "wrangler types --check && tsc && tsc -p test && tsc -p ui && prettier --check . && npm --prefix ci run check && npm run semguard && npm run spock",

@@ -8,3 +8,5 @@ public/ui/chunks/
 public/ui/pages.json
 # and its stylesheet, minified from ui/style.css
 public/ui/style.css
+# scripts/ui-compare.sh writes its report here.
+/ui-compare/
