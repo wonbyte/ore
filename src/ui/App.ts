@@ -371,6 +371,31 @@ const TreePage = Component.lazy("TreePage", () =>
   import("./pages/Repo").catch(reloadOnce).then((module) => module.TreePage),
 );
 
+// The same pages for Router.prefetch, which loads a page's chunk when a
+// link to it is hovered or focused: a load that fails there is only a
+// prefetch missed, and must not reload the page the user is on.
+const PrefetchedTreePage = Component.lazy("TreePage", () =>
+  import("./pages/Repo").then((module) => module.TreePage),
+);
+const PrefetchedBlobPage = Component.lazy("BlobPage", () =>
+  import("./pages/Blob").then((module) => module.BlobPage),
+);
+const PrefetchedPullsPage = Component.lazy("PullsPage", () =>
+  import("./pages/Pulls").then((module) => module.PullsPage),
+);
+const PrefetchedPullPage = Component.lazy("PullPage", () =>
+  import("./pages/Pulls").then((module) => module.PullPage),
+);
+const PrefetchedIssuesPage = Component.lazy("IssuesPage", () =>
+  import("./pages/Issues").then((module) => module.IssuesPage),
+);
+const PrefetchedIssuePage = Component.lazy("IssuePage", () =>
+  import("./pages/Issues").then((module) => module.IssuePage),
+);
+const PrefetchedCommitPage = Component.lazy("CommitPage", () =>
+  import("./pages/Commit").then((module) => module.CommitPage),
+);
+
 // The props of the pages most often opened, shared by the view and the
 // prefetch that loads their data when a link to them is hovered.
 type RouteOf<T extends AppRoute["_tag"]> = Extract<AppRoute, { _tag: T }>;
@@ -452,13 +477,13 @@ export const App = Html.component({
         AppMessage.ChangedRoute({ route }),
       ),
       Router.prefetch(PREFETCHED, {
-        Tree: (r) => [Router.page(TreePage, treeProps(r))],
-        Blob: (r) => [Router.page(BlobPage, blobProps(r))],
-        Pulls: (r) => [Router.page(PullsPage, pullsProps(r))],
-        Pull: (r) => [Router.page(PullPage, pullProps(r))],
-        Issues: (r) => [Router.page(IssuesPage, issuesProps(r))],
-        Issue: (r) => [Router.page(IssuePage, issueProps(r))],
-        Commit: (r) => [Router.page(CommitPage, r.params)],
+        Tree: (r) => [Router.page(PrefetchedTreePage, treeProps(r))],
+        Blob: (r) => [Router.page(PrefetchedBlobPage, blobProps(r))],
+        Pulls: (r) => [Router.page(PrefetchedPullsPage, pullsProps(r))],
+        Pull: (r) => [Router.page(PrefetchedPullPage, pullProps(r))],
+        Issues: (r) => [Router.page(PrefetchedIssuesPage, issuesProps(r))],
+        Issue: (r) => [Router.page(PrefetchedIssuePage, issueProps(r))],
+        Commit: (r) => [Router.page(PrefetchedCommitPage, r.params)],
       }),
     ],
     head: () => [

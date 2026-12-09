@@ -81,7 +81,13 @@ async function stored() {
 async function main() {
   const force = process.argv.includes("--force");
   const want = await inputsHash();
-  if (!force && existsSync(bundle) && (await stored()) === want) {
+  // The bundle and the chunks it loads (public/ui/chunks/) are one output.
+  if (
+    !force &&
+    existsSync(bundle) &&
+    existsSync(join(root, "public", "ui", "chunks")) &&
+    (await stored()) === want
+  ) {
     console.log("build-ui: up to date");
     return;
   }

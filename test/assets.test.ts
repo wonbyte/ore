@@ -50,8 +50,13 @@ describe("versioned assets", () => {
     expect(isVersionedAsset(`/ui/v/${VERSION}/chunks/Issues-AbC_12-x.js`)).toBe(
       true,
     );
+    expect(isVersionedAsset(`/ui/v/${VERSION}/chunks/foo.bar-x1.js`)).toBe(
+      true,
+    );
     for (const path of [
       "/ui/client.js",
+      `/ui/v/${VERSION}/chunks/.hidden.js`,
+      `/ui/v/${VERSION}/chunks/a..b.js`,
       `/ui/v/${VERSION}/chunks/../client.js`,
       `/ui/v/${VERSION}/chunks/a/b.js`,
       `/ui/v/${VERSION}/chunks/x.css`,

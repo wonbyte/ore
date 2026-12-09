@@ -19,7 +19,7 @@ function stamped(): string | null {
 // chunk of its own (src/ui/App.ts), named after a hash of its contents,
 // which the bundle imports beside itself (./chunks/<name>.js).
 const VERSIONED =
-  /^\/ui\/v\/([0-9a-f]{8,64})\/(client\.js|style\.css|chunks\/[A-Za-z0-9_-]+\.js)$/;
+  /^\/ui\/v\/([0-9a-f]{8,64})\/(client\.js|style\.css|chunks\/[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.js)$/;
 
 // The address of one of the two files (`client.js`, `style.css`).
 export function assetPath(

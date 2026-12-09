@@ -80,12 +80,14 @@ for (const file of ["client.js", "style.css"]) {
 }
 
 if (existsSync(new URL("client.js", ui))) {
-  // The pages: the chunks the bundle loads with import() (src/ui/App.ts).
+  // The pages: the chunks the bundle loads with import() (src/ui/App.ts),
+  // which it names; a chunk it does not name is left from another build.
   const entry = closure("client.js");
+  const named = readFileSync(new URL("client.js", ui), "utf8");
   const pages = existsSync(new URL("chunks/", ui))
     ? readdirSync(new URL("chunks/", ui))
         .map((name) => `chunks/${name}`)
-        .filter((file) => !entry.has(file))
+        .filter((file) => !entry.has(file) && named.includes(file))
     : [];
   let heaviest = { file: "client.js", bytes: 0 };
   for (const file of pages) {
