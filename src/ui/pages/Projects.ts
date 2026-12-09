@@ -501,7 +501,11 @@ export const ProjectPage = Html.component({
                     project.columns.length === 1
                       ? null
                       : h.details.children(
-                          h.summary(`Delete column ${column.name}…`),
+                          // In the column's own menu its name goes
+                          // without saying, except to a screen reader.
+                          h.summary
+                            .attr("aria-label", `Delete column ${column.name}…`)
+                            .children("Delete column…"),
                           h.p
                             .class("muted")
                             .children(

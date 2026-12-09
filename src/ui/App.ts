@@ -245,10 +245,16 @@ export const App = Html.component({
             .attrs({
               type: "button",
               "data-open-palette": "",
-              "aria-label": "Open the command palette",
               title: "Command palette",
             })
-            .children(h.kbd("Ctrl K")),
+            // Its name holds the key it shows (WCAG 2.5.3, label in name):
+            // "Open the command palette Ctrl K".
+            .children(
+              h.span
+                .class("visually-hidden")
+                .children("Open the command palette "),
+              h.kbd("Ctrl K"),
+            ),
           AsyncResult.match(h.queries.me, {
             onInitial: () => null,
             onFailure: () => null,
@@ -267,8 +273,6 @@ export const App = Html.component({
                 : h.div.class("who").children(
                     h.a
                       .class("me")
-                      // Its name when the login is hidden on a phone.
-                      .attr("aria-label", value.user.login)
                       .attr(
                         "href",
                         AppRoute.Owner.href({

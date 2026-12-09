@@ -391,4 +391,16 @@ contains "${page}" 'hello from ore' || fail "the repository page does not show t
 contains "$(probe "${base}/${login}/hello")" 'Sign in to see this path.' || fail "a signed-out viewer saw the private repository"
 probe -o /dev/null "${base}/ui/client.js" || fail "the browser bundle is not served"
 
+# -- the web UI's layout in a real browser -----------------------------------
+# Every page at desktop and phone widths and in dark mode (scripts/ui-audit.mjs
+# seeds its own users and repository). Needs the playwright package and its
+# Chromium, which the CI runner image does not carry yet.
+if node -e 'require.resolve("playwright")' > /dev/null 2>&1; then
+  say "checking the web UI's layout in a browser"
+  (cd "${root}" && UI_AUDIT_URL="${base}" UI_AUDIT_ADMIN_TOKEN=e2e-ore-admin node scripts/ui-audit.mjs) \
+    || fail "the web UI layout check found faults"
+else
+  say "skipping the layout check: the playwright package is not installed"
+fi
+
 say "e2e passed"
