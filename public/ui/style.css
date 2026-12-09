@@ -1272,9 +1272,11 @@ details.danger-zone > summary {
 details.danger-zone > summary:hover {
   border-color: var(--danger);
 }
+/* An outline, like a button's: quiet summaries (board menus) set no
+   shadow, and a box-shadow ring would vanish under them. */
 main details > summary:focus-visible {
-  outline: none;
-  box-shadow: var(--ring);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 details.new > summary {
   background: var(--primary);
