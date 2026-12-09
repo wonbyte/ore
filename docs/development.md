@@ -83,6 +83,26 @@ UI_AUDIT_URL=http://127.0.0.1:8797 UI_AUDIT_ADMIN_TOKEN=<ADMIN_TOKEN> node scrip
 node scripts/ui-audit.mjs --only=issue,pull --shots=/tmp/shots  # some pages, with screenshots
 ```
 
+To see what a change does to the UI's look, `npm run ui:compare`
+(`scripts/ui-compare.sh`) screenshots every page the audit visits, at all
+three views, here and at `origin/main` (or a commit given after `--`),
+and compares them pixel by pixel (`scripts/ui-compare.mjs`, in Chromium).
+It runs e2e twice, the base in a temporary worktree, both with this
+tree's audit, which seeds the same data under fixed names and draws times
+and hashes as fixed text (`UI_AUDIT_STABLE`), so only the code differs.
+The pages that differ by more than `UI_COMPARE_THRESHOLD` percent of
+their pixels (default 0.1) are listed and shown in
+`ui-compare/index.html` (base, head, and the changed pixels in red), and
+it exits 1 if there are any. `UI_AUDIT_ONLY=issue,pull` limits it to
+some pages. It is not part of `npm run check`: a change to the look is
+often the point, and the report is for a person to read.
+
+```sh
+npm run ui:compare                       # against origin/main
+npm run ui:compare -- HEAD~3             # against any commit
+node scripts/ui-compare.mjs <base dir> <head dir> --out=report  # two screenshot sets
+```
+
 ### Security rules
 
 The last step of `npm run check` is `npm run semguard`
@@ -380,5 +400,6 @@ deploys are of the same commit, so the second changes nothing.
 | `test/helpers/git-objects.ts`                                          | Git objects and packfiles in TypeScript                        |
 | `scripts/e2e.sh`                                                       | Real git client against `wrangler dev`                         |
 | `scripts/ui-audit.mjs`                                                 | The web UI's layout in a browser, run by e2e                   |
+| `scripts/ui-compare.sh`, `ui-compare.mjs`                              | Screenshots of every page, compared with main's                |
 | `scripts/deploy.sh`, `scripts/smoke.mjs`                               | Deploy with secrets; read-only smoke test                      |
 | `docs/runbook.md`                                                      | Operating instructions                                         |

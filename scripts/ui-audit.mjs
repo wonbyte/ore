@@ -8,6 +8,11 @@
 //   UI_AUDIT_URL=http://127.0.0.1:8797 UI_AUDIT_ADMIN_TOKEN=... node scripts/ui-audit.mjs
 //   node scripts/ui-audit.mjs --only=issue,pull --shots=/tmp/shots
 //
+// UI_AUDIT_ONLY and UI_AUDIT_SHOTS stand for --only and --shots (so
+// scripts/e2e.sh passes them on). UI_AUDIT_STABLE takes screenshots two
+// runs can compare (scripts/ui-compare.sh): fixed names for what it seeds,
+// times and hashes drawn as fixed text, no caret or animation.
+//
 // It seeds its own users, organisation and repository through the API
 // (fresh names each run), so it needs a local ore with an admin token and
 // nothing else; scripts/e2e.sh runs it when Playwright is installed.
@@ -33,8 +38,9 @@ const adminToken = process.env.UI_AUDIT_ADMIN_TOKEN ?? "";
 const args = process.argv.slice(2);
 const flag = (name) =>
   args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
-const only = flag("only")?.split(",") ?? null;
-const shots = flag("shots") ?? null;
+const only = (flag("only") ?? process.env.UI_AUDIT_ONLY)?.split(",") ?? null;
+const shots = flag("shots") ?? process.env.UI_AUDIT_SHOTS ?? null;
+const stable = (process.env.UI_AUDIT_STABLE ?? "") !== "";
 
 if (adminToken === "") {
   console.error("ui-audit: set UI_AUDIT_ADMIN_TOKEN (ore's ADMIN_TOKEN)");
@@ -144,8 +150,27 @@ function pushFirstCommit(owner, token, files) {
   }
 }
 
+// Runs in the page, for screenshots two runs can compare: what differs
+// between any two runs of the same code is drawn as fixed text -- how long
+// ago (a time element), and commit and object hashes (hex with a digit,
+// seven characters or more), which the seeded commits' times change.
+function steady() {
+  for (const time of document.querySelectorAll("time"))
+    time.textContent = "a while ago";
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const hex = /\b(?=[0-9a-f]*[0-9])[0-9a-f]{7,64}\b/g;
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    // A text field's text is its value, not something drawn.
+    if (node.parentElement?.closest("textarea, script, style")) continue;
+    const fixed = node.data.replace(hex, (found) => "0".repeat(found.length));
+    if (fixed !== node.data) node.data = fixed;
+  }
+}
+
 async function seed() {
-  const stamp = Date.now().toString(36);
+  // Fresh names each run, so it can seed a server again; fixed ones for
+  // screenshots to compare, which come from a fresh server each time.
+  const stamp = stable ? "cmp" : Date.now().toString(36);
   const owner = `ua${stamp}`;
   const other = `ub${stamp}`;
   const org = `uo${stamp}`;
@@ -572,11 +597,14 @@ try {
       const filled = view.tag === "desktop" ? await checkFilled(page) : [];
       // The page as a visitor first sees it: before the checks below tab
       // through it and open its disclosures.
-      if (shots !== null)
+      if (shots !== null) {
+        if (stable) await page.evaluate(steady);
         await page.screenshot({
           path: `${shots}/${key}-${view.tag}.png`,
           fullPage: true,
+          ...(stable ? { animations: "disabled", caret: "hide" } : {}),
         });
+      }
       const faults = await page.evaluate(findFaults, view.tag !== "phone");
       const access =
         axeSource !== null && view.tag !== "phone"
