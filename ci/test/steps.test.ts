@@ -403,6 +403,38 @@ describe("steps inside steps", () => {
     expect(outer.stdout).toContain("outer done");
     expect(outer.stdout).not.toContain("not found");
   });
+
+  it("remove their directory however they end", async () => {
+    const { spawnSync } = await import("node:child_process");
+    const { mkdtempSync, readdirSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "ore-clean-"));
+    // Outputs that match nothing: the pack fails and the shell exits 1
+    // early. Its directory is made where this test can look.
+    const step = spawnSync(
+      "sh",
+      [
+        "-c",
+        boundedCommand("true", ["missing"]).replace(
+          "mktemp -d /tmp/ore-step.XXXXXX",
+          `mktemp -d ${dir}/step.XXXXXX`,
+        ),
+      ],
+      {
+        encoding: "utf8",
+        cwd: dir,
+        env: {
+          PATH: process.env["PATH"] ?? "",
+        } as unknown as NodeJS.ProcessEnv,
+      },
+    );
+    expect(step.status).toBe(1);
+    expect(step.stdout).toContain("could not be packed");
+    expect(readdirSync(dir).filter((name) => name.startsWith("step."))).toEqual(
+      [],
+    );
+  });
 });
 
 describe("live output", () => {
@@ -425,7 +457,9 @@ describe("live output", () => {
     );
     // A shell that is killed first stops it too, and it stops by itself
     // at the command's deadline.
-    expect(command).toContain("trap 'kill $ore_live 2>/dev/null' EXIT");
+    expect(command).toContain(
+      `trap 'if [ -n "$ore_live" ]; then kill $ore_live 2>/dev/null; fi; rm -rf "$ore_tmp"' EXIT`,
+    );
     expect(command).toContain("ore_live_end=$(( $(date +%s) + 300 ))");
   });
 

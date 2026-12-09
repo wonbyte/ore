@@ -108,7 +108,13 @@ export function boundedCommand(
     // wrapper run inside a step) never share its script or output. sh
     // reads a script as it runs, so one overwritten under it runs the
     // other's lines.
-    `ore_tmp=$(mktemp -d /tmp/ore-step.XXXXXX) || exit 1`,
+    `ore_tmp=$(mktemp -d /tmp/ore-step.XXXXXX) || { echo "ore: the step's temporary directory could not be made"; exit 1; }`,
+    // Removed however the shell ends: passed, failed, an outputs refusal
+    // or a kill.
+    `ore_live=""`,
+    `trap 'if [ -n "$ore_live" ]; then kill $ore_live 2>/dev/null; fi; rm -rf "$ore_tmp"' EXIT`,
+    `trap 'exit 143' TERM`,
+    `trap 'exit 130' INT`,
     ...Object.entries(env).map(([name, value]) => `export ${name}='${value}'`),
     `ore_outputs_url="\${ORE_OUTPUTS_URL:-}"; unset ORE_OUTPUTS_URL`,
     `ore_reports_url="\${ORE_REPORTS_URL:-}"; unset ORE_REPORTS_URL`,
@@ -119,7 +125,6 @@ export function boundedCommand(
           `ore_live_end=$(( $(date +%s) + ${deadlineSeconds} ))`,
           `( while [ "$(date +%s)" -lt "$ore_live_end" ] && sleep ${LIVE_SECONDS}; do tail -c ${LIVE_BYTES} "$ore_tmp/output" | curl -fsS -m 20 -X PUT -H "content-type: text/plain; charset=utf-8" --data-binary @- "$ore_live_url"; done ) >/dev/null 2>&1 &`,
           `ore_live=$!`,
-          `trap 'kill $ore_live 2>/dev/null' EXIT TERM INT`,
         ]
       : []),
     `printf '%s' '${script}' | base64 -d > "$ore_tmp/step.sh"`,
@@ -140,7 +145,6 @@ export function boundedCommand(
     ...(outputs.length === 0
       ? []
       : [`if [ $ore_status -eq 0 ]; then`, outputsCommand(outputs), `fi`]),
-    `rm -rf "$ore_tmp"`,
     `exit $ore_status`,
   ].join("\n");
 }
