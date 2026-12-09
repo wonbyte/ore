@@ -48,6 +48,27 @@ with the real git-lfs client (skipped where it is not installed), and a sign-in 
 the web UI's form followed by a server-rendered repository page. CI runs
 it after the gate.
 
+Where the `playwright` package and its Chromium are installed, e2e ends
+with `scripts/ui-audit.mjs`, the web UI's layout in a real browser. It
+seeds its own users, organisation and repository through the API, then
+loads about 70 pages at desktop and phone widths and in dark mode, each
+once as it loads and once with every disclosure open, and fails on:
+
+- a page that scrolls sideways, or anything past its right edge;
+- a short control (button, tab, badge, table heading) whose label wraps;
+- buttons and fields side by side at different heights or off centre;
+- table cells not laid out as cells, or a row whose cells end unevenly;
+- a script or console error.
+
+It also checks that a `#L120-L130` link lands below the sticky header and
+that clicking or shift-clicking a line number never moves the page. Run it
+alone against any local ore:
+
+```sh
+UI_AUDIT_URL=http://127.0.0.1:8797 UI_AUDIT_ADMIN_TOKEN=<ADMIN_TOKEN> node scripts/ui-audit.mjs
+node scripts/ui-audit.mjs --only=issue,pull --shots=/tmp/shots  # some pages, with screenshots
+```
+
 ### Security rules
 
 The last step of `npm run check` is `npm run semguard`
@@ -344,5 +365,6 @@ deploys are of the same commit, so the second changes nothing.
 | `test/helpers/fake-stratadb.ts`                                        | In-memory stratadb for the suite                               |
 | `test/helpers/git-objects.ts`                                          | Git objects and packfiles in TypeScript                        |
 | `scripts/e2e.sh`                                                       | Real git client against `wrangler dev`                         |
+| `scripts/ui-audit.mjs`                                                 | The web UI's layout in a browser, run by e2e                   |
 | `scripts/deploy.sh`, `scripts/smoke.mjs`                               | Deploy with secrets; read-only smoke test                      |
 | `docs/runbook.md`                                                      | Operating instructions                                         |

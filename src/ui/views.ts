@@ -289,7 +289,26 @@ export function markdown<Msg>(
     return h.pre.class("text").children(text);
   const linked = repo === undefined ? text : linkMentions(text, repo);
   const parsed = MarkdownParser.parseMarkdownLenient(linked, { islands: {} });
-  return h.div.class("markdown").children(Markdown.view(h, parsed.document));
+  return h.div.class("markdown").children(
+    Markdown.view(h, parsed.document, {
+      views: {
+        // A task list item's box gets a name, so a screen reader says
+        // "Task, checkbox, checked" before the item's text (WCAG 4.1.2).
+        ListItem: (h, { checked }, blocks) =>
+          h.li.children(
+            Option.isSome(checked)
+              ? [
+                  h.input
+                    .attrs({ type: "checkbox", "aria-label": "Task" })
+                    .disabled(true)
+                    .checked(checked.value),
+                  ...blocks,
+                ]
+              : blocks,
+          ),
+      },
+    }),
+  );
 }
 
 export function loading<Msg>(h: Html.H<Msg>, what: string): View.Content<Msg> {

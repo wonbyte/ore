@@ -196,7 +196,10 @@ export const OrgMembersPage = Html.component({
                               h.button
                                 .attrs({
                                   type: "submit",
-                                  "aria-label": `Remove ${member.login}`,
+                                  "aria-label":
+                                    member.login === session.login
+                                      ? `Leave ${org}`
+                                      : `Remove ${member.login}`,
                                 })
                                 .children(
                                   member.login === session.login
