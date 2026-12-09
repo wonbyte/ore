@@ -58,6 +58,6 @@ jobs:
           ORE_LOGIN: greg
           SOURCE_REPO: ${{ matrix.repository }}
           # Read-only, for GitHub's API: the repository's description, and
-          # its issues and pull requests (copied by ore on the first import,
-          # which the job waits for: the token ends with the job).
+          # its issues and pull requests, which ore copies once while the
+          # job waits (the token ends with the job).
           GITHUB_TOKEN: ${{ github.token }}
