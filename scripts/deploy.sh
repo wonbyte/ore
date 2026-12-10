@@ -5,8 +5,8 @@
 #   <environment>    an entry under "env" in wrangler.jsonc
 #   --ore-only       deploy the ore Worker alone, leaving ore-ci as it is.
 #   --ci-if-changed  deploy ore-ci only when what it would upload differs
-#                    from what is deployed (scripts/ci-source.mjs), then
-#                    ore. ore's own pipeline (.ore/ci.json) deploys this
+#                    from what is deployed (scripts/ci-source.mjs). ore's
+#                    own pipeline (.ore/ci.json) deploys this
 #                    way: a run must not redeploy the CI Worker it runs on
 #                    without a reason. Neither needs Docker: the container
 #                    images are built and pushed beforehand
@@ -34,8 +34,11 @@
 #                    a GitHub OAuth app's client id and secret, which turn
 #                    on signing in with GitHub. Set both or neither.
 #
-# ore-ci (ci/) is deployed first, then ore, whose CI service binding needs
-# ore-ci to exist.
+# ore is deployed first, then ore-ci (ci/). A new ore-ci image rolls out
+# to its containers after its deploy and stops the CI steps running in
+# them, the deploy step of ore's own pipeline included: by then ore is
+# already live. The one exception is an environment without ore-ci yet,
+# where ore-ci goes first because ore's CI service binding needs it.
 #
 # Why the secrets travel with the deploy: `wrangler deploy --secrets-file`
 # uploads them together with the code, so a brand-new environment is never
@@ -45,27 +48,33 @@ set -euo pipefail
 
 environment="${1:?usage: scripts/deploy.sh <environment> [--ore-only | --ci-if-changed]}"
 ore_only=false
-ci_source=""
+ci_if_changed=false
 case "${2:-}" in
   "") ;;
   --ore-only) ore_only=true ;;
-  --ci-if-changed)
-    # {"fingerprint", "deployed"}; ore-ci is left alone when they match.
-    source_json="$(node scripts/ci-source.mjs "${environment}")"
-    ci_source="$(node -e 'console.log(JSON.parse(process.argv[1]).fingerprint)' "${source_json}")"
-    deployed_source="$(node -e 'console.log(JSON.parse(process.argv[1]).deployed)' "${source_json}")"
-    if [ "${ci_source}" = "${deployed_source}" ]; then
-      echo "deploy: ore-ci is unchanged (${ci_source}), leaving it as it is"
-      ore_only=true
-    else
-      echo "deploy: ore-ci changed (${deployed_source:-unknown} -> ${ci_source}), deploying it first"
-    fi
-    ;;
+  --ci-if-changed) ci_if_changed=true ;;
   *)
     echo "deploy: unknown option ${2}" >&2
     exit 2
     ;;
 esac
+
+# {"fingerprint", "deployed", "exists"} for ore-ci, read once.
+ci_source=""
+ci_exists=false
+if [ "${ore_only}" = false ]; then
+  source_json="$(node scripts/ci-source.mjs "${environment}")"
+  field() { node -e 'console.log(JSON.parse(process.argv[1])[process.argv[2]])' "${source_json}" "$1"; }
+  ci_source="$(field fingerprint)"
+  deployed_source="$(field deployed)"
+  ci_exists="$(field exists)"
+  if [ "${ci_if_changed}" = true ] && [ "${ci_source}" = "${deployed_source}" ]; then
+    echo "deploy: ore-ci is unchanged (${ci_source}), leaving it as it is"
+    ore_only=true
+  elif [ "${ci_if_changed}" = true ]; then
+    echo "deploy: ore-ci changed (${deployed_source:-unknown} -> ${ci_source})"
+  fi
+fi
 
 required=(STRATADB_TOKEN ADMIN_TOKEN PAT_PEPPER CI_SECRETS_KEY)
 if [ "${ore_only}" = false ]; then
@@ -133,30 +142,38 @@ SECRETS_FILE="${secrets_file}" CI_SECRETS_FILE="${ci_secrets_file}" node -e '
 # ore-ci builds its clone URLs from the account id, which is passed as a
 # var here rather than written into ci/wrangler.jsonc. CI_SOURCE records
 # what was deployed, for the next --ci-if-changed.
-if [ "${ore_only}" = false ]; then
-  if [ -z "${ci_source}" ]; then
-    ci_source="$(node scripts/ci-source.mjs "${environment}" | node -e '
-      let t = ""; process.stdin.on("data", (c) => (t += c));
-      process.stdin.on("end", () => console.log(JSON.parse(t).fingerprint));')"
-  fi
+deploy_ci() {
   (
     cd ci
     npx wrangler deploy --env "${environment}" --secrets-file "${ci_secrets_file}" \
       --var "CLOUDFLARE_ACCOUNT_ID:${CLOUDFLARE_ACCOUNT_ID}" \
       --var "CI_SOURCE:${ci_source}"
   )
-else
+}
+
+deploy_ore() {
+  # The web UI's browser bundle ships as static assets with the Worker,
+  # named by a hash of its bytes so browsers keep it until it changes
+  # (src/ui/assets.ts).
+  npm run --silent build:ui
+  local asset_version
+  asset_version="$(cat public/ui/client.js public/ui/style.css | sha256sum | cut -c1-16)"
+  # Always `wrangler deploy`: the configuration declares the Durable Object
+  # class in `exports`, which `wrangler versions upload` and gradual
+  # rollouts reject.
+  npx wrangler deploy --env "${environment}" --secrets-file "${secrets_file}" \
+    --define "ASSET_VERSION:'${asset_version}'"
+}
+
+if [ "${ore_only}" = true ]; then
   echo "deploy: leaving ore-ci as it is"
+  deploy_ore
+elif [ "${ci_exists}" = true ]; then
+  echo "deploy: ore first, then ore-ci"
+  deploy_ore
+  deploy_ci
+else
+  echo "deploy: ore-ci is not deployed yet: ore-ci first, then ore"
+  deploy_ci
+  deploy_ore
 fi
-
-# The web UI's browser bundle ships as static assets with the Worker,
-# named by a hash of its bytes so browsers keep it until it changes
-# (src/ui/assets.ts).
-npm run --silent build:ui
-asset_version="$(cat public/ui/client.js public/ui/style.css | sha256sum | cut -c1-16)"
-
-# Always `wrangler deploy`: the configuration declares the Durable Object
-# class in `exports`, which `wrangler versions upload` and gradual rollouts
-# reject.
-npx wrangler deploy --env "${environment}" --secrets-file "${secrets_file}" \
-  --define "ASSET_VERSION:'${asset_version}'"
