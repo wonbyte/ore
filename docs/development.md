@@ -374,21 +374,19 @@ deploys are of the same commit, so the second changes nothing.
 
 ember and stratadb are public on ore beside ore itself
 (`git.wonbyte.dev/greg/ember`, `/greg/stratadb`), so anyone can browse
-them there without an account. GitHub stays where their commits land:
-the "demo repositories" workflow (`.github/workflows/demo-repos.yml`,
-hourly and by hand) imports a repository that is not on ore yet (public,
-with GitHub's description and its issues and pull requests), brings
-those up to date on each run (new ones added, changed ones updated;
-docs/how-it-works.md, "Issues and pull requests from GitHub"), makes it
-public if it is not, keeps GitHub's description, and pushes GitHub's default branch and tags
-to it, never forced (`scripts/demo-repos.mjs`). It mints a one-day token
-for `greg` with the operator token and revokes it at the end; nothing is
-stored in ember or stratadb. To add a repository, add it to the
-workflow's matrix; to start a sync now:
+them there without an account. GitHub stays where their commits land,
+and each follows it with a pull mirror (docs/how-it-works.md, "Pull
+mirrors"): each hour ore pulls GitHub's branches and tags into it, never
+forced, and brings its issues and pull requests up to date. To add a
+repository, import it (`POST /api/repos/import`, public), import its
+issues and pull requests (`POST /api/repos/:owner/:name/import/github`),
+then set its pull mirror with `issues`:
 
 ```sh
-gh api -X POST repos/wonbyte/ore/actions/workflows/demo-repos.yml/dispatches -f ref=main
+curl -X PUT https://git.wonbyte.dev/api/repos/greg/ember/pull-mirror -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' -d '{"url":"https://github.com/wonbyte/ember.git","issues":true}'
 ```
+
+To sync now, `POST /api/repos/greg/ember/pull-mirror/sync`.
 
 The front page offers all three to visitors under "Look around": the
 production `FEATURED_REPOS` variable in `wrangler.jsonc` names them, and

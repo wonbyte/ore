@@ -163,6 +163,7 @@ export async function tipRuns(
     // credentials: never the branch's own status.
     (run) =>
       run.trigger !== "mirror" &&
+      run.trigger !== "pull-mirror" &&
       run.trigger !== "schedule" &&
       run.trigger !== "bisect",
   );

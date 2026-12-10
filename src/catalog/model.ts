@@ -374,7 +374,14 @@ export interface CiRunRecord {
   // "bisect": one commit of a CI bisect (src/api/bisect.ts), run as its
   // branch without the steps that hold credentials.
   readonly trigger:
-    "push" | "api" | "mirror" | "queue" | "schedule" | "preview" | "bisect";
+    | "push"
+    | "api"
+    | "mirror"
+    | "pull-mirror"
+    | "queue"
+    | "schedule"
+    | "preview"
+    | "bisect";
   // A run started by hand with inputs other than the defaults: all of the
   // run's inputs (src/ci/inputs.ts).
   readonly inputs?: Readonly<Record<string, string>>;
@@ -479,6 +486,32 @@ export interface MirrorConfig {
   readonly updatedAt: string;
   readonly updatedBy: string;
 }
+
+// A pull mirror: ore keeps the repository's branches and tags in step with
+// another git remote (src/ci/pullmirror.ts), once an hour at `minute`.
+// The site-wide list of them is one catalog value (keys.pullMirrors).
+export interface PullMirrorEntry {
+  readonly owner: string;
+  readonly name: string;
+  readonly generation: string;
+  readonly url: string;
+  // A repository secret holding a token for the remote (a private one,
+  // or GitHub's API for `issues`); absent for a public remote.
+  readonly tokenSecret?: string;
+  // Also bring the remote's issues and pull requests up to date (a
+  // github.com remote whose first GitHub import has finished).
+  readonly issues?: boolean;
+  // The minute of the hour it runs at, from the repository's generation.
+  readonly minute: number;
+  // The admin who set it: the runs' `by`, and whose token pushes.
+  readonly by: string;
+  readonly updatedAt: string;
+}
+
+// The most pull mirrors site-wide, and per owner: each takes one CI run an
+// hour from ore-ci's shared pool.
+export const MAX_PULL_MIRRORS = 100;
+export const MAX_PULL_MIRRORS_PER_OWNER = 10;
 
 // The next number a pull request or an issue gets: they share one
 // sequence, so "#12" names one thing in a repository.
@@ -2113,6 +2146,7 @@ export const keys = {
   // or running: CiActiveEntry[].
   userCiActive: (login: string) => `{ore:user:${login}}:ci-active`,
   githubImports: () => "{ore:github-import}:repos",
+  pullMirrors: () => "{ore:pull-mirror}:repos",
   dependencyScans: () => "{ore:dependency-scan}:repos",
   repoDependencyScan: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:dependency-scan`,

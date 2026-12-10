@@ -613,7 +613,7 @@ what ore keeps (its comments, reactions, lock, milestone and assignees)
 stays; anything else at that number now is left alone. A comment's later
 edits on GitHub are not brought over. An update reindexes what it
 touches as it goes and skips the last phase, and is logged, not
-audited: the demo repositories take one an hour.
+audited: a pull mirror with `issues` takes one an hour.
 
 ## Forking
 
@@ -2168,6 +2168,32 @@ that exist only on the mirror, such as a bot's branches, are left alone.
 Because no repository code runs, the mirror token reaches mirror runs for
 any branch, unlike CI secrets. Pushing to GitHub's `main` this way also
 starts GitHub's own workflows there.
+
+## Pull mirrors
+
+The other way round: a repository can follow another git remote, for a
+project whose commits still land elsewhere. An admin sets the remote's
+HTTPS URL, with a repository secret holding a token for a private one;
+`issues` also brings a github.com remote's issues and pull requests up
+to date, once a first GitHub import into the repository has finished:
+
+```sh
+curl -X PUT https://git.wonbyte.dev/api/repos/greg/ember/pull-mirror -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' -d '{"url":"https://github.com/wonbyte/ember.git","issues":true}'
+```
+
+Each hour, at a minute of the repository's own, ore starts a run in
+ore-ci (trigger `pull-mirror`; `POST .../pull-mirror/sync` starts one
+now). Its single step is a command ore writes: it clones the remote and
+pushes its branches and tags to the repository through ore's own git
+endpoint, never forced. The push is checked and recorded like any other,
+so it starts the repository's pipeline, its push mirror and its
+webhooks. A branch that was moved on ore is refused, and the run fails
+naming it, rather than ore's commits being overwritten; refs that exist
+only on ore are left alone. The run pushes with a token minted for it:
+the token of the admin who set the pull mirror, at most admin scope,
+for one hour (listed in their tokens as "pull mirror (CI run)", and
+removed once expired when the next run mints its own). Removing that
+admin's access makes the runs fail at the push.
 
 ## Releases
 

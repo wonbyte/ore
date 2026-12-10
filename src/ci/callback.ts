@@ -52,12 +52,13 @@ export async function reportRunFinished(
   const repo = await catalog.getRepo(run.owner, run.name);
   // Renamed or deleted since the run started: the sweep covers it.
   if (repo === null || repo.artifactsName !== run.artifactsName) return false;
-  // A push mirror's run is not CI: it has no ore/ci check.
+  // A mirror's run (push or pull) is not CI: it has no ore/ci check.
   const recorded = (await catalog.listCiRuns(repo)).find(
     (entry) =>
       entry.id === run.id &&
       entry.sha === run.sha &&
-      entry.trigger !== "mirror",
+      entry.trigger !== "mirror" &&
+      entry.trigger !== "pull-mirror",
   );
   if (recorded === undefined) {
     logger.warn("ci.callback_refused", {
