@@ -3074,7 +3074,9 @@ export const setOrgMember = formRoute({
         add: boolean;
       };
       // Adding someone who already belongs would quietly change their
-      // role (an admin's included): that is the role form's to do.
+      // role (an admin's included): that is the role form's to do. Only
+      // an admin of the organisation learns who belongs to it.
+      if (add) await handlers.requireOrgAdmin(context, context.params["org"] ?? "");
       if (
         add &&
         (await context.catalog.getMembership(
@@ -3536,6 +3538,17 @@ export const uploadFiles: ApiHandler = async (context) => {
   if (declared > contents.MAX_UPLOAD_BYTES + 256 * 1024) {
     await context.request.body?.cancel();
     return redirect(withError(page(), "too-large"));
+  }
+  // A session first: a stranger's upload is refused with its body unread.
+  if (
+    (await sessionAndOwner(
+      context.request,
+      context.catalog,
+      context.env.PAT_PEPPER,
+    )) === null
+  ) {
+    await context.request.body?.cancel();
+    return redirect(`/login?next=${encodeURIComponent(page())}`);
   }
   let form: FormData;
   try {

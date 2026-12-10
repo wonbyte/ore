@@ -42,6 +42,7 @@ import { isHttpError } from "../errors";
 import { repoPrefix } from "../git/lfs";
 import { authorizeRepo, type ProxyDeps } from "../git/proxy";
 import type { Role } from "../git/policy";
+import { readBody } from "../http";
 
 // One path component of a name, as the distribution spec has it.
 const COMPONENT = "[a-z0-9]+(?:(?:\\.|_|__|-+)[a-z0-9]+)*";
@@ -824,13 +825,11 @@ async function getManifest(
 }
 
 async function readManifest(request: Request): Promise<Uint8Array> {
-  const declared = Number(request.headers.get("content-length") ?? "0");
-  if (declared > MAX_OCI_MANIFEST_BYTES)
-    throw new OciError(413, "SIZE_INVALID", "the manifest is too large");
-  const bytes = new Uint8Array(await request.arrayBuffer());
-  if (bytes.byteLength > MAX_OCI_MANIFEST_BYTES)
-    throw new OciError(413, "SIZE_INVALID", "the manifest is too large");
-  return bytes;
+  return readBody(
+    request,
+    MAX_OCI_MANIFEST_BYTES,
+    () => new OciError(413, "SIZE_INVALID", "the manifest is too large"),
+  );
 }
 
 async function putManifest(

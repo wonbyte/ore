@@ -444,6 +444,12 @@ const NONE: Carry = { mode: "none" };
 
 // Tokenizes a whole text: one token array per line ("\n"-separated; a
 // final newline makes no extra line).
+// Longer lines are shown plain: the tokenizer looks at the rest of the
+// line at each step, so its work grows with the square of a line's
+// length, and a minified file or a generated one-line blob would stall
+// the page (and the Worker that renders it).
+export const MAX_HIGHLIGHT_LINE = 2000;
+
 export function highlight(path: string, text: string): Token[][] {
   const lines = (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n");
   const spec = languageOf(path);
@@ -451,6 +457,7 @@ export function highlight(path: string, text: string): Token[][] {
     return lines.map((line) => (line === "" ? [] : [plain(line)]));
   let carry: Carry = NONE;
   return lines.map((line) => {
+    if (line.length > MAX_HIGHLIGHT_LINE) return [plain(line)];
     const [tokens, next] =
       spec.kind === "code"
         ? codeLine(spec, line, carry)
@@ -471,6 +478,7 @@ export function highlightLines(
   const spec = languageOf(path);
   return lines.map((line) => {
     if (spec === null) return line === "" ? [] : [plain(line)];
+    if (line.length > MAX_HIGHLIGHT_LINE) return [plain(line)];
     return (
       spec.kind === "code"
         ? codeLine(spec, line, NONE)

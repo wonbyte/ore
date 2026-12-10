@@ -74,31 +74,70 @@ export function gatewayName(index: number): string {
   return index === 0 ? "ssh" : `ssh-${index}`;
 }
 
+// One client's share of a gateway's connections: a tenth, and at least
+// two, so that one address cannot take every slot (each gateway counts
+// its own; a client spread over the pool gets this share of each).
+export function perSourceLimit(limit: number): number {
+  return Math.max(2, Math.ceil(limit / 10));
+}
+
+// The client's address without its port, as the connect handler's
+// socket reports it ("203.0.113.5:51234", "[2001:db8::1]:51234"); empty
+// when the runtime gives none. Used only to count, never logged.
+export function sourceOf(address: string | undefined): string {
+  if (address === undefined) return "";
+  const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(address);
+  if (bracketed !== null) return bracketed[1] as string;
+  const v4 = /^([0-9.]+):\d+$/.exec(address);
+  return v4 !== null ? (v4[1] as string) : address;
+}
+
 // One gateway's connections: those admitted (on their way) and those
-// open. Admissions lapse after ADMIT_TTL_MS, so a connect handler that
-// died between admitting and connecting holds no room for long.
+// open, with the client address of each, when known. Admissions lapse
+// after ADMIT_TTL_MS, so a connect handler that died between admitting
+// and connecting holds no room for long.
 export class Admissions {
-  #admitted: number[] = [];
-  #open = 0;
+  #admitted: { readonly at: number; readonly source: string }[] = [];
+  #open = new Map<string, number>();
+  #openTotal = 0;
 
   #prune(now: number): void {
-    this.#admitted = this.#admitted.filter((at) => at > now - ADMIT_TTL_MS);
+    this.#admitted = this.#admitted.filter(
+      (entry) => entry.at > now - ADMIT_TTL_MS,
+    );
   }
 
-  // Takes room for one connection if there is any.
-  admit(now: number, limit: number): boolean {
+  // Takes room for one connection if there is any, and if `source` (when
+  // known) holds fewer than `perSource` of this gateway's connections.
+  admit(
+    now: number,
+    limit: number,
+    source = "",
+    perSource = Number.POSITIVE_INFINITY,
+  ): boolean {
     this.#prune(now);
-    if (this.#open + this.#admitted.length >= limit) return false;
-    this.#admitted.push(now);
+    if (this.#openTotal + this.#admitted.length >= limit) return false;
+    if (source !== "") {
+      const held =
+        (this.#open.get(source) ?? 0) +
+        this.#admitted.filter((entry) => entry.source === source).length;
+      if (held >= perSource) return false;
+    }
+    this.#admitted.push({ at: now, source });
     return true;
   }
 
   // A connection arrived: an admission becomes an open connection. The
   // newest goes, so an admission whose connection never came lapses on
-  // time rather than being renewed by a later arrival.
-  opened(): void {
-    this.#admitted.pop();
-    this.#open += 1;
+  // time rather than being renewed by a later arrival. Returns the source
+  // it is counted under, for closed(). (Two admissions racing may swap
+  // sources; the counts stay bounded, the total stays exact.)
+  opened(): string {
+    const source = this.#admitted.pop()?.source ?? "";
+    this.#openTotal += 1;
+    if (source !== "")
+      this.#open.set(source, (this.#open.get(source) ?? 0) + 1);
+    return source;
   }
 
   // Gives back the room the last admit took.
@@ -106,17 +145,21 @@ export class Admissions {
     this.#admitted.pop();
   }
 
-  closed(): void {
-    this.#open = Math.max(0, this.#open - 1);
+  closed(source = ""): void {
+    this.#openTotal = Math.max(0, this.#openTotal - 1);
+    if (source === "") return;
+    const left = (this.#open.get(source) ?? 0) - 1;
+    if (left > 0) this.#open.set(source, left);
+    else this.#open.delete(source);
   }
 
   idle(now: number): boolean {
     this.#prune(now);
-    return this.#open === 0 && this.#admitted.length === 0;
+    return this.#openTotal === 0 && this.#admitted.length === 0;
   }
 
   get open(): number {
-    return this.#open;
+    return this.#openTotal;
   }
 }
 
@@ -143,11 +186,17 @@ export async function handleConnect(socket: Socket, env: Env): Promise<void> {
     return;
   }
   const pool = gatewayPool(env);
+  const source = sourceOf(
+    await Promise.resolve(socket.opened).then(
+      (info) => info?.remoteAddress,
+      () => undefined,
+    ),
+  );
   for (let index = 0; index < pool.instances; index++) {
     const stub = binding.getByName(gatewayName(index));
     let admitted: boolean;
     try {
-      admitted = await stub.admit(pool.connections, index === 0);
+      admitted = await stub.admit(pool.connections, index === 0, source);
     } catch (error) {
       console.error(
         JSON.stringify({
@@ -238,8 +287,16 @@ export class SshGateway extends DurableObject<Env> {
   // The first gateway stays up. The others keep an alarm IDLE_MS ahead
   // while in use; it is stored, so it fires even if this object restarts
   // (a deploy) with connections open whose ends it never sees.
-  async admit(limit: number, first: boolean): Promise<boolean> {
-    if (!this.#connections.admit(Date.now(), limit)) return false;
+  async admit(limit: number, first: boolean, source = ""): Promise<boolean> {
+    if (
+      !this.#connections.admit(
+        Date.now(),
+        limit,
+        source,
+        perSourceLimit(limit),
+      )
+    )
+      return false;
     this.#idleStop = !first;
     if (first) return true;
     try {
@@ -252,11 +309,11 @@ export class SshGateway extends DurableObject<Env> {
   }
 
   override async connect(socket: Socket): Promise<void> {
-    this.#connections.opened();
+    const source = this.#connections.opened();
     try {
       await this.#serve(socket);
     } finally {
-      this.#connections.closed();
+      this.#connections.closed(source);
       if (this.#idleStop && this.#connections.idle(Date.now()))
         await this.ctx.storage.setAlarm(Date.now() + IDLE_MS);
     }

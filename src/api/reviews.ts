@@ -35,6 +35,7 @@ import {
   type ReviewVerdict,
   type ThreadRecord,
   type UserKind,
+  partyOf,
 } from "../catalog/model";
 import { artifactsErrorCode } from "../artifacts/errors";
 import { HttpError } from "../errors";
@@ -361,16 +362,17 @@ export const createReview: ApiHandler = async (context) => {
         "forbidden",
         "the author of a pull request cannot review it; ask another reviewer",
       );
-    // An agent and the human who owns it are one party: neither approves
-    // the other's pull request.
+    // An agent acts for its owner: an agent and its owner, or two agents
+    // of one owner, are one party, and none approves another's pull
+    // request.
     const author = await context.catalog.getUser(pull.author);
     if (
-      principal.user.owner === pull.author ||
-      (author?.kind === "agent" && author.owner === by)
+      partyOf(principal.user) ===
+      (author === null ? pull.author : partyOf(author))
     )
       throw new HttpError(
         "forbidden",
-        "an agent and its owner cannot review each other's pull requests; ask another reviewer",
+        "an agent and its owner, or two agents of one owner, cannot review each other's pull requests; ask another reviewer",
       );
   }
   const reviewBody = text(body["body"], "body", MAX_REVIEW_BODY_BYTES, false);
@@ -627,12 +629,13 @@ async function loadThread(
   repo: RepoRecord,
   pull: PullRequestRecord,
 ): Promise<ThreadRecord> {
-  const thread = await context.catalog.getThread(
-    repo,
-    pull.number,
-    param(context, "thread"),
-  );
-  if (thread === null) throw new HttpError("not_found", "thread not found");
+  // A reply's key is its thread's key, ":" and its own id: an id with a
+  // ":" would read (and then rewrite) a reply as if it were a thread.
+  const id = param(context, "thread");
+  if (id.includes(":")) throw new HttpError("not_found", "thread not found");
+  const thread = await context.catalog.getThread(repo, pull.number, id);
+  if (thread === null || thread.id !== id)
+    throw new HttpError("not_found", "thread not found");
   return thread;
 }
 

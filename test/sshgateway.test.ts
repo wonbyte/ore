@@ -14,6 +14,8 @@ import { parseSshPublicKey } from "../src/auth/sshkey";
 import {
   ADMIT_TTL_MS,
   Admissions,
+  perSourceLimit,
+  sourceOf,
   gatewayName,
   gatewayPool,
   handleConnect,
@@ -303,6 +305,31 @@ describe("the gateway pool", () => {
     expect(room.idle(ADMIT_TTL_MS * 3)).toBe(true);
     room.closed();
     expect(room.open).toBe(0);
+  });
+
+  it("holds one client address to its share of a gateway", () => {
+    const room = new Admissions();
+    const share = perSourceLimit(40);
+    expect(share).toBe(4);
+    for (let i = 0; i < share; i++)
+      expect(room.admit(0, 40, "203.0.113.5", share)).toBe(true);
+    expect(room.admit(0, 40, "203.0.113.5", share)).toBe(false);
+    // Another address still gets in, and an unknown one is not held back.
+    expect(room.admit(0, 40, "198.51.100.7", share)).toBe(true);
+    expect(room.admit(0, 40, "", share)).toBe(true);
+    // Open connections count until they close.
+    const source = room.opened();
+    expect(source).toBe("");
+    const room2 = new Admissions();
+    expect(room2.admit(0, 40, "203.0.113.5", 1)).toBe(true);
+    expect(room2.opened()).toBe("203.0.113.5");
+    expect(room2.admit(0, 40, "203.0.113.5", 1)).toBe(false);
+    room2.closed("203.0.113.5");
+    expect(room2.admit(0, 40, "203.0.113.5", 1)).toBe(true);
+    expect(perSourceLimit(5)).toBe(2);
+    expect(sourceOf("203.0.113.5:51234")).toBe("203.0.113.5");
+    expect(sourceOf("[2001:db8::1]:51234")).toBe("2001:db8::1");
+    expect(sourceOf(undefined)).toBe("");
   });
 
   it("lapses an admission on time even when later ones arrive", () => {

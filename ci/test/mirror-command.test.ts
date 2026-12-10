@@ -117,6 +117,20 @@ describe("the mirror command", () => {
     );
   });
 
+  it("treats a hostile deleted ref name as data, not shell", () => {
+    const { root, source, mirror } = setup();
+    const marker = join(root, "pwned");
+    // Valid per git check-ref-format, and full of shell syntax.
+    const hostile = `refs/heads/x$(touch${"${IFS}"}${marker})';touch${"${IFS}"}${marker};'"\`touch${"${IFS}"}${marker}\``;
+    const command = mirrorCommand(mirror, "MIRROR_TOKEN", [hostile]).replaceAll(
+      "/tmp/ore-mirror",
+      join(root, "clone"),
+    );
+    const result = run(command, source, root);
+    expect(result.status, result.stderr).toBe(0);
+    expect(spawnSync("test", ["-e", marker]).status).not.toBe(0);
+  });
+
   it("never puts a token in the command text", () => {
     const command = mirrorCommand(
       "https://github.com/wonbyte/ore.git",

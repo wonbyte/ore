@@ -461,6 +461,10 @@ describe("pull requests", () => {
     const squashed = await readCommit(repo, oid);
     expect(squashed?.parents).toEqual([base]);
     expect(squashed?.author.name).toBe(repo.writer.login);
+    // Another person's account email never goes into the history.
+    expect(squashed?.author.email).toMatch(
+      new RegExp(`^${repo.writer.login}@users\\.noreply\\.`),
+    );
     expect(squashed?.committer.name).toBe(repo.owner.login);
     expect(squashed?.message).toBe(
       "Steps (#1)\n\nTwo steps.\n\n* first step\n* second step",
@@ -1201,6 +1205,12 @@ describe("pull request reviews", () => {
       verdict: "approve",
     });
     expect(owner.status).toBe(403);
+    // Another agent of the same owner is the same party.
+    const sibling = await agentFor(repo);
+    const twin = await api("POST", repo, "/pulls/2/reviews", sibling, {
+      verdict: "approve",
+    });
+    expect(twin.status).toBe(403);
     // Anyone else may.
     const other = await api("POST", repo, "/pulls/2/reviews", repo.writer, {
       verdict: "approve",

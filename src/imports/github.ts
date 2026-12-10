@@ -55,6 +55,7 @@
 import { open, seal } from "../ci/sealed";
 import type { Catalog } from "../catalog/catalog";
 import { reconcileImport } from "../catalog/imports";
+import { roleAtLeast } from "../git/policy";
 import {
   GITHUB_IMPORT_PHASES,
   MAX_COMMENT_BYTES,
@@ -627,7 +628,25 @@ async function runOne(
     );
     return false;
   }
-  const kind = (await catalog.getUser(start.by))?.kind ?? "human";
+  // The import writes as its starter, so it goes on only while they
+  // could still start it: an admin of the repository. A starter who lost
+  // admin, or was removed, ends it.
+  const starter = await catalog.getUser(start.by);
+  if (
+    starter === null ||
+    !roleAtLeast(await catalog.resolveRole(repo, starter), "admin")
+  ) {
+    await finish(
+      catalog,
+      repo,
+      start,
+      start.counts,
+      "failed",
+      "the user who started the import is no longer an admin of the repository",
+    );
+    return false;
+  }
+  const kind = starter.kind ?? "human";
   let job = start;
   while (budget.left >= PAGE_COST) {
     const run: Run = {

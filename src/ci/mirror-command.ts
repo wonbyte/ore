@@ -22,6 +22,13 @@ export function mirrorUrlProblem(url: string): string | null {
   return null;
 }
 
+// A word for the POSIX shell that the shell reads back unchanged: single
+// quotes, each embedded quote closed, escaped and reopened. A valid ref
+// name may still hold $ ` " ' ; | & ( ), so every ref goes through this.
+export function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
 // The mirror step's command. ARTIFACTS_REMOTE and ARTIFACTS_TOKEN come
 // from the runner (sourceControl); the token secret is an environment
 // variable named after the secret. Both tokens travel in extra headers,
@@ -40,9 +47,11 @@ export function mirrorCommand(
     `git ${header("$auth")} push --porcelain '${url}' '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*'`,
   ];
   for (const ref of deletedRefs) {
-    // A ref the mirror never had is not an error.
+    // A ref the mirror never had is not an error. The name comes from a
+    // pusher, so it is quoted for the shell, never interpolated raw.
+    const quoted = shellQuote(ref);
     lines.push(
-      `git ${header("$auth")} push --porcelain '${url}' ':${ref}' || echo "${ref} was not on the mirror"`,
+      `git ${header("$auth")} push --porcelain '${url}' ${shellQuote(`:${ref}`)} || printf '%s was not on the mirror\\n' ${quoted}`,
     );
   }
   return lines.join("\n");

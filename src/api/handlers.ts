@@ -268,7 +268,10 @@ export function repoView(
     updatedAt: repo.updatedAt,
     lastPushAt: repo.lastPushAt,
     state: repo.state,
-    ...(repo.importSource !== undefined
+    // A fork's import names its source: hidden, as forkedFrom is, from
+    // callers who cannot read the source.
+    ...(repo.importSource !== undefined &&
+    (repo.forkedFrom === undefined || forkedFrom !== null)
       ? {
           import: {
             url: repo.importSource.url,

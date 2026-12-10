@@ -43,6 +43,29 @@ import { currentSession } from "./session";
 const SETUP_TTL_MS = 10 * 60 * 1000;
 export const MAX_CODE_FAILURES = 10;
 export const CODE_PAUSE_MS = 15 * 60 * 1000;
+const MAX_CODE_PAUSE_MS = 24 * 60 * 60 * 1000;
+
+type Failures = { count: number; since: string; strikes?: number };
+
+// The window of wrong codes still counting, or null. A window lasts
+// CODE_PAUSE_MS, doubled for each window before it in a row that ended
+// paused (up to a day): a guesser who waits out each pause gets fewer
+// tries each time, and a right code starts afresh.
+export function codeWindow(
+  failures: Failures | undefined,
+  now: number,
+): Failures | null {
+  if (failures === undefined) return null;
+  const strikes = failures.strikes ?? 0;
+  const span = Math.min(CODE_PAUSE_MS * 2 ** strikes, MAX_CODE_PAUSE_MS);
+  if (now - Date.parse(failures.since) < span) return failures;
+  if (failures.count < MAX_CODE_FAILURES) return null;
+  return {
+    count: 0,
+    since: new Date(now).toISOString(),
+    strikes: strikes + 1,
+  };
+}
 
 function secretContext(login: string): string {
   return `totp\n${login}`;
@@ -294,11 +317,7 @@ export async function checkCode(
   if (user === null) return "code";
   const set = await context.catalog.getPasskeys(login);
   const now = Date.now();
-  const failures =
-    set.failures !== undefined &&
-    now - Date.parse(set.failures.since) < CODE_PAUSE_MS
-      ? set.failures
-      : null;
+  const failures = codeWindow(set.failures, now);
   if (failures !== null && failures.count >= MAX_CODE_FAILURES) return "paused";
 
   const totp = liveTotp(set, user);
@@ -336,10 +355,7 @@ export async function checkCode(
   await context.catalog.updatePasskeys(login, (current) => {
     result.outcome = "code";
     const { failures: before, ...rest } = current;
-    const counting =
-      before !== undefined && now - Date.parse(before.since) < CODE_PAUSE_MS
-        ? before
-        : null;
+    const counting = codeWindow(before, now);
     if (counting !== null && counting.count >= MAX_CODE_FAILURES) {
       result.outcome = "paused";
       return current;
@@ -368,6 +384,9 @@ export async function checkCode(
       failures: {
         count: (counting?.count ?? 0) + 1,
         since: counting?.since ?? new Date(now).toISOString(),
+        ...(counting?.strikes !== undefined
+          ? { strikes: counting.strikes }
+          : {}),
       },
     };
   });

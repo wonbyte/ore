@@ -35,6 +35,15 @@ function matches(pattern: string, path: string): boolean {
 }
 
 describe("CODEOWNERS patterns", () => {
+  it("match in linear time, however many wildcards a pattern has", () => {
+    const hostile = `${"**a".repeat(150)}**b`;
+    const path = `${"a".repeat(4000)}c`;
+    const started = Date.now();
+    expect(matches(hostile, path)).toBe(false);
+    expect(matches(`${"*a".repeat(200)}*b`, path)).toBe(false);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
   it("match as gitignore patterns do", () => {
     // No slash: any depth, the file or everything under a directory.
     expect(matches("*.ts", "a.ts")).toBe(true);
@@ -76,7 +85,7 @@ describe("CODEOWNERS patterns", () => {
     expect(matches("a\\*b", "axb")).toBe(false);
     expect(matches("a\\*", "a*/b")).toBe(true);
     expect(matches("/", "any/thing")).toBe(true);
-    expect(patternRegExp("\\[x\\]")).toBeInstanceOf(RegExp);
+    expect(typeof patternRegExp("\\[x\\]")).toBe("object");
   });
 
   it("refuses what GitHub does not support", () => {

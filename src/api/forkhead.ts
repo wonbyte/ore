@@ -156,9 +156,11 @@ const failed = new Map<string, { tip: string; until: number }>();
 const copies = new WeakMap<Request, Map<string, Promise<string | null>>>();
 
 // Whether pushes to the fork may still be copied in: its author can still
-// push to it, and it is no less visible than this repository (a private
-// fork's later commits must not land in a public repository on someone
-// else's read).
+// push to it and still read this repository (an author removed from a
+// private repository must not keep writing into it through an open pull
+// request), and the fork is no less visible than this repository (a
+// private fork's later commits must not land in a public repository on
+// someone else's read).
 async function mayRefresh(
   context: ApiContext,
   repo: RepoRecord,
@@ -168,10 +170,12 @@ async function mayRefresh(
   if (repo.visibility === "public" && fork.visibility !== "public")
     return false;
   const user = await context.catalog.getUser(author);
-  return (
-    user !== null &&
-    roleAtLeast(await context.catalog.resolveRole(fork, user), "write")
-  );
+  if (user === null) return false;
+  const [onFork, onBase] = await Promise.all([
+    context.catalog.resolveRole(fork, user),
+    context.catalog.resolveRole(repo, user),
+  ]);
+  return roleAtLeast(onFork, "write") && roleAtLeast(onBase, "read");
 }
 
 // The head commit of a pull request from a fork, as this repository has

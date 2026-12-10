@@ -34,6 +34,7 @@ import {
   type PullRequestState,
   type RepoRecord,
   type ReviewIndex,
+  partyOf,
 } from "../catalog/model";
 import { HttpError, unauthorized } from "../errors";
 import {
@@ -1059,12 +1060,12 @@ async function parseReviewers(
           `${login} cannot review: no such user with access to this repository`,
         );
       if (
-        (author?.kind === "agent" && author.owner === login) ||
-        (user?.kind === "agent" && user.owner === pull.author)
+        user !== null &&
+        partyOf(user) === (author === null ? pull.author : partyOf(author))
       )
         throw new HttpError(
           "unprocessable",
-          `${login} cannot review: an agent and its owner cannot review each other's pull requests`,
+          `${login} cannot review: an agent and its owner, or two agents of one owner, cannot review each other's pull requests`,
         );
       if (roleAtLeast(role, "write")) writers.add(login);
     }),
@@ -1739,18 +1740,24 @@ const METHODS: ReadonlySet<MergeMethod> = new Set([
   "fast-forward",
 ]);
 
+// The identity of a commit ore writes. The account email is private to
+// its user: it goes only on commits the user makes themself (`self`).
+// Another person's identity, such as the author of a squash merge that a
+// maintainer makes, gets a per-user noreply address instead.
 export async function identityOf(
   context: ApiContext,
   loginName: string,
   at: number,
+  self = true,
 ): Promise<Identity> {
   const user =
     loginName === "" ? null : await context.catalog.getUser(loginName);
-  return {
-    name: user?.name || loginName || "ore",
-    email: user?.email ?? "",
-    at,
-  };
+  const email = self
+    ? (user?.email ?? "")
+    : loginName === ""
+      ? ""
+      : `${loginName}@users.noreply.${new URL(context.env.PUBLIC_URL).host}`;
+  return { name: user?.name || loginName || "ore", email, at };
 }
 
 function optionalBoolean(value: unknown, field: string): boolean | undefined {
@@ -2141,7 +2148,12 @@ export async function planMerge(
         : await commitObject({
             tree: merged.tree,
             parents: [baseOid],
-            author: await identityOf(context, pull.author, now),
+            author: await identityOf(
+              context,
+              pull.author,
+              now,
+              pull.author === by,
+            ),
             committer,
             message: `${title ?? `${pull.title} (#${pull.number})`}\n\n${message ?? [pull.body, subjects.join("\n")].filter((part) => part.trim() !== "").join("\n\n")}`,
           });

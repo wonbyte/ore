@@ -648,6 +648,11 @@ function fromBase64(text: string): Uint8Array | null {
 // { files: [{ path, content }], branch?, dir?, message? }: `content` is
 // the file's bytes in base64; `path` its name, or a path below `dir`.
 export const uploadFiles: ApiHandler = async (context) => {
+  // Who may write is settled before a body of megabytes is read and
+  // decoded: a reader or a stranger is refused with the body unread.
+  const { principal } = await loadRepo(context, "write");
+  if (principal === null)
+    throw new HttpError("unauthorized", "sign in to upload files");
   const body = await readJson<Record<string, unknown>>(
     context.request,
     MAX_UPLOAD_BODY_BYTES,

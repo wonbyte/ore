@@ -1290,7 +1290,13 @@ export interface PasskeySet {
   readonly required?: boolean;
   readonly totp?: TotpRecord;
   readonly recovery?: RecoveryCodes;
-  readonly failures?: { readonly count: number; readonly since: string };
+  // Wrong codes in the current window; `strikes` counts the windows in a
+  // row that ended paused, each doubling the next pause (src/api/totp.ts).
+  readonly failures?: {
+    readonly count: number;
+    readonly since: string;
+    readonly strikes?: number;
+  };
 }
 
 export interface PasskeyClaim {
@@ -2184,10 +2190,39 @@ export function isValidName(value: unknown): value is string {
   );
 }
 
+// The party a user acts for: an agent acts for its owner, a person for
+// themself. Two users of one party never review or approve each other's
+// work: an agent and its owner, and two agents of one owner.
+export function partyOf(user: {
+  readonly login: string;
+  readonly kind?: "agent";
+  readonly owner?: string;
+}): string {
+  return user.kind === "agent" && user.owner !== undefined
+    ? user.owner
+    : user.login;
+}
+
 // Logins are owner names in lower case, so that "Greg" and "greg" cannot be
-// two different users.
+// two different users. A login is also a key of plain JSON objects
+// (collaborators, members), so the names Object.prototype holds
+// ("constructor" is the one a lower-case login can spell) are refused: a
+// lookup would find the inherited property, not a missing entry.
 export function isValidLogin(value: unknown): value is string {
-  return isValidName(value) && value === value.toLowerCase();
+  return (
+    isValidName(value) &&
+    value === value.toLowerCase() &&
+    !(value in Object.prototype)
+  );
+}
+
+// A record keyed by login or id, read from JSON, as an object with no
+// prototype: a lookup of "constructor" or "toString" finds nothing rather
+// than an Object.prototype property, whatever the stored keys are.
+export function ownEntries<T>(value: {
+  readonly [key: string]: T;
+}): { readonly [key: string]: T } {
+  return Object.assign(Object.create(null) as { [key: string]: T }, value);
 }
 
 export function artifactsRepoName(owner: string, name: string): string {

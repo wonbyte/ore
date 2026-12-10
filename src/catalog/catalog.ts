@@ -46,6 +46,7 @@ import {
   type EnvironmentConfig,
   type EnvironmentIndex,
   environmentOf,
+  ownEntries,
   isPendingDeployment,
   type GithubLink,
   type InviteRecord,
@@ -1203,8 +1204,8 @@ export class Catalog {
   }
 
   async getMembers(org: string): Promise<OrgMembers> {
-    return (
-      parse<OrgMembers>(await this.#db.get(keys.orgMembers(org)))?.value ?? {}
+    return ownEntries(
+      parse<OrgMembers>(await this.#db.get(keys.orgMembers(org)))?.value ?? {},
     );
   }
 
@@ -1580,7 +1581,9 @@ export class Catalog {
     repo: RepoRef,
   ): Promise<{ readonly [teamId: string]: CollaboratorRole }> {
     const record = parse<RepoTeams>(await this.#db.get(keys.repoTeams(repo)));
-    return record?.value.org === repo.owner ? record.value.grants : {};
+    return ownEntries(
+      record?.value.org === repo.owner ? record.value.grants : {},
+    );
   }
 
   async setRepoTeam(
@@ -2047,9 +2050,9 @@ export class Catalog {
   }
 
   async getCollaborators(repo: RepoRef): Promise<Collaborators> {
-    return (
+    return ownEntries(
       parse<Collaborators>(await this.#db.get(keys.repoCollaborators(repo)))
-        ?.value ?? {}
+        ?.value ?? {},
     );
   }
 
@@ -4343,8 +4346,8 @@ export class Catalog {
   // a pull request, under the id the import gave it. The issue's activity
   // time stays GitHub's. "exists" when an earlier attempt added it, "full"
   // past the comment or thread limit, "missing" when the number holds
-  // neither, "refused" for an issue moved, or being moved, to another
-  // repository.
+  // neither, "refused" for a record ore made itself (not copied from
+  // GitHub) and for an issue moved, or being moved, to another repository.
   async importComment(
     repo: RepoRef,
     number: number,
@@ -4377,6 +4380,9 @@ export class Catalog {
         const meta = live(rawMeta);
         const pull = parse<PullRequestRecord>(rawPull);
         if (pull === null) return "missing";
+        // Comments from GitHub go only on records copied from GitHub: a
+        // number ore gave its own pull request is not GitHub's.
+        if (pull.value.importedFrom === undefined) return "refused";
         const index = parse<ThreadIndex>(rawThreads);
         const entries = index?.value ?? [];
         if (entries.some((entry) => entry.id === comment.value.id))
@@ -4417,6 +4423,7 @@ export class Catalog {
       const meta = live(rawMeta);
       const issue = parse<IssueRecord>(rawIssue);
       if (issue === null) return "missing";
+      if (issue.value.importedFrom === undefined) return "refused";
       const index = parse<string[]>(rawIndex);
       const ids = index?.value ?? [];
       if (ids.includes(comment.value.id)) return "exists";
@@ -4929,15 +4936,36 @@ export class Catalog {
     );
   }
 
-  async addRepoPackage(repo: RepoRef, name: string): Promise<void> {
+  // Links `name` to the repository. With `max`, refused (unprocessable)
+  // when the list already holds that many other names, counted in the
+  // same versioned write, so parallel first publishes cannot all fit;
+  // `drop` names the caller found linked elsewhere since, which leave the
+  // list and take no room.
+  async addRepoPackage(
+    repo: RepoRef,
+    name: string,
+    limit?: { readonly max: number; readonly drop: ReadonlySet<string> },
+  ): Promise<void> {
     await withRetry(RETRIES, async () => {
       const key = keys.repoPackages(repo);
       const current = parse<string[]>(await this.#db.get(key));
-      const list = current?.value ?? [];
-      if (list.includes(name)) return;
+      const list = (current?.value ?? []).filter(
+        (entry) => entry === name || limit?.drop.has(entry) !== true,
+      );
+      if (list.includes(name) && list.length === current?.value.length)
+        return;
+      if (
+        limit !== undefined &&
+        !list.includes(name) &&
+        list.length >= limit.max
+      )
+        throw new HttpError(
+          "unprocessable",
+          `a repository may have at most ${limit.max} packages`,
+        );
       await this.#db.put(
         key,
-        JSON.stringify([...list, name].sort()),
+        JSON.stringify([...new Set([...list, name])].sort()),
         writeOptions(current),
       );
     });

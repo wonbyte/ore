@@ -49,7 +49,7 @@ export interface OwnerRule {
   // Logins, organisation names and "org/team", lower case, without the
   // "@".
   readonly owners: readonly string[];
-  readonly match: RegExp;
+  readonly match: PathPattern;
 }
 
 export interface CodeOwnersError {
@@ -62,13 +62,96 @@ export interface CodeOwners {
   readonly errors: readonly CodeOwnersError[];
 }
 
-function escape(char: string): string {
-  return /[\\^$.*+?()[\]{}|/]/.test(char) ? `\\${char}` : char;
+// A compiled pattern. Matching is a walk over the set of path positions
+// each token can reach, so it takes time in proportion to the pattern's
+// length times the path's, whatever the pattern: a regular expression of
+// many adjacent wildcards would backtrack without bound, and patterns come
+// from the repository.
+export interface PathPattern {
+  test(path: string): boolean;
 }
 
-// The pattern as an anchored regular expression over a path such as
-// "src/api/pulls.ts", or a reason it cannot be one.
-export function patternRegExp(raw: string): RegExp | string {
+// One step of a pattern: a literal character, `*` (within a segment), `?`
+// (one character of a segment), `**` (anything), or `**/` (any number of
+// whole directories, none included).
+type Token =
+  | { readonly kind: "char"; readonly char: string }
+  | { readonly kind: "segment" }
+  | { readonly kind: "one" }
+  | { readonly kind: "any" }
+  | { readonly kind: "dirs" };
+
+// How a match may end once the tokens are used: at the end of the path,
+// or there or before a "/" (a pattern naming a directory covers what is
+// under it).
+type Ending = "end" | "end-or-below";
+
+function step(token: Token, path: string, from: boolean[]): boolean[] {
+  const n = path.length;
+  const to = new Array<boolean>(n + 1).fill(false);
+  switch (token.kind) {
+    case "char":
+      for (let p = 0; p < n; p++)
+        if (from[p] && path[p] === token.char) to[p + 1] = true;
+      return to;
+    case "one":
+      for (let p = 0; p < n; p++)
+        if (from[p] && path[p] !== "/") to[p + 1] = true;
+      return to;
+    case "segment": {
+      // From each reached position, every position up to the next "/".
+      let open = false;
+      for (let p = 0; p <= n; p++) {
+        if (from[p]) open = true;
+        if (open) to[p] = true;
+        if (p < n && path[p] === "/") open = false;
+      }
+      return to;
+    }
+    case "any": {
+      let open = false;
+      for (let p = 0; p <= n; p++) {
+        if (from[p]) open = true;
+        if (open) to[p] = true;
+      }
+      return to;
+    }
+    case "dirs": {
+      // The position itself, and each position just after a "/" beyond it.
+      let open = false;
+      for (let p = 0; p <= n; p++) {
+        if (from[p]) {
+          open = true;
+          to[p] = true;
+        }
+        if (open && p > 0 && path[p - 1] === "/") to[p] = true;
+      }
+      return to;
+    }
+  }
+}
+
+function compiled(tokens: readonly Token[], ending: Ending): PathPattern {
+  return {
+    test(path: string): boolean {
+      let reached = new Array<boolean>(path.length + 1).fill(false);
+      reached[0] = true;
+      for (const token of tokens) {
+        reached = step(token, path, reached);
+        if (!reached.includes(true)) return false;
+      }
+      if (reached[path.length]) return true;
+      if (ending === "end") return false;
+      for (let p = 0; p < path.length; p++)
+        if (reached[p] && path[p] === "/") return true;
+      return false;
+    },
+  };
+}
+
+// The pattern compiled for paths such as "src/api/pulls.ts", or a reason
+// it cannot be.
+export function patternRegExp(raw: string): PathPattern | string {
   if (raw.length > MAX_PATTERN_LENGTH)
     return `pattern longer than ${MAX_PATTERN_LENGTH} characters`;
   if (raw.startsWith("!")) return "negated patterns (!) are not supported";
@@ -80,8 +163,11 @@ export function patternRegExp(raw: string): RegExp | string {
   const anchored = pattern.includes("/");
   pattern = pattern.replace(/^\/+/, "");
   // "/" alone is the root directory: everything.
-  if (pattern === "") return directory ? /^.+$/s : "pattern is empty";
-  let body = "";
+  if (pattern === "")
+    return directory
+      ? { test: (path: string) => path.length > 0 }
+      : "pattern is empty";
+  const tokens: Token[] = anchored ? [] : [{ kind: "dirs" }];
   // Whether the last segment has a wildcard: then the pattern names files
   // in its directory, not a directory to match beneath.
   let wild = false;
@@ -89,7 +175,7 @@ export function patternRegExp(raw: string): RegExp | string {
     const char = pattern[i] as string;
     if (char === "\\" && i + 1 < pattern.length) {
       i++;
-      body += escape(pattern[i] as string);
+      tokens.push({ kind: "char", char: pattern[i] as string });
       continue;
     }
     if (char === "/") wild = false;
@@ -99,18 +185,20 @@ export function patternRegExp(raw: string): RegExp | string {
       if (pattern[i + 1] === "/") {
         i++;
         wild = false;
-        body += "(?:.*/)?";
-      } else body += ".*";
-    } else if (char === "*") body += "[^/]*";
-    else if (char === "?") body += "[^/]";
-    else body += escape(char);
+        tokens.push({ kind: "dirs" });
+      } else tokens.push({ kind: "any" });
+    } else if (char === "*") tokens.push({ kind: "segment" });
+    else if (char === "?") tokens.push({ kind: "one" });
+    else tokens.push({ kind: "char", char });
   }
-  const prefix = anchored ? "^" : "^(?:.*/)?";
   // A directory pattern covers what is under it; any other pattern the
   // path itself, and what is under it when the path names a directory
   // (unless its last segment has a wildcard).
-  const suffix = directory ? "/.*$" : wild ? "$" : "(?:/.*)?$";
-  return new RegExp(prefix + body + suffix, "s");
+  if (directory) {
+    tokens.push({ kind: "char", char: "/" }, { kind: "any" });
+    return compiled(tokens, "end");
+  }
+  return compiled(tokens, wild ? "end" : "end-or-below");
 }
 
 export function parseCodeOwners(text: string): CodeOwners {
