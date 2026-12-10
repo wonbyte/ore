@@ -64,6 +64,7 @@ class FakeBucket implements RecordBucket {
 
 class FakeInstance implements RunInstance {
   restarts = 0;
+  terminated = 0;
   constructor(
     public state: WorkflowState,
     public message?: string,
@@ -75,6 +76,10 @@ class FakeInstance implements RunInstance {
   }
   async restart() {
     this.restarts++;
+  }
+  async terminate() {
+    this.terminated++;
+    this.state = "terminated";
   }
 }
 
@@ -308,6 +313,52 @@ describe("reading runs", () => {
       404,
     );
     expect((await call("GET", "/elsewhere")).status).toBe(404);
+  });
+});
+
+describe("cancelling runs", () => {
+  it("stops a queued or running run", async () => {
+    const { call, instances } = setup();
+    for (const state of ["queued", "running", "waiting"] as const) {
+      const instance = new FakeInstance(state);
+      instances.set(ID, instance);
+      const response = await call("POST", `/runs/${ID}/cancel`);
+      expect(response.status).toBe(202);
+      expect(await response.json()).toEqual({ id: ID, status: "cancelled" });
+      expect(instance.terminated).toBe(1);
+    }
+  });
+
+  it("refuses a finished run and an unknown one", async () => {
+    const { call, instances } = setup();
+    for (const state of ["complete", "errored", "terminated"] as const) {
+      const instance = new FakeInstance(state);
+      instances.set(ID, instance);
+      expect((await call("POST", `/runs/${ID}/cancel`)).status).toBe(409);
+      expect(instance.terminated).toBe(0);
+    }
+    instances.clear();
+    expect((await call("POST", `/runs/${ID}/cancel`)).status).toBe(404);
+  });
+
+  it("shows the steps a cancelled run left running as failed", async () => {
+    const { bucket, call, instances } = setup();
+    instances.set(ID, new FakeInstance("running"));
+    await recordStepStart(bucket, ID, "test", new Date("2026-12-02T00:00:00Z"));
+    expect((await call("POST", `/runs/${ID}/cancel`)).status).toBe(202);
+    const view = (await (await call("GET", `/runs/${ID}`)).json()) as {
+      status: string;
+      steps: { name: string; status: string; error?: string }[];
+    };
+    expect(view.status).toBe("cancelled");
+    expect(view.steps).toEqual([
+      {
+        name: "test",
+        status: "failed",
+        startedAt: "2026-12-02T00:00:00.000Z",
+        error: "cancelled",
+      },
+    ]);
   });
 });
 

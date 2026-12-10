@@ -368,6 +368,22 @@ export const rerun: ApiHandler = async (context) => {
   return json({ ...record, status: "queued" }, 202);
 };
 
+// POST /api/repos/:owner/:name/ci/runs/:run/cancel (writers): stop a
+// queued or running run. 409 once it has finished.
+export const cancelRun: ApiHandler = async (context) => {
+  const { repo, principal } = await loadRepo(context, "write");
+  const record = await ownedRun(context, repo);
+  if (!(await client(context).cancel(record.id)))
+    throw new HttpError("conflict", "the run has already finished");
+  context.logger.info("ci.run_cancelled", {
+    owner: repo.owner,
+    repo: repo.name,
+    run: record.id,
+    by: principal?.user.login ?? "",
+  });
+  return json({ ...record, status: "cancelled" }, 202);
+};
+
 // POST /api/repos/:owner/:name/ci/runs/:run/release (writers): attach a
 // passed tag run's release outputs to the tag's release again, as the
 // callback does (src/ci/release.ts), for when that failed or the release

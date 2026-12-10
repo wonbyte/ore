@@ -1622,8 +1622,8 @@ threads, commit the suggestions checked in them to the head branch
 reason (admins). Its Files changed tab numbers each line; selecting a
 number opens a form to start a review thread on that line (a removed
 line on the old side), and threads written against the head show beneath
-their lines. Writers start a CI run at a branch's tip and re-run a
-finished one. Writers also create and delete branches and tags from the
+their lines. Writers start a CI run at a branch's tip, re-run a finished
+one and cancel one that has not finished. Writers also create and delete branches and tags from the
 branches page, and edit a text file (Edit on its page), write a new one
 (New file in the tree) or delete a file (on its page) as a commit to a
 branch, through its rules. Upload files in the tree
@@ -1682,7 +1682,8 @@ it works before the script loads; a form the API refuses comes back to
 its page with a fixed error code (`expired`, `invalid`, `forbidden`,
 `missing`, `conflict`, `too-large`, `cannot-merge` when a merge is
 blocked or the branch moved, `no-pipeline` when a ref has nothing to
-run, `run-active` for a re-run of an unfinished run, `ci-secrets` when
+run, `run-active` for a re-run of an unfinished run, `run-finished` for
+cancelling a finished one, `ci-secrets` when
 the pipeline's secrets are missing or withheld from that ref,
 `ci-unavailable`, and `branch-kept` when a merged branch could not be
 deleted). Pages are `no-store` and send a Content-Security-Policy that

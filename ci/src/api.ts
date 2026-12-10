@@ -58,6 +58,7 @@ export type WorkflowState =
 export interface RunInstance {
   status(): Promise<{ status: WorkflowState; error?: { message: string } }>;
   restart(): Promise<void>;
+  terminate(): Promise<void>;
 }
 
 export interface ApiDeps {
@@ -88,9 +89,23 @@ export async function handle(
     if (parts.length === 2 && request.method === "GET") {
       const summary = await summarize(deps, id);
       if (summary === null) return error(404, "no such run");
+      const steps = await listStepsWithOutputs(deps.bucket, id);
       const view: CiRunView = {
         ...summary,
-        steps: await listStepsWithOutputs(deps.bucket, id),
+        // A cancelled run's steps that were running never finish.
+        steps:
+          summary.status === "cancelled"
+            ? steps.map((step) =>
+                step.status === "running"
+                  ? {
+                      name: step.name,
+                      status: "failed" as const,
+                      startedAt: step.startedAt,
+                      error: "cancelled",
+                    }
+                  : step,
+              )
+            : steps,
       };
       return json(view);
     }
@@ -107,6 +122,19 @@ export async function handle(
       await instance.restart();
       await markRestart(deps.bucket, id, at);
       return json({ id, created: false } satisfies CiStartResponse, 202);
+    }
+    if (parts.length === 3 && parts[2] === "cancel") {
+      if (request.method !== "POST") return error(405, "POST only");
+      const instance = await deps.instance(id);
+      if (instance === null) return error(404, "no such run");
+      // Only a run that has not finished stops; Workflows ends the
+      // instance, and a step's container stops on its own when its
+      // command ends or times out.
+      const status = runStatus((await instance.status()).status);
+      if (status !== "queued" && status !== "running")
+        return error(409, "the run has finished");
+      await instance.terminate();
+      return json({ id, status: "cancelled" }, 202);
     }
     if (parts.length === 5 && parts[2] === "steps" && parts[4] === "log") {
       const step = parts[3] ?? "";

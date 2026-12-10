@@ -827,6 +827,25 @@ describe("the runs API", () => {
     expect(count.count).toBe(1);
   });
 
+  it("cancels a run that has not finished, for writers only", async () => {
+    const { owner, reader, name, id } = await repoWithRun();
+    const base = `/api/repos/${owner.login}/${name}/ci/runs/${id}`;
+    expect(
+      (await call("POST", `${base}/cancel`, { token: reader.token })).status,
+    ).toBe(403);
+    const response = await call("POST", `${base}/cancel`, {
+      token: owner.token,
+    });
+    expect(response.status).toBe(202);
+    expect(await response.json()).toMatchObject({ id, status: "cancelled" });
+    const run = (await (
+      await call("GET", base, { token: owner.token })
+    ).json()) as { status: string };
+    expect(run.status).toBe("cancelled");
+    const again = await call("POST", `${base}/cancel`, { token: owner.token });
+    expect(again.status).toBe(409);
+  });
+
   it("still lists runs, as unknown, while ore-ci cannot answer", async () => {
     const { owner, name } = await repoWithRun();
     const artifactsName = artifactsRepoName(owner.login, name);

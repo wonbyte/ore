@@ -104,6 +104,7 @@ export type FormError =
   | "no-pipeline"
   | "ci-unavailable"
   | "run-active"
+  | "run-finished"
   | "ci-secrets"
   | "ci-inputs"
   | "secret-in-use"
@@ -849,6 +850,15 @@ export const rerunRun = formRoute({
   back: (params) => ciPath(params, params["run"]),
   done: (params) => ciPath(params, params["run"]),
   refusal: (status) => (status === 409 ? "run-active" : ciRefusal(status)),
+});
+
+// POST /<owner>/<name>/ci/<run>/cancel: stop a run that has not finished.
+export const cancelRun = formRoute({
+  handler: ci.cancelRun,
+  body: () => ({}),
+  back: (params) => ciPath(params, params["run"]),
+  done: (params) => ciPath(params, params["run"]),
+  refusal: (status) => (status === 409 ? "run-finished" : ciRefusal(status)),
 });
 
 // POST /<owner>/<name>/ci/<run>/release: attach a passed tag run's

@@ -98,6 +98,12 @@ export class FakeCi {
       };
       return json(view);
     }
+    if (parts[2] === "cancel") {
+      if (run.status !== "queued" && run.status !== "running")
+        return json({ error: "the run has finished" }, 409);
+      run.status = "cancelled";
+      return json({ id: parts[1], status: "cancelled" }, 202);
+    }
     if (parts[2] === "restart") {
       if (run.status === "queued" || run.status === "running")
         return json({ error: "the run has not finished" }, 409);

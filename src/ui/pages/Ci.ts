@@ -499,6 +499,16 @@ export const CiRunPage = Html.component({
                     session.csrf,
                     h.button.attr("type", "submit").children("Re-run"),
                   ),
+              session === null ||
+              !canWrite(h.queries.session, h.queries.repo) ||
+              finished
+                ? null
+                : writeForm(
+                    h,
+                    `${base}/ci/${encodeURIComponent(value.id)}/cancel`,
+                    session.csrf,
+                    h.button.attr("type", "submit").children("Cancel"),
+                  ),
               // A passed tag run can attach its release steps' outputs
               // to the tag's release again.
               session === null ||
