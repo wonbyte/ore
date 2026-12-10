@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Whether ore-ci needs deploying: prints {"fingerprint", "deployed"} as
-// JSON for one environment.
+// Whether ore-ci needs deploying: prints {"fingerprint", "deployed",
+// "exists"} as JSON for one environment.
 //
 //   node scripts/ci-source.mjs <environment>
 //
@@ -13,6 +13,9 @@
 //   scripts/deploy.sh sets to the fingerprint on every deploy of ore-ci;
 //   "" when it cannot be read (not deployed yet, no permission, the API
 //   down), so the caller deploys.
+// exists: whether the ore-ci Worker could be read at all. scripts/deploy.sh
+//   deploys ore before ore-ci when it exists, and ore-ci first when it
+//   does not (ore's CI service binding needs it).
 //
 // ore's pipeline deploys ore-ci only when the two differ: a run must not
 // redeploy the CI Worker it runs on without a reason. Reads
@@ -91,9 +94,10 @@ try {
 }
 
 async function deployedSource() {
+  const none = { deployed: "", exists: false };
   const token = process.env.CLOUDFLARE_API_TOKEN;
   const account = process.env.CLOUDFLARE_ACCOUNT_ID;
-  if (!token || !account || !/^[0-9a-f]{32}$/.test(account)) return "";
+  if (!token || !account || !/^[0-9a-f]{32}$/.test(account)) return none;
   try {
     const response = await fetch(
       `https://api.cloudflare.com/client/v4/accounts/${account}/workers/scripts/${encodeURIComponent(worker)}/settings`,
@@ -102,15 +106,16 @@ async function deployedSource() {
         signal: AbortSignal.timeout(15_000),
       },
     );
-    if (!response.ok) return "";
+    if (!response.ok) return none;
     const body = await response.json();
     const binding = (body.result?.bindings ?? []).find(
       (each) => each.type === "plain_text" && each.name === "CI_SOURCE",
     );
-    return typeof binding?.text === "string" ? binding.text : "";
+    const deployed = typeof binding?.text === "string" ? binding.text : "";
+    return { deployed, exists: true };
   } catch {
-    return "";
+    return none;
   }
 }
 
-console.log(JSON.stringify({ fingerprint, deployed: await deployedSource() }));
+console.log(JSON.stringify({ fingerprint, ...(await deployedSource()) }));

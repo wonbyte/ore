@@ -178,13 +178,13 @@ the pipeline's `images` step (`scripts/build-images.sh`) builds and
 pushes each tag the registry lacks, with Docker inside the CI step
 (`ore-docker` starts it; see "ore on ore"). The `deploy` step then runs
 `scripts/deploy.sh production --ci-if-changed`, which only references the
-images, so it needs no Docker: it deploys ore-ci first when what ore-ci
-would upload differs from what is deployed (`scripts/ci-source.mjs`
+images, so it needs no Docker: it deploys ore, then ore-ci when what
+ore-ci would upload differs from what is deployed (`scripts/ci-source.mjs`
 compares a digest of its bundle and config with the deployed Worker's
-`CI_SOURCE` var), then ore. A new ore-ci image rolls out to its
-containers after that deploy and can stop the container the deploy step
-itself runs in; the step's one retry then finds ore-ci current and
-deploys ore alone.
+`CI_SOURCE` var). ore goes first because a new ore-ci image rolls out to
+its containers after its deploy and stops the CI steps running in them,
+this deploy step included; by then ore is already live. (Where ore-ci
+does not exist yet, ore-ci goes first: ore's CI service binding needs it.)
 
 GitHub's `.github/workflows/deploy.yml` is now the break-glass path, run
 by hand from the Actions tab: the gate, a deploy that waits for approval

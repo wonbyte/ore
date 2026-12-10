@@ -30,9 +30,10 @@
 #                             OAUTH_CLIENT_SECRET, variable WORKER_URL,
 #                             and required reviewers for the approval step
 #
-# The job deploys ore-ci (ci/) first, then ore: ore's CI service binding
-# needs ore-ci to exist. Building ore-ci's container image needs Docker,
-# which GitHub-hosted runners have; a self-hosted runner must too.
+# The job builds the container images (scripts/build-images.sh, which needs
+# Docker: GitHub-hosted runners have it, a self-hosted runner must too),
+# then scripts/deploy.sh deploys ore, then ore-ci (ore-ci first where it
+# does not exist yet: ore's CI service binding needs it).
 
 name: Deploy
 
