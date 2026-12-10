@@ -223,9 +223,10 @@ which is safe to do. Each use is logged as `audit.token_issued_by_operator`
 with the cutoff and the token ids removed.
 
 **A lost or leaked ADMIN_TOKEN.** Generate a new value, replace the
-production environment secret, and run the Deploy workflow: the deploy
-uploads secrets together with the code, so the new value takes effect
-only then. Nothing else depends on it.
+production environment secret, run the **ore on ore setup** workflow by
+hand (it copies the secret into ore), and let ore's next deploy upload it,
+or run the Deploy workflow: a deploy uploads secrets together with the
+code, so the new value takes effect only then. Nothing else depends on it.
 
 **Changing stratadb's API_TOKEN.** ore's `STRATADB_TOKEN` must always equal
 stratadb production's `API_TOKEN`. stratadb, like ore, uploads its secrets

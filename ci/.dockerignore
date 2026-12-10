@@ -1,0 +1,6 @@
+# The ore-ci image is built from ci/ as its context (scripts/build-images.sh),
+# which also holds the Worker's code and node_modules: only what the
+# Dockerfile copies goes to the builder. Keep in step with COPY lines.
+*
+!Dockerfile
+!ore-docker.sh

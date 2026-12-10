@@ -162,24 +162,36 @@ There is one deployed environment, `production`: the Worker
 `ore-production` on `git.wonbyte.dev`, Artifacts namespace `ore`, a
 service binding to `stratadb-production`, the queue
 `ore-push-events-production`, and the CI Worker `ore-ci-production` with
-its container image, Workflow and R2 bucket `ore-ci-production`. The
-deploy builds the container image with Docker, so the runner needs it
-(GitHub-hosted runners have it).
+its container image, Workflow and R2 bucket `ore-ci-production`.
 
 ore deploys itself. Every push to `main` on GitHub runs the **ore on ore
 setup** workflow, which pushes the commit to `greg/ore` on ore; ore's own
-pipeline there tests it and deploys the ore Worker
-(`scripts/deploy.sh production --ore-only`), and ore's mirror copies
-pushes made on ore back to GitHub. A pull request merged on GitHub is
-therefore deployed by ore a few minutes later.
+pipeline there tests it, builds the container images and deploys, and
+ore's mirror copies pushes made on ore back to GitHub. A pull request
+merged on GitHub is therefore deployed by ore a few minutes later.
 
-GitHub still deploys `ore-ci`, whose container image needs Docker:
-`.github/workflows/deploy.yml` runs on a push to `main` that changes
-`ci/`, `src/ci/contract.ts` or `src/ci/sealed.ts` (the gate, then a
-deploy that waits for approval, then a read-only smoke test), and by hand
-from the Actions tab to deploy both Workers. By hand from a machine,
-`npm run deploy` runs the same `scripts/deploy.sh production`, which
-needs the environment variables it lists.
+The two container images (ore-ssh, the SSH gateway, and ore-ci, the image
+CI steps run in) are named in the Wrangler configs by a tag that is a
+digest of their sources (`node scripts/image-tag.mjs ssh|ci`;
+`ci/test/images.test.ts` fails while a config names another). On `main`,
+the pipeline's `images` step (`scripts/build-images.sh`) builds and
+pushes each tag the registry lacks, with Docker inside the CI step
+(`ore-docker` starts it; see "ore on ore"). The `deploy` step then runs
+`scripts/deploy.sh production --ci-if-changed`, which only references the
+images, so it needs no Docker: it deploys ore-ci first when what ore-ci
+would upload differs from what is deployed (`scripts/ci-source.mjs`
+compares a digest of its bundle and config with the deployed Worker's
+`CI_SOURCE` var), then ore.
+
+GitHub's `.github/workflows/deploy.yml` is now the break-glass path, run
+by hand from the Actions tab: the gate, a deploy that waits for approval
+(images, both Workers), a read-only smoke test, then the sync. Use it when
+ore cannot deploy itself: ore down, a broken ore-ci, or a pipeline file
+the deployed ore cannot read yet (a new `.ore/ci.json` field must be live
+in ore before a commit uses it: land the parser first, the use after). By
+hand from a machine, `npm run deploy` runs the same `scripts/deploy.sh
+production`, which needs the environment variables it lists and Docker
+only through `scripts/build-images.sh`.
 
 Operator tasks on production run from the **Maintenance** workflow
 (`.github/workflows/maintenance.yml`), started by hand from the Actions
@@ -258,16 +270,22 @@ over `--shard=1/2` and `--shard=2/2`). A run holds at most two steps at
 once, and splitting the suite keeps each step near ten minutes: the whole
 suite as one step ran over twenty, long enough that a Workflow reset
 while it ran (ore-ci logs `ci.run_failed`) failed the run as it ended.
-`main` then runs `scripts/deploy.sh production --ore-only` and the smoke
+`main` then builds the container images (`images`), deploys
+(`scripts/deploy.sh production --ci-if-changed`) and runs the smoke
 test. The smoke test is read-only; with `ADMIN_TOKEN` it also asks
 `GET /admin/reserved-owners` whether an account holds a name the site
 has since reserved for its own pages (such as `gists` or `work`), and
-warns without failing if one does. The deploy updates the ore Worker alone: a CI step has no Docker to
-build ore-ci's image, and must not redeploy the CI Worker it runs on, so
-ore-ci keeps deploying from GitHub Actions. The runner image
+warns without failing if one does. The deploy redeploys ore-ci, the CI
+Worker the run is on, only when ore-ci changed. The runner image
 (`ci/Dockerfile`) adds Node.js 26 and the layout check's Chromium to
 Cloudflare's Sandbox image, which ships Node.js 22; step commands run with it first on `PATH`, while the
-Sandbox's own processes keep the base image's Node.js.
+Sandbox's own processes keep the base image's Node.js. It also carries
+Docker (engine, CLI, containerd and the buildx plugin Wrangler's image
+builds use), not started: a step runs `ore-docker` first, which starts the
+daemon as Cloudflare documents Docker-in-Docker for Containers (no
+iptables, so builds use the host's network:
+`WRANGLER_CI_OVERRIDE_NETWORK_MODE_HOST=1` for Wrangler, `docker build
+--network=host` otherwise).
 
 The halves are split by time, not by file count (`test/sequencer.ts`,
 used for `--shard` runs only): `test/durations.json` records how long
@@ -296,7 +314,7 @@ The quickest way to set it up is the **ore on ore setup** workflow
 one-day token with the operator token, imports this repository, makes
 it public (as on GitHub; secrets, the mirror and settings stay
 admin-only), makes `main` admin-only with a merge queue that tests up to five pull
-requests per run, copies the eight deploy secrets from GitHub into ore,
+requests per run, copies the ten deploy secrets from GitHub into ore,
 pushes the workflow's commit to ore's `main` (which starts a run there),
 and revokes the token (`scripts/ore-on-ore.mjs`). Run it again to bring
 ore's copy up to GitHub's `main`. A commit has one run, so run by hand
@@ -317,10 +335,13 @@ admin-scoped personal access token:
    curl -X PUT https://git.wonbyte.dev/api/repos/greg/ore/branch-rules -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' -d '{"rules":[{"pattern":"main","requiredRole":"admin"}]}'
    ```
 
-3. Set the deploy step's eight secrets, the same values as the GitHub
+3. Set the deploy step's ten secrets, the same values as the GitHub
    `production` environment and repository secrets: `CLOUDFLARE_API_TOKEN`,
    `CLOUDFLARE_ACCOUNT_ID`, `STRATADB_TOKEN`, `ADMIN_TOKEN`, `PAT_PEPPER`,
-   `CI_SECRETS_KEY`, `OAUTH_CLIENT_ID` and `OAUTH_CLIENT_SECRET`. The OAuth
+   `CI_SECRETS_KEY`, `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET`,
+   `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` (the R2 pair is needed
+   when the deploy step redeploys ore-ci; the images step needs only the
+   Cloudflare pair). The OAuth
    pair is optional for `scripts/deploy.sh`, but ore's own deploy step
    names it, so ore on ore needs it; to turn GitHub sign-in off there,
    remove both names from `.ore/ci.json` and `scripts/ore-on-ore.mjs`
