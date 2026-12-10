@@ -1345,7 +1345,7 @@ export class SearchSite extends Query.Service<SearchSite>()("ore/SearchSite", {
     q: Schema.String,
     type: Schema.String,
     before: Schema.optional(Schema.Number),
-    offset: Schema.optional(Schema.Number),
+    offset: Schema.optional(Schema.String),
   },
   success: SiteSearch,
   error: ApiError,
@@ -1356,7 +1356,7 @@ export class SearchSite extends Query.Service<SearchSite>()("ore/SearchSite", {
       const ore = yield* Ore;
       return ({ q, type, before, offset }) =>
         ore.get(
-          `/search${query({ q, type, before: before?.toString(), offset: offset?.toString() })}`,
+          `/search${query({ q, type, before: before?.toString(), offset })}`,
           SiteSearch,
         );
     }),

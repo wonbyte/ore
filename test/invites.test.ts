@@ -201,6 +201,25 @@ describe("invitations", () => {
     ).toBe("/join?error=invalid");
   });
 
+  it("last no longer than their maker's standing as an administrator", async () => {
+    const admin = await createUser(true);
+    const made = await invite(admin);
+    // Demoted by the operator: the invitation no longer opens.
+    await call("PATCH", `/api/admin/users/${admin.login}`, {
+      admin: true,
+      body: { siteAdmin: false },
+    });
+    const check = await call("POST", "/api/join/check", {
+      body: { token: made.token },
+    });
+    expect(await check.json()).toEqual({ valid: false });
+    expect(
+      (await join({ token: made.token, login: unique("j") })).headers.get(
+        "location",
+      ),
+    ).toBe("/join?error=invalid");
+  });
+
   it("join an organisation when they name one", async () => {
     const owner = await createUser(true);
     const org = unique("o");

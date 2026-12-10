@@ -24,6 +24,7 @@ import {
   sealFlow,
   type OAuthFlow,
 } from "../auth/github";
+import { lineageOf } from "../auth/pat";
 import { isGithubLinkUsable, sessionOwner } from "../auth/principal";
 import { createSession, readCookie, sessionCookie } from "../auth/session";
 import { HttpError } from "../errors";
@@ -125,6 +126,10 @@ export const unlinkGithubForm: ApiHandler = async (context) => {
   );
   if (owner === null)
     return redirect(303, `/login?next=${encodeURIComponent(SETTINGS)}`);
+  // As the API's DELETE /api/user/github: a change to how the account
+  // signs in needs an admin-scoped session.
+  if (owner.pat.scope !== "admin")
+    return redirect(303, `${SETTINGS}?error=github-scope`);
   const link = await context.catalog.unlinkGithub(owner.user.login);
   if (link !== null)
     context.logger.info("github.unlinked", { login: owner.user.login });
@@ -200,6 +205,7 @@ export const githubCallback: ApiHandler = async (context) => {
       login: account.login,
       linkedAt: new Date().toISOString(),
       patId: owner.pat.id,
+      lineageAt: lineageOf(owner.pat),
     });
     if (!linked) return failed("github-taken");
     context.logger.info("github.linked", { login });

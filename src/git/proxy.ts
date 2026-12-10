@@ -59,6 +59,7 @@ import {
   upstreamToken,
   type UpstreamDeps,
 } from "./upstream";
+import { readBounded } from "../http";
 
 export type GitService = "git-upload-pack" | "git-receive-pack";
 
@@ -581,11 +582,21 @@ async function guardedReceivePack(
       parsed.results.filter((result) => result.ok).map((result) => result.ref),
     );
 
+    // A protected update the report does not mention at all (no report,
+    // or one that cannot be parsed) may still have landed: it is verified
+    // as if accepted, so a missing report never skips the check.
+    const reported = new Set(parsed.results.map((result) => result.ref));
+    const mayHaveLanded = new Set([
+      ...accepted,
+      ...checks
+        .map((check) => check.command.ref)
+        .filter((ref) => !reported.has(ref)),
+    ]);
     const violations = await verifyProtectedUpdates(
       deps.env.ARTIFACTS,
       repo,
       checks,
-      accepted,
+      mayHaveLanded,
       deps.logger,
     );
     // Refs that brought a secret no writer allowed go back with the
@@ -699,27 +710,6 @@ async function guardedReceivePack(
     if (lock !== undefined)
       await object.releasePushLock(lock).catch(() => undefined);
   }
-}
-
-// Reads a whole body, or null once it exceeds `limit` bytes.
-async function readBounded(
-  stream: ReadableStream<Uint8Array>,
-  limit: number,
-): Promise<Uint8Array | null> {
-  const reader = stream.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > limit) {
-      await reader.cancel().catch(() => undefined);
-      return null;
-    }
-    chunks.push(value);
-  }
-  return concatBytes(chunks);
 }
 
 // Checks each accepted protected update and returns the refs that must be

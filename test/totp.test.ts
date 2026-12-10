@@ -13,7 +13,7 @@ import {
   otpauthUri,
   timeStep,
 } from "../src/auth/totp";
-import { MAX_CODE_FAILURES } from "../src/api/totp";
+import { CODE_PAUSE_MS, codeWindow, MAX_CODE_FAILURES } from "../src/api/totp";
 import { qrCode, qrPath } from "../src/ui/qr";
 import { BASE, call, createUser, type TestUser } from "./helpers/api";
 
@@ -574,5 +574,30 @@ describe("authenticator apps", () => {
       await call("GET", "/login/verify?next=%2F")
     ).text();
     expect(verifyPage).toContain('name="code"');
+  });
+});
+
+describe("the wrong-code window", () => {
+  it("doubles the pause for each window in a row that ended paused", () => {
+    const start = Date.parse("2026-01-01T00:00:00Z");
+    const paused = {
+      count: MAX_CODE_FAILURES,
+      since: new Date(start).toISOString(),
+    };
+    // Still within the first window: it counts.
+    expect(codeWindow(paused, start + CODE_PAUSE_MS - 1)).toBe(paused);
+    // After it, a fresh window with one strike: twice as long.
+    const next = codeWindow(paused, start + CODE_PAUSE_MS);
+    expect(next).toMatchObject({ count: 0, strikes: 1 });
+    const later = { ...next!, count: MAX_CODE_FAILURES };
+    const since = Date.parse(later.since);
+    expect(codeWindow(later, since + CODE_PAUSE_MS)).toBe(later);
+    expect(codeWindow(later, since + 2 * CODE_PAUSE_MS)).toMatchObject({
+      strikes: 2,
+    });
+    // A window that ended below the limit is simply over.
+    expect(
+      codeWindow({ count: 3, since: paused.since }, start + CODE_PAUSE_MS),
+    ).toBeNull();
   });
 });

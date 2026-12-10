@@ -505,19 +505,21 @@ export async function countFiles(
   return row?.n ?? 0;
 }
 
-// Whether any repository in reach has its served build being changed in
-// place, which leaves it out of searchCode until the change lands.
+// The repositories in reach (at most `limit`) whose served build is
+// being changed in place, which leaves them out of searchCode until the
+// change lands. The caller checks which of them it may read.
 export async function codeIndexChanging(
   db: D1Database,
   filter: { readonly generation?: string; readonly owner?: string },
-): Promise<boolean> {
+  limit = 20,
+): Promise<{ generation: string; owner: string; name: string }[]> {
   await ensureSchema(db);
   const where = [
     `build IS NOT NULL`,
     `writing = build`,
     `(commit_oid IS NULL OR target IS NOT commit_oid)`,
   ];
-  const args: string[] = [];
+  const args: (string | number)[] = [];
   if (filter.generation !== undefined) {
     args.push(filter.generation);
     where.push(`generation = ?${args.length}`);
@@ -526,13 +528,15 @@ export async function codeIndexChanging(
     args.push(filter.owner);
     where.push(`owner = ?${args.length}`);
   }
-  const row = await db
+  args.push(limit);
+  const { results } = await db
     .prepare(
-      `SELECT 1 AS changing FROM code_repos WHERE ${where.join(" AND ")} LIMIT 1`,
+      `SELECT generation, owner, name FROM code_repos
+       WHERE ${where.join(" AND ")} LIMIT ?${args.length}`,
     )
     .bind(...args)
-    .first<{ changing: number }>();
-  return row !== null;
+    .all<{ generation: string; owner: string; name: string }>();
+  return results;
 }
 
 function likePrefix(path: string): string {

@@ -16,7 +16,7 @@ import {
   sessionCookie,
 } from "../auth/session";
 import { HttpError, isHttpError } from "../errors";
-import { json } from "../http";
+import { json, readBody } from "../http";
 import type { ApiContext, ApiHandler } from "./handlers";
 import { needsSecondFactor, pendingCookie, verifyPage } from "./passkeys";
 
@@ -68,11 +68,11 @@ export async function readForm(
   const type = request.headers.get("content-type") ?? "";
   if (!type.startsWith("application/x-www-form-urlencoded"))
     throw new HttpError("unprocessable", "send the form urlencoded");
-  if (Number(request.headers.get("content-length") ?? "0") > maxBytes)
-    throw new HttpError("payload_too_large", "form too large");
-  const bytes = await request.arrayBuffer();
-  if (bytes.byteLength > maxBytes)
-    throw new HttpError("payload_too_large", "form too large");
+  const bytes = await readBody(
+    request,
+    maxBytes,
+    () => new HttpError("payload_too_large", "form too large"),
+  );
   return new URLSearchParams(new TextDecoder().decode(bytes));
 }
 

@@ -19,7 +19,7 @@
 // is involved.
 
 import { verifyCommit, withVerifications } from "./signatures";
-import { mentionField, mentions, newMentions } from "../mentions";
+import { editMentions, mentionField, mentions } from "../mentions";
 import type { Principal } from "../auth/principal";
 import { artifactsErrorCode, httpErrorForArtifacts } from "../artifacts/errors";
 import {
@@ -34,8 +34,9 @@ import {
   type PullRequestState,
   type RepoRecord,
   type ReviewIndex,
+  partyOf,
 } from "../catalog/model";
-import { HttpError, unauthorized } from "../errors";
+import { HttpError, isHttpError, unauthorized } from "../errors";
 import {
   diffTrees,
   MAX_PATCH_FILE_BYTES,
@@ -421,7 +422,7 @@ async function liveViewOf(
     headRepoName(context, pull),
   ]);
   if (pull.state === "merged" || tips.base === null || tips.head === null) {
-    const { preview: _preview, ...rest } = pull;
+    const { preview: _preview, ...rest } = shownPull(pull);
     return {
       ...rest,
       ...named,
@@ -455,7 +456,7 @@ async function liveViewOf(
       ? previewView(context, repo, result.current, tips)
       : null,
   ]);
-  const { preview: _preview, ...current } = result.current;
+  const { preview: _preview, ...current } = shownPull(result.current);
   const review =
     result.current.state === "open"
       ? await reviewSummary(
@@ -710,8 +711,9 @@ async function withoutWrite(
     await Promise.all(
       logins.slice(at, at + 8).map(async (login) => {
         const user = await context.catalog.getUser(login);
+        // A suspended account's approvals and checks count no more.
         const role =
-          user === null
+          user === null || user.suspended !== undefined
             ? "none"
             : await context.catalog.resolveRole(repo, user);
         if (!roleAtLeast(role, "write")) lost.add(login);
@@ -1059,12 +1061,12 @@ async function parseReviewers(
           `${login} cannot review: no such user with access to this repository`,
         );
       if (
-        (author?.kind === "agent" && author.owner === login) ||
-        (user?.kind === "agent" && user.owner === pull.author)
+        user !== null &&
+        partyOf(user) === (author === null ? pull.author : partyOf(author))
       )
         throw new HttpError(
           "unprocessable",
-          `${login} cannot review: an agent and its owner cannot review each other's pull requests`,
+          `${login} cannot review: an agent and its owner, or two agents of one owner, cannot review each other's pull requests`,
         );
       if (roleAtLeast(role, "write")) writers.add(login);
     }),
@@ -1208,9 +1210,22 @@ export const listPulls: ApiHandler = async (context) => {
 };
 
 // A pull request in a list: a fork's head named as it was when opened.
+// The record as readers see it: auto-merge without the asking token's
+// details, which only the sweep reads.
+function shownPull(pull: PullRequestRecord): PullRequestRecord {
+  if (pull.autoMerge === undefined) return pull;
+  const {
+    patId: _patId,
+    lineageAt: _lineageAt,
+    expiresAt: _expiresAt,
+    ...autoMerge
+  } = pull.autoMerge;
+  return { ...pull, autoMerge };
+}
+
 export function listed(pull: PullRequestRecord) {
   // A merge preview is shown live (previewView), not as recorded.
-  const { headRepo, preview: _preview, ...rest } = pull;
+  const { headRepo, preview: _preview, ...rest } = shownPull(pull);
   return headRepo === undefined
     ? rest
     : { ...rest, headRepo: `${headRepo.owner}/${headRepo.name}` };
@@ -1317,11 +1332,17 @@ export const updatePull: ApiHandler = async (context) => {
   const now = new Date().toISOString();
   let actions: PullRequestAction[] = [];
   let before: PullRequestRecord = pull;
+  let mentionsAdded: string[] = [];
   const updated = await context.catalog.updatePull(
     repo,
     pull.number,
     (current) => {
       before = current;
+      const told =
+        text !== undefined && text !== current.body
+          ? editMentions(current, text)
+          : null;
+      mentionsAdded = told?.added ?? [];
       if (editsText) refuseIfLocked(current, writer);
       if (
         current.state === "merged" &&
@@ -1335,6 +1356,7 @@ export const updatePull: ApiHandler = async (context) => {
         ...current,
         ...(title !== undefined ? { title } : {}),
         ...(text !== undefined ? { body: text } : {}),
+        ...(told !== null ? { mentioned: told.mentioned } : {}),
         ...(base !== undefined ? { base } : {}),
         ...(trackedHead !== undefined ? { trackedHead } : {}),
       };
@@ -1428,13 +1450,35 @@ export const updatePull: ApiHandler = async (context) => {
       by,
       action === "edited"
         ? {
-            ...mentionField(newMentions(before.body, updated.body)),
+            ...mentionField(mentionsAdded),
             ...(before.title !== updated.title
               ? { title: { from: before.title, to: updated.title } }
               : {}),
           }
         : {},
     );
+  // A verdict was given on the changes against the old base: against a
+  // new one the pull request brings other commits, so approvals and
+  // requests for changes are dismissed (and the new base's rules ask
+  // for reviews afresh).
+  if (before.base !== updated.base) {
+    const at = new Date().toISOString();
+    for (const review of await context.catalog.getReviewIndex(
+      repo,
+      updated.number,
+    ))
+      if (review.dismissed !== true && review.verdict !== "comment")
+        await context.catalog
+          .dismissReview(repo, updated.number, review.id, {
+            by,
+            at,
+            reason: `the base branch changed from ${before.base} to ${updated.base}`,
+          })
+          .catch((error: unknown) => {
+            // Dismissed meanwhile: nothing left to do.
+            if (!(isHttpError(error) && error.status === 409)) throw error;
+          });
+  }
   // Closing it or changing its base ended auto-merge (catalog.updatePull),
   // and took it out of its base's merge queue, if it was in line.
   if (pull.autoMerge !== undefined && updated.autoMerge === undefined) {
@@ -1739,18 +1783,24 @@ const METHODS: ReadonlySet<MergeMethod> = new Set([
   "fast-forward",
 ]);
 
+// The identity of a commit ore writes. The account email is private to
+// its user: it goes only on commits the user makes themself (`self`).
+// Another person's identity, such as the author of a squash merge that a
+// maintainer makes, gets a per-user noreply address instead.
 export async function identityOf(
   context: ApiContext,
   loginName: string,
   at: number,
+  self = true,
 ): Promise<Identity> {
   const user =
     loginName === "" ? null : await context.catalog.getUser(loginName);
-  return {
-    name: user?.name || loginName || "ore",
-    email: user?.email ?? "",
-    at,
-  };
+  const email = self
+    ? (user?.email ?? "")
+    : loginName === ""
+      ? ""
+      : `${loginName}@users.noreply.${new URL(context.env.PUBLIC_URL).host}`;
+  return { name: user?.name || loginName || "ore", email, at };
 }
 
 function optionalBoolean(value: unknown, field: string): boolean | undefined {
@@ -2141,7 +2191,12 @@ export async function planMerge(
         : await commitObject({
             tree: merged.tree,
             parents: [baseOid],
-            author: await identityOf(context, pull.author, now),
+            author: await identityOf(
+              context,
+              pull.author,
+              now,
+              pull.author === by,
+            ),
             committer,
             message: `${title ?? `${pull.title} (#${pull.number})`}\n\n${message ?? [pull.body, subjects.join("\n")].filter((part) => part.trim() !== "").join("\n\n")}`,
           });

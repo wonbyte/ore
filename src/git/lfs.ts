@@ -17,6 +17,7 @@ import { archivedError, HttpError, isHttpError } from "../errors";
 import type { RepoRecord } from "../catalog/model";
 import type { RequestLogger } from "../log";
 import { authorizeRepo, type ProxyDeps } from "./proxy";
+import { readBody } from "../http";
 
 // Workers accept request bodies up to 100 MB on ore's plan, and every
 // upload streams through the Worker.
@@ -231,11 +232,11 @@ interface BatchObject {
 }
 
 async function readJson(request: Request, limit: number): Promise<unknown> {
-  if (Number(request.headers.get("content-length") ?? "0") > limit)
-    throw new HttpError("payload_too_large", "request body too large");
-  const bytes = await request.arrayBuffer();
-  if (bytes.byteLength > limit)
-    throw new HttpError("payload_too_large", "request body too large");
+  const bytes = await readBody(
+    request,
+    limit,
+    () => new HttpError("payload_too_large", "request body too large"),
+  );
   try {
     return JSON.parse(new TextDecoder().decode(bytes));
   } catch {

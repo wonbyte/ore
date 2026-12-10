@@ -4,7 +4,12 @@
 
 import { env, runDurableObjectAlarm } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { artifactsRepoName } from "../src/catalog/model";
+import { Catalog } from "../src/catalog/catalog";
+import {
+  artifactsRepoName,
+  MAX_ACTIVE_CI_RUNS_PER_OWNER,
+} from "../src/catalog/model";
+import { StrataClient } from "../src/catalog/stratadb";
 import { base64, gzip, tar } from "./helpers/tar";
 import { ciRunsOn, parseCiConfig } from "../src/ci/config";
 import type { CiStartRequest } from "../src/ci/contract";
@@ -438,6 +443,62 @@ describe("runs started by pushes", () => {
       error:
         '.ore/ci.json: step 1: "run" must be a command of at most 8192 characters',
     });
+  });
+
+  it("holds one owner to a share of ore-ci's pool", async () => {
+    const catalog = new Catalog(
+      new StrataClient(env.STRATADB, env.STRATADB_TOKEN),
+    );
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    // Runs the owner's repositories already have queued.
+    const ids: string[] = [];
+    for (let index = 0; index < MAX_ACTIVE_CI_RUNS_PER_OWNER; index++) {
+      const sha = Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) =>
+        b.toString(16).padStart(2, "0"),
+      ).join("");
+      const response = await env.CI.fetch("http://ci/runs", {
+        method: "POST",
+        body: JSON.stringify({
+          artifactsName: artifactsRepoName(owner.login, name),
+          owner: owner.login,
+          name,
+          sha,
+          ref: "refs/heads/other",
+          by: owner.login,
+          steps: [{ name: "test", run: "true", timeoutMinutes: 1 }],
+        }),
+      });
+      const { id } = (await response.json()) as { id: string };
+      ids.push(id);
+      await catalog.updateCiActive(owner.login, Date.now(), {
+        added: { id, at: Date.now() },
+      });
+    }
+    const first = await commitWith(PIPELINE, "first");
+    await push(
+      owner,
+      owner.login,
+      name,
+      [{ ref: "refs/heads/main", oldOid: ZERO, newOid: first.oid }],
+      first.objects,
+    );
+    await deliver(owner.login, name);
+    const [refused] = await runsEventually(owner, owner.login, name, 1);
+    expect(refused).toMatchObject({ id: null, status: "not_started" });
+    expect(refused?.error).toMatch(/CI runs queued or running/);
+    // Once one finishes, a run starts again.
+    await control(`runs/${ids[0]}`, { status: "passed" });
+    const again = await call(
+      "POST",
+      `/api/repos/${owner.login}/${name}/ci/runs`,
+      { token: owner.token, body: { ref: "main" } },
+    );
+    expect(again.status).toBeLessThan(300);
+    expect(await again.json()).toMatchObject({ sha: first.oid });
+    expect(
+      (await catalog.getCiActive(owner.login, Date.now())).map((e) => e.id),
+    ).not.toContain(ids[0]);
   });
 
   it("records a run that could not start while ore-ci is down", async () => {

@@ -312,7 +312,7 @@ export const pipelineInputs: ApiHandler = async (context) => {
 };
 
 export const rerun: ApiHandler = async (context) => {
-  const { repo } = await loadRepo(context, "write");
+  const { repo, role, principal } = await loadRepo(context, "write");
   const record = await ownedRun(context, repo);
   // ore-ci would replay what it was sent, sealed secrets included: a
   // deployment runs again only through a new run, which its environments'
@@ -326,6 +326,39 @@ export const rerun: ApiHandler = async (context) => {
       "unprocessable",
       "a run that deploys to an environment is not re-run: start a new run, which its environments' reviewers approve",
     );
+  // Its secrets were sealed when it started: a restart would hand the
+  // steps values an admin may have deleted or replaced since. A new run
+  // of the same commit seals the current ones, under the current rules.
+  if (record.sealed === true) {
+    const outcome = await startRun(
+      context.env,
+      context.catalog,
+      context.logger,
+      repo,
+      {
+        sha: record.sha,
+        ref: record.ref,
+        by: principal?.user.login ?? "",
+        trigger: "api",
+        key: `rerun:${Date.now().toString(36)}`,
+        ...(record.inputs !== undefined ? { inputs: record.inputs } : {}),
+        byAdmin: role === "admin",
+      },
+      false,
+    );
+    if (
+      outcome.kind === "started" ||
+      outcome.kind === "existing" ||
+      outcome.kind === "waiting"
+    )
+      return json(outcome.record, 202);
+    throw new HttpError(
+      "unprocessable",
+      "record" in outcome && outcome.record?.error !== undefined
+        ? outcome.record.error
+        : "the run could not start again; start a new run for its ref",
+    );
+  }
   await client(context).restart(record.id);
   context.logger.info("ci.run_restarted", {
     owner: repo.owner,

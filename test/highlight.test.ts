@@ -7,6 +7,7 @@ import {
   highlightLines,
   highlights,
   languageOf,
+  MAX_HIGHLIGHT_LINE,
   type Token,
   type TokenKind,
 } from "../src/ui/highlight";
@@ -253,5 +254,18 @@ describe("syntax highlighting", () => {
     );
     expect(plain).toEqual(["plain", "plain"]);
     expect(highlight("NOTES", "a\n\nb")[1]).toEqual([]);
+  });
+});
+
+describe("long lines", () => {
+  it("show a line past the limit plain, in linear time", () => {
+    const line = `x = "${"a".repeat(200_000)}`;
+    const started = Date.now();
+    expect(highlight("a.js", line)).toEqual([[{ text: line, kind: "plain" }]]);
+    expect(highlightLines("a.js", [line])).toEqual([
+      [{ text: line, kind: "plain" }],
+    ]);
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(line.length).toBeGreaterThan(MAX_HIGHLIGHT_LINE);
   });
 });

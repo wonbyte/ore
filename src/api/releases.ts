@@ -17,7 +17,7 @@ import {
 } from "../catalog/model";
 import { HttpError } from "../errors";
 import { roleAtLeast, type Role } from "../git/policy";
-import { isValidTagName } from "../git/refs";
+import { isValidOid, isValidTagName } from "../git/refs";
 import { repoPrefix } from "../git/lfs";
 import { json, noContent, readJson } from "../http";
 import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
@@ -227,6 +227,13 @@ export const createRelease: ApiHandler = async (context) => {
       "unprocessable",
       "the tag does not exist; give a target to create it",
     );
+  // A draft keeps its target as the commit it names now: a branch name
+  // kept until publishing would make the tag at whatever the branch
+  // holds then, which a writer may move after an admin has looked.
+  const kept =
+    !tagged && draft && target !== undefined
+      ? await draftTarget(context, repo, target)
+      : undefined;
   const id = [...crypto.getRandomValues(new Uint8Array(6))]
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
@@ -252,7 +259,7 @@ export const createRelease: ApiHandler = async (context) => {
         author: principal?.user.login ?? "",
         createdAt: now,
         publishedAt: draft ? null : now,
-        ...(!tagged && draft ? { target: target! } : {}),
+        ...(kept !== undefined ? { target: kept } : {}),
         assets: [],
       };
     },
@@ -276,6 +283,26 @@ export const createRelease: ApiHandler = async (context) => {
   return json(releaseView(repo, context.env, release!), 201);
 };
 
+// The commit a draft's target names now: a commit id as it is, else the
+// branch or tag of that name (a tag first: it is what a reader means by
+// a version), peeled.
+async function draftTarget(
+  context: ApiContext,
+  repo: Parameters<typeof exactRefs>[1],
+  target: string,
+): Promise<string> {
+  if (isValidOid(target)) return target;
+  const names = [`refs/tags/${target}`, `refs/heads/${target}`];
+  const refs = await exactRefs(context, repo, names);
+  const named = refs.get(names[0] as string) ?? refs.get(names[1] as string);
+  if (named === undefined)
+    throw new HttpError(
+      "unprocessable",
+      "target names no branch or tag of this repository",
+    );
+  return named.peeled ?? named.oid;
+}
+
 // PATCH /api/repos/:owner/:name/releases/:release: any of `{ name, body,
 // draft, prerelease }`. Publishing a draft stamps publishedAt, and first
 // creates its tag at the kept target if the tag is still missing.
@@ -291,6 +318,13 @@ export const updateRelease: ApiHandler = async (context) => {
   const before = await context.catalog.getRelease(repo, id);
   if (before === null) throw new HttpError("not_found", "release not found");
   if (draft === false && before.target !== undefined) {
+    // A draft from before targets were kept as commits: its name would
+    // resolve only now.
+    if (!isValidOid(before.target))
+      throw new HttpError(
+        "conflict",
+        "this draft's target is a name, not a commit: delete the draft and make it again",
+      );
     const ref = `refs/tags/${before.tag}`;
     if (!(await exactRefs(context, repo, [ref])).has(ref))
       await createRef(context, access, "tag", before.tag, before.target);

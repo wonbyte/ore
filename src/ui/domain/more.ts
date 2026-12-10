@@ -1134,7 +1134,11 @@ export const SiteSearch = Schema.Struct({
       }),
     ),
   ),
-  next: Schema.optional(Schema.NullOr(Schema.Number)),
+  // Indexed results: a cursor, given back as `offset`; the scan of one
+  // repository: the number to give as `before`.
+  next: Schema.optional(
+    Schema.NullOr(Schema.Union([Schema.Number, Schema.String])),
+  ),
 });
 export type SiteSearch = typeof SiteSearch.Type;
 

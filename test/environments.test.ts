@@ -348,6 +348,32 @@ describe("deployments", () => {
       token: owner.token,
     });
     expect(self.status).toBe(403);
+    // Nor by an agent of theirs, which counts as them.
+    const bot = `bot-${Math.random().toString(36).slice(2, 10)}`;
+    const made = await call("POST", "/admin/users", {
+      admin: true,
+      body: { login: bot, kind: "agent", owner: owner.login },
+    });
+    expect(made.status).toBe(201);
+    const { token: botToken } = (await made.json()) as { token: string };
+    await call("PUT", `${path}/collaborators/${bot}`, {
+      token: owner.token,
+      body: { role: "write" },
+    });
+    await call("PUT", `${path}/environments/production`, {
+      token: owner.token,
+      body: {
+        reviewers: [reviewer.login, owner.login, bot],
+        preventSelfReview: true,
+      },
+    });
+    expect(
+      (
+        await call("POST", `${path}/deployments/${held!.id}/approve`, {
+          token: botToken,
+        })
+      ).status,
+    ).toBe(403);
     expect(
       (
         await call("POST", `${path}/deployments/${held!.id}/approve`, {

@@ -5,7 +5,10 @@
 import { env, runDurableObjectAlarm } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { Catalog } from "../src/catalog/catalog";
-import { artifactsRepoName } from "../src/catalog/model";
+import {
+  artifactsRepoName,
+  MAX_CI_SCHEDULED_REPOS_PER_OWNER,
+} from "../src/catalog/model";
 import { StrataClient } from "../src/catalog/stratadb";
 import { parseCiConfig } from "../src/ci/config";
 import type { CiStartRequest } from "../src/ci/contract";
@@ -27,6 +30,8 @@ const catalog = new Catalog(new StrataClient(env.STRATADB, env.STRATADB_TOKEN));
 const logger = requestLogger("test");
 
 const at = (iso: string) => new Date(iso);
+const unique = (prefix: string) =>
+  `${prefix}${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`;
 
 describe("cron schedules", () => {
   it("match the minutes they name, in UTC", () => {
@@ -293,6 +298,28 @@ describe("scheduled runs", () => {
     });
     expect(deleted.status).toBe(204);
     expect(await entryFor(name)).toBeUndefined();
+  });
+
+  it("give each owner a share of the site-wide list", async () => {
+    const owner = unique("sched");
+    const ref = (index: number) => ({
+      owner,
+      name: `r${index}`,
+      generation: `${owner}-g${index}`,
+    });
+    const schedule = { crons: ["0 6 * * *"], by: owner };
+    for (let index = 0; index < MAX_CI_SCHEDULED_REPOS_PER_OWNER; index++)
+      await catalog.indexCiSchedule(ref(index), schedule);
+    await expect(
+      catalog.indexCiSchedule(ref(MAX_CI_SCHEDULED_REPOS_PER_OWNER), schedule),
+    ).rejects.toThrow(/already has/);
+    // A listed repository may still change its schedules.
+    await catalog.indexCiSchedule(ref(0), {
+      ...schedule,
+      crons: ["0 7 * * *"],
+    });
+    for (let index = 0; index < MAX_CI_SCHEDULED_REPOS_PER_OWNER; index++)
+      await catalog.indexCiSchedule(ref(index), null);
   });
 
   it("do not change the commit's ore/ci status", async () => {

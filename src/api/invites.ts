@@ -22,6 +22,7 @@ import {
   verifyInviteSecret,
   hashInviteSecret,
 } from "../auth/invite";
+import { lineageOf } from "../auth/pat";
 import { isAdminRequest } from "../auth/principal";
 import { createSession, sessionCookie } from "../auth/session";
 import { type GithubAccount } from "../auth/github";
@@ -207,11 +208,34 @@ export async function usableInvite(
     ))
   )
     return null;
-  return inviteOpen(invite.value) ? invite : null;
+  return inviteOpen(invite.value) &&
+    (await inviterStands(context, invite.value))
+    ? invite
+    : null;
 }
 
 function inviteOpen(invite: InviteRecord, now = Date.now()): boolean {
   return invite.used === undefined && Date.parse(invite.expiresAt) > now;
+}
+
+// Whether the site administrator who made an invitation still stands
+// behind it: still an administrator, not suspended, and with no revoke
+// of their tokens since. An invitation can make its holder an admin of
+// any organisation, so it lasts no longer than its maker's authority.
+// The operator's (createdBy null) always stands.
+async function inviterStands(
+  context: ApiContext,
+  invite: InviteRecord,
+): Promise<boolean> {
+  if (invite.createdBy === null) return true;
+  const inviter = await context.catalog.getUser(invite.createdBy);
+  return (
+    inviter !== null &&
+    inviter.siteAdmin &&
+    inviter.suspended === undefined &&
+    (inviter.tokensValidFrom === undefined ||
+      Date.parse(inviter.tokensValidFrom) <= Date.parse(invite.createdAt))
+  );
 }
 
 // POST /api/join/check { token }: whether an invitation can be used, and
@@ -340,6 +364,7 @@ export async function createAccount(
         login: options.github.login,
         linkedAt: new Date().toISOString(),
         patId: pat.record.id,
+        lineageAt: lineageOf(pat.record),
       })
       .catch(() => false);
     if (!linked) context.logger.warn("join.github_taken", { login });
@@ -476,7 +501,12 @@ export async function finishGithubJoin(
   let invite: Versioned<InviteRecord> | null = null;
   if (flow.invite !== undefined) {
     invite = await context.catalog.getInvite(flow.invite);
-    if (invite === null || !inviteOpen(invite.value)) return back("invalid");
+    if (
+      invite === null ||
+      !inviteOpen(invite.value) ||
+      !(await inviterStands(context, invite.value))
+    )
+      return back("invalid");
   } else if (!signupOpen(context.env)) {
     return back("invalid");
   }

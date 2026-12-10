@@ -30,8 +30,11 @@ import { keyIsLive } from "../api/sshkeys";
 
 export const GATEWAY_SCHEME = "OreSSH";
 export const MIN_SECRET_LENGTH = 32;
-// How far a signature's time may stray from the Worker's clock.
-export const SIGNATURE_WINDOW_SECONDS = 300;
+// How far a signature's time may stray from the Worker's clock. The
+// gateway signs each request as it sends it, and the signature does not
+// cover the body, so the window is kept short: a header seen in transit
+// is of use for a minute at most.
+export const SIGNATURE_WINDOW_SECONDS = 60;
 
 export interface SshGatewayConfig {
   readonly secret: string;

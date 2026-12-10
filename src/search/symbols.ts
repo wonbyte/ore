@@ -45,6 +45,11 @@ export const MAX_REFERENCES = 200;
 const MAX_REFERENCES_PER_FILE = 20;
 // Characters kept of a long line.
 const MAX_LINE_CHARS = 300;
+// A line longer than this is never taken for a definition: the shapes are
+// regular expressions over text from the repository, and some of them
+// backtrack in proportion to the square of a crafted line's length. Real
+// definitions fit.
+const MAX_SHAPE_CHARS = 1000;
 
 type Language = "js" | "python" | "go" | "rust" | "other";
 
@@ -189,7 +194,10 @@ export class SymbolCollector {
       for (let index = 0; index < lines.length; index += 1) {
         const line = lines[index] as string;
         if (!this.word.test(line)) continue;
-        const kind = shapes.find(([, pattern]) => pattern.test(line))?.[0];
+        const kind =
+          line.length > MAX_SHAPE_CHARS
+            ? undefined
+            : shapes.find(([, pattern]) => pattern.test(line))?.[0];
         const entry = { path, line: index + 1, text: excerpt(line) };
         if (kind !== undefined) {
           if (this.definitions.length < MAX_DEFINITIONS)

@@ -167,7 +167,7 @@
       "containers": [
         {
           "class_name": "SshGateway",
-          "image": "registry.cloudflare.com/ore-ssh:67b146e87030",
+          "image": "registry.cloudflare.com/ore-ssh:a59ee4cd4b66",
           // One per gateway in the pool: at least SSH_GATEWAY_INSTANCES
           // (ci/test/ssh-image.test.ts checks).
           "max_instances": 4,

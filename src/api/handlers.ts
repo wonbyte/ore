@@ -268,7 +268,10 @@ export function repoView(
     updatedAt: repo.updatedAt,
     lastPushAt: repo.lastPushAt,
     state: repo.state,
-    ...(repo.importSource !== undefined
+    // A fork's import names its source: hidden, as forkedFrom is, from
+    // callers who cannot read the source.
+    ...(repo.importSource !== undefined &&
+    (repo.forkedFrom === undefined || forkedFrom !== null)
       ? {
           import: {
             url: repo.importSource.url,
@@ -556,6 +559,12 @@ export const issueUserToken: ApiHandler = async (context) => {
     const keys = await pruneDeadKeys(context.catalog, login, revokedBefore);
     removedKeys = keys.removed;
     failedKeys = keys.failed;
+    // The address mail goes to may be one an intruder set with a token
+    // just revoked: it goes too, and the user verifies one again.
+    await context.catalog.updateEmailSettings(login, (current) => {
+      const { pending: _pending, ...rest } = current;
+      return { ...rest, address: null, verifiedAt: null };
+    });
   }
 
   const pat = await newPat(context, login, label, scope, expiresAt);

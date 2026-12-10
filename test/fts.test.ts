@@ -42,7 +42,7 @@ async function search(
   q: string,
   token?: string,
   extra = "",
-): Promise<{ scope: string; items: Hit[]; next: number | null }> {
+): Promise<{ scope: string; items: Hit[]; next: string | null }> {
   const response = await call(
     "GET",
     `/api/search?type=issues&q=${encodeURIComponent(q)}${extra}`,
@@ -52,7 +52,7 @@ async function search(
   return (await response.json()) as {
     scope: string;
     items: Hit[];
-    next: number | null;
+    next: string | null;
   };
 }
 
@@ -258,8 +258,9 @@ describe("full-text index", () => {
     expect(rows[0]!.number).toBe(7);
     const first = await search(word, owner.token);
     expect(first.items).toHaveLength(30);
-    expect(first.next).toBe(30);
-    const second = await search(word, owner.token, "&offset=30");
+    // The next page starts from a cursor bound to this search and caller.
+    expect(first.next).toMatch(/^30\.[0-9a-f]{24}$/);
+    const second = await search(word, owner.token, `&offset=${first.next}`);
     expect(second.items).toHaveLength(5);
     expect(second.next).toBeNull();
     expect(
@@ -267,6 +268,19 @@ describe("full-text index", () => {
     ).toBe(35);
     expect(
       (await call("GET", `/api/search?type=issues&q=${word}&offset=x`)).status,
+    ).toBe(422);
+    // An offset of the client's own, or another caller's cursor, is refused:
+    // the rows an offset counts include those the caller may not read.
+    expect(
+      (await call("GET", `/api/search?type=issues&q=${word}&offset=30`)).status,
+    ).toBe(422);
+    expect(
+      (
+        await call(
+          "GET",
+          `/api/search?type=issues&q=${word}&offset=${first.next}`,
+        )
+      ).status,
     ).toBe(422);
   });
 

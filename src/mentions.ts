@@ -206,11 +206,24 @@ export function mentionField(logins: readonly string[]): {
   return logins.length === 0 ? {} : { mentions: logins };
 }
 
-// The mentions in `after` that `before` did not have: an edit notifies
-// only the people it adds.
-export function newMentions(before: string, after: string): string[] {
-  const had = new Set(mentions(before));
-  return mentions(after).filter((login) => !had.has(login));
+// The most logins one text tells of a mention over its whole life.
+export const MAX_MENTIONED = 100;
+
+// An edit's mentions: `added`, those never mentioned in any earlier
+// version of the text (so removing and adding a mention again tells
+// nobody twice), and `mentioned`, the record's list of everyone told,
+// kept on the record. A record from before the list was kept counts the
+// mentions of its current text.
+export function editMentions(
+  current: { readonly body: string; readonly mentioned?: readonly string[] },
+  after: string,
+): { added: string[]; mentioned: string[] } {
+  const had = current.mentioned ?? mentions(current.body);
+  const known = new Set(had);
+  const added = mentions(after)
+    .filter((login) => !known.has(login))
+    .slice(0, Math.max(0, MAX_MENTIONED - had.length));
+  return { added, mentioned: [...had, ...added] };
 }
 
 // The text with mentions linked to their profiles and references to

@@ -39,12 +39,15 @@ jobs:
     # dependency bump runs the new package's install scripts), and the
     # ember runners also run the production deploy, which holds the
     # Cloudflare and catalog tokens. Ember runners are single-use
-    # containers, but keeping unreviewed code off them costs nothing.
+    # containers, but keeping unreviewed code off them costs nothing. The
+    # pull request's author decides, not github.actor: a re-run or a
+    # maintainer's push to Dependabot's branch changes the actor, not
+    # whose code it is.
     runs-on: >-
       ${{
         (github.event_name == 'pull_request' &&
          (github.event.pull_request.head.repo.full_name != github.repository ||
-          github.actor == 'dependabot[bot]'))
+          github.event.pull_request.user.login == 'dependabot[bot]'))
         && 'ubuntu-latest'
         || vars.RUNNER || 'ubuntu-latest'
       }}

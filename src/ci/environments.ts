@@ -33,6 +33,7 @@ import type {
 import {
   environmentOf,
   isPendingDeployment,
+  partyOf,
   MAX_ENVIRONMENT_REFS,
   MAX_ENVIRONMENT_REVIEWERS,
   MAX_WAITING_DEPLOYMENTS,
@@ -294,6 +295,39 @@ export async function review(
 ): Promise<Review> {
   const environments = await catalog.listEnvironments(repo);
   const login = reviewer.toLowerCase();
+  // Whose each login is: an agent counts as its owner, so that neither
+  // approves a run the other started. Looked up beforehand for the group
+  // as it stands; a login missing here (or gone) stands for itself.
+  const parties = new Map<string, string>();
+  const party = (who: string) =>
+    parties.get(who.toLowerCase()) ?? who.toLowerCase();
+  const known = await catalog.listDeployments(repo);
+  const group0 = known.find((entry) => entry.id === id)?.group;
+  const logins = new Set([login]);
+  for (const entry of known)
+    if (entry.group === group0) {
+      logins.add(entry.by.toLowerCase());
+      if (entry.reviewedBy !== undefined)
+        logins.add(entry.reviewedBy.toLowerCase());
+    }
+  await Promise.all(
+    [...logins].map(async (who) => {
+      const user = await catalog.getUser(who);
+      parties.set(who, (user === null ? who : partyOf(user)).toLowerCase());
+    }),
+  );
+  // An approval counts while its reviewer still reviews the environment
+  // and the environment's rule against self-review still lets them.
+  const approvalStands = (entry: DeploymentRecord): boolean => {
+    const environment = environmentOf(environments, entry.environment);
+    const by = entry.reviewedBy?.toLowerCase();
+    return (
+      entry.state === "approved" &&
+      by !== undefined &&
+      environment?.reviewers.includes(by) === true &&
+      !(environment.preventSelfReview === true && party(by) === party(entry.by))
+    );
+  };
   let result: Review | undefined;
   await catalog.updateDeployments(repo, (current) => {
     // Set afresh on each attempt: a retried change sees what the last
@@ -318,14 +352,14 @@ export async function review(
       if (
         environmentOf(environments, target.environment)?.preventSelfReview ===
           true &&
-        target.by.toLowerCase() === login
+        party(target.by) === party(login)
       )
         throw new HttpError(
           "forbidden",
           `the environment ${target.environment} does not let whoever started a run approve it`,
         );
       const deployment: DeploymentRecord =
-        target.state === "approved"
+        target.state === "approved" && approvalStands(target)
           ? target
           : {
               ...target,
@@ -342,13 +376,13 @@ export async function review(
         const entry = decided.find((each) => each.environment === name);
         return (
           entry !== undefined &&
-          (entry.state === "approved" ||
+          (approvalStands(entry) ||
             (entry.state === "waiting" &&
               !needsReview(environmentOf(environments, name))))
         );
       });
       result = { kind: ready ? "ready" : "approved", deployment };
-      return target.state === "approved"
+      return deployment === target
         ? null
         : current.map((entry) => (entry.id === id ? deployment : entry));
     }

@@ -62,8 +62,10 @@ else
   git -C "${stratadb_dir}" fetch --quiet --depth 1 https://github.com/wonbyte/stratadb "${stratadb_ref}"
   git -C "${stratadb_dir}" checkout --quiet FETCH_HEAD
   # stratadb's lock file lags its package.json on main, so `npm ci` refuses
-  # it; a plain install resolves the same versions.
-  (cd "${stratadb_dir}" && npm install --no-audit --no-fund --silent)
+  # it; a plain install resolves the same versions. No package's install
+  # scripts run: this workspace is what CI's later steps (deploy, with its
+  # secrets) restore, and wrangler and workerd need none to start.
+  (cd "${stratadb_dir}" && npm install --ignore-scripts --no-audit --no-fund --silent)
 fi
 [ -f "${stratadb_dir}/wrangler.jsonc" ] || fail "no wrangler.jsonc in ${stratadb_dir}"
 

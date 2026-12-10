@@ -25,6 +25,8 @@ import { startRun } from "./trigger";
 // The most runs one minute starts; the rest of a busy minute's schedules
 // are skipped and logged (ore-ci queues the runs it takes).
 export const MAX_SCHEDULED_RUNS_PER_MINUTE = 25;
+// One owner's share of a minute's runs.
+export const MAX_SCHEDULED_RUNS_PER_OWNER = 5;
 
 // The schedules of `entry` that fire in the minute `at` is in.
 export function dueCrons(entry: CiScheduleEntry, at: Date): string[] {
@@ -49,22 +51,39 @@ export async function runCiSchedules(
 ): Promise<void> {
   const minute = new Date(now);
   minute.setUTCSeconds(0, 0);
-  const due = (await catalog.listCiSchedules())
+  const listed = (await catalog.listCiSchedules())
     .map((entry) => ({ entry, crons: dueCrons(entry, minute) }))
     .filter(({ crons }) => crons.length > 0);
+  // A busy minute starts from a place that moves each minute, so the same
+  // entries do not always come first, and gives each owner a share.
+  const shift =
+    listed.length === 0
+      ? 0
+      : Math.floor(minute.getTime() / 60_000) % listed.length;
+  const due = [...listed.slice(shift), ...listed.slice(0, shift)];
+  const perOwner = new Map<string, number>();
   let started = 0;
   for (const { entry, crons } of due) {
-    if (started >= MAX_SCHEDULED_RUNS_PER_MINUTE) {
+    const owned = perOwner.get(entry.owner) ?? 0;
+    if (
+      started >= MAX_SCHEDULED_RUNS_PER_MINUTE ||
+      owned >= MAX_SCHEDULED_RUNS_PER_OWNER
+    ) {
       logger.warn("ci.schedule_skipped", {
         owner: entry.owner,
         repo: entry.name,
-        reason: "too many runs this minute",
+        reason:
+          started >= MAX_SCHEDULED_RUNS_PER_MINUTE
+            ? "too many runs this minute"
+            : "too many of the owner's runs this minute",
       });
       continue;
     }
     try {
-      if (await runOne(env, catalog, logger, entry, crons, minute))
+      if (await runOne(env, catalog, logger, entry, crons, minute)) {
         started += 1;
+        perOwner.set(entry.owner, owned + 1);
+      }
     } catch (error) {
       logger.error("ci.schedule_failed", {
         owner: entry.owner,

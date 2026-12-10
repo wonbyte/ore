@@ -215,14 +215,22 @@ describe("mentions", () => {
       owner: org,
       visibility: "public",
     });
+    // Nor is it for someone outside the organisation.
+    const outsider = await call("POST", `/api/repos/${org}/${name}/issues`, {
+      token: other.token,
+      body: { title: "Ping", body: `cc @${org}/core` },
+    });
+    expect(outsider.status).toBe(201);
     const opened = await call("POST", `/api/repos/${org}/${name}/issues`, {
       token: admin.token,
       body: { title: "Help", body: `cc @${org}/core and @${elsewhere}/core` },
     });
     expect(opened.status).toBe(201);
+    const { number } = (await opened.json()) as { number: number };
     await deliver(org, name);
     const box = await inboxWhen(member, (b) => b.notifications.length > 0);
-    expect(box.notifications[0]).toMatchObject({ reason: "mention" });
+    expect(box.notifications).toHaveLength(1);
+    expect(box.notifications[0]).toMatchObject({ reason: "mention", number });
     expect((await inbox(other)).notifications).toEqual([]);
   });
 

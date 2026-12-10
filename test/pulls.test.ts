@@ -461,6 +461,10 @@ describe("pull requests", () => {
     const squashed = await readCommit(repo, oid);
     expect(squashed?.parents).toEqual([base]);
     expect(squashed?.author.name).toBe(repo.writer.login);
+    // Another person's account email never goes into the history.
+    expect(squashed?.author.email).toMatch(
+      new RegExp(`^${repo.writer.login}@users\\.noreply\\.`),
+    );
     expect(squashed?.committer.name).toBe(repo.owner.login);
     expect(squashed?.message).toBe(
       "Steps (#1)\n\nTwo steps.\n\n* first step\n* second step",
@@ -651,10 +655,21 @@ describe("pull requests", () => {
     });
     expect(reopened.body).toMatchObject({ state: "open", title: "T2" });
     expect(reopened.body["closedAt"]).toBeUndefined();
+    // An approval given against main does not follow it to release.
+    expect(
+      (
+        await api("POST", repo, "/pulls/1/reviews", repo.owner, {
+          verdict: "approve",
+        })
+      ).status,
+    ).toBe(201);
     const retargeted = await api("PATCH", repo, "/pulls/1", repo.writer, {
       base: "release",
     });
     expect(retargeted.body).toMatchObject({ base: "release", behindBy: 1 });
+    expect(
+      (await api("GET", repo, "/pulls/1/reviews", repo.reader)).body,
+    ).toMatchObject({ reviews: [{ verdict: "approve", dismissed: true }] });
     expect(
       (await api("PATCH", repo, "/pulls/1", repo.writer, { base: "topic" }))
         .status,
@@ -1201,6 +1216,12 @@ describe("pull request reviews", () => {
       verdict: "approve",
     });
     expect(owner.status).toBe(403);
+    // Another agent of the same owner is the same party.
+    const sibling = await agentFor(repo);
+    const twin = await api("POST", repo, "/pulls/2/reviews", sibling, {
+      verdict: "approve",
+    });
+    expect(twin.status).toBe(403);
     // Anyone else may.
     const other = await api("POST", repo, "/pulls/2/reviews", repo.writer, {
       verdict: "approve",

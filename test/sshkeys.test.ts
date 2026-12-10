@@ -2,7 +2,9 @@
 // it printed for them), and the /api/user/keys API and settings forms.
 
 import { describe, expect, it } from "vitest";
+import { keyIsLive } from "../src/api/sshkeys";
 import { parseSshPublicKey } from "../src/auth/sshkey";
+import type { SshKeyRecord, UserRecord } from "../src/catalog/model";
 import { BASE, call, createUser, type TestUser } from "./helpers/api";
 
 // Made with ssh-keygen 9 for these tests; `ssh-keygen -lf` printed the
@@ -196,6 +198,22 @@ describe("SSH keys API", () => {
     ).toBe(403);
     expect((await api("GET", "", write)).status).toBe(200);
     expect((await call("GET", "/api/user/keys")).status).toBe(401);
+  });
+
+  it("end when the token that added them expires", () => {
+    const user = { login: "u", siteAdmin: false } as UserRecord;
+    const key = {
+      createdAt: "2026-01-01T00:00:00.000Z",
+      expiresAt: "2026-02-01T00:00:00.000Z",
+    } as SshKeyRecord;
+    expect(keyIsLive(key, user, Date.parse("2026-01-15T00:00:00Z"))).toBe(true);
+    expect(keyIsLive(key, user, Date.parse("2026-02-02T00:00:00Z"))).toBe(
+      false,
+    );
+    const { expiresAt: _gone, ...lasting } = key;
+    expect(keyIsLive(lasting, user, Date.parse("2030-01-01T00:00:00Z"))).toBe(
+      true,
+    );
   });
 
   it("ends keys added before a revoke-all, freeing them", async () => {

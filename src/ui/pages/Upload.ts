@@ -70,7 +70,9 @@ export const UploadPage = Html.component({
           .class("write upload")
           .attrs({
             method: "post",
-            action: `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/upload`,
+            // The page's own address: a sign-in that the post needs comes
+            // back here without the body being read.
+            action: here,
             enctype: "multipart/form-data",
           })
           .children(

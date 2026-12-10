@@ -46,6 +46,7 @@ import {
   type EnvironmentConfig,
   type EnvironmentIndex,
   environmentOf,
+  ownEntries,
   isPendingDeployment,
   type GithubLink,
   type InviteRecord,
@@ -111,6 +112,7 @@ import {
   MAX_DEPENDENCY_SCANNED_REPOS,
   type GithubImportJob,
   MAX_GITHUB_IMPORTS,
+  MAX_GITHUB_IMPORTS_PER_OWNER,
   type ExploreEntry,
   EXPLORE_REFRESH_MS,
   MAX_EXPLORE_ENTRIES,
@@ -121,7 +123,11 @@ import {
   type UserRecord,
   MAX_PASSKEYS_PER_USER,
   MAX_AUTO_MERGES,
+  CI_ACTIVE_TTL_MS,
+  type CiActiveEntry,
+  MAX_ACTIVE_CI_RUNS_PER_OWNER,
   MAX_CI_SCHEDULED_REPOS,
+  MAX_CI_SCHEDULED_REPOS_PER_OWNER,
   MAX_NOTIFICATIONS,
   MAX_WORK_ITEMS,
   MAX_THREAD_SUBSCRIBERS,
@@ -1203,8 +1209,8 @@ export class Catalog {
   }
 
   async getMembers(org: string): Promise<OrgMembers> {
-    return (
-      parse<OrgMembers>(await this.#db.get(keys.orgMembers(org)))?.value ?? {}
+    return ownEntries(
+      parse<OrgMembers>(await this.#db.get(keys.orgMembers(org)))?.value ?? {},
     );
   }
 
@@ -1580,7 +1586,9 @@ export class Catalog {
     repo: RepoRef,
   ): Promise<{ readonly [teamId: string]: CollaboratorRole }> {
     const record = parse<RepoTeams>(await this.#db.get(keys.repoTeams(repo)));
-    return record?.value.org === repo.owner ? record.value.grants : {};
+    return ownEntries(
+      record?.value.org === repo.owner ? record.value.grants : {},
+    );
   }
 
   async setRepoTeam(
@@ -1914,6 +1922,9 @@ export class Catalog {
       if (!kept) {
         await this.updateRepo(repo, (current) => {
           if (current.generation !== repo.generation) return current;
+          // Only this move's own write is undone.
+          if (current.owner !== moved.owner || current.name !== moved.name)
+            return current;
           const { home: _home, ...rest } = current;
           const back = `${before.owner}/${before.name}` === home;
           return {
@@ -1952,6 +1963,13 @@ export class Catalog {
         throw new HttpError(
           "conflict",
           "only an active repository can be moved",
+        );
+      // Moved by someone else since the caller read it: their checks
+      // (who may own it) were for the record as it was.
+      if (current.owner !== repo.owner || current.name !== repo.name)
+        throw new HttpError(
+          "conflict",
+          "the repository was renamed or transferred meanwhile; try again",
         );
       const { home: _home, ...rest } = current;
       return { ...rest, owner, name, ...(atHome ? {} : { home }) };
@@ -2047,9 +2065,9 @@ export class Catalog {
   }
 
   async getCollaborators(repo: RepoRef): Promise<Collaborators> {
-    return (
+    return ownEntries(
       parse<Collaborators>(await this.#db.get(keys.repoCollaborators(repo)))
-        ?.value ?? {}
+        ?.value ?? {},
     );
   }
 
@@ -3876,6 +3894,47 @@ export class Catalog {
   // removes it). Adding past the limit, or past what the one value holds,
   // is refused (HttpError "unprocessable"); startRun records it in the
   // repository's run history.
+  // The runs `owner`'s repositories started that may still be going,
+  // without those past CI_ACTIVE_TTL_MS.
+  async getCiActive(owner: string, now: number): Promise<CiActiveEntry[]> {
+    const current = parse<CiActiveEntry[]>(
+      await this.#db.get(keys.userCiActive(owner)),
+    );
+    return (current?.value ?? []).filter(
+      (entry) => entry.at > now - CI_ACTIVE_TTL_MS,
+    );
+  }
+
+  // Adds `added` to the owner's list and takes out the runs in `done`
+  // (finished) and those past CI_ACTIVE_TTL_MS.
+  async updateCiActive(
+    owner: string,
+    now: number,
+    change: {
+      readonly added?: CiActiveEntry;
+      readonly done?: readonly string[];
+    },
+  ): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const key = keys.userCiActive(owner);
+      const current = parse<CiActiveEntry[]>(await this.#db.get(key));
+      const done = new Set(change.done ?? []);
+      const kept = (current?.value ?? []).filter(
+        (entry) =>
+          entry.at > now - CI_ACTIVE_TTL_MS &&
+          !done.has(entry.id) &&
+          entry.id !== change.added?.id,
+      );
+      const next = change.added === undefined ? kept : [...kept, change.added];
+      // A bound on the value, whatever the races: the oldest go first.
+      await this.#db.put(
+        key,
+        JSON.stringify(next.slice(-4 * MAX_ACTIVE_CI_RUNS_PER_OWNER)),
+        writeOptions(current),
+      );
+    });
+  }
+
   async indexCiSchedule(
     repo: RepoRef,
     schedule: { readonly crons: readonly string[]; readonly by: string } | null,
@@ -3909,6 +3968,15 @@ export class Catalog {
         throw new HttpError(
           "unprocessable",
           `${MAX_CI_SCHEDULED_REPOS} repositories already have CI schedules on this site`,
+        );
+      if (
+        existing === undefined &&
+        others.filter((other) => other.owner === repo.owner).length >=
+          MAX_CI_SCHEDULED_REPOS_PER_OWNER
+      )
+        throw new HttpError(
+          "unprocessable",
+          `${repo.owner} already has ${MAX_CI_SCHEDULED_REPOS_PER_OWNER} repositories with CI schedules`,
         );
       const next = JSON.stringify([...others, entry]);
       if (byteLength(next) > MAX_VALUE_BYTES)
@@ -4081,6 +4149,14 @@ export class Catalog {
         throw new HttpError(
           "unprocessable",
           `${MAX_GITHUB_IMPORTS} GitHub imports are already running on this site; try again later`,
+        );
+      if (
+        others.filter((entry) => entry.owner === repo.owner).length >=
+        MAX_GITHUB_IMPORTS_PER_OWNER
+      )
+        throw new HttpError(
+          "unprocessable",
+          `${repo.owner} already has ${MAX_GITHUB_IMPORTS_PER_OWNER} GitHub imports running; try again once one finishes`,
         );
       const entry: GithubImportEntry = {
         owner: repo.owner,
@@ -4343,8 +4419,8 @@ export class Catalog {
   // a pull request, under the id the import gave it. The issue's activity
   // time stays GitHub's. "exists" when an earlier attempt added it, "full"
   // past the comment or thread limit, "missing" when the number holds
-  // neither, "refused" for an issue moved, or being moved, to another
-  // repository.
+  // neither, "refused" for a record ore made itself (not copied from
+  // GitHub) and for an issue moved, or being moved, to another repository.
   async importComment(
     repo: RepoRef,
     number: number,
@@ -4377,6 +4453,9 @@ export class Catalog {
         const meta = live(rawMeta);
         const pull = parse<PullRequestRecord>(rawPull);
         if (pull === null) return "missing";
+        // Comments from GitHub go only on records copied from GitHub: a
+        // number ore gave its own pull request is not GitHub's.
+        if (pull.value.importedFrom === undefined) return "refused";
         const index = parse<ThreadIndex>(rawThreads);
         const entries = index?.value ?? [];
         if (entries.some((entry) => entry.id === comment.value.id))
@@ -4417,6 +4496,7 @@ export class Catalog {
       const meta = live(rawMeta);
       const issue = parse<IssueRecord>(rawIssue);
       if (issue === null) return "missing";
+      if (issue.value.importedFrom === undefined) return "refused";
       const index = parse<string[]>(rawIndex);
       const ids = index?.value ?? [];
       if (ids.includes(comment.value.id)) return "exists";
@@ -4929,15 +5009,35 @@ export class Catalog {
     );
   }
 
-  async addRepoPackage(repo: RepoRef, name: string): Promise<void> {
+  // Links `name` to the repository. With `max`, refused (unprocessable)
+  // when the list already holds that many other names, counted in the
+  // same versioned write, so parallel first publishes cannot all fit;
+  // `drop` names the caller found linked elsewhere since, which leave the
+  // list and take no room.
+  async addRepoPackage(
+    repo: RepoRef,
+    name: string,
+    limit?: { readonly max: number; readonly drop: ReadonlySet<string> },
+  ): Promise<void> {
     await withRetry(RETRIES, async () => {
       const key = keys.repoPackages(repo);
       const current = parse<string[]>(await this.#db.get(key));
-      const list = current?.value ?? [];
-      if (list.includes(name)) return;
+      const list = (current?.value ?? []).filter(
+        (entry) => entry === name || limit?.drop.has(entry) !== true,
+      );
+      if (list.includes(name) && list.length === current?.value.length) return;
+      if (
+        limit !== undefined &&
+        !list.includes(name) &&
+        list.length >= limit.max
+      )
+        throw new HttpError(
+          "unprocessable",
+          `a repository may have at most ${limit.max} packages`,
+        );
       await this.#db.put(
         key,
-        JSON.stringify([...list, name].sort()),
+        JSON.stringify([...new Set([...list, name])].sort()),
         writeOptions(current),
       );
     });

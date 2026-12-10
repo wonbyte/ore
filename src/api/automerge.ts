@@ -17,7 +17,8 @@
 // (src/api/queue.ts) instead of a merge: the pull request lands once its
 // test on top of the branch passes.
 
-import type { Principal } from "../auth/principal";
+import { tokenLives, type Principal } from "../auth/principal";
+import { lineageOf } from "../auth/pat";
 import type { Catalog } from "../catalog/catalog";
 import type {
   AutoMerge,
@@ -107,6 +108,16 @@ export const enableAutoMerge: ApiHandler = async (context) => {
     method: method as MergeMethod,
     head: tips.head,
     ...(principal?.pat.scope === "admin" ? { scope: "admin" as const } : {}),
+    ...(principal === null
+      ? {}
+      : {
+          lineageAt: lineageOf(principal.pat),
+          ...(principal.pat.id.startsWith("session-")
+            ? principal.pat.expiresAt === null
+              ? {}
+              : { expiresAt: principal.pat.expiresAt }
+            : { patId: principal.pat.id }),
+        }),
     ...(deleteHead === true ? { deleteHeadBranch: true as const } : {}),
   };
   // The list first: an entry without a waiting pull request is pruned by
@@ -256,7 +267,7 @@ function standIn(user: UserRecord, autoMerge: AutoMerge): PatRecord {
     hash: "",
     createdAt: autoMerge.at,
     expiresAt: null,
-    lineageAt: autoMerge.at,
+    lineageAt: autoMerge.lineageAt ?? autoMerge.at,
   };
 }
 
@@ -336,11 +347,22 @@ export async function attempt(
   };
   const user = await catalog.getUser(autoMerge.by);
   if (user === null) return end("the writer who asked is gone", 403);
+  if (user.suspended !== undefined)
+    return end("the writer who asked is suspended", 403);
   if (
     user.tokensValidFrom !== undefined &&
-    Date.parse(autoMerge.at) < Date.parse(user.tokensValidFrom)
+    Date.parse(autoMerge.lineageAt ?? autoMerge.at) <
+      Date.parse(user.tokensValidFrom)
   )
     return end("the writer who asked revoked their tokens since", 403);
+  // It lasts no longer than the token that asked for it.
+  if (
+    (autoMerge.patId !== undefined &&
+      !(await tokenLives(catalog, autoMerge.patId, user, new Date()))) ||
+    (autoMerge.expiresAt !== undefined &&
+      Date.parse(autoMerge.expiresAt) <= Date.now())
+  )
+    return end("the token that asked for it was deleted or expired", 403);
   const principal: Principal = { user, pat: standIn(user, autoMerge) };
   const url = new URL(
     `https://ore.internal/api/repos/${repo.owner}/${repo.name}/pulls/${pull.number}/merge`,

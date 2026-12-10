@@ -26,10 +26,16 @@ import {
   type ApiHandler,
 } from "./handlers";
 
-// Whether a key still counts: added since the user's last revoke-all.
-export function keyIsLive(key: SshKeyRecord, user: UserRecord): boolean {
+// Whether a key still counts: added since the user's last revoke-all,
+// and the token that added it has not expired.
+export function keyIsLive(
+  key: SshKeyRecord,
+  user: UserRecord,
+  now = Date.now(),
+): boolean {
   return (
     user.suspended === undefined &&
+    (key.expiresAt === undefined || Date.parse(key.expiresAt) > now) &&
     (user.tokensValidFrom === undefined ||
       Date.parse(keyLineage(key)) >= Date.parse(user.tokensValidFrom))
   );
@@ -76,6 +82,7 @@ function keyView(key: SshKeyRecord) {
     fingerprint: key.fingerprint,
     key: `${key.type} ${key.key}`,
     createdAt: key.createdAt,
+    expiresAt: key.expiresAt ?? null,
   };
 }
 
@@ -132,6 +139,9 @@ export const addSshKey: ApiHandler = async (context) => {
     digest: parsed.key.digest,
     createdAt: new Date().toISOString(),
     lineageAt: lineageOf(principal.pat),
+    ...(principal.pat.expiresAt === null
+      ? {}
+      : { expiresAt: principal.pat.expiresAt }),
   };
   const outcome = await context.catalog.addSshKey(principal.user.login, record);
   if (outcome === "taken")

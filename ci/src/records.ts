@@ -8,6 +8,7 @@
 // which step failed, how long each took and what it printed.
 
 import {
+  MAX_CI_OUTPUT_BYTES,
   MAX_CI_REPORT_BYTES,
   type CiStepRecord,
   type CiStepStatus,
@@ -182,7 +183,12 @@ export async function recordStepEnd(
   // step without its pin.
   if (status === "passed") {
     const head = await bucket.head(outputKey(runId, step));
-    if (head !== null && head.uploaded.toISOString() >= record.startedAt)
+    // No larger than the step may pack: the upload URL takes any size.
+    if (
+      head !== null &&
+      head.uploaded.toISOString() >= record.startedAt &&
+      head.size <= MAX_CI_OUTPUT_BYTES
+    )
       await bucket.put(
         outputPinKey(runId, step),
         JSON.stringify({ etag: head.etag, startedAt: record.startedAt }),

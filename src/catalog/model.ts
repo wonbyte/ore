@@ -382,6 +382,9 @@ export interface CiRunRecord {
   // id of its deployments' group. Replaced by the started run, or by an
   // error when a reviewer rejects it.
   readonly waiting?: string;
+  // Started with sealed secrets: ore-ci would replay them as they were
+  // then, so a re-run starts a new run, which seals them afresh.
+  readonly sealed?: true;
   readonly error?: string;
 }
 
@@ -507,6 +510,13 @@ export interface AutoMerge {
   // The asking token's scope, when it could do what a write token cannot
   // (merge into a branch only admins may push to).
   readonly scope?: "admin";
+  // The asking token: its lineage (a revoke-all ends auto-merge exactly
+  // when it ends the token, even for a request that raced it) and, for a
+  // stored token, its id, so that deleting or expiring it ends auto-merge
+  // too; a session's stand-in gives its end instead.
+  readonly lineageAt?: string;
+  readonly patId?: string;
+  readonly expiresAt?: string;
   readonly deleteHeadBranch?: true;
   // On a branch with a merge queue (src/api/queue.ts): when it joined the
   // line, once nothing blocked it, and, first in line, the merge commit
@@ -578,6 +588,22 @@ export interface CiScheduleEntry {
 // reads them all, from one catalog value (64 KiB; an entry with five long
 // schedules takes about 250 bytes).
 export const MAX_CI_SCHEDULED_REPOS = 200;
+// The most CI runs one owner's repositories may have queued or running
+// at once: ore-ci runs every tenant's runs in one small pool, so one
+// owner's long pipelines would otherwise hold it all.
+export const MAX_ACTIVE_CI_RUNS_PER_OWNER = 8;
+
+// A run an owner's repository started; an entry older than the longest a
+// run can take (MAX_CI_STEPS steps of MAX_CI_TIMEOUT_MINUTES, waiting
+// aside) no longer counts.
+export interface CiActiveEntry {
+  readonly id: string;
+  readonly at: number;
+}
+export const CI_ACTIVE_TTL_MS = 2 * 24 * 60 * 60 * 1000;
+
+// One owner's share of that list, so that one account cannot fill it.
+export const MAX_CI_SCHEDULED_REPOS_PER_OWNER = 10;
 
 // A pull request: a request to bring the head branch's commits into the
 // base branch, both in the same repository. The branches' commits are
@@ -586,6 +612,8 @@ export interface PullRequestRecord {
   readonly number: number;
   readonly title: string;
   readonly body: string;
+  // Everyone its edits have told of a mention (src/mentions.ts).
+  readonly mentioned?: readonly string[];
   readonly state: PullRequestState;
   readonly author: string;
   // Branch names, without refs/heads/.
@@ -746,6 +774,8 @@ export interface GithubImportEntry {
 }
 
 export const MAX_GITHUB_IMPORTS = 20;
+// One owner's share of those, so that one account cannot take them all.
+export const MAX_GITHUB_IMPORTS_PER_OWNER = 3;
 
 // Known vulnerabilities in a repository's npm dependencies, from its
 // package-lock.json on the default branch and the OSV database
@@ -821,6 +851,8 @@ export interface IssueRecord {
   readonly number: number;
   readonly title: string;
   readonly body: string;
+  // Everyone its edits have told of a mention (src/mentions.ts).
+  readonly mentioned?: readonly string[];
   readonly state: IssueState;
   readonly author: string;
   // Label ids: a label deleted and made again under the same name gets a
@@ -1080,6 +1112,8 @@ export interface DiscussionRecord {
   readonly locked?: ConversationLock;
   // When the title or text was last edited.
   readonly editedAt?: string;
+  // Everyone its edits have told of a mention (src/mentions.ts).
+  readonly mentioned?: readonly string[];
 }
 
 // A comment in its discussion's index, oldest first: enough to page by
@@ -1144,6 +1178,8 @@ export interface IssueCommentRecord {
   readonly updatedAt?: string;
   readonly reactions?: Reactions;
   readonly importedFrom?: ImportedFrom;
+  // Everyone its edits have told of a mention (src/mentions.ts).
+  readonly mentioned?: readonly string[];
 }
 
 // A label a repository's issues can carry. Names are unique ignoring
@@ -1212,6 +1248,9 @@ export interface SshKeyRecord {
   // revoke-all ends the key exactly when it ends that token, even for an
   // add that raced the revoke.
   readonly lineageAt?: string;
+  // When the token that added it expires, if it does: the key ends then
+  // too, so a short-lived token cannot leave lasting git access behind.
+  readonly expiresAt?: string;
 }
 
 // Who holds a key: a user (`login`), or, for a deploy key, a repository
@@ -1290,7 +1329,13 @@ export interface PasskeySet {
   readonly required?: boolean;
   readonly totp?: TotpRecord;
   readonly recovery?: RecoveryCodes;
-  readonly failures?: { readonly count: number; readonly since: string };
+  // Wrong codes in the current window; `strikes` counts the windows in a
+  // row that ended paused, each doubling the next pause (src/api/totp.ts).
+  readonly failures?: {
+    readonly count: number;
+    readonly since: string;
+    readonly strikes?: number;
+  };
 }
 
 export interface PasskeyClaim {
@@ -1347,6 +1392,9 @@ export interface GithubLink {
   // writes only while that token lives (src/auth/principal.ts); absent on
   // links made before the field existed, which read only.
   readonly patId?: string;
+  // The lineage of that token (PatRecord.lineageAt): a revoke-all ends the
+  // link exactly when it ends the token, even for a link that raced it.
+  readonly lineageAt?: string;
 }
 
 // Names the web UI uses for its own pages, which no user or organisation
@@ -1452,6 +1500,8 @@ export interface CommentRecord {
   readonly body: string;
   readonly at: string;
   readonly editedAt?: string;
+  // Everyone its edits have told of a mention (src/mentions.ts).
+  readonly mentioned?: readonly string[];
 }
 
 // A thread: a finding of a review or a comment on its own, on a line of
@@ -2045,6 +2095,9 @@ export const keys = {
     `{ore:user:${login}}:starred:${generation}`,
   autoMerges: () => "{ore:auto-merge}:pending",
   ciSchedules: () => "{ore:ci-schedule}:repos",
+  // The CI runs an owner's repositories started that may still be queued
+  // or running: CiActiveEntry[].
+  userCiActive: (login: string) => `{ore:user:${login}}:ci-active`,
   githubImports: () => "{ore:github-import}:repos",
   dependencyScans: () => "{ore:dependency-scan}:repos",
   repoDependencyScan: (repo: RepoRef) =>
@@ -2184,10 +2237,39 @@ export function isValidName(value: unknown): value is string {
   );
 }
 
+// The party a user acts for: an agent acts for its owner, a person for
+// themself. Two users of one party never review or approve each other's
+// work: an agent and its owner, and two agents of one owner.
+export function partyOf(user: {
+  readonly login: string;
+  readonly kind?: "agent";
+  readonly owner?: string;
+}): string {
+  return user.kind === "agent" && user.owner !== undefined
+    ? user.owner
+    : user.login;
+}
+
 // Logins are owner names in lower case, so that "Greg" and "greg" cannot be
-// two different users.
+// two different users. A login is also a key of plain JSON objects
+// (collaborators, members), so the names Object.prototype holds
+// ("constructor" is the one a lower-case login can spell) are refused: a
+// lookup would find the inherited property, not a missing entry.
 export function isValidLogin(value: unknown): value is string {
-  return isValidName(value) && value === value.toLowerCase();
+  return (
+    isValidName(value) &&
+    value === value.toLowerCase() &&
+    !(value in Object.prototype)
+  );
+}
+
+// A record keyed by login or id, read from JSON, as an object with no
+// prototype: a lookup of "constructor" or "toString" finds nothing rather
+// than an Object.prototype property, whatever the stored keys are.
+export function ownEntries<T>(value: { readonly [key: string]: T }): {
+  readonly [key: string]: T;
+} {
+  return Object.assign(Object.create(null) as { [key: string]: T }, value);
 }
 
 export function artifactsRepoName(owner: string, name: string): string {

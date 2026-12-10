@@ -239,10 +239,21 @@ export async function notifyThreads(
             ? [author.owner]
             : []),
         ]);
+        // Only a member of the organisation (or an agent of one) may
+        // call on its teams: anyone else who can comment would reach up
+        // to a whole team's inboxes.
+        const actor = await catalog.getUser(event.by);
+        const members =
+          mentionedTeams.length > 0 ? await catalog.getMembers(repo.owner) : {};
+        const member =
+          members[event.by] !== undefined ||
+          (actor?.kind === "agent" &&
+            actor.owner !== undefined &&
+            members[actor.owner] !== undefined);
         for (const login of await teamRecipients(
           catalog,
           repo.owner,
-          mentionedTeams.flatMap((name) => {
+          (member ? mentionedTeams : []).flatMap((name) => {
             const [org, slug] = name.split("/") as [string, string];
             return org === repo.owner ? [slug] : [];
           }),
@@ -425,8 +436,13 @@ async function sendMail(
   await Promise.all(
     outbox.map(async ({ login, sources }) => {
       try {
-        const settings = await catalog.getEmailSettings(login);
+        const [settings, user] = await Promise.all([
+          catalog.getEmailSettings(login),
+          catalog.getUser(login),
+        ]);
         if (settings.address === null || settings.notify === "off") return;
+        // A suspended account gets no mail: it would carry private text.
+        if (user === null || user.suspended !== undefined) return;
         for (const source of sources)
           if (settings.notify === "all" || source.entry.reason !== "watching")
             jobs.push({ to: settings.address, source });

@@ -393,6 +393,36 @@ describe("auto-merge", () => {
     pull = await view(second.owner, second.repo, second.number);
     expect(pull.state).toBe("open");
     expect(pull.autoMerge).toBeUndefined();
+
+    // So does deleting the token that asked: it lasts no longer.
+    const third = await fixture();
+    const minted = await call("POST", "/api/user/tokens", {
+      token: third.author.token,
+      body: { label: "merge", scope: "write" },
+    });
+    expect(minted.status).toBe(201);
+    const short = (await minted.json()) as { token: string; id: string };
+    expect(
+      (
+        await enable(
+          { login: third.author.login, token: short.token },
+          third.repo,
+          third.number,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await call("DELETE", `/api/user/tokens/${short.id}`, {
+          token: third.author.token,
+        })
+      ).status,
+    ).toBe(204);
+    await approve(third.reviewer, third.repo, third.number);
+    await sweep();
+    pull = await view(third.owner, third.repo, third.number);
+    expect(pull.state).toBe("open");
+    expect(pull.autoMerge).toBeUndefined();
   });
 
   it("rotates the entries tried behind the rest", async () => {

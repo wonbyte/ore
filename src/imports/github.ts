@@ -55,6 +55,7 @@
 import { open, seal } from "../ci/sealed";
 import type { Catalog } from "../catalog/catalog";
 import { reconcileImport } from "../catalog/imports";
+import { roleAtLeast } from "../git/policy";
 import {
   GITHUB_IMPORT_PHASES,
   MAX_COMMENT_BYTES,
@@ -534,7 +535,15 @@ export async function runGithubImports(
 ): Promise<void> {
   const budget = { left: TICK_BUDGET };
   let worked = 0;
-  for (const entry of await catalog.listGithubImports()) {
+  // A minute's budget fits about one page, so the list is read from a
+  // place that moves each minute: the oldest import does not take every
+  // minute while later ones wait.
+  const listed = await catalog.listGithubImports();
+  const shift =
+    listed.length === 0
+      ? 0
+      : Math.floor(now.getTime() / 60_000) % listed.length;
+  for (const entry of [...listed.slice(shift), ...listed.slice(0, shift)]) {
     if (worked >= IMPORTS_PER_TICK || budget.left < PAGE_COST) break;
     budget.left -= 2;
     try {
@@ -627,7 +636,29 @@ async function runOne(
     );
     return false;
   }
-  const kind = (await catalog.getUser(start.by))?.kind ?? "human";
+  // The import writes as its starter, so it goes on only while they
+  // could still start it: an admin of the repository, not suspended, and
+  // with no revoke of their tokens since it started. A starter who lost
+  // admin, or was removed, ends it.
+  const starter = await catalog.getUser(start.by);
+  if (
+    starter === null ||
+    starter.suspended !== undefined ||
+    (starter.tokensValidFrom !== undefined &&
+      Date.parse(starter.tokensValidFrom) > Date.parse(start.startedAt)) ||
+    !roleAtLeast(await catalog.resolveRole(repo, starter), "admin")
+  ) {
+    await finish(
+      catalog,
+      repo,
+      start,
+      start.counts,
+      "failed",
+      "the user who started the import is no longer an admin of the repository",
+    );
+    return false;
+  }
+  const kind = starter.kind ?? "human";
   let job = start;
   while (budget.left >= PAGE_COST) {
     const run: Run = {

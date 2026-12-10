@@ -153,7 +153,7 @@ async function anySessionPrincipal(
 }
 
 // Whether one of the user's tokens is live: theirs, unexpired, unrevoked.
-async function tokenLives(
+export async function tokenLives(
   catalog: Catalog,
   patId: string,
   user: UserRecord,
@@ -182,7 +182,8 @@ export function isGithubLinkUsable(
 ): boolean {
   return (
     user.tokensValidFrom === undefined ||
-    Date.parse(link.linkedAt) >= Date.parse(user.tokensValidFrom)
+    Date.parse(link.lineageAt ?? link.linkedAt) >=
+      Date.parse(user.tokensValidFrom)
   );
 }
 

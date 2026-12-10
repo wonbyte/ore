@@ -128,7 +128,7 @@ describe("releases", () => {
   });
 
   it("keep drafts to writers until published", async () => {
-    const { writer, reader, repo } = await setup();
+    const { writer, reader, repo, commit } = await setup();
     const draft = (await (
       await call("POST", `/api/repos/${repo}/releases`, {
         token: writer.token,
@@ -136,8 +136,9 @@ describe("releases", () => {
       })
     ).json()) as ReleaseView;
     expect(draft.publishedAt).toBeNull();
-    // A draft makes no tag that readers would see.
-    expect(draft).toMatchObject({ target: "main" });
+    // A draft makes no tag that readers would see, and keeps the commit
+    // its target named, not the branch name a writer could move.
+    expect(draft).toMatchObject({ target: commit });
     const tag = () =>
       call("GET", `/api/repos/${repo}/tags/v2`, { token: writer.token }).then(
         (r) => r.status,

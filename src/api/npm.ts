@@ -397,6 +397,10 @@ export const publish: ApiHandler = async (context) => {
   // The link a new one replaces: its repository was deleted or left the
   // scope owner, and the package starts over (its versions with it).
   let replacing: string | undefined;
+  // For a first publish: the room left for packages, checked again as the
+  // name is added to the repository's list.
+  let limit:
+    { readonly max: number; readonly drop: ReadonlySet<string> } | undefined;
   if (
     existing !== null &&
     (await linkedRepo(context, existing, pkg.scope)) !== null
@@ -410,7 +414,9 @@ export const publish: ApiHandler = async (context) => {
       );
   } else {
     replacing = existing?.repo.generation;
-    repo = await firstLink(context, pkg, manifest);
+    const linked = await firstLink(context, pkg, manifest);
+    repo = linked.repo;
+    limit = { max: MAX_REPO_PACKAGES, drop: linked.gone };
   }
 
   const { readme: rawReadme, dist: _dist, ...rest } = manifest;
@@ -451,7 +457,7 @@ export const publish: ApiHandler = async (context) => {
       id,
       stored,
     );
-    await context.catalog.addRepoPackage(repo, pkg.full);
+    await context.catalog.addRepoPackage(repo, pkg.full, limit);
     await context.catalog.updateNpmPackage(pkg.scope, pkg.name, (current) => {
       // Started over only from nothing, or from the link found gone above:
       // a package another publish linked meanwhile is theirs.
@@ -542,7 +548,7 @@ async function firstLink(
   context: ApiContext,
   pkg: PackageName,
   manifest: Record<string, unknown>,
-): Promise<RepoRecord> {
+): Promise<{ repo: RepoRecord; gone: ReadonlySet<string> }> {
   const named = linkedRepoName(context, pkg, manifest);
   const owner = await context.catalog.getOwner(pkg.scope);
   if (owner === null)
@@ -567,15 +573,19 @@ async function firstLink(
       return context.catalog.getNpmPackage(scope, name);
     }),
   );
-  if (
-    records.filter((record) => record?.repo.generation === repo.generation)
-      .length >= MAX_REPO_PACKAGES
-  )
+  const gone = new Set(
+    names.filter(
+      (_full, index) => records[index]?.repo.generation !== repo.generation,
+    ),
+  );
+  if (names.length - gone.size >= MAX_REPO_PACKAGES)
     throw new HttpError(
       "unprocessable",
       `a repository may have at most ${MAX_REPO_PACKAGES} packages`,
     );
-  return repo;
+  // Checked again when the name is added (addRepoPackage), in the same
+  // write as the list: parallel first publishes cannot all pass.
+  return { repo, gone };
 }
 
 // GET /api/npm/-/package/:package/dist-tags
