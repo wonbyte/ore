@@ -535,7 +535,15 @@ export async function runGithubImports(
 ): Promise<void> {
   const budget = { left: TICK_BUDGET };
   let worked = 0;
-  for (const entry of await catalog.listGithubImports()) {
+  // A minute's budget fits about one page, so the list is read from a
+  // place that moves each minute: the oldest import does not take every
+  // minute while later ones wait.
+  const listed = await catalog.listGithubImports();
+  const shift =
+    listed.length === 0
+      ? 0
+      : Math.floor(now.getTime() / 60_000) % listed.length;
+  for (const entry of [...listed.slice(shift), ...listed.slice(0, shift)]) {
     if (worked >= IMPORTS_PER_TICK || budget.left < PAGE_COST) break;
     budget.left -= 2;
     try {

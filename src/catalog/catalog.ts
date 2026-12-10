@@ -112,6 +112,7 @@ import {
   MAX_DEPENDENCY_SCANNED_REPOS,
   type GithubImportJob,
   MAX_GITHUB_IMPORTS,
+  MAX_GITHUB_IMPORTS_PER_OWNER,
   type ExploreEntry,
   EXPLORE_REFRESH_MS,
   MAX_EXPLORE_ENTRIES,
@@ -1921,6 +1922,9 @@ export class Catalog {
       if (!kept) {
         await this.updateRepo(repo, (current) => {
           if (current.generation !== repo.generation) return current;
+          // Only this move's own write is undone.
+          if (current.owner !== moved.owner || current.name !== moved.name)
+            return current;
           const { home: _home, ...rest } = current;
           const back = `${before.owner}/${before.name}` === home;
           return {
@@ -1959,6 +1963,13 @@ export class Catalog {
         throw new HttpError(
           "conflict",
           "only an active repository can be moved",
+        );
+      // Moved by someone else since the caller read it: their checks
+      // (who may own it) were for the record as it was.
+      if (current.owner !== repo.owner || current.name !== repo.name)
+        throw new HttpError(
+          "conflict",
+          "the repository was renamed or transferred meanwhile; try again",
         );
       const { home: _home, ...rest } = current;
       return { ...rest, owner, name, ...(atHome ? {} : { home }) };
@@ -4138,6 +4149,14 @@ export class Catalog {
         throw new HttpError(
           "unprocessable",
           `${MAX_GITHUB_IMPORTS} GitHub imports are already running on this site; try again later`,
+        );
+      if (
+        others.filter((entry) => entry.owner === repo.owner).length >=
+        MAX_GITHUB_IMPORTS_PER_OWNER
+      )
+        throw new HttpError(
+          "unprocessable",
+          `${repo.owner} already has ${MAX_GITHUB_IMPORTS_PER_OWNER} GitHub imports running; try again once one finishes`,
         );
       const entry: GithubImportEntry = {
         owner: repo.owner,

@@ -382,6 +382,9 @@ export interface CiRunRecord {
   // id of its deployments' group. Replaced by the started run, or by an
   // error when a reviewer rejects it.
   readonly waiting?: string;
+  // Started with sealed secrets: ore-ci would replay them as they were
+  // then, so a re-run starts a new run, which seals them afresh.
+  readonly sealed?: true;
   readonly error?: string;
 }
 
@@ -507,6 +510,13 @@ export interface AutoMerge {
   // The asking token's scope, when it could do what a write token cannot
   // (merge into a branch only admins may push to).
   readonly scope?: "admin";
+  // The asking token: its lineage (a revoke-all ends auto-merge exactly
+  // when it ends the token, even for a request that raced it) and, for a
+  // stored token, its id, so that deleting or expiring it ends auto-merge
+  // too; a session's stand-in gives its end instead.
+  readonly lineageAt?: string;
+  readonly patId?: string;
+  readonly expiresAt?: string;
   readonly deleteHeadBranch?: true;
   // On a branch with a merge queue (src/api/queue.ts): when it joined the
   // line, once nothing blocked it, and, first in line, the merge commit
@@ -764,6 +774,8 @@ export interface GithubImportEntry {
 }
 
 export const MAX_GITHUB_IMPORTS = 20;
+// One owner's share of those, so that one account cannot take them all.
+export const MAX_GITHUB_IMPORTS_PER_OWNER = 3;
 
 // Known vulnerabilities in a repository's npm dependencies, from its
 // package-lock.json on the default branch and the OSV database
@@ -1380,6 +1392,9 @@ export interface GithubLink {
   // writes only while that token lives (src/auth/principal.ts); absent on
   // links made before the field existed, which read only.
   readonly patId?: string;
+  // The lineage of that token (PatRecord.lineageAt): a revoke-all ends the
+  // link exactly when it ends the token, even for a link that raced it.
+  readonly lineageAt?: string;
 }
 
 // Names the web UI uses for its own pages, which no user or organisation

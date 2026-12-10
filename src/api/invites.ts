@@ -22,6 +22,7 @@ import {
   verifyInviteSecret,
   hashInviteSecret,
 } from "../auth/invite";
+import { lineageOf } from "../auth/pat";
 import { isAdminRequest } from "../auth/principal";
 import { createSession, sessionCookie } from "../auth/session";
 import { type GithubAccount } from "../auth/github";
@@ -363,6 +364,7 @@ export async function createAccount(
         login: options.github.login,
         linkedAt: new Date().toISOString(),
         patId: pat.record.id,
+        lineageAt: lineageOf(pat.record),
       })
       .catch(() => false);
     if (!linked) context.logger.warn("join.github_taken", { login });

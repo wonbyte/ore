@@ -655,10 +655,21 @@ describe("pull requests", () => {
     });
     expect(reopened.body).toMatchObject({ state: "open", title: "T2" });
     expect(reopened.body["closedAt"]).toBeUndefined();
+    // An approval given against main does not follow it to release.
+    expect(
+      (
+        await api("POST", repo, "/pulls/1/reviews", repo.owner, {
+          verdict: "approve",
+        })
+      ).status,
+    ).toBe(201);
     const retargeted = await api("PATCH", repo, "/pulls/1", repo.writer, {
       base: "release",
     });
     expect(retargeted.body).toMatchObject({ base: "release", behindBy: 1 });
+    expect(
+      (await api("GET", repo, "/pulls/1/reviews", repo.reader)).body,
+    ).toMatchObject({ reviews: [{ verdict: "approve", dismissed: true }] });
     expect(
       (await api("PATCH", repo, "/pulls/1", repo.writer, { base: "topic" }))
         .status,

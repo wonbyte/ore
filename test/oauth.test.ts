@@ -238,6 +238,23 @@ describe("signing in with GitHub", () => {
       headers: { origin: "https://evil.test", cookie: header(session) },
     });
     expect(crossSite.status).toBe(403);
+    // A session of a read-scoped token may not change how the account
+    // signs in.
+    const minted = await call("POST", "/api/user/tokens", {
+      token: user.token,
+      body: { label: "read", scope: "read" },
+    });
+    const { token: readToken } = (await minted.json()) as { token: string };
+    const readSession = await sessionOf({
+      login: user.login,
+      token: readToken,
+    });
+    const refused = await call("POST", "/login/oauth/github/unlink", {
+      headers: { origin: BASE, cookie: header(readSession) },
+    });
+    expect(refused.headers.get("location")).toBe(
+      "/settings?error=github-scope",
+    );
     const unlinked = await call("POST", "/login/oauth/github/unlink", {
       headers: { origin: BASE, cookie: header(session) },
     });

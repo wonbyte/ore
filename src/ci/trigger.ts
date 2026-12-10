@@ -333,7 +333,11 @@ export async function startRun(
       ...(secrets.sealed !== undefined ? { secrets: secrets.sealed } : {}),
       ...(key !== undefined ? { key } : {}),
     });
-    const record: CiRunRecord = { ...recordBase, id: started.id };
+    const record: CiRunRecord = {
+      ...recordBase,
+      id: started.id,
+      ...(secrets.sealed !== undefined ? { sealed: true as const } : {}),
+    };
     if (started.created)
       await catalog
         .updateCiActive(repo.owner, Date.now(), {

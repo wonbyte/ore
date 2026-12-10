@@ -489,6 +489,35 @@ describe("secrets in runs", () => {
       runSecretsContext(artifactsName, head.oid, "refs/heads/main"),
     );
     expect(JSON.parse(opened)).toEqual({ DEPLOY_TOKEN: "t0p-s3cret" });
+
+    // Rotated, then re-run: a new run seals the current value, where a
+    // restart would replay the old one.
+    await call("PUT", secretsApi(owner.login, name, "DEPLOY_TOKEN"), {
+      token: owner.token,
+      body: { value: "n3w-s3cret" },
+    });
+    await env.CI.fetch(`http://ci/__test/runs/${run?.id}`, {
+      method: "POST",
+      body: JSON.stringify({ status: "failed" }),
+    });
+    const again = await call(
+      "POST",
+      `/api/repos/${owner.login}/${name}/ci/runs/${run?.id}/rerun`,
+      { token: owner.token },
+    );
+    expect(again.status).toBe(202);
+    const rerun = (await again.json()) as { id: string };
+    expect(rerun.id).not.toBe(run?.id);
+    const requests = await started(head.oid);
+    const latest = requests[requests.length - 1];
+    expect(latest?.key).toMatch(/^rerun:/);
+    const reopened = await open(
+      env.CI_SECRETS_KEY,
+      "run",
+      latest?.secrets as { iv: string; data: string },
+      runSecretsContext(artifactsName, head.oid, "refs/heads/main"),
+    );
+    expect(JSON.parse(reopened)).toEqual({ DEPLOY_TOKEN: "n3w-s3cret" });
   });
 
   it("deploys from main a commit that already ran on a topic branch", async () => {
