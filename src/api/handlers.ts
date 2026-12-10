@@ -559,6 +559,12 @@ export const issueUserToken: ApiHandler = async (context) => {
     const keys = await pruneDeadKeys(context.catalog, login, revokedBefore);
     removedKeys = keys.removed;
     failedKeys = keys.failed;
+    // The address mail goes to may be one an intruder set with a token
+    // just revoked: it goes too, and the user verifies one again.
+    await context.catalog.updateEmailSettings(login, (current) => {
+      const { pending: _pending, ...rest } = current;
+      return { ...rest, address: null, verifiedAt: null };
+    });
   }
 
   const pat = await newPat(context, login, label, scope, expiresAt);

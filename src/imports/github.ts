@@ -629,11 +629,15 @@ async function runOne(
     return false;
   }
   // The import writes as its starter, so it goes on only while they
-  // could still start it: an admin of the repository. A starter who lost
+  // could still start it: an admin of the repository, not suspended, and
+  // with no revoke of their tokens since it started. A starter who lost
   // admin, or was removed, ends it.
   const starter = await catalog.getUser(start.by);
   if (
     starter === null ||
+    starter.suspended !== undefined ||
+    (starter.tokensValidFrom !== undefined &&
+      Date.parse(starter.tokensValidFrom) > Date.parse(start.startedAt)) ||
     !roleAtLeast(await catalog.resolveRole(repo, starter), "admin")
   ) {
     await finish(

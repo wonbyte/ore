@@ -436,8 +436,13 @@ async function sendMail(
   await Promise.all(
     outbox.map(async ({ login, sources }) => {
       try {
-        const settings = await catalog.getEmailSettings(login);
+        const [settings, user] = await Promise.all([
+          catalog.getEmailSettings(login),
+          catalog.getUser(login),
+        ]);
         if (settings.address === null || settings.notify === "off") return;
+        // A suspended account gets no mail: it would carry private text.
+        if (user === null || user.suspended !== undefined) return;
         for (const source of sources)
           if (settings.notify === "all" || source.entry.reason !== "watching")
             jobs.push({ to: settings.address, source });

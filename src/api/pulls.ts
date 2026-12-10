@@ -711,8 +711,9 @@ async function withoutWrite(
     await Promise.all(
       logins.slice(at, at + 8).map(async (login) => {
         const user = await context.catalog.getUser(login);
+        // A suspended account's approvals and checks count no more.
         const role =
-          user === null
+          user === null || user.suspended !== undefined
             ? "none"
             : await context.catalog.resolveRole(repo, user);
         if (!roleAtLeast(role, "write")) lost.add(login);

@@ -41,6 +41,7 @@ function keyView(key: DeployKeyRecord, live: boolean) {
     write: key.write === true,
     addedBy: key.by,
     createdAt: key.createdAt,
+    expiresAt: key.expiresAt ?? null,
     // False once the admin who added it is gone, suspended, revoked
     // their tokens or has no access here any more: the key lets no one
     // in. It still holds its key, so it is deleted before that key is
@@ -113,6 +114,9 @@ export const addDeployKey: ApiHandler = async (context) => {
     digest: parsed.key.digest,
     createdAt: new Date().toISOString(),
     lineageAt: lineageOf(principal.pat),
+    ...(principal.pat.expiresAt === null
+      ? {}
+      : { expiresAt: principal.pat.expiresAt }),
     by: principal.user.login,
     ...(body.write === true ? { write: true as const } : {}),
   };

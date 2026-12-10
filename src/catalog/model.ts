@@ -1236,6 +1236,9 @@ export interface SshKeyRecord {
   // revoke-all ends the key exactly when it ends that token, even for an
   // add that raced the revoke.
   readonly lineageAt?: string;
+  // When the token that added it expires, if it does: the key ends then
+  // too, so a short-lived token cannot leave lasting git access behind.
+  readonly expiresAt?: string;
 }
 
 // Who holds a key: a user (`login`), or, for a deploy key, a repository
