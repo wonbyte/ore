@@ -58,7 +58,7 @@ const owners = new Set(
 );
 const given = owners.size;
 // Explore lists recently active public repositories, at most ten pages.
-for (let page = 1; page !== null; ) {
+for (let page = 1; page !== null;) {
   const response = await call("GET", `/api/explore?page=${page}`);
   if (response.status !== 200) {
     console.error(`reindex-search: explore page ${page}: ${response.status}`);
