@@ -1,7 +1,8 @@
 # Setup and sync of ore on ore: imports this repository into ore if it is
-# not there, makes its main admin-only, copies the deploy secrets (and the
-# GitHub mirror token) into ore, and pushes main's commit to ore's main,
-# which starts ore's pipeline there: tests, then the deploy.
+# not there, makes its main admin-only with a batched merge queue, copies
+# the deploy secrets (and the GitHub mirror token) into ore, and pushes
+# main's commit to ore's main, which starts ore's pipeline there: tests,
+# then the deploy.
 #
 # It runs on every push to main, so a pull request merged on GitHub
 # reaches ore and is deployed by ore's pipeline. When ore's mirror pushes

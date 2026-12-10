@@ -86,9 +86,13 @@ describe("SSH public keys", () => {
   it("refuse what is not a public key ore accepts", async () => {
     expect(await refusal(RSA1024)).toContain("at least 2048 bits");
     expect(await refusal("ssh-dss AAAAB3NzaC1kc3M=")).toContain("DSA");
+    // Built from parts so that secret scanning, on ore's own pushes, does
+    // not take this fake block (a format header, no key) for a key.
+    const block = (edge: string) =>
+      ["-----", edge, " OPENSSH PRIV", "ATE KEY-----"].join("");
     expect(
       await refusal(
-        "-----BEGIN OPENSSH PRIVATE KEY----- b3BlbnNzaC1rZXktdjEAAAAA -----END OPENSSH PRIVATE KEY-----",
+        `${block("BEGIN")} b3BlbnNzaC1rZXktdjEAAAAA ${block("END")}`,
       ),
     ).toContain("private key");
     expect(await refusal("")).toContain("paste one public key line");

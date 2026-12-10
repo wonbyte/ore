@@ -295,7 +295,8 @@ The quickest way to set it up is the **ore on ore setup** workflow
 (Actions, "Run workflow"): in the `production` environment it mints a
 one-day token with the operator token, imports this repository, makes
 it public (as on GitHub; secrets, the mirror and settings stay
-admin-only), makes `main` admin-only, copies the eight deploy secrets from GitHub into ore,
+admin-only), makes `main` admin-only with a merge queue that tests up to five pull
+requests per run, copies the eight deploy secrets from GitHub into ore,
 pushes the workflow's commit to ore's `main` (which starts a run there),
 and revokes the token (`scripts/ore-on-ore.mjs`). Run it again to bring
 ore's copy up to GitHub's `main`. A commit has one run, so run by hand

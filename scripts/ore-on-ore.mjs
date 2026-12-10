@@ -11,7 +11,7 @@ import { execFileSync } from "node:child_process";
 //   2b. Makes it public, like the GitHub repository, and gives it the
 //       GitHub repository's description.
 //   3. Adds an admin-only rule for main (keeping any other rules), which
-//      also lets main's runs receive secrets.
+//      also lets main's runs receive secrets, with a batched merge queue.
 //   4. Sets the deploy step's secrets from this job's environment.
 //   4b. With MIRROR_TOKEN set (a GitHub token that may push to SOURCE_URL),
 //      stores it as the repository secret GITHUB_MIRROR_TOKEN and sets the
@@ -38,6 +38,9 @@ const DEPLOY_SECRETS = [
   "OAUTH_CLIENT_ID",
   "OAUTH_CLIENT_SECRET",
 ];
+
+// The most pull requests main's merge queue tests in one CI run.
+const MERGE_QUEUE_BATCH = 5;
 
 const env = process.env;
 for (const name of [
@@ -184,7 +187,9 @@ try {
       console.log(`${login}/${repo} has GitHub's description`);
   }
 
-  // 3. main restricted to admins, other rules kept.
+  // 3. main restricted to admins and merging through a batched merge
+  // queue (up to MERGE_QUEUE_BATCH pull requests per CI run), other rules
+  // and main's other settings kept.
   const rules = await call("GET", `${repoPath}/branch-rules`, { token });
   if (rules.status !== 200) fail("reading branch rules", rules);
   const existing = rules.json.rules ?? [];
@@ -193,7 +198,15 @@ try {
     pattern: "main",
   };
   const next = {
-    rules: [...others, { ...main, requiredRole: "admin" }],
+    rules: [
+      ...others,
+      {
+        ...main,
+        requiredRole: "admin",
+        mergeQueue: true,
+        mergeQueueBatch: MERGE_QUEUE_BATCH,
+      },
+    ],
     ...(rules.json.tagRules ? { tagRules: rules.json.tagRules } : {}),
   };
   const putRules = await call("PUT", `${repoPath}/branch-rules`, {
@@ -201,7 +214,9 @@ try {
     body: next,
   });
   if (putRules.status !== 200) fail("setting branch rules", putRules);
-  console.log("main is admin-only");
+  console.log(
+    `main is admin-only, with a merge queue of batches up to ${MERGE_QUEUE_BATCH}`,
+  );
 
   // 4. The deploy step's secrets.
   for (const name of DEPLOY_SECRETS) {
