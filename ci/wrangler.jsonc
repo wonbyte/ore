@@ -39,6 +39,13 @@
       // Containers at once across every repository; keep it well above the
       // Workflow's concurrency limit times MAX_CI_PARALLEL (see above).
       "max_instances": 10,
+      // A deploy rolls the containers to the new version: instances whose
+      // step started less than this long ago are left alone until their
+      // step ends, so a deploy cuts off no running step, its own deploy
+      // step included. Equal to REAP_AFTER_SECONDS (src/sandbox.ts): no
+      // step runs longer, and an older container is an orphan the reaper
+      // removes anyway. Checked by test/instance-wait.test.ts.
+      "rollout_active_grace_period": 4500,
       // 2 vCPU, 8 GiB, 16 GB disk. On standard-1 (1/2 vCPU) ore's own test
       // suite took five minutes and one test timed out; containers bill
       // for what they hold while running, so a faster type costs about
@@ -103,6 +110,7 @@
           // scripts/image-tag.mjs ci`, checked by ci/test/images.test.ts.
           "image": "registry.cloudflare.com/ore-ci:57e82af534a4",
           "max_instances": 10,
+          "rollout_active_grace_period": 4500,
           "instance_type": "standard-3",
         },
       ],

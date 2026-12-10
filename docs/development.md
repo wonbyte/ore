@@ -202,9 +202,11 @@ pushes each tag the registry lacks, with Docker inside the CI step
 images, so it needs no Docker: it deploys ore, then ore-ci when what
 ore-ci would upload differs from what is deployed (`scripts/ci-source.mjs`
 compares a digest of its bundle and config with the deployed Worker's
-`CI_SOURCE` var). ore goes first because a new ore-ci image rolls out to
-its containers after its deploy and stops the CI steps running in them,
-this deploy step included; by then ore is already live. (Where ore-ci
+`CI_SOURCE` var). ore goes first so it is live whatever happens to
+ore-ci's deploy. A deploy of ore-ci rolls its containers to the new
+version, but leaves alone any container whose step began less than
+`rollout_active_grace_period` ago (75 minutes, longer than any step), so
+running steps, this deploy step among them, finish on the old version. (Where ore-ci
 does not exist yet, ore-ci goes first: ore's CI service binding needs it.)
 
 When ore cannot deploy itself (ore down, a broken ore-ci, or a pipeline

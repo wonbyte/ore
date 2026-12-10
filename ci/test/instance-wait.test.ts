@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { REAP_AFTER_SECONDS } from "../src/sandbox";
 import { INSTANCE_WAIT_MS, STEP_MARGIN_MS } from "../src/steps";
 
 const config = readFileSync(
@@ -26,5 +27,12 @@ describe("waiting for a container instance", () => {
 
   it("fits within every step's margin", () => {
     expect(STEP_MARGIN_MS).toBeGreaterThanOrEqual(INSTANCE_WAIT_MS + 60_000);
+  });
+
+  it("keeps deploys from replacing a container while its step runs", () => {
+    const values = [
+      ...config.matchAll(/"rollout_active_grace_period":\s*(\d+)/g),
+    ].map((match) => Number(match[1]));
+    expect(values).toEqual([REAP_AFTER_SECONDS, REAP_AFTER_SECONDS]);
   });
 });
