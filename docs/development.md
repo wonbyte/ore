@@ -191,8 +191,8 @@ task, `reindex-search`, backfills the full-text search index
 
 | Where                              | Name                    | Value                                                                                                                                      |
 | ---------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| Actions secrets                    | `CLOUDFLARE_API_TOKEN`  | token with Workers Scripts, Durable Objects, Queues and Artifacts edit, plus Workers Routes and DNS on `wonbyte.dev` for the custom domain |
-| Actions secrets                    | `CLOUDFLARE_ACCOUNT_ID` | the Cloudflare account id                                                                                                                  |
+| Environment `production`, secret   | `CLOUDFLARE_API_TOKEN`  | token with Workers Scripts, Durable Objects, Queues and Artifacts edit, plus Workers Routes and DNS on `wonbyte.dev` for the custom domain |
+| Environment `production`, secret   | `CLOUDFLARE_ACCOUNT_ID` | the Cloudflare account id                                                                                                                  |
 | Actions variables                  | `RUNNER`                | `ember` for checks (omit to use GitHub-hosted runners)                                                                                     |
 | Actions variables                  | `DEPLOY_RUNNER`         | optional: a runner with Docker for the deploy job (default `ubuntu-latest`)                                                                |
 | Environment `production`, secret   | `STRATADB_TOKEN`        | stratadb production's `API_TOKEN`                                                                                                          |

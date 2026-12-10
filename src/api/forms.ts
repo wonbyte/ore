@@ -3076,7 +3076,8 @@ export const setOrgMember = formRoute({
       // Adding someone who already belongs would quietly change their
       // role (an admin's included): that is the role form's to do. Only
       // an admin of the organisation learns who belongs to it.
-      if (add) await handlers.requireOrgAdmin(context, context.params["org"] ?? "");
+      if (add)
+        await handlers.requireOrgAdmin(context, context.params["org"] ?? "");
       if (
         add &&
         (await context.catalog.getMembership(
@@ -3539,7 +3540,9 @@ export const uploadFiles: ApiHandler = async (context) => {
     await context.request.body?.cancel();
     return redirect(withError(page(), "too-large"));
   }
-  // A session first: a stranger's upload is refused with its body unread.
+  // A session first: a stranger's upload is refused with its body unread,
+  // and a sign-in comes back to the page the form was on (its action
+  // carries the page's ref and dir).
   if (
     (await sessionAndOwner(
       context.request,
@@ -3548,7 +3551,12 @@ export const uploadFiles: ApiHandler = async (context) => {
     )) === null
   ) {
     await context.request.body?.cancel();
-    return redirect(`/login?next=${encodeURIComponent(page())}`);
+    const from = context.url.searchParams;
+    const at = page(
+      from.get("ref") ?? undefined,
+      (from.get("dir") ?? "").replace(/^\/+|\/+$/g, "") || undefined,
+    );
+    return redirect(`/login?next=${encodeURIComponent(at)}`);
   }
   let form: FormData;
   try {

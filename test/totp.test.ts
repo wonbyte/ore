@@ -13,11 +13,7 @@ import {
   otpauthUri,
   timeStep,
 } from "../src/auth/totp";
-import {
-  CODE_PAUSE_MS,
-  codeWindow,
-  MAX_CODE_FAILURES,
-} from "../src/api/totp";
+import { CODE_PAUSE_MS, codeWindow, MAX_CODE_FAILURES } from "../src/api/totp";
 import { qrCode, qrPath } from "../src/ui/qr";
 import { BASE, call, createUser, type TestUser } from "./helpers/api";
 

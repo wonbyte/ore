@@ -1,7 +1,11 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { Catalog } from "../src/catalog/catalog";
-import { isValidLogin, ownEntries, type UserRecord } from "../src/catalog/model";
+import {
+  isValidLogin,
+  ownEntries,
+  type UserRecord,
+} from "../src/catalog/model";
 import { StrataClient } from "../src/catalog/stratadb";
 import { call, createRepo, createUser } from "./helpers/api";
 

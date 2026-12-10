@@ -400,8 +400,7 @@ export const publish: ApiHandler = async (context) => {
   // For a first publish: the room left for packages, checked again as the
   // name is added to the repository's list.
   let limit:
-    | { readonly max: number; readonly drop: ReadonlySet<string> }
-    | undefined;
+    { readonly max: number; readonly drop: ReadonlySet<string> } | undefined;
   if (
     existing !== null &&
     (await linkedRepo(context, existing, pkg.scope)) !== null

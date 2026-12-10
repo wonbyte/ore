@@ -169,11 +169,14 @@ describe("file uploads", () => {
     form.set("message", "");
     form.append("files", new File(["# Guide\n"], "guide.md"));
     form.append("files", new File([new Uint8Array([1, 2, 0])], "data.bin"));
+    // The form posts to the page's own address.
+    const action = /<form[^>]*action="([^"]+)"[^>]*multipart/.exec(page)?.[1];
+    expect(action?.replaceAll("&amp;", "&")).toBe(`/${repo}/upload?dir=docs`);
     const post = async (signedIn = true) => {
       // As a browser sends it: multipart, with its length.
       const body = new Response(form);
       const bytes = new Uint8Array(await body.arrayBuffer());
-      return call("POST", `/${repo}/upload`, {
+      return call("POST", `/${repo}/upload?ref=main&dir=docs`, {
         headers: {
           ...(signedIn ? { cookie } : {}),
           origin: BASE,
