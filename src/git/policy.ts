@@ -79,7 +79,18 @@ export interface BranchRule {
   // land, on top of the branch as it is. The merge route then refuses;
   // auto-merge puts a pull request in the queue.
   readonly mergeQueue?: boolean;
+  // With mergeQueue: how many pull requests the queue may test together
+  // (2 to MAX_QUEUE_BATCH). The first in line merges the next ones on top
+  // of its own merge commit, CI tests the last commit of that chain, and
+  // a pass lands them all with one move of the branch. A failure tests
+  // the first half; a half that passes lands, and the rest are tested
+  // again on the new tip, so a failing pull request ends up tested alone
+  // and leaves the line.
+  readonly mergeQueueBatch?: number;
 }
+
+// The most pull requests one merge queue test may hold.
+export const MAX_QUEUE_BATCH = 10;
 
 // What the rules matching one branch demand of a pull request into it,
 // the strictest of each: the largest approval counts, the union of the
@@ -94,6 +105,9 @@ export interface MergeRequirements {
   readonly codeOwners: boolean;
   readonly upToDate: boolean;
   readonly queue: boolean;
+  // How many pull requests one queue test may hold: 1 unless a rule
+  // asks for batches (the largest batch of the matching rules).
+  readonly queueBatch: number;
 }
 
 export function mergeRequirements(
@@ -110,6 +124,7 @@ export function mergeRequirements(
   let codeOwners = false;
   let upToDate = false;
   let queue = false;
+  let queueBatch = 1;
   let keepStale = matching.length > 0;
   for (const rule of matching) {
     if (rule.requireCiPass === true) checks.add("ore/ci");
@@ -119,7 +134,13 @@ export function mergeRequirements(
     if (rule.requireResolvedThreads === true) resolvedThreads = true;
     if (rule.requireCodeOwnerReview === true) codeOwners = true;
     if (rule.requireUpToDate === true) upToDate = true;
-    if (rule.mergeQueue === true) queue = true;
+    if (rule.mergeQueue === true) {
+      queue = true;
+      queueBatch = Math.max(
+        queueBatch,
+        Math.min(rule.mergeQueueBatch ?? 1, MAX_QUEUE_BATCH),
+      );
+    }
     if (rule.dismissStaleApprovals !== false) keepStale = false;
   }
   return {
@@ -131,6 +152,7 @@ export function mergeRequirements(
     codeOwners,
     upToDate,
     queue,
+    queueBatch,
   };
 }
 

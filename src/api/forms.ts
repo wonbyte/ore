@@ -3805,6 +3805,7 @@ export const saveBranchRule = formRoute({
       .filter((check) => check !== "");
     const humans = count(form, "humans");
     const agents = count(form, "agents");
+    const batch = count(form, "mergeQueueBatch");
     const approvals = {
       // None is 0; anything but a count goes on for the API to refuse.
       ...(humans !== undefined && humans !== 0 ? { humans } : {}),
@@ -3834,6 +3835,11 @@ export const saveBranchRule = formRoute({
           : {}),
         ...(checked("requireUpToDate") ? { requireUpToDate: true } : {}),
         ...(checked("mergeQueue") ? { mergeQueue: true } : {}),
+        // Empty or 1 is no batches; anything else goes on for the API to
+        // refuse if it is no batch size.
+        ...(batch !== undefined && batch !== 1
+          ? { mergeQueueBatch: batch }
+          : {}),
       },
     };
   },

@@ -24,6 +24,7 @@
 import type { Catalog } from "../catalog/catalog";
 import type {
   PullRequestRecord,
+  QueueBatchEntry,
   QueueBuild,
   RepoRecord,
 } from "../catalog/model";
@@ -33,8 +34,16 @@ import { mergeRequirements } from "../git/policy";
 import { applyRefCommand, upstreamToken } from "../git/upstream";
 import { json } from "../http";
 import { loadRepo, type ApiContext, type ApiHandler } from "./handlers";
-import { landMerge, mergeDecision, openTips, planMerge } from "./pulls";
-import { exactRefs, tipRuns } from "./refs";
+import {
+  compare,
+  finishMerge,
+  landMerge,
+  mergeDecision,
+  openTips,
+  planMerge,
+  withArtifacts,
+} from "./pulls";
+import { applyAsPush, exactRefs, tipRuns } from "./refs";
 
 // How long a test may go without CI reporting before the queue gives up
 // on it: longer than any pipeline may run.
@@ -93,9 +102,11 @@ export async function queueMembers(
 }
 
 // "left": something blocks it again and it left the line (its auto-merge
-// stays on); the next in line may go.
+// stays on); the next in line may go. "merged" names in `also` the pull
+// requests of its batch that landed with it.
 export type QueueStep =
-  | { readonly outcome: "merged" | "waiting" | "left" }
+  | { readonly outcome: "merged"; readonly also?: readonly number[] }
+  | { readonly outcome: "waiting" | "left" }
   | {
       readonly outcome: "dropped";
       readonly status: number;
@@ -108,13 +119,32 @@ function dropped(reason: string, status = 422): QueueStep {
   return { outcome: "dropped", status, reason };
 }
 
+// The context of the writer who turned auto-merge on for `pull`, with
+// their access as it stands; null once they may no longer merge it
+// (gone, suspended, their token revoked or expired). A batch acts for
+// each of its pull requests as its own writer.
+export type Requester = (pull: PullRequestRecord) => Promise<ApiContext | null>;
+
+// The pull requests a test holds, the first in line first; a test of one
+// holds only it.
+function entriesOf(
+  build: QueueBuild,
+  number: number,
+): readonly QueueBatchEntry[] {
+  return (
+    build.batch ?? [{ number, head: build.head, commit: build.commit }]
+  ).slice(0, build.size ?? build.batch?.length ?? 1);
+}
+
 // One step of the queue for a pull request with auto-merge on, as the
 // writer who asked (context.principal). The caller has checked that the
-// head is still the one agreed to.
+// head is still the one agreed to. `requester` gives the others' writers,
+// for a batch; without it every test holds one pull request.
 export async function queueStep(
   context: ApiContext,
   repo: RepoRecord,
   initial: PullRequestRecord,
+  requester?: Requester,
 ): Promise<QueueStep> {
   let pull = initial;
   if (pull.autoMerge === undefined) return waiting;
@@ -153,19 +183,46 @@ export async function queueStep(
     build.base === tips.base &&
     build.head === tips.head
   ) {
-    if (build.ci) {
-      const status = await runStatus(context, repo, pull.base, build.commit);
-      if (status === "failed" || status === "cancelled")
-        return dropped(`the merge queue's CI run ${status}`);
-      if (status === "not_started")
-        return dropped("the merge queue's CI run could not start");
-      if (status !== "passed") {
-        if (Date.now() - Date.parse(build.at) > QUEUE_BUILD_TIMEOUT_MS)
-          return dropped("the merge queue's CI run never reported");
-        return waiting;
+    const held = entriesOf(build, pull.number);
+    // A pull request of the batch that changed or left the line since:
+    // the test is no test of the line as it is, and is made again below.
+    if (await batchStands(context, repo, held.slice(1))) {
+      if (build.ci) {
+        const status = await runStatus(context, repo, pull.base, build.commit);
+        if (
+          status === "failed" ||
+          status === "cancelled" ||
+          status === "not_started"
+        ) {
+          if (held.length > 1)
+            return bisect(context, repo, role, pull, build, held, requester);
+          await releaseAll(context, repo, build.batch?.slice(1) ?? []);
+          return dropped(
+            status === "not_started"
+              ? "the merge queue's CI run could not start"
+              : `the merge queue's CI run ${status}`,
+          );
+        }
+        if (status !== "passed") {
+          if (Date.now() - Date.parse(build.at) > QUEUE_BUILD_TIMEOUT_MS) {
+            await releaseAll(context, repo, build.batch?.slice(1) ?? []);
+            return dropped("the merge queue's CI run never reported");
+          }
+          return waiting;
+        }
       }
+      const landed = await land(
+        context,
+        repo,
+        role,
+        pull,
+        build,
+        held,
+        tips.head,
+        requester,
+      );
+      if (landed !== "stale") return landed;
     }
-    return land(context, repo, role, pull, build, tips.head);
   }
 
   // A test of the branch as it is, made now by one attempt at a time.
@@ -219,8 +276,15 @@ export async function queueStep(
     // as merged.
     const now = await context.catalog.getPull(repo, pull.number);
     if (now?.state === "merged") {
-      if (build !== undefined)
-        await release(context, repo, pull.number, build.commit);
+      if (build !== undefined) {
+        await release(
+          context,
+          repo,
+          pull.number,
+          build.batch?.[0]?.commit ?? build.commit,
+        );
+        await releaseAll(context, repo, build.batch?.slice(1) ?? []);
+      }
       return { outcome: "merged" };
     }
     await retry().catch(() => undefined);
@@ -241,20 +305,47 @@ export async function queueStep(
   const { plan } = planned;
   const held = await hold(context, repo, pull.number, plan.newOid, plan.pack);
   if (!held) return retry();
+  // A batch: the next in line, each merged on top of the one before, as
+  // far as each may merge and merges cleanly.
+  const batch: QueueBatchEntry[] = [
+    { number: pull.number, head: tips.head, commit: plan.newOid },
+  ];
+  const limit =
+    requester === undefined
+      ? 1
+      : mergeRequirements(
+          await context.catalog.getBranchRules(repo),
+          `refs/heads/${pull.base}`,
+        ).queueBatch;
+  for (const member of members.slice(1, limit)) {
+    const made = await batchMember(
+      context,
+      repo,
+      member,
+      tips.base,
+      batch[batch.length - 1]!.commit,
+      requester!,
+    );
+    if (made === null) break;
+    batch.push(made);
+  }
+  const tested = batch[batch.length - 1]!.commit;
   const run = await startRun(
     context.env,
     context.catalog,
     context.logger,
     repo,
     {
-      sha: plan.newOid,
+      sha: tested,
       ref: `refs/heads/${pull.base}`,
       by: autoMerge.by,
       trigger: "queue",
     },
     false,
   );
-  if (run.kind === "invalid") {
+  // Alone, a pipeline that cannot run takes it out at once; a batch
+  // records the test as failed, to be halved on the next attempt.
+  if (run.kind === "invalid" && batch.length === 1) {
     await release(context, repo, pull.number, plan.newOid);
     return dropped(
       `the merge queue's CI run could not start: ${run.record.error ?? "invalid pipeline"}`,
@@ -263,11 +354,17 @@ export async function queueStep(
   // ore-ci unreachable: made again on the next attempt.
   if (run.kind === "failed") return retry();
   const next: QueueBuild = {
-    commit: plan.newOid,
+    commit: tested,
     base: tips.base,
     head: tips.head,
     at: new Date().toISOString(),
-    ci: run.kind === "started" || run.kind === "existing",
+    // An invalid pipeline in a batch counts as its test failing: the
+    // next attempt halves the batch.
+    ci:
+      run.kind === "started" ||
+      run.kind === "existing" ||
+      run.kind === "invalid",
+    ...(batch.length > 1 ? { batch, size: batch.length } : {}),
   };
   const recorded = await context.catalog.updatePull(
     repo,
@@ -284,17 +381,192 @@ export async function queueStep(
     },
     { touch: false },
   );
+  // The hidden refs of pull requests an earlier batch held and this one
+  // does not.
+  if (recorded.autoMerge?.queue?.commit === next.commit)
+    await releaseAll(
+      context,
+      repo,
+      (build?.batch ?? []).filter(
+        (entry) => !batch.some((made) => made.number === entry.number),
+      ),
+    );
   context.logger.info("pulls.queue.testing", {
     owner: repo.owner,
     repo: repo.name,
     number: pull.number,
     commit: next.commit,
     ci: next.ci,
+    ...(batch.length > 1 ? { batch: batch.map((entry) => entry.number) } : {}),
   });
   if (next.ci || recorded.autoMerge?.queue?.commit !== next.commit)
     return waiting;
   // Nothing to run: it lands as made.
-  return land(context, repo, role, recorded, next, tips.head);
+  const landed = await land(
+    context,
+    repo,
+    role,
+    recorded,
+    next,
+    entriesOf(next, pull.number),
+    tips.head,
+    requester,
+  );
+  return landed === "stale" ? waiting : landed;
+}
+
+// The next pull request of a batch, merged on top of `onto` (the merge
+// commit of the one before it) and held by its hidden ref, as its own
+// writer: null when it may not merge into the branch as it is (`base`),
+// is a fast-forward (which cannot go on top of another merge), adds
+// nothing on top of the batch, or does not merge cleanly onto it. The
+// batch then ends before it, so the line keeps its order.
+async function batchMember(
+  context: ApiContext,
+  repo: RepoRecord,
+  member: PullRequestRecord,
+  base: string,
+  onto: string,
+  requester: Requester,
+): Promise<QueueBatchEntry | null> {
+  const autoMerge = member.autoMerge;
+  if (autoMerge === undefined || autoMerge.method === "fast-forward")
+    return null;
+  try {
+    const own = await requester(member);
+    if (own === null) return null;
+    const { role } = await loadRepo(own, "write");
+    const tips = await openTips(own, repo, member);
+    if (tips.base !== base || tips.head !== autoMerge.head) return null;
+    const decided = await mergeDecision(own, repo, role, member, tips);
+    if (decided.kind === "refused") return null;
+    // Nothing to add on top of the batch: planning such a merge would
+    // record it as merged into a branch it is not on.
+    const added = await withArtifacts(own, repo, (artifacts) =>
+      compare(artifacts, onto, tips.head),
+    );
+    if (added.mergeBase === null || added.ahead.length === 0) return null;
+    const planned = await planMerge(
+      own,
+      repo,
+      role,
+      member,
+      { base: onto, head: tips.head },
+      { method: autoMerge.method, by: autoMerge.by },
+      false,
+    );
+    if (planned.kind === "refused") return null;
+    const { plan } = planned;
+    if (!(await hold(context, repo, member.number, plan.newOid, plan.pack)))
+      return null;
+    return { number: member.number, head: tips.head, commit: plan.newOid };
+  } catch (error) {
+    if (!isHttpError(error)) throw error;
+    context.logger.info("pulls.queue.batch_ended", {
+      owner: repo.owner,
+      repo: repo.name,
+      number: member.number,
+      reason: error.message,
+    });
+    return null;
+  }
+}
+
+// Whether every pull request of a batch after the first is still open
+// and in line with the head it was merged with.
+async function batchStands(
+  context: ApiContext,
+  repo: RepoRecord,
+  entries: readonly QueueBatchEntry[],
+): Promise<boolean> {
+  const pulls = await Promise.all(
+    entries.map((entry) => context.catalog.getPull(repo, entry.number)),
+  );
+  return pulls.every(
+    (member, index) =>
+      member !== null &&
+      member.state === "open" &&
+      member.draft !== true &&
+      member.autoMerge?.queuedAt !== undefined &&
+      member.autoMerge.head === entries[index]!.head,
+  );
+}
+
+// A failed test of a batch: the first half of what it held is tested
+// next (its last merge commit is already made and held). A half that
+// passes lands and the rest are tested again on the new tip; the first
+// in line failing alone leaves the line.
+async function bisect(
+  context: ApiContext,
+  repo: RepoRecord,
+  role: Parameters<typeof landMerge>[2],
+  pull: PullRequestRecord,
+  build: QueueBuild,
+  held: readonly QueueBatchEntry[],
+  requester: Requester | undefined,
+): Promise<QueueStep> {
+  let size = held.length;
+  while (size > 1) {
+    size = Math.floor(size / 2);
+    const target = held[size - 1]!;
+    const run = await startRun(
+      context.env,
+      context.catalog,
+      context.logger,
+      repo,
+      {
+        sha: target.commit,
+        ref: `refs/heads/${pull.base}`,
+        by: pull.autoMerge!.by,
+        trigger: "queue",
+      },
+      false,
+    );
+    // ore-ci unreachable: the next attempt halves it again.
+    if (run.kind === "failed") return waiting;
+    // A pipeline that cannot run on this half fails it too.
+    if (run.kind === "invalid") continue;
+    const next: QueueBuild = {
+      ...build,
+      commit: target.commit,
+      size,
+      at: new Date().toISOString(),
+      ci: run.kind === "started" || run.kind === "existing",
+    };
+    const recorded = await context.catalog.updatePull(
+      repo,
+      pull.number,
+      (current) =>
+        current.state === "open" &&
+        current.autoMerge?.queue?.commit === build.commit &&
+        current.autoMerge.queue.size === build.size
+          ? { ...current, autoMerge: { ...current.autoMerge, queue: next } }
+          : current,
+      { touch: false },
+    );
+    if (recorded.autoMerge?.queue?.commit !== next.commit) return waiting;
+    context.logger.info("pulls.queue.bisecting", {
+      owner: repo.owner,
+      repo: repo.name,
+      number: pull.number,
+      commit: next.commit,
+      batch: held.slice(0, size).map((entry) => entry.number),
+    });
+    if (next.ci) return waiting;
+    const landed = await land(
+      context,
+      repo,
+      role,
+      recorded,
+      next,
+      held.slice(0, size),
+      build.head,
+      requester,
+    );
+    return landed === "stale" ? waiting : landed;
+  }
+  await releaseAll(context, repo, build.batch?.slice(1) ?? []);
+  return dropped("the merge queue's CI run failed");
 }
 
 // The status of the queue's run for `commit`.
@@ -309,16 +581,21 @@ async function runStatus(
     ?.status;
 }
 
-// Moves the branch to the tested commit, still blocked by nothing; a
-// branch that moved since leaves it waiting, to be tested again.
+// Moves the branch to the tested commit, each pull request it holds
+// still blocked by nothing, and records them merged; a branch that moved
+// since leaves it waiting, to be tested again. "stale": a pull request of
+// the batch after the first may not merge any more, so the test is made
+// again without it.
 async function land(
   context: ApiContext,
   repo: RepoRecord,
   role: Parameters<typeof landMerge>[2],
   pull: PullRequestRecord,
   build: QueueBuild,
+  held: readonly QueueBatchEntry[],
   head: string,
-): Promise<QueueStep> {
+  requester: Requester | undefined,
+): Promise<QueueStep | "stale"> {
   const autoMerge = pull.autoMerge!;
   const decided = await mergeDecision(context, repo, role, pull, {
     base: build.base,
@@ -326,34 +603,168 @@ async function land(
   });
   if (decided.kind === "refused") {
     await leaveLine(context, repo, pull);
+    await releaseAll(context, repo, build.batch?.slice(1) ?? []);
     return { outcome: "left" };
   }
+  const leader = held[0]!;
+  if (held.length === 1) {
+    try {
+      await landMerge(
+        context,
+        repo,
+        role,
+        autoMerge.by,
+        pull,
+        {
+          baseOid: build.base,
+          headOid: head,
+          newOid: leader.commit,
+          pack: undefined,
+        },
+        optionsOf(autoMerge),
+      );
+    } catch (error) {
+      if (isHttpError(error) && error.status === 409) return waiting;
+      throw error;
+    }
+    await release(context, repo, pull.number, leader.commit);
+    await releaseAll(context, repo, build.batch?.slice(1) ?? []);
+    return { outcome: "merged" };
+  }
+
+  // Each of the others, as its own writer, may still merge into the
+  // branch as it was tested.
+  const others: {
+    readonly pull: PullRequestRecord;
+    readonly context: ApiContext;
+    readonly role: Parameters<typeof landMerge>[2];
+    readonly entry: QueueBatchEntry;
+  }[] = [];
+  for (const entry of held.slice(1)) {
+    const member = await context.catalog.getPull(repo, entry.number);
+    const own =
+      member !== null &&
+      member.state === "open" &&
+      member.draft !== true &&
+      member.autoMerge?.queuedAt !== undefined &&
+      member.autoMerge.head === entry.head &&
+      requester !== undefined
+        ? await requester(member)
+        : null;
+    let allowed: Parameters<typeof landMerge>[2] | null = null;
+    if (own !== null && member !== null) {
+      try {
+        const { role: theirs } = await loadRepo(own, "write");
+        const verdict = await mergeDecision(own, repo, theirs, member, {
+          base: build.base,
+          head: entry.head,
+        });
+        if (verdict.kind === "ok") allowed = theirs;
+      } catch (error) {
+        if (!isHttpError(error)) throw error;
+      }
+    }
+    if (own === null || member === null || allowed === null) return "stale";
+    others.push({ pull: member, context: own, role: allowed, entry });
+  }
+  // Turned into a draft, or closed, while it was tested.
+  const fresh = await context.catalog.getPull(repo, pull.number);
+  if (fresh === null || fresh.state !== "open" || fresh.draft === true)
+    return waiting;
+  const last = held[held.length - 1]!;
   try {
-    await landMerge(
+    // One move of the branch, past every merge commit of the batch: a
+    // run for the branch starts for the tested commit alone.
+    await applyAsPush(
       context,
       repo,
       role,
       autoMerge.by,
-      pull,
       {
-        baseOid: build.base,
-        headOid: head,
-        newOid: build.commit,
-        pack: undefined,
+        ref: `refs/heads/${pull.base}`,
+        oldOid: build.base,
+        newOid: last.commit,
+        kind: "update",
       },
-      {
-        method: autoMerge.method,
-        ...(autoMerge.deleteHeadBranch === true
-          ? { deleteHeadBranch: true as const }
-          : {}),
-      },
+      undefined,
+      pull.author,
     );
   } catch (error) {
     if (isHttpError(error) && error.status === 409) return waiting;
     throw error;
   }
-  await release(context, repo, pull.number, build.commit);
-  return { outcome: "merged" };
+  // The branch moved: each is recorded as merged, as its own writer. One
+  // that fails to be recorded is still on the branch, and its next read
+  // finds it merged.
+  const records: {
+    readonly context: ApiContext;
+    readonly role: Parameters<typeof landMerge>[2];
+    readonly pull: PullRequestRecord;
+    readonly base: string;
+    readonly entry: QueueBatchEntry;
+  }[] = [
+    { context, role, pull, base: build.base, entry: leader },
+    ...others.map((other, index) => ({
+      ...other,
+      base: held[index]!.commit,
+    })),
+  ];
+  for (const record of records) {
+    try {
+      await finishMerge(
+        record.context,
+        repo,
+        record.role,
+        record.pull.autoMerge!.by,
+        record.pull,
+        {
+          baseOid: record.base,
+          headOid: record.entry.head,
+          newOid: record.entry.commit,
+          pack: undefined,
+        },
+        optionsOf(record.pull.autoMerge!),
+      );
+    } catch (error) {
+      context.logger.error("pulls.queue.record_failed", {
+        owner: repo.owner,
+        repo: repo.name,
+        number: record.pull.number,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  context.logger.info("pulls.queue.landed", {
+    owner: repo.owner,
+    repo: repo.name,
+    commit: last.commit,
+    batch: held.map((entry) => entry.number),
+  });
+  await releaseAll(context, repo, build.batch ?? held);
+  return { outcome: "merged", also: others.map((other) => other.pull.number) };
+}
+
+function optionsOf(autoMerge: NonNullable<PullRequestRecord["autoMerge"]>): {
+  readonly method: NonNullable<PullRequestRecord["autoMerge"]>["method"];
+  readonly deleteHeadBranch?: true;
+} {
+  return {
+    method: autoMerge.method,
+    ...(autoMerge.deleteHeadBranch === true
+      ? { deleteHeadBranch: true as const }
+      : {}),
+  };
+}
+
+// Deletes the hidden refs of batch entries (best effort, as release).
+async function releaseAll(
+  context: Pick<ApiContext, "env" | "logger" | "ctx">,
+  repo: RepoRecord,
+  entries: readonly QueueBatchEntry[],
+): Promise<void> {
+  await Promise.all(
+    entries.map((entry) => release(context, repo, entry.number, entry.commit)),
+  );
 }
 
 // Takes a pull request that something blocks again out of the line (its
@@ -388,7 +799,12 @@ async function leaveLine(
     number: pull.number,
   });
   if (build !== undefined)
-    await release(context, repo, pull.number, build.commit);
+    await release(
+      context,
+      repo,
+      pull.number,
+      build.batch?.[0]?.commit ?? build.commit,
+    );
 }
 
 // Points the pull request's hidden ref at `commit`, with its objects;
@@ -468,10 +884,21 @@ export async function queueView(
   if (index < 0) return {};
   return {
     position: index + 1,
-    ...(index === 0 && pull.autoMerge.queue !== undefined
-      ? { testing: true as const }
-      : {}),
+    ...(underTest(members).has(pull.number) ? { testing: true as const } : {}),
   };
+}
+
+// The pull requests of a line the first in line's test holds: it alone,
+// or the part of its batch being tested; none while it has no test.
+function underTest(
+  members: readonly PullRequestRecord[],
+): Map<number, QueueBatchEntry> {
+  const first = members[0];
+  const build = first?.autoMerge?.queue;
+  if (first === undefined || build === undefined) return new Map();
+  return new Map(
+    entriesOf(build, first.number).map((entry) => [entry.number, entry]),
+  );
 }
 
 // GET /api/repos/:owner/:name/merge-queue?branch=<name>: the branch's
@@ -485,20 +912,28 @@ export const getMergeQueue: ApiHandler = async (context) => {
     queues(context.catalog, repo, branch),
     queueMembers(context.catalog, repo, branch),
   ]);
+  const tested = underTest(members);
   return json({
     branch,
     enabled,
-    entries: members.map((pull, index) => {
+    entries: members.map((pull) => {
       const autoMerge = pull.autoMerge!;
-      const testing = index === 0 && autoMerge.queue !== undefined;
+      // `commit`: its own merge commit; `tested`: the commit CI tests,
+      // the last of its batch (the same commit for a test of one).
+      const entry = tested.get(pull.number);
       return {
         number: pull.number,
         title: pull.title,
         by: autoMerge.by,
         at: autoMerge.at,
         method: autoMerge.method,
-        state: testing ? "testing" : "waiting",
-        ...(testing ? { commit: autoMerge.queue!.commit } : {}),
+        state: entry !== undefined ? "testing" : "waiting",
+        ...(entry !== undefined
+          ? {
+              commit: entry.commit,
+              tested: members[0]!.autoMerge!.queue!.commit,
+            }
+          : {}),
       };
     }),
   });

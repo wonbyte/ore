@@ -288,6 +288,75 @@ const TRANSIENT = /retry|try again/;
 // lands or leaves (each one with nothing to test lands at once).
 const ADVANCE_DEPTH = 3;
 
+// The context of the writer who turned auto-merge on for `pull`, acting
+// through a stand-in for the token that asked; the reason instead when
+// that writer or token may no longer act.
+export async function requesterContext(
+  env: Env,
+  catalog: Catalog,
+  logger: RequestLogger,
+  ctx: ExecutionContext,
+  repo: RepoRecord,
+  pull: PullRequestRecord,
+): Promise<
+  | { readonly context: ApiContext }
+  | { readonly reason: string; readonly status: number }
+> {
+  const autoMerge = pull.autoMerge;
+  if (autoMerge === undefined)
+    return { reason: "the pull request no longer waits", status: 422 };
+  const refusal = (reason: string, status = 422) => ({ reason, status });
+  const user = await catalog.getUser(autoMerge.by);
+  if (user === null) return refusal("the writer who asked is gone", 403);
+  if (user.suspended !== undefined)
+    return refusal("the writer who asked is suspended", 403);
+  if (
+    user.tokensValidFrom !== undefined &&
+    Date.parse(autoMerge.lineageAt ?? autoMerge.at) <
+      Date.parse(user.tokensValidFrom)
+  )
+    return refusal("the writer who asked revoked their tokens since", 403);
+  // It lasts no longer than the token that asked for it.
+  if (
+    (autoMerge.patId !== undefined &&
+      !(await tokenLives(catalog, autoMerge.patId, user, new Date()))) ||
+    (autoMerge.expiresAt !== undefined &&
+      Date.parse(autoMerge.expiresAt) <= Date.now())
+  )
+    return refusal("the token that asked for it was deleted or expired", 403);
+  const principal: Principal = { user, pat: standIn(user, autoMerge) };
+  const url = new URL(
+    `https://ore.internal/api/repos/${repo.owner}/${repo.name}/pulls/${pull.number}/merge`,
+  );
+  const context: ApiContext = {
+    env,
+    ctx,
+    catalog,
+    logger,
+    url,
+    principal,
+    params: {
+      owner: repo.owner,
+      name: repo.name,
+      number: String(pull.number),
+    },
+    request: new Request(url, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        method: autoMerge.method,
+        // Only the commits the writer saw: the merge route refuses a head
+        // that moved.
+        sha: autoMerge.head,
+        ...(autoMerge.deleteHeadBranch === true
+          ? { deleteHeadBranch: true }
+          : {}),
+      }),
+    }),
+  };
+  return { context };
+}
+
 // One attempt to merge a pull request with auto-merge on, as the writer
 // who asked. Blockers leave it waiting; a lost writer or a refusal that
 // waiting will not fix ends it.
@@ -334,72 +403,42 @@ export async function attempt(
         "",
         inLine ? { reason } : {},
       );
-    if (latest.queue !== undefined)
-      await release(
-        { env, logger, ctx },
-        repo,
-        pull.number,
-        latest.queue.commit,
+    // Its test's hidden refs: its own and, for a batch, the others'.
+    const build = latest.queue;
+    if (build !== undefined)
+      await Promise.all(
+        (
+          build.batch ?? [
+            { number: pull.number, head: build.head, commit: build.commit },
+          ]
+        ).map((entry) =>
+          release({ env, logger, ctx }, repo, entry.number, entry.commit),
+        ),
       );
     if (inLine)
       await advance(env, catalog, logger, ctx, repo, pull.base, depth);
     return { outcome: "stopped", status, reason };
   };
-  const user = await catalog.getUser(autoMerge.by);
-  if (user === null) return end("the writer who asked is gone", 403);
-  if (user.suspended !== undefined)
-    return end("the writer who asked is suspended", 403);
-  if (
-    user.tokensValidFrom !== undefined &&
-    Date.parse(autoMerge.lineageAt ?? autoMerge.at) <
-      Date.parse(user.tokensValidFrom)
-  )
-    return end("the writer who asked revoked their tokens since", 403);
-  // It lasts no longer than the token that asked for it.
-  if (
-    (autoMerge.patId !== undefined &&
-      !(await tokenLives(catalog, autoMerge.patId, user, new Date()))) ||
-    (autoMerge.expiresAt !== undefined &&
-      Date.parse(autoMerge.expiresAt) <= Date.now())
-  )
-    return end("the token that asked for it was deleted or expired", 403);
-  const principal: Principal = { user, pat: standIn(user, autoMerge) };
-  const url = new URL(
-    `https://ore.internal/api/repos/${repo.owner}/${repo.name}/pulls/${pull.number}/merge`,
-  );
-  const context: ApiContext = {
-    env,
-    ctx,
-    catalog,
-    logger,
-    url,
-    principal,
-    params: {
-      owner: repo.owner,
-      name: repo.name,
-      number: String(pull.number),
-    },
-    request: new Request(url, {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        method: autoMerge.method,
-        // Only the commits the writer saw: the merge route refuses a head
-        // that moved.
-        sha: autoMerge.head,
-        ...(autoMerge.deleteHeadBranch === true
-          ? { deleteHeadBranch: true }
-          : {}),
-      }),
-    }),
-  };
+  const asked = await requesterContext(env, catalog, logger, ctx, repo, pull);
+  if ("reason" in asked) return end(asked.reason, asked.status);
+  const { context } = asked;
   const tips = await pullTips(context, repo, pull);
   if (tips.head !== null && tips.head !== autoMerge.head)
     return end("new commits were pushed to the head branch", 409);
   if (await queues(catalog, repo, pull.base)) {
     let step: Awaited<ReturnType<typeof queueStep>>;
     try {
-      step = await queueStep(context, repo, pull);
+      step = await queueStep(context, repo, pull, async (member) => {
+        const theirs = await requesterContext(
+          env,
+          catalog,
+          logger,
+          ctx,
+          repo,
+          member,
+        );
+        return "context" in theirs ? theirs.context : null;
+      });
     } catch (error) {
       if (!isHttpError(error)) throw error;
       // A race, a busy service: the next attempt. Lost access, a gone
@@ -418,14 +457,17 @@ export async function attempt(
       return { outcome: "waiting" };
     }
     if (step.outcome === "dropped") return end(step.reason, step.status);
-    await catalog.indexAutoMerge(entryOf(repo, pull.number), false);
-    logger.info("pulls.auto_merge.merged", {
-      owner: repo.owner,
-      repo: repo.name,
-      number: pull.number,
-      by: autoMerge.by,
-      queue: true,
-    });
+    // Its batch landed with it.
+    const also = "also" in step ? (step.also ?? []) : [];
+    for (const number of [pull.number, ...also]) {
+      await catalog.indexAutoMerge(entryOf(repo, number), false);
+      logger.info("pulls.auto_merge.merged", {
+        owner: repo.owner,
+        repo: repo.name,
+        number,
+        queue: true,
+      });
+    }
     await advance(env, catalog, logger, ctx, repo, pull.base, depth);
     return { outcome: "merged" };
   }

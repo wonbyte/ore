@@ -840,6 +840,8 @@ of every rule matching the base:
   until its author reviews again or it is dismissed.
 - `mergeQueue`: pull requests merge through the branch's merge queue (see
   Merge queue); the merge route refuses them.
+- `mergeQueueBatch` (1 to 10, default 1): with `mergeQueue`, how many pull
+  requests the queue may test together (see Batches).
 
 Reading an open pull request returns `reviewDecision` (`approved`,
 `changes_requested`, `review_required` or `none`), the `approvals`
@@ -1010,8 +1012,42 @@ next in line then starts at once.
 A pull request's page shows its place in line; the open pull request list
 filtered by that base (`?base=main`; the default branch unfiltered) shows
 the queue in order, as does `GET /api/repos/:owner/:name/merge-queue`.
-One pull request is tested at a time, which keeps within CI's two
-parallel steps.
+One test runs at a time, which keeps within CI's two parallel steps.
+
+### Batches
+
+One pull request per CI run caps the queue at one merge per pipeline
+length. A rule's `mergeQueueBatch` lets one run test several. The first
+in line makes its merge commit as above, then the next in line, up to
+the batch size, each merged on top of the one before it (as its own
+writer, held by its own hidden ref). The batch ends before a pull
+request that may not merge into the branch as it is, that its writer
+can no longer merge for (their token revoked or expired), that uses
+fast-forward (which cannot go on top of another merge), that adds
+nothing on top of the batch, or that does not merge cleanly onto it.
+The line keeps its order: no pull request is skipped.
+
+CI tests only the last commit of the batch. When it passes, each pull
+request is checked again as its own writer, and the branch moves once,
+past every merge commit of the batch. A run for the branch then starts
+for that tested commit alone. Each pull request is recorded as merged
+with its own merge commit, as if they had landed one after another.
+
+When it fails, ore halves what the test held and tests the last merge
+commit of the first half, which is already made: from a batch of four,
+the first two. A half that passes lands, and the rest are made again on
+the new tip as the next batch. A half that fails is halved again.
+The first in line failing alone leaves the line with the reason, as
+without batches. A batch of n finds a failing pull request in about
+log2(n) more runs, landing the ones before it on the way. A pipeline
+that cannot run counts as a failure, so a pull request that breaks
+`.ore/ci.json` is found the same way.
+
+A pull request of the batch that changes or leaves the line (new commits,
+auto-merge off, a draft) makes the test stale: the next attempt makes it
+again without that pull request, and the old run's result lands nothing.
+The queue API lists the pull requests under test as `testing`, each with
+its own merge `commit` and the `tested` commit of the batch.
 
 ## Merge previews
 
