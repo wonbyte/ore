@@ -133,8 +133,9 @@ export async function beginGithubImport(
     highest,
     update: from !== undefined,
   });
-  // An update is routine (the demo repositories take one an hour) and
-  // would crowd the audit log: it is logged above, not audited.
+  // An update is routine (a pull mirror with `issues` takes one an hour;
+  // src/ci/pullmirror.ts) and would crowd the audit log: it is logged
+  // above, not audited.
   if (from === undefined)
     await recordRepoAudit(
       context,

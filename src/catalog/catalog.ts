@@ -63,6 +63,9 @@ import {
   type SshKeyRecord,
   MAX_SSH_KEYS_PER_USER,
   type MirrorConfig,
+  type PullMirrorEntry,
+  MAX_PULL_MIRRORS,
+  MAX_PULL_MIRRORS_PER_OWNER,
   MAX_CI_SECRETS,
   MAX_DEPLOYMENT_HISTORY_BYTES,
   MAX_BISECT_RECORDS,
@@ -2745,6 +2748,78 @@ export class Catalog {
       await this.#db.commit(
         [{ key: mirrorKey, version: current.version }],
         [{ key: mirrorKey, delete: true }],
+      );
+      return true;
+    });
+  }
+
+  // ---- pull mirrors ---------------------------------------------------------
+
+  // Every pull mirror on the site (src/ci/pullmirror.ts).
+  async listPullMirrors(): Promise<PullMirrorEntry[]> {
+    return (
+      parse<PullMirrorEntry[]>(await this.#db.get(keys.pullMirrors()))?.value ??
+      []
+    );
+  }
+
+  async getPullMirror(repo: RepoRef): Promise<PullMirrorEntry | null> {
+    return (
+      (await this.listPullMirrors()).find(
+        (entry) => entry.generation === repo.generation,
+      ) ?? null
+    );
+  }
+
+  // Sets the repository's pull mirror, or removes it (`entry` null).
+  // False when there was none to remove. Past the site's or the owner's
+  // limit, or on an archived repository, refused (HttpError).
+  async setPullMirror(
+    repo: RepoRef,
+    entry: PullMirrorEntry | null,
+  ): Promise<boolean> {
+    return withRetry(RETRIES, async () => {
+      const key = keys.pullMirrors();
+      const [raw, rawMeta] = await Promise.all([
+        this.#db.get(key),
+        this.#db.get(keys.repoHomeMeta(repo)),
+      ]);
+      const current = parse<PullMirrorEntry[]>(raw);
+      const entries = current?.value ?? [];
+      const same = (other: PullMirrorEntry) =>
+        other.generation === repo.generation;
+      const others = entries.filter((other) => !same(other));
+      if (entry === null) {
+        if (others.length === entries.length) return false;
+        await this.#db.put(key, JSON.stringify(others), writeOptions(current));
+        return true;
+      }
+      const meta = parse<RepoRecord>(rawMeta);
+      if (meta === null || meta.value.generation !== repo.generation)
+        throw new HttpError("not_found", "repository not found");
+      if (meta.value.archived !== undefined) throw archivedError();
+      const existing = entries.some(same);
+      if (!existing && others.length >= MAX_PULL_MIRRORS)
+        throw new HttpError(
+          "unprocessable",
+          `${MAX_PULL_MIRRORS} repositories already have pull mirrors on this site`,
+        );
+      if (
+        !existing &&
+        others.filter((other) => other.owner === repo.owner).length >=
+          MAX_PULL_MIRRORS_PER_OWNER
+      )
+        throw new HttpError(
+          "unprocessable",
+          `${repo.owner} already has ${MAX_PULL_MIRRORS_PER_OWNER} repositories with pull mirrors`,
+        );
+      // The list and the repository live in different slots, so the
+      // check above is not in the write's transaction: a mirror of a
+      // repository deleted meanwhile is dropped by the cron.
+      await this.#db.put(
+        key,
+        JSON.stringify([...others, entry]),
+        writeOptions(current),
       );
       return true;
     });

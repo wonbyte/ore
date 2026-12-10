@@ -1,0 +1,262 @@
+// Pull mirrors: the admin API, a run started by hand, and the hourly cron
+// (src/ci/pullmirror.ts). ore-ci is the fake in test/helpers/fake-ci.ts;
+// the sealed tokens are opened here with the test key to check what the
+// run receives, and the minted ore token is used to check it works.
+
+import { env } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { Catalog } from "../src/catalog/catalog";
+import { artifactsRepoName } from "../src/catalog/model";
+import { StrataClient } from "../src/catalog/stratadb";
+import type { CiStartRequest } from "../src/ci/contract";
+import {
+  PULL_MIRROR_TOKEN_LABEL,
+  pullMirrorMinute,
+  runPullMirrors,
+} from "../src/ci/pullmirror";
+import { open, runSecretsContext } from "../src/ci/sealed";
+import { requestLogger } from "../src/log";
+import {
+  basic,
+  call,
+  createRepo,
+  createUser,
+  type TestUser,
+} from "./helpers/api";
+import { simpleCommit } from "./helpers/git-objects";
+import { pushBody, ZERO } from "./helpers/push";
+
+const REMOTE = "https://github.com/example/upstream.git";
+const catalog = new Catalog(new StrataClient(env.STRATADB, env.STRATADB_TOKEN));
+const logger = requestLogger("test");
+
+async function startedFor(artifactsName: string): Promise<CiStartRequest[]> {
+  const all = (await (
+    await env.CI.fetch("http://ci/__test/started")
+  ).json()) as CiStartRequest[];
+  return all.filter((request) => request.artifactsName === artifactsName);
+}
+
+async function withCommit(): Promise<{
+  owner: TestUser;
+  name: string;
+  sha: string;
+}> {
+  const owner = await createUser();
+  const name = await createRepo(owner);
+  const head = await simpleCommit("f", "1", "first");
+  const response = await call(
+    "POST",
+    `/${owner.login}/${name}.git/git-receive-pack`,
+    {
+      headers: {
+        authorization: basic(owner.token),
+        "content-type": "application/x-git-receive-pack-request",
+      },
+      rawBody: await pushBody(
+        [{ ref: "refs/heads/main", oldOid: ZERO, newOid: head.commitOid }],
+        head.objects,
+        "report-status",
+      ),
+    },
+  );
+  const text = new TextDecoder().decode(await response.arrayBuffer());
+  if (!text.includes("unpack ok")) throw new Error(`push failed: ${text}`);
+  return { owner, name, sha: head.commitOid };
+}
+
+describe("the pull mirror API", () => {
+  it("lets admins set, read and remove a pull mirror", async () => {
+    const { owner, name } = await withCommit();
+    const base = `/api/repos/${owner.login}/${name}/pull-mirror`;
+    expect((await call("GET", base, { token: owner.token })).status).toBe(404);
+    const set = await call("PUT", base, {
+      token: owner.token,
+      body: { url: REMOTE, issues: true },
+    });
+    expect(set.status).toBe(200);
+    const body = (await (
+      await call("GET", base, { token: owner.token })
+    ).json()) as { minute: number };
+    expect(body).toMatchObject({
+      url: REMOTE,
+      tokenSecret: null,
+      issues: true,
+      by: owner.login,
+    });
+    expect(body.minute).toBeGreaterThanOrEqual(0);
+    expect(body.minute).toBeLessThan(60);
+    expect((await call("DELETE", base, { token: owner.token })).status).toBe(
+      204,
+    );
+    expect((await call("GET", base, { token: owner.token })).status).toBe(404);
+    expect((await call("DELETE", base, { token: owner.token })).status).toBe(
+      404,
+    );
+  });
+
+  it("refuses writers, bad URLs, missing secrets and issues from elsewhere", async () => {
+    const { owner, name } = await withCommit();
+    const writer = await createUser();
+    await call(
+      "PUT",
+      `/api/repos/${owner.login}/${name}/collaborators/${writer.login}`,
+      { token: owner.token, body: { role: "write" } },
+    );
+    const base = `/api/repos/${owner.login}/${name}/pull-mirror`;
+    const put = async (token: string, body: unknown) =>
+      (await call("PUT", base, { token, body })).status;
+    expect(await put(writer.token, { url: REMOTE })).toBe(403);
+    expect(await put(owner.token, { url: "http://example.com/x.git" })).toBe(
+      422,
+    );
+    expect(
+      await put(owner.token, { url: REMOTE, tokenSecret: "NOT_SET" }),
+    ).toBe(422);
+    expect(
+      await put(owner.token, { url: REMOTE, tokenSecret: "ORE_PULL_TOKEN" }),
+    ).toBe(422);
+    expect(
+      await put(owner.token, {
+        url: "https://gitlab.com/example/upstream.git",
+        issues: true,
+      }),
+    ).toBe(422);
+  });
+
+  it("keeps the secret it reads with from being deleted", async () => {
+    const { owner, name } = await withCommit();
+    const secret = `/api/repos/${owner.login}/${name}/ci/secrets/UPSTREAM_TOKEN`;
+    await call("PUT", secret, { token: owner.token, body: { value: "ghp_x" } });
+    await call("PUT", `/api/repos/${owner.login}/${name}/pull-mirror`, {
+      token: owner.token,
+      body: { url: REMOTE, tokenSecret: "UPSTREAM_TOKEN" },
+    });
+    expect((await call("DELETE", secret, { token: owner.token })).status).toBe(
+      409,
+    );
+  });
+});
+
+describe("pull mirror runs", () => {
+  it("run by hand with a token for ore and the remote's token, sealed", async () => {
+    const { owner, name, sha } = await withCommit();
+    const artifactsName = artifactsRepoName(owner.login, name);
+    await call(
+      "PUT",
+      `/api/repos/${owner.login}/${name}/ci/secrets/UPSTREAM_TOKEN`,
+      { token: owner.token, body: { value: "ghp_upstream" } },
+    );
+    await call("PUT", `/api/repos/${owner.login}/${name}/pull-mirror`, {
+      token: owner.token,
+      body: { url: REMOTE, tokenSecret: "UPSTREAM_TOKEN" },
+    });
+    const sync = await call(
+      "POST",
+      `/api/repos/${owner.login}/${name}/pull-mirror/sync`,
+      { token: owner.token },
+    );
+    expect(sync.status).toBe(202);
+
+    const [request] = await startedFor(artifactsName);
+    expect(request).toMatchObject({
+      sha,
+      ref: "refs/heads/main",
+      by: owner.login,
+    });
+    expect(request?.key).toMatch(/^pull-mirror:/);
+    const [step] = request?.steps ?? [];
+    expect(step).toMatchObject({
+      name: "pull-mirror",
+      secrets: ["ORE_PULL_TOKEN", "UPSTREAM_TOKEN"],
+    });
+    expect(step?.sourceControl).toBeUndefined();
+    expect(step?.run).toContain(`clone --quiet --mirror '${REMOTE}'`);
+    expect(step?.run).toContain(
+      `push --porcelain '${env.PUBLIC_URL}/${owner.login}/${name}.git'`,
+    );
+    expect(JSON.stringify(request)).not.toContain("ghp_upstream");
+    const opened = JSON.parse(
+      await open(
+        env.CI_SECRETS_KEY,
+        "run",
+        request?.secrets as { iv: string; data: string },
+        runSecretsContext(artifactsName, sha, "refs/heads/main"),
+      ),
+    ) as Record<string, string>;
+    expect(opened.UPSTREAM_TOKEN).toBe("ghp_upstream");
+    // The minted token is the admin's, and works.
+    const whoami = await call("GET", "/api/user", {
+      token: opened.ORE_PULL_TOKEN ?? "",
+    });
+    expect(whoami.status).toBe(200);
+    expect(await whoami.json()).toMatchObject({
+      user: { login: owner.login },
+      token: { scope: "admin" },
+    });
+
+    const runs = (await (
+      await call("GET", `/api/repos/${owner.login}/${name}/ci/runs`, {
+        token: owner.token,
+      })
+    ).json()) as { runs: { trigger: string }[] };
+    expect(runs.runs[0]).toMatchObject({ trigger: "pull-mirror" });
+  });
+
+  it("run each hour at the repository's minute, removing expired run tokens", async () => {
+    const { owner, name } = await withCommit();
+    const artifactsName = artifactsRepoName(owner.login, name);
+    await call("PUT", `/api/repos/${owner.login}/${name}/pull-mirror`, {
+      token: owner.token,
+      body: { url: REMOTE },
+    });
+    const repo = await catalog.getRepo(owner.login, name);
+    const minute = pullMirrorMinute(repo?.generation ?? "");
+    const at = (hour: number, extra = 0) =>
+      new Date(Date.UTC(2026, 11, 8, hour, (minute + extra) % 60, 20));
+
+    await runPullMirrors(env, catalog, logger, at(3, 1));
+    expect(await startedFor(artifactsName)).toHaveLength(0);
+    await runPullMirrors(env, catalog, logger, at(3));
+    await runPullMirrors(env, catalog, logger, at(5));
+    const keys = (await startedFor(artifactsName)).map((r) => r.key);
+    expect(keys).toHaveLength(2);
+    expect(new Set(keys).size).toBe(2);
+
+    // The first run's token expired by the second run (both in 2026, two
+    // hours apart) and was removed; only the newest is left.
+    const tokens = (await catalog.listPats(owner.login)).filter(
+      (pat) => pat.label === PULL_MIRROR_TOKEN_LABEL,
+    );
+    expect(tokens).toHaveLength(1);
+  });
+
+  it("drop the mirror of a repository that is gone", async () => {
+    const { owner, name } = await withCommit();
+    await call("PUT", `/api/repos/${owner.login}/${name}/pull-mirror`, {
+      token: owner.token,
+      body: { url: REMOTE },
+    });
+    const repo = await catalog.getRepo(owner.login, name);
+    const generation = repo?.generation ?? "";
+    expect(
+      (
+        await call("DELETE", `/api/repos/${owner.login}/${name}`, {
+          token: owner.token,
+        })
+      ).status,
+    ).toBeLessThan(300);
+    const minute = pullMirrorMinute(generation);
+    await runPullMirrors(
+      env,
+      catalog,
+      logger,
+      new Date(Date.UTC(2026, 11, 8, 4, minute, 0)),
+    );
+    expect(
+      (await catalog.listPullMirrors()).some(
+        (entry) => entry.generation === generation,
+      ),
+    ).toBe(false);
+  });
+});

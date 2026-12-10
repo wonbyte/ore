@@ -6,6 +6,7 @@ import * as bisect from "./bisect";
 import * as preview from "./preview";
 import * as queue from "./queue";
 import * as ci from "./ci";
+import * as pullMirror from "./pullmirror";
 import * as environments from "./environments";
 import * as githubImport from "./githubimport";
 import * as dependencyAlerts from "./dependencyalerts";
@@ -454,6 +455,26 @@ export function buildRouter(): Router<h.ApiHandler> {
       .add("GET", "/api/repos/:owner/:name/mirror", ci.getMirror)
       .add("PUT", "/api/repos/:owner/:name/mirror", ci.putMirror)
       .add("DELETE", "/api/repos/:owner/:name/mirror", ci.deleteMirror)
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/pull-mirror",
+        pullMirror.getPullMirror,
+      )
+      .add(
+        "PUT",
+        "/api/repos/:owner/:name/pull-mirror",
+        pullMirror.putPullMirror,
+      )
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/pull-mirror",
+        pullMirror.deletePullMirror,
+      )
+      .add(
+        "POST",
+        "/api/repos/:owner/:name/pull-mirror/sync",
+        pullMirror.syncPullMirror,
+      )
       .add("GET", "/api/repos/:owner/:name/issues", issues.listIssues)
       .add("POST", "/api/repos/:owner/:name/issues", issues.createIssue)
       .add("GET", "/api/repos/:owner/:name/issues/:number", issues.getIssue)

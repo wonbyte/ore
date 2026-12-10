@@ -13,6 +13,7 @@ ore was built in numbered steps; each row is one shipped piece.
 | 3b   | CI secrets for admin-only refs, step filters, a Node.js 26 runner image, ore's own pipeline deploying ore         | done  |
 | 3c   | Mirror pushes to another remote (GitHub) through ore-ci; GitHub deploys only ore-ci                               | done  |
 | 3d   | Parallel CI steps (`needs`), CI status on branches and tags in the refs API                                       | done  |
+| 3e   | Pull mirrors: keep a repository up to date from another remote each hour, as an ore-ci run                        | done  |
 | 4a   | Pull requests: open, compare (commits, diffs), merge, squash or fast-forward, `requireCiPass`                     | done  |
 | 4b-1 | Agent users, reviews with structured findings, threads, required approvals/checks/threads, merge blockers         | done  |
 | 4b-2 | Checks API (`<login>/<name>` with annotations), applying suggestions as a commit                                  | done  |

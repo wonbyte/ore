@@ -520,6 +520,11 @@ export const deleteSecret: ApiHandler = async (context) => {
       "conflict",
       `the mirror pushes with ${name}; change or remove the mirror first`,
     );
+  if ((await context.catalog.getPullMirror(repo))?.tokenSecret === name)
+    throw new HttpError(
+      "conflict",
+      `the pull mirror reads with ${name}; change or remove it first`,
+    );
   if (!(await context.catalog.deleteCiSecret(repo, name)))
     throw new HttpError("not_found", "secret not found");
   context.logger.info("ci.secret_deleted", {

@@ -56,3 +56,36 @@ export function mirrorCommand(
   }
   return lines.join("\n");
 }
+
+// The environment variable a pull mirror's run pushes to ore with: a token
+// minted for the run (src/ci/pullmirror.ts). No repository secret may take
+// this name.
+export const PULL_MIRROR_TOKEN = "ORE_PULL_TOKEN";
+
+// A pull mirror step's command: clone the remote (with the token secret in
+// an extra header when there is one) and push its branches and tags to ore
+// at `oreUrl`, never forced. A ref that ore has moved on its own is refused
+// by that push, and the step fails naming it, rather than ore's work being
+// overwritten. Both tokens travel in extra headers from the environment;
+// both URLs pass mirrorUrlProblem, so single quotes hold them.
+export function pullMirrorCommand(
+  url: string,
+  oreUrl: string,
+  tokenSecret: string | undefined,
+): string {
+  const header = (value: string) => `-c http.extraHeader="${value}"`;
+  const lines = ["set -eu"];
+  let clone = "git";
+  if (tokenSecret !== undefined) {
+    lines.push(
+      `auth="Authorization: Basic $(printf 'x-access-token:%s' "$${tokenSecret}" | base64 | tr -d '\\n')"`,
+    );
+    clone = `git ${header("$auth")}`;
+  }
+  lines.push(
+    `${clone} clone --quiet --mirror '${url}' /tmp/ore-pull`,
+    "cd /tmp/ore-pull",
+    `git ${header(`Authorization: Bearer $${PULL_MIRROR_TOKEN}`)} push --porcelain '${oreUrl}' 'refs/heads/*:refs/heads/*' 'refs/tags/*:refs/tags/*'`,
+  );
+  return lines.join("\n");
+}

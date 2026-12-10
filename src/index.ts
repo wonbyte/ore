@@ -8,6 +8,7 @@
 // the runtime.
 
 import { autoMergeAfterEvents, sweepAutoMerges } from "./api/automerge";
+import { runPullMirrors } from "./ci/pullmirror";
 import { runCiSchedules } from "./ci/schedule";
 import { runGithubImports } from "./imports/github";
 import {
@@ -344,6 +345,17 @@ export default {
       );
     } catch (error) {
       logger.error("ci.schedules_failed", { message: errorMessage(error) });
+    }
+    // Pull mirrors, each at its minute of the hour (src/ci/pullmirror.ts).
+    try {
+      await runPullMirrors(
+        env,
+        catalog,
+        logger,
+        new Date(controller.scheduledTime),
+      );
+    } catch (error) {
+      logger.error("ci.pull_mirrors_failed", { message: errorMessage(error) });
     }
     // GitHub imports of issues and pull requests (src/imports/github.ts).
     try {
