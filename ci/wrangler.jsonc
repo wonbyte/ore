@@ -42,7 +42,7 @@
       // A deploy rolls the containers to the new version: instances whose
       // step started less than this long ago are left alone until their
       // step ends, so a deploy cuts off no running step, its own deploy
-      // step included. Equal to REAP_AFTER_SECONDS (src/sandbox.ts): no
+      // step included. Equal to REAP_AFTER_SECONDS (src/reap.ts): no
       // step runs longer, and an older container is an orphan the reaper
       // removes anyway. Checked by test/instance-wait.test.ts.
       "rollout_active_grace_period": 4500,

@@ -21,9 +21,8 @@
 // deadline never cuts a live step short.
 
 import { CiSandbox as BaseSandbox } from "@cloudflare/ci/worker";
-import { MAX_CI_TIMEOUT_MINUTES } from "../../src/ci/contract";
+import { REAP_AFTER_SECONDS } from "./reap";
 
-export const REAP_AFTER_SECONDS = (MAX_CI_TIMEOUT_MINUTES + 15) * 60;
 // Set in storage once the deadline is scheduled, so a later wake of the
 // same object (the deadline's own alarm included) does not push it back.
 const SCHEDULED = "ore:reap-scheduled";

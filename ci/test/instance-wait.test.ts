@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { REAP_AFTER_SECONDS } from "../src/sandbox";
+import { REAP_AFTER_SECONDS } from "../src/reap";
 import { INSTANCE_WAIT_MS, STEP_MARGIN_MS } from "../src/steps";
 
 const config = readFileSync(
