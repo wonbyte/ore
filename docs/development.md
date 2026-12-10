@@ -181,7 +181,10 @@ pushes each tag the registry lacks, with Docker inside the CI step
 images, so it needs no Docker: it deploys ore-ci first when what ore-ci
 would upload differs from what is deployed (`scripts/ci-source.mjs`
 compares a digest of its bundle and config with the deployed Worker's
-`CI_SOURCE` var), then ore.
+`CI_SOURCE` var), then ore. A new ore-ci image rolls out to its
+containers after that deploy and can stop the container the deploy step
+itself runs in; the step's one retry then finds ore-ci current and
+deploys ore alone.
 
 GitHub's `.github/workflows/deploy.yml` is now the break-glass path, run
 by hand from the Actions tab: the gate, a deploy that waits for approval

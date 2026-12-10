@@ -55,7 +55,7 @@ RUN set -eux; \
 # DD38 854A E2D8 8D81 803C 0EBF CD88, as docs.docker.com publishes it).
 # The daemon is not started here: a step that needs it runs ore-docker
 # (below), so steps without Docker pay nothing for it.
-ARG DOCKER_KEY_SHA256=1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570
+ARG DOCKER_APT_DIGEST=1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570
 ARG DOCKER_VERSION=5:29.10.1-1~ubuntu.22.04~jammy
 ARG CONTAINERD_VERSION=2.4.2-4~ubuntu.22.04~jammy
 ARG BUILDX_VERSION=0.39.1-1~ubuntu.22.04~jammy
@@ -63,7 +63,7 @@ RUN set -eux; \
     install -m 0755 -d /etc/apt/keyrings; \
     curl -fsSL --retry 3 -o /etc/apt/keyrings/docker.asc \
       https://download.docker.com/linux/ubuntu/gpg; \
-    echo "${DOCKER_KEY_SHA256}  /etc/apt/keyrings/docker.asc" | sha256sum -c -; \
+    echo "${DOCKER_APT_DIGEST}  /etc/apt/keyrings/docker.asc" | sha256sum -c -; \
     echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu jammy stable" \
       > /etc/apt/sources.list.d/docker.list; \
     apt-get update; \
