@@ -26,9 +26,10 @@
       // A run holds at most MAX_CI_PARALLEL (2) containers at once (its
       // steps run by src/ci/plan.ts), so 2 runs x 2 steps is 4 busy
       // containers; runs beyond that queue in Workflows. max_instances
-      // (10) leaves room above that for containers a finished step has not
-      // released yet: at 4, steps were cut off ("RPC session was shut
-      // down") while every instance was held.
+      // (20) leaves room above that for containers a finished step has not
+      // released yet and for orphans until src/sandbox.ts destroys them: at
+      // 4, and again at 10 with 13 orphans held, steps were cut off ("RPC
+      // session was shut down") while every instance was held.
       "concurrency": { "limit": 2 },
     },
   ],
@@ -38,7 +39,14 @@
       "image": "./Dockerfile",
       // Containers at once across every repository; keep it well above the
       // Workflow's concurrency limit times MAX_CI_PARALLEL (see above).
-      "max_instances": 10,
+      "max_instances": 20,
+      // A deploy rolls the containers to the new version: instances whose
+      // step started less than this long ago are left alone until their
+      // step ends, so a deploy cuts off no running step, its own deploy
+      // step included. Equal to REAP_AFTER_SECONDS (src/reap.ts): no
+      // step runs longer, and an older container is an orphan the reaper
+      // removes anyway. Checked by test/instance-wait.test.ts.
+      "rollout_active_grace_period": 4500,
       // 2 vCPU, 8 GiB, 16 GB disk. On standard-1 (1/2 vCPU) ore's own test
       // suite took five minutes and one test timed out; containers bill
       // for what they hold while running, so a faster type costs about
@@ -66,6 +74,11 @@
     // The account that owns the Artifacts namespace; @cloudflare/ci builds
     // the clone URL from it. Not a secret. Set per environment.
     "CLOUDFLARE_ACCOUNT_ID": "00000000000000000000000000000000",
+    // How long the Sandbox SDK waits for a container instance when all of
+    // max_instances are busy, before the step fails (INSTANCE_WAIT_MS in
+    // src/steps.ts). Its default, 30 seconds, failed steps whenever runs
+    // briefly outnumbered instances.
+    "SANDBOX_INSTANCE_TIMEOUT_MS": "180000",
   },
   // Sandbox writes workspace snapshots to R2 over its S3 API with the R2
   // keys (an R2 API token scoped to the bucket). Locally, without FUSE,
@@ -97,7 +110,8 @@
           // ci/ore-docker.sh sets the new tag here: `node
           // scripts/image-tag.mjs ci`, checked by ci/test/images.test.ts.
           "image": "registry.cloudflare.com/ore-ci:57e82af534a4",
-          "max_instances": 10,
+          "max_instances": 20,
+          "rollout_active_grace_period": 4500,
           "instance_type": "standard-3",
         },
       ],
@@ -119,6 +133,7 @@
         "BACKUP_BUCKET_NAME": "ore-ci-production",
         // Filled in by scripts/deploy.sh from CLOUDFLARE_ACCOUNT_ID.
         "CLOUDFLARE_ACCOUNT_ID": "00000000000000000000000000000000",
+        "SANDBOX_INSTANCE_TIMEOUT_MS": "180000",
       },
       "secrets": {
         "required": [
