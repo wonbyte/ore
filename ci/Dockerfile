@@ -45,3 +45,32 @@ RUN set -eux; \
     rm -rf /var/lib/apt/lists/* /root/.npm; \
     echo "${PLAYWRIGHT_VERSION}" > /opt/pw-browsers/ore-ci-playwright; \
     chmod -R a+rX /opt/pw-browsers
+
+# Docker, so a step can build container images (ore's own pipeline builds
+# ore-ssh's and ore-ci's): Docker's engine, CLI, containerd and the buildx
+# plugin (Wrangler's `containers build` passes buildx flags such as
+# --load and --provenance), from Docker's apt repository at pinned
+# versions. apt checks every package against Docker's signing key, and the
+# key file is checked against its SHA-256 first (fingerprint 9DC8 5822 9FC7
+# DD38 854A E2D8 8D81 803C 0EBF CD88, as docs.docker.com publishes it).
+# The daemon is not started here: a step that needs it runs ore-docker
+# (below), so steps without Docker pay nothing for it.
+ARG DOCKER_KEY_SHA256=1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570
+ARG DOCKER_VERSION=5:29.10.1-1~ubuntu.22.04~jammy
+ARG CONTAINERD_VERSION=2.4.2-4~ubuntu.22.04~jammy
+ARG BUILDX_VERSION=0.39.1-1~ubuntu.22.04~jammy
+RUN set -eux; \
+    install -m 0755 -d /etc/apt/keyrings; \
+    curl -fsSL --retry 3 -o /etc/apt/keyrings/docker.asc \
+      https://download.docker.com/linux/ubuntu/gpg; \
+    echo "${DOCKER_KEY_SHA256}  /etc/apt/keyrings/docker.asc" | sha256sum -c -; \
+    echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu jammy stable" \
+      > /etc/apt/sources.list.d/docker.list; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      "docker-ce=${DOCKER_VERSION}" "docker-ce-cli=${DOCKER_VERSION}" \
+      "containerd.io=${CONTAINERD_VERSION}" \
+      "docker-buildx-plugin=${BUILDX_VERSION}"; \
+    rm -rf /var/lib/apt/lists/*; \
+    docker buildx version
+COPY ore-docker.sh /usr/local/bin/ore-docker
