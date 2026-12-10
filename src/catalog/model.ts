@@ -578,6 +578,22 @@ export interface CiScheduleEntry {
 // reads them all, from one catalog value (64 KiB; an entry with five long
 // schedules takes about 250 bytes).
 export const MAX_CI_SCHEDULED_REPOS = 200;
+// The most CI runs one owner's repositories may have queued or running
+// at once: ore-ci runs every tenant's runs in one small pool, so one
+// owner's long pipelines would otherwise hold it all.
+export const MAX_ACTIVE_CI_RUNS_PER_OWNER = 8;
+
+// A run an owner's repository started; an entry older than the longest a
+// run can take (MAX_CI_STEPS steps of MAX_CI_TIMEOUT_MINUTES, waiting
+// aside) no longer counts.
+export interface CiActiveEntry {
+  readonly id: string;
+  readonly at: number;
+}
+export const CI_ACTIVE_TTL_MS = 2 * 24 * 60 * 60 * 1000;
+
+// One owner's share of that list, so that one account cannot fill it.
+export const MAX_CI_SCHEDULED_REPOS_PER_OWNER = 10;
 
 // A pull request: a request to bring the head branch's commits into the
 // base branch, both in the same repository. The branches' commits are
@@ -586,6 +602,8 @@ export interface PullRequestRecord {
   readonly number: number;
   readonly title: string;
   readonly body: string;
+  // Everyone its edits have told of a mention (src/mentions.ts).
+  readonly mentioned?: readonly string[];
   readonly state: PullRequestState;
   readonly author: string;
   // Branch names, without refs/heads/.
@@ -821,6 +839,8 @@ export interface IssueRecord {
   readonly number: number;
   readonly title: string;
   readonly body: string;
+  // Everyone its edits have told of a mention (src/mentions.ts).
+  readonly mentioned?: readonly string[];
   readonly state: IssueState;
   readonly author: string;
   // Label ids: a label deleted and made again under the same name gets a
@@ -1080,6 +1100,8 @@ export interface DiscussionRecord {
   readonly locked?: ConversationLock;
   // When the title or text was last edited.
   readonly editedAt?: string;
+  // Everyone its edits have told of a mention (src/mentions.ts).
+  readonly mentioned?: readonly string[];
 }
 
 // A comment in its discussion's index, oldest first: enough to page by
@@ -1144,6 +1166,8 @@ export interface IssueCommentRecord {
   readonly updatedAt?: string;
   readonly reactions?: Reactions;
   readonly importedFrom?: ImportedFrom;
+  // Everyone its edits have told of a mention (src/mentions.ts).
+  readonly mentioned?: readonly string[];
 }
 
 // A label a repository's issues can carry. Names are unique ignoring
@@ -1458,6 +1482,8 @@ export interface CommentRecord {
   readonly body: string;
   readonly at: string;
   readonly editedAt?: string;
+  // Everyone its edits have told of a mention (src/mentions.ts).
+  readonly mentioned?: readonly string[];
 }
 
 // A thread: a finding of a review or a comment on its own, on a line of
@@ -2051,6 +2077,9 @@ export const keys = {
     `{ore:user:${login}}:starred:${generation}`,
   autoMerges: () => "{ore:auto-merge}:pending",
   ciSchedules: () => "{ore:ci-schedule}:repos",
+  // The CI runs an owner's repositories started that may still be queued
+  // or running: CiActiveEntry[].
+  userCiActive: (login: string) => `{ore:user:${login}}:ci-active`,
   githubImports: () => "{ore:github-import}:repos",
   dependencyScans: () => "{ore:dependency-scan}:repos",
   repoDependencyScan: (repo: RepoRef) =>
@@ -2219,9 +2248,9 @@ export function isValidLogin(value: unknown): value is string {
 // A record keyed by login or id, read from JSON, as an object with no
 // prototype: a lookup of "constructor" or "toString" finds nothing rather
 // than an Object.prototype property, whatever the stored keys are.
-export function ownEntries<T>(value: {
+export function ownEntries<T>(value: { readonly [key: string]: T }): {
   readonly [key: string]: T;
-}): { readonly [key: string]: T } {
+} {
   return Object.assign(Object.create(null) as { [key: string]: T }, value);
 }
 

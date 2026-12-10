@@ -176,8 +176,16 @@ export async function serveSite(
   }
   // semguard: -repo-access-checked -- as above: only a public repository's site is served
   const root = await catalog.getRepo(owner, `${owner}.${domain}`);
-  if (serving(root, owner) && root.name === `${owner}.${domain}`)
+  if (serving(root, owner) && root.name === `${owner}.${domain}`) {
+    // Every site of an owner shares the host: a service worker of the
+    // root site, scoped to "/", would control each repository's site
+    // too, so the root site gets none. (A repository's own worker cannot
+    // reach past its /<name>/ without a Service-Worker-Allowed header,
+    // which is never sent.)
+    if (request.headers.get("service-worker") === "script")
+      return plain(403, "A root site cannot register a service worker\n");
     return serveFile(context, root, parts, url.pathname.endsWith("/"), url);
+  }
   return plain(404, "Not found\n");
 }
 

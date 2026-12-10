@@ -153,10 +153,9 @@ export const AppRoute = Route.union({
       before: Schema.optional(
         Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0)),
       ),
-      // Where a page of indexed results starts.
-      offset: Schema.optional(
-        Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0)),
-      ),
+      // Where a page of indexed results starts: the cursor the page
+      // before gave.
+      offset: Schema.optional(Schema.String),
     },
   }),
   // Gists (src/api/gists.ts): the viewer's, a new one, a user's, one

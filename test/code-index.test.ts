@@ -224,10 +224,10 @@ describe("the code index's lease", () => {
     const lease = await claimLease(db, repo, now, now + 1_000);
     const scope = { generation: repo.generation };
     await updateCodeState(db, lease!, { build: "b1", commit: "c1" }, now);
-    expect(await codeIndexChanging(db, scope)).toBe(false);
+    expect((await codeIndexChanging(db, scope)).length > 0).toBe(false);
     // A new build beside the served one leaves it searchable.
     await updateCodeState(db, lease!, { writing: "b2", target: "c2" }, now);
-    expect(await codeIndexChanging(db, scope)).toBe(false);
+    expect((await codeIndexChanging(db, scope)).length > 0).toBe(false);
     // The served build changed in place is not.
     await updateCodeState(
       db,
@@ -235,9 +235,9 @@ describe("the code index's lease", () => {
       { writing: "b1", target: "c2", commit: null },
       now,
     );
-    expect(await codeIndexChanging(db, scope)).toBe(true);
-    expect(await codeIndexChanging(db, { owner: repo.owner })).toBe(true);
-    expect(await codeIndexChanging(db, { owner: unique("o") })).toBe(false);
+    expect((await codeIndexChanging(db, scope)).length > 0).toBe(true);
+    expect((await codeIndexChanging(db, { owner: repo.owner })).length).toBe(1);
+    expect(await codeIndexChanging(db, { owner: unique("o") })).toEqual([]);
     await dropCodeRepo(db, repo.generation);
   });
 });

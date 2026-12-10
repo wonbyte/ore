@@ -8,6 +8,7 @@
 import { httpErrorForArtifacts } from "../artifacts/errors";
 import type { Catalog } from "../catalog/catalog";
 import {
+  MAX_ACTIVE_CI_RUNS_PER_OWNER,
   MAX_WAITING_DEPLOYMENTS,
   type CiRunRecord,
   type DeploymentRequest,
@@ -17,6 +18,7 @@ import type { PushEvent } from "../events/push";
 import { HttpError } from "../errors";
 import type { RequestLogger } from "../log";
 import { CiClient } from "./client";
+import { MAX_STATUS_IDS } from "./contract";
 import {
   CI_CONFIG_PATH,
   ciRunsOn,
@@ -314,6 +316,10 @@ export async function startRun(
     verdict.environments,
   );
   if (!secrets.ok) return refuse(secrets.error);
+  if (await ownerBusy(env, catalog, logger, repo.owner))
+    return refuse(
+      `${repo.owner}'s repositories already have ${MAX_ACTIVE_CI_RUNS_PER_OWNER} CI runs queued or running: start this one again once some finish`,
+    );
 
   try {
     const started = await new CiClient(env.CI).start({
@@ -328,6 +334,17 @@ export async function startRun(
       ...(key !== undefined ? { key } : {}),
     });
     const record: CiRunRecord = { ...recordBase, id: started.id };
+    if (started.created)
+      await catalog
+        .updateCiActive(repo.owner, Date.now(), {
+          added: { id: started.id, at: Date.now() },
+        })
+        .catch((error: unknown) =>
+          logger.error("ci.active_failed", {
+            owner: repo.owner,
+            message: error instanceof Error ? error.message : String(error),
+          }),
+        );
     await save(record);
     await deployed({ run: started.id });
     logger.info("ci.run_started", {
@@ -381,6 +398,40 @@ export async function startRun(
     if (run.trigger !== "bisect") await save(record);
     await deployed({ error: record.error ?? "" });
     return { kind: "failed", record };
+  }
+}
+
+// Whether `owner`'s repositories already have MAX_ACTIVE_CI_RUNS_PER_OWNER
+// runs queued or running, so that one tenant cannot hold ore-ci's whole
+// pool. The list is checked against ore-ci only once it is full; runs
+// found finished leave it. A failure to read it lets the run start.
+async function ownerBusy(
+  env: Env,
+  catalog: Catalog,
+  logger: RequestLogger,
+  owner: string,
+): Promise<boolean> {
+  try {
+    const now = Date.now();
+    const active = await catalog.getCiActive(owner, now);
+    if (active.length < MAX_ACTIVE_CI_RUNS_PER_OWNER) return false;
+    const statuses = await new CiClient(env.CI).statuses(
+      active.slice(-MAX_STATUS_IDS).map((entry) => entry.id),
+    );
+    const done = active
+      .filter((entry) => {
+        const status = statuses.get(entry.id)?.status;
+        return status !== "queued" && status !== "running";
+      })
+      .map((entry) => entry.id);
+    if (done.length > 0) await catalog.updateCiActive(owner, now, { done });
+    return active.length - done.length >= MAX_ACTIVE_CI_RUNS_PER_OWNER;
+  } catch (error) {
+    logger.error("ci.active_failed", {
+      owner,
+      message: error instanceof Error ? error.message : String(error),
+    });
+    return false;
   }
 }
 

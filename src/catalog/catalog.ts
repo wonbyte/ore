@@ -122,7 +122,11 @@ import {
   type UserRecord,
   MAX_PASSKEYS_PER_USER,
   MAX_AUTO_MERGES,
+  CI_ACTIVE_TTL_MS,
+  type CiActiveEntry,
+  MAX_ACTIVE_CI_RUNS_PER_OWNER,
   MAX_CI_SCHEDULED_REPOS,
+  MAX_CI_SCHEDULED_REPOS_PER_OWNER,
   MAX_NOTIFICATIONS,
   MAX_WORK_ITEMS,
   MAX_THREAD_SUBSCRIBERS,
@@ -3879,6 +3883,47 @@ export class Catalog {
   // removes it). Adding past the limit, or past what the one value holds,
   // is refused (HttpError "unprocessable"); startRun records it in the
   // repository's run history.
+  // The runs `owner`'s repositories started that may still be going,
+  // without those past CI_ACTIVE_TTL_MS.
+  async getCiActive(owner: string, now: number): Promise<CiActiveEntry[]> {
+    const current = parse<CiActiveEntry[]>(
+      await this.#db.get(keys.userCiActive(owner)),
+    );
+    return (current?.value ?? []).filter(
+      (entry) => entry.at > now - CI_ACTIVE_TTL_MS,
+    );
+  }
+
+  // Adds `added` to the owner's list and takes out the runs in `done`
+  // (finished) and those past CI_ACTIVE_TTL_MS.
+  async updateCiActive(
+    owner: string,
+    now: number,
+    change: {
+      readonly added?: CiActiveEntry;
+      readonly done?: readonly string[];
+    },
+  ): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const key = keys.userCiActive(owner);
+      const current = parse<CiActiveEntry[]>(await this.#db.get(key));
+      const done = new Set(change.done ?? []);
+      const kept = (current?.value ?? []).filter(
+        (entry) =>
+          entry.at > now - CI_ACTIVE_TTL_MS &&
+          !done.has(entry.id) &&
+          entry.id !== change.added?.id,
+      );
+      const next = change.added === undefined ? kept : [...kept, change.added];
+      // A bound on the value, whatever the races: the oldest go first.
+      await this.#db.put(
+        key,
+        JSON.stringify(next.slice(-4 * MAX_ACTIVE_CI_RUNS_PER_OWNER)),
+        writeOptions(current),
+      );
+    });
+  }
+
   async indexCiSchedule(
     repo: RepoRef,
     schedule: { readonly crons: readonly string[]; readonly by: string } | null,
@@ -3912,6 +3957,15 @@ export class Catalog {
         throw new HttpError(
           "unprocessable",
           `${MAX_CI_SCHEDULED_REPOS} repositories already have CI schedules on this site`,
+        );
+      if (
+        existing === undefined &&
+        others.filter((other) => other.owner === repo.owner).length >=
+          MAX_CI_SCHEDULED_REPOS_PER_OWNER
+      )
+        throw new HttpError(
+          "unprocessable",
+          `${repo.owner} already has ${MAX_CI_SCHEDULED_REPOS_PER_OWNER} repositories with CI schedules`,
         );
       const next = JSON.stringify([...others, entry]);
       if (byteLength(next) > MAX_VALUE_BYTES)
@@ -4952,8 +5006,7 @@ export class Catalog {
       const list = (current?.value ?? []).filter(
         (entry) => entry === name || limit?.drop.has(entry) !== true,
       );
-      if (list.includes(name) && list.length === current?.value.length)
-        return;
+      if (list.includes(name) && list.length === current?.value.length) return;
       if (
         limit !== undefined &&
         !list.includes(name) &&

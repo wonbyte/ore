@@ -83,13 +83,40 @@ export function perSourceLimit(limit: number): number {
 
 // The client's address without its port, as the connect handler's
 // socket reports it ("203.0.113.5:51234", "[2001:db8::1]:51234"); empty
-// when the runtime gives none. Used only to count, never logged.
+// when the runtime gives none. An IPv6 address counts as its /64 prefix,
+// since one client usually holds a whole /64. Used only to count, never
+// logged.
 export function sourceOf(address: string | undefined): string {
   if (address === undefined) return "";
   const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(address);
-  if (bracketed !== null) return bracketed[1] as string;
+  if (bracketed !== null) return ipv6Prefix(bracketed[1] as string);
   const v4 = /^([0-9.]+):\d+$/.exec(address);
-  return v4 !== null ? (v4[1] as string) : address;
+  if (v4 !== null) return v4[1] as string;
+  return address.includes(":") ? ipv6Prefix(address) : address;
+}
+
+// The first four groups of an IPv6 address ("2001:db8:0:1::/64"); an
+// IPv4-mapped address gives its IPv4 form; anything unparsable is kept
+// as it is.
+function ipv6Prefix(address: string): string {
+  const bare = address.replace(/%.*$/, "").toLowerCase();
+  const mapped = /^::ffff:([0-9.]+)$/.exec(bare);
+  if (mapped !== null) return mapped[1] as string;
+  const halves = bare.split("::");
+  if (halves.length > 2) return bare;
+  const head = halves[0] === "" ? [] : (halves[0] as string).split(":");
+  const tail =
+    halves.length === 2 && halves[1] !== ""
+      ? (halves[1] as string).split(":")
+      : [];
+  const missing = 8 - head.length - tail.length;
+  if (missing < 0 || (halves.length === 1 && missing !== 0)) return bare;
+  const groups = [...head, ...Array<string>(missing).fill("0"), ...tail];
+  if (!groups.every((group) => /^[0-9a-f]{1,4}$/.test(group))) return bare;
+  return `${groups
+    .slice(0, 4)
+    .map((group) => group.replace(/^0+(?=.)/, ""))
+    .join(":")}::/64`;
 }
 
 // One gateway's connections: those admitted (on their way) and those
@@ -289,12 +316,7 @@ export class SshGateway extends DurableObject<Env> {
   // (a deploy) with connections open whose ends it never sees.
   async admit(limit: number, first: boolean, source = ""): Promise<boolean> {
     if (
-      !this.#connections.admit(
-        Date.now(),
-        limit,
-        source,
-        perSourceLimit(limit),
-      )
+      !this.#connections.admit(Date.now(), limit, source, perSourceLimit(limit))
     )
       return false;
     this.#idleStop = !first;

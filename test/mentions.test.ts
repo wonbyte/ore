@@ -1,7 +1,12 @@
 // Mentions and references in Markdown: what notifies and what is linked.
 
 import { describe, expect, it } from "vitest";
-import { linkMentions, mentions, newMentions } from "../src/mentions";
+import {
+  editMentions,
+  linkMentions,
+  MAX_MENTIONED,
+  mentions,
+} from "../src/mentions";
 
 describe("mentions", () => {
   it("finds @logins in prose only", () => {
@@ -98,7 +103,22 @@ describe("mentions", () => {
   });
 
   it("counts only added mentions on an edit", () => {
-    expect(newMentions("@a @b", "@b @c @a @d")).toEqual(["c", "d"]);
+    expect(editMentions({ body: "@a @b" }, "@b @c @a @d")).toEqual({
+      added: ["c", "d"],
+      mentioned: ["a", "b", "c", "d"],
+    });
+  });
+
+  it("tells nobody twice over a text's edits", () => {
+    // Removing a mention and adding it again tells no one.
+    const removed = { body: "hi", mentioned: ["a"] };
+    expect(editMentions(removed, "hi @a").added).toEqual([]);
+    // The list stops at MAX_MENTIONED.
+    const full = {
+      body: "",
+      mentioned: Array.from({ length: MAX_MENTIONED }, (_, i) => `u${i}`),
+    };
+    expect(editMentions(full, "@new").added).toEqual([]);
   });
 
   it("links mentions and references", () => {

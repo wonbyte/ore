@@ -72,7 +72,7 @@ export const SiteSearchPage = Html.component({
     q: Schema.optional(Schema.String),
     type: Schema.Literals(["repositories", "issues", "code"]),
     before: Schema.optional(Schema.Number),
-    offset: Schema.optional(Schema.Number),
+    offset: Schema.optional(Schema.String),
   }),
   model: Schema.Null,
   message: Schema.Never,
@@ -104,7 +104,7 @@ export const SiteSearchPage = Html.component({
       const href = (change: {
         type?: SearchType;
         before?: number;
-        offset?: number;
+        offset?: string;
       }) =>
         AppRoute.SiteSearch.href({
           search: {
@@ -317,7 +317,7 @@ export const SiteSearchPage = Html.component({
                                 .attr("href", href({}))
                                 .children("Best matches")
                             : null,
-                          value.next === null || value.next === undefined
+                          typeof value.next !== "string"
                             ? null
                             : h.a
                                 .attr("href", href({ offset: value.next }))
@@ -329,7 +329,7 @@ export const SiteSearchPage = Html.component({
                           before !== undefined
                             ? h.a.attr("href", href({})).children("Newest")
                             : null,
-                          value.next === null || value.next === undefined
+                          typeof value.next !== "number"
                             ? null
                             : h.a
                                 .attr("href", href({ before: value.next }))

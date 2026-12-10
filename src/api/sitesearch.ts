@@ -638,7 +638,16 @@ async function searchCodeIndex(
     next = null;
   // A repository whose index a push is changing in place is left out
   // until the change lands, so the answer may lack its files.
-  if (complete && (await codeIndexChanging(db, filter))) complete = false;
+  // Only a repository the caller may read counts: another's would tell
+  // that it is being pushed to.
+  if (complete)
+    for (const row of await codeIndexChanging(db, filter)) {
+      const found = resolve(row);
+      if (found === null || (await found) !== null) {
+        complete = false;
+        break;
+      }
+    }
   return {
     type: "code",
     scope: query.repo !== null ? "repository-index" : "index",
@@ -699,6 +708,107 @@ async function searchYourWork(context: ApiContext, query: Query) {
   return { type: "issues", scope: "yours", items, complete, next: null };
 }
 
+// A page of indexed results goes on from a cursor the page before gave:
+// its offset in rows read and a MAC over it, the query and the caller.
+// Rows the caller may not read count toward the offset, so an offset of
+// the client's own choosing (or the number in a cursor) would tell how
+// many such rows match: neither is shown or taken.
+const cursorKeys = new Map<string, Promise<CryptoKey>>();
+
+function cursorKey(context: ApiContext): Promise<CryptoKey> {
+  const pepper = context.env.PAT_PEPPER;
+  let key = cursorKeys.get(pepper);
+  if (key === undefined) {
+    key = (async () => {
+      const root = await crypto.subtle.importKey(
+        "raw",
+        new TextEncoder().encode(pepper),
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        ["sign"],
+      );
+      // Its own key, derived, so a cursor's MAC is no use elsewhere.
+      const derived = await crypto.subtle.sign(
+        "HMAC",
+        root,
+        new TextEncoder().encode("ore search cursor"),
+      );
+      return crypto.subtle.importKey(
+        "raw",
+        derived,
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        ["sign"],
+      );
+    })();
+    cursorKeys.set(pepper, key);
+  }
+  return key;
+}
+
+async function cursorMac(
+  context: ApiContext,
+  type: string,
+  offset: number,
+): Promise<string> {
+  const caller = (await callerOf(context))?.user.login ?? "";
+  const q = context.url.searchParams.get("q") ?? "";
+  const mac = await crypto.subtle.sign(
+    "HMAC",
+    await cursorKey(context),
+    new TextEncoder().encode(`${type}\n${caller}\n${offset}\n${q}`),
+  );
+  return Array.from(new Uint8Array(mac).slice(0, 12), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+// The offset a cursor stands for: 0 without one.
+async function readCursor(
+  context: ApiContext,
+  type: string,
+  raw: string | null,
+): Promise<number> {
+  if (raw === null || raw === "" || raw === "0") return 0;
+  const match = /^([1-9][0-9]{0,4})\.([0-9a-f]{24})$/.exec(raw);
+  const offset = Number(match?.[1]);
+  if (
+    match === null ||
+    offset > MAX_OFFSET ||
+    !timingSafeEqualHex(
+      match[2] as string,
+      await cursorMac(context, type, offset),
+    )
+  )
+    throw new HttpError(
+      "unprocessable",
+      "offset must be the next cursor of an earlier page of this search",
+    );
+  return offset;
+}
+
+function timingSafeEqualHex(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+// The page with its next offset as a cursor.
+async function withCursor<T extends { readonly next: number | null }>(
+  context: ApiContext,
+  type: string,
+  page: T,
+): Promise<Omit<T, "next"> & { next: string | null }> {
+  return {
+    ...page,
+    next:
+      page.next === null
+        ? null
+        : `${page.next}.${await cursorMac(context, type, page.next)}`,
+  };
+}
+
 export const search: ApiHandler = async (context) => {
   const params = context.url.searchParams;
   const query = parseQuery(params.get("q") ?? "");
@@ -710,22 +820,18 @@ export const search: ApiHandler = async (context) => {
     );
   if (type === "repositories") return json(await searchRepos(context, query));
   if (type === "code") {
-    const rawOffset = params.get("offset") ?? "0";
-    if (
-      !/^(0|[1-9][0-9]{0,4})$/.test(rawOffset) ||
-      Number(rawOffset) > MAX_OFFSET
-    )
-      throw new HttpError(
-        "unprocessable",
-        `offset must be a number up to ${MAX_OFFSET}`,
-      );
+    const offset = await readCursor(context, type, params.get("offset"));
     return json(
-      await searchCodeIndex(
+      await withCursor(
         context,
-        context.env.SEARCH,
-        query,
-        params.get("q") ?? "",
-        Number(rawOffset),
+        type,
+        await searchCodeIndex(
+          context,
+          context.env.SEARCH,
+          query,
+          params.get("q") ?? "",
+          offset,
+        ),
       ),
     );
   }
@@ -740,17 +846,15 @@ export const search: ApiHandler = async (context) => {
         "unprocessable",
         "a search with words pages with offset, not before",
       );
-    const rawOffset = params.get("offset") ?? "0";
-    if (
-      !/^(0|[1-9][0-9]{0,4})$/.test(rawOffset) ||
-      Number(rawOffset) > MAX_OFFSET
-    )
-      throw new HttpError(
-        "unprocessable",
-        `offset must be a number up to ${MAX_OFFSET}`,
-      );
+    const offset = await readCursor(context, type, params.get("offset"));
     try {
-      return json(await searchIndex(context, db, query, Number(rawOffset)));
+      return json(
+        await withCursor(
+          context,
+          type,
+          await searchIndex(context, db, query, offset),
+        ),
+      );
     } catch (error) {
       if (error instanceof HttpError) throw error;
       // The index is out of reach: the bounded scan answers instead.

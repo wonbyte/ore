@@ -22,7 +22,7 @@
 // numbers would point nowhere.
 
 import { refuseIfLocked } from "./locks";
-import { mentionField, mentions, newMentions } from "../mentions";
+import { editMentions, mentionField, mentions } from "../mentions";
 import {
   MAX_COMMENT_BYTES,
   MAX_FINDINGS_PER_REVIEW,
@@ -708,14 +708,14 @@ export const updateThread: ApiHandler = async (context) => {
   const at = new Date().toISOString();
   // Whether this call, in its winning attempt, flipped the flag.
   let flipped = false;
-  let before = "";
+  let added: readonly string[] = [];
   const updated = await context.catalog.updateThread(
     repo,
     pull.number,
     thread.id,
     (current) => {
       flipped = resolved !== undefined && resolved !== current.resolved;
-      before = current.body;
+      added = [];
       const { resolvedBy: _by, resolvedAt: _at, ...rest } = current;
       const next: ThreadRecord =
         resolved === undefined || resolved === current.resolved
@@ -723,9 +723,11 @@ export const updateThread: ApiHandler = async (context) => {
           : resolved
             ? { ...current, resolved: true, resolvedBy: by, resolvedAt: at }
             : { ...rest, resolved: false };
-      return edited !== undefined
-        ? { ...next, body: edited, editedAt: at }
-        : next;
+      if (edited === undefined) return next;
+      const told = editMentions(current, edited);
+      added = told.added;
+      const { mentioned } = told;
+      return { ...next, body: edited, mentioned, editedAt: at };
     },
     (current) => refuseIfLocked(current, writer),
   );
@@ -738,7 +740,7 @@ export const updateThread: ApiHandler = async (context) => {
       by,
       { threadId: thread.id },
     );
-  await mentionEdit(context, repo, pull, by, thread.id, before, edited);
+  await mentionEdit(context, repo, pull, by, thread.id, added);
   return json(updated);
 };
 
@@ -785,7 +787,7 @@ export const updateComment: ApiHandler = async (context) => {
   const body = await readJson<Record<string, unknown>>(context.request);
   const edited = text(body["body"], "body", MAX_COMMENT_BYTES, true);
   const by = principal.user.login;
-  let before = "";
+  let added: readonly string[] = [];
   const updated = await context.catalog.updateComment(
     repo,
     pull.number,
@@ -794,12 +796,18 @@ export const updateComment: ApiHandler = async (context) => {
     (current) => {
       if (current.author !== by)
         throw new HttpError("forbidden", "only the author edits a comment");
-      before = current.body;
-      return { ...current, body: edited, editedAt: new Date().toISOString() };
+      const told = editMentions(current, edited);
+      added = told.added;
+      return {
+        ...current,
+        body: edited,
+        mentioned: told.mentioned,
+        editedAt: new Date().toISOString(),
+      };
     },
     (current) => refuseIfLocked(current, writer),
   );
-  await mentionEdit(context, repo, pull, by, thread.id, before, edited);
+  await mentionEdit(context, repo, pull, by, thread.id, added);
   return json(updated);
 };
 
@@ -810,11 +818,8 @@ async function mentionEdit(
   pull: Parameters<typeof emit>[2],
   by: string,
   threadId: string,
-  before: string,
-  edited: string | undefined,
+  added: readonly string[],
 ): Promise<void> {
-  if (edited === undefined) return;
-  const added = newMentions(before, edited);
   if (added.length > 0)
     await emit(context, repo, pull, "comment_edited", by, {
       threadId,

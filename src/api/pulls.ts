@@ -19,7 +19,7 @@
 // is involved.
 
 import { verifyCommit, withVerifications } from "./signatures";
-import { mentionField, mentions, newMentions } from "../mentions";
+import { editMentions, mentionField, mentions } from "../mentions";
 import type { Principal } from "../auth/principal";
 import { artifactsErrorCode, httpErrorForArtifacts } from "../artifacts/errors";
 import {
@@ -1318,11 +1318,17 @@ export const updatePull: ApiHandler = async (context) => {
   const now = new Date().toISOString();
   let actions: PullRequestAction[] = [];
   let before: PullRequestRecord = pull;
+  let mentionsAdded: string[] = [];
   const updated = await context.catalog.updatePull(
     repo,
     pull.number,
     (current) => {
       before = current;
+      const told =
+        text !== undefined && text !== current.body
+          ? editMentions(current, text)
+          : null;
+      mentionsAdded = told?.added ?? [];
       if (editsText) refuseIfLocked(current, writer);
       if (
         current.state === "merged" &&
@@ -1336,6 +1342,7 @@ export const updatePull: ApiHandler = async (context) => {
         ...current,
         ...(title !== undefined ? { title } : {}),
         ...(text !== undefined ? { body: text } : {}),
+        ...(told !== null ? { mentioned: told.mentioned } : {}),
         ...(base !== undefined ? { base } : {}),
         ...(trackedHead !== undefined ? { trackedHead } : {}),
       };
@@ -1429,7 +1436,7 @@ export const updatePull: ApiHandler = async (context) => {
       by,
       action === "edited"
         ? {
-            ...mentionField(newMentions(before.body, updated.body)),
+            ...mentionField(mentionsAdded),
             ...(before.title !== updated.title
               ? { title: { from: before.title, to: updated.title } }
               : {}),

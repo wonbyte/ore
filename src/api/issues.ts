@@ -16,7 +16,7 @@
 // A read-scoped token never writes, even where the role would allow it.
 
 import { refuseIfLocked } from "./locks";
-import { mentionField, mentions, newMentions } from "../mentions";
+import { editMentions, mentionField, mentions } from "../mentions";
 import { effectiveRole, type Principal } from "../auth/principal";
 import {
   isValidName,
@@ -737,11 +737,13 @@ export const updateIssue: ApiHandler = async (context) => {
   const now = new Date().toISOString();
   const actions: IssueAction[] = [];
   let before: IssueRecord = issue;
+  let mentionsAdded: string[] = [];
   const updated = await context.catalog.updateIssue(
     repo,
     issue.number,
     (current) => {
       actions.length = 0;
+      mentionsAdded = [];
       before = current;
       if (editsText) refuseIfLocked(current, writer);
       let next: IssueRecord = current;
@@ -749,10 +751,16 @@ export const updateIssue: ApiHandler = async (context) => {
         (title !== undefined && title !== current.title) ||
         (text !== undefined && text !== current.body)
       ) {
+        const told =
+          text !== undefined && text !== current.body
+            ? editMentions(current, text)
+            : null;
+        mentionsAdded = told?.added ?? [];
         next = {
           ...next,
           ...(title !== undefined ? { title } : {}),
           ...(text !== undefined ? { body: text } : {}),
+          ...(told !== null ? { mentioned: told.mentioned } : {}),
         };
         actions.push("edited");
       }
@@ -819,7 +827,7 @@ export const updateIssue: ApiHandler = async (context) => {
       by,
       action === "edited"
         ? {
-            ...mentionField(newMentions(before.body, updated.body)),
+            ...mentionField(mentionsAdded),
             ...(before.title !== updated.title
               ? { title: { from: before.title, to: updated.title } }
               : {}),
@@ -948,7 +956,7 @@ export const updateComment: ApiHandler = async (context) => {
     throw new HttpError("not_found", "comment not found");
   const body = await readObject(context.request);
   const text = parseText(body["body"], "body", MAX_COMMENT_BYTES, true);
-  let before = "";
+  let added: ReturnType<typeof editMentions> | undefined;
   const updated = await context.catalog.updateIssueComment(
     repo,
     issue.number,
@@ -956,8 +964,13 @@ export const updateComment: ApiHandler = async (context) => {
     (current) => {
       if (current.author !== principal.user.login)
         throw new HttpError("forbidden", "only its author may edit a comment");
-      before = current.body;
-      return { ...current, body: text, updatedAt: new Date().toISOString() };
+      added = editMentions(current, text);
+      return {
+        ...current,
+        body: text,
+        mentioned: added.mentioned,
+        updatedAt: new Date().toISOString(),
+      };
     },
     (current) => refuseIfLocked(current, writer),
   );
@@ -965,8 +978,8 @@ export const updateComment: ApiHandler = async (context) => {
   // index takes the new text here.
   reindexLater(context, repo, "issue", issue.number);
   // An edit tells only the people it newly mentions.
-  const added = newMentions(before, updated.body);
-  if (added.length > 0)
+  const told = added?.added ?? [];
+  if (told.length > 0)
     await emitIssue(
       context.env,
       context.logger,
@@ -974,7 +987,7 @@ export const updateComment: ApiHandler = async (context) => {
       issue,
       "comment_edited",
       principal.user.login,
-      { commentId: id, mentions: added },
+      { commentId: id, mentions: told },
     );
   return json(updated);
 };

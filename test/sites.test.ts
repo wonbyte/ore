@@ -245,6 +245,11 @@ describe("static sites", () => {
     );
     expect(await (await site(name, "/")).text()).toBe("root");
     expect(await (await site(name, "/blog/")).text()).toBe("blog");
+    // Its scripts load, but never as a service worker, which would
+    // control every site of the owner's host.
+    expect(
+      (await site(name, "/index.html", { "service-worker": "script" })).status,
+    ).toBe(403);
     // A repository's own site wins over a root folder of its name.
     const other = await createRepo(owner, "blog", { visibility: "public" });
     await pushFiles(owner, other, "main", { "index.html": "project" });
