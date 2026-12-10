@@ -182,6 +182,21 @@ absorbed every hang so far; a hang costs the step's timeout. Keep
 nothing a previous step built `"fresh": true` (no restore). The cause is
 in @cloudflare/ci or the Sandbox SDK and is not yet known.
 
+**Steps failing at once with no container.** A step fails within seconds
+with "RPC session was shut down by disposing the main stub" or "WebSocket
+upgrade failed: 503", and ore-ci logs "There is no container instance
+that can be provided to this Durable Object": every instance of the
+`ore-ci-production-cisandbox-production` container app is held. The
+platform may still start a container for a step that already failed;
+that orphan holds an instance with nothing to stop it, so the next steps
+fail the same way. `ci/src/sandbox.ts` destroys every sandbox 75 minutes
+after its step began (`ci.sandbox_reaped`, a warning). To free the
+instances at once, list the app's instances (`instances-v2` in the
+Containers API): any `running` while no ore-ci run is, is an orphan, and
+a rollout with the same image (`POST .../rollouts`, strategy `rolling`,
+`step_percentage` 100) replaces them all. Keep `max_instances` well above
+the Workflow's concurrency limit times `MAX_CI_PARALLEL`.
+
 **A run missing after a push.** The consumer records a batch's pushes,
 acknowledges the messages, then starts their runs in the same invocation.
 If that invocation is cut off in between, the pushes are in the history

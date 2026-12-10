@@ -1,8 +1,9 @@
 // ore-ci: runs repository pipelines for ore. ore calls the routes in
 // src/api.ts over a service binding; the Workflow (src/pipeline.ts) and
-// the Sandbox container class are exported for the runtime.
+// the Sandbox container class (src/sandbox.ts) are exported for the
+// runtime.
 
-import { CiSandbox } from "@cloudflare/ci/worker";
+import { CiSandbox } from "./sandbox";
 import type { CiStartRequest, CiStartResponse } from "../../src/ci/contract";
 import { handle, type RunInstance } from "./api";
 import { runId, runKind } from "./run-id";
