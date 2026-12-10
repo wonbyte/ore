@@ -247,17 +247,23 @@ describe("merge previews", () => {
   it("names the files changed on both branches, and runs nothing", async () => {
     const f = await fixture();
     const number = await open(f, "clash", { "shared.txt": "theirs\n" });
-    await push(
+    const ours = await push(
       f.owner,
       f.repo,
       "refs/heads/main",
       await commitFiles({ "shared.txt": "ours\n" }, "ours", f.main, true),
       f.main,
     );
-    // Only this repository's starts: other files run at the same time.
+    // Only this repository's starts for a merge: other files run at the
+    // same time, and the runs of the pushes above start from the queue
+    // whenever it gets to them, before or after the request below.
     const mine = async () =>
       (await started()).filter(
-        (each) => each.artifactsName === f.repo.replace("/", "--"),
+        (each) =>
+          each.artifactsName === f.repo.replace("/", "--") &&
+          each.ref === "refs/heads/main" &&
+          each.sha !== ours &&
+          each.sha !== f.main,
       ).length;
     const before = await mine();
     const response = await ask(f, number);

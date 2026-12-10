@@ -584,7 +584,12 @@ describe("deployments, guarded", () => {
     );
     await push(owner, owner.login, name, "refs/heads/main", head);
     await waitFor(async () => (await started(head.oid))[0]);
-    expect((await deployments(owner, owner.login, name))[0]).toMatchObject({
+    // Recorded once the run has started, a moment after ore-ci saw it.
+    const [recorded] = await waitFor(async () => {
+      const found = await deployments(owner, owner.login, name);
+      return found.length > 0 ? found : undefined;
+    });
+    expect(recorded).toMatchObject({
       environment: "constructor",
       state: "started",
     });
