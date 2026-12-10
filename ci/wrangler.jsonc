@@ -24,9 +24,11 @@
       "binding": "CI_WORKFLOW",
       "class_name": "OreCI",
       // A run holds at most MAX_CI_PARALLEL (2) containers at once (its
-      // steps run by src/ci/plan.ts), so 2 runs x 2 steps stays within the
-      // containers' max_instances (4): runs beyond it queue in Workflows
-      // instead of failing to get a container.
+      // steps run by src/ci/plan.ts), so 2 runs x 2 steps is 4 busy
+      // containers; runs beyond that queue in Workflows. max_instances
+      // (10) leaves room above that for containers a finished step has not
+      // released yet: at 4, steps were cut off ("RPC session was shut
+      // down") while every instance was held.
       "concurrency": { "limit": 2 },
     },
   ],
@@ -34,9 +36,9 @@
     {
       "class_name": "CiSandbox",
       "image": "./Dockerfile",
-      // At most this many steps run at once across every repository; keep
-      // it at least the Workflow's concurrency limit times MAX_CI_PARALLEL.
-      "max_instances": 4,
+      // Containers at once across every repository; keep it well above the
+      // Workflow's concurrency limit times MAX_CI_PARALLEL (see above).
+      "max_instances": 10,
       // 2 vCPU, 8 GiB, 16 GB disk. On standard-1 (1/2 vCPU) ore's own test
       // suite took five minutes and one test timed out; containers bill
       // for what they hold while running, so a faster type costs about
@@ -95,7 +97,7 @@
           // ci/ore-docker.sh sets the new tag here: `node
           // scripts/image-tag.mjs ci`, checked by ci/test/images.test.ts.
           "image": "registry.cloudflare.com/ore-ci:57e82af534a4",
-          "max_instances": 4,
+          "max_instances": 10,
           "instance_type": "standard-3",
         },
       ],
