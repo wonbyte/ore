@@ -13,6 +13,8 @@ import { StrataClient } from "../src/catalog/stratadb";
 import { base64, gzip, tar } from "./helpers/tar";
 import { ciRunsOn, parseCiConfig } from "../src/ci/config";
 import type { CiStartRequest } from "../src/ci/contract";
+import { supersededCandidates } from "../src/ci/supersede";
+import type { CiRunRecord } from "../src/catalog/model";
 import {
   basic,
   BASE,
@@ -533,6 +535,146 @@ describe("runs started by pushes", () => {
     );
     expect(response.status).toBe(202);
     expect(await runs(owner, owner.login, name)).toHaveLength(2);
+  });
+});
+
+describe("superseded runs", () => {
+  const record = (
+    over: Partial<CiRunRecord> & { id: string | null },
+  ): CiRunRecord => ({
+    at: "2026-12-10T10:00:00.000Z",
+    by: "u",
+    ref: "refs/heads/feature",
+    sha: "a".repeat(40),
+    trigger: "push",
+    ...over,
+  });
+
+  it("picks only older push runs of a non-default branch that moved", () => {
+    const heads = new Map([
+      ["refs/heads/feature", "b".repeat(40)],
+      ["refs/heads/main", "b".repeat(40)],
+    ]);
+    const runs = [
+      record({ id: "moved" }),
+      record({ id: "moved" }),
+      record({ id: "current", sha: "b".repeat(40) }),
+      record({ id: "default", ref: "refs/heads/main" }),
+      record({ id: "other-branch", ref: "refs/heads/other" }),
+      record({ id: "queue", trigger: "queue" }),
+      record({ id: "mirror", trigger: "mirror" }),
+      record({ id: "new", at: "2026-12-10T12:00:00.000Z" }),
+      record({ id: null }),
+    ];
+    expect(
+      supersededCandidates(runs, heads, "main", "2026-12-10T11:00:00.000Z").map(
+        (run) => run.id,
+      ),
+    ).toEqual(["moved"]);
+  });
+
+  it("cancels a branch's older run when the branch moves on", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    // Each push waits for its run, so the queue takes it as its own batch.
+    const runOf = (sha: string) =>
+      waitFor(async () =>
+        (await runs(owner, owner.login, name)).find((run) => run.sha === sha),
+      );
+    const first = await commitWith(PIPELINE, "first");
+    await push(
+      owner,
+      owner.login,
+      name,
+      [{ ref: "refs/heads/main", oldOid: ZERO, newOid: first.oid }],
+      first.objects,
+    );
+    await deliver(owner.login, name);
+    await runOf(first.oid);
+    const second = await commitWith(PIPELINE, "second", first.oid);
+    await push(
+      owner,
+      owner.login,
+      name,
+      [{ ref: "refs/heads/release/1", oldOid: ZERO, newOid: second.oid }],
+      second.objects,
+    );
+    await deliver(owner.login, name);
+    await runOf(second.oid);
+    const third = await commitWith(PIPELINE, "third", second.oid);
+    await push(
+      owner,
+      owner.login,
+      name,
+      [
+        {
+          ref: "refs/heads/release/1",
+          oldOid: second.oid,
+          newOid: third.oid,
+        },
+        { ref: "refs/heads/main", oldOid: first.oid, newOid: third.oid },
+      ],
+      third.objects,
+    );
+    await deliver(owner.login, name);
+    await runOf(third.oid);
+    // release/1's replaced commit is cancelled; main's replaced commit is
+    // not (the default branch's runs deploy), and the newest run waits.
+    const found = await waitFor(async () => {
+      const list = await runs(owner, owner.login, name);
+      const bySha = new Map(list.map((run) => [run.sha, run.status]));
+      return bySha.get(second.oid) === "cancelled" ? bySha : undefined;
+    });
+    expect(found.get(first.oid)).toBe("queued");
+    expect(found.get(third.oid)).toBe("queued");
+  });
+
+  it("keeps a run whose commit another branch still points at", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const first = await commitWith(PIPELINE, "first");
+    await push(
+      owner,
+      owner.login,
+      name,
+      [{ ref: "refs/heads/release/1", oldOid: ZERO, newOid: first.oid }],
+      first.objects,
+    );
+    await deliver(owner.login, name);
+    await runsEventually(owner, owner.login, name, 1);
+    await push(
+      owner,
+      owner.login,
+      name,
+      [{ ref: "refs/heads/release/2", oldOid: ZERO, newOid: first.oid }],
+      [],
+    );
+    await deliver(owner.login, name);
+    await waitFor(async () =>
+      (await started()).filter((entry) => entry.sha === first.oid).length >= 2
+        ? true
+        : undefined,
+    );
+    const second = await commitWith(PIPELINE, "second", first.oid);
+    await push(
+      owner,
+      owner.login,
+      name,
+      [
+        {
+          ref: "refs/heads/release/1",
+          oldOid: first.oid,
+          newOid: second.oid,
+        },
+      ],
+      second.objects,
+    );
+    await deliver(owner.login, name);
+    const found = await waitFor(async () => {
+      const list = await runs(owner, owner.login, name);
+      return list.some((run) => run.sha === second.oid) ? list : undefined;
+    });
+    expect(found.find((run) => run.sha === first.oid)?.status).toBe("queued");
   });
 });
 

@@ -1819,7 +1819,12 @@ reports"), and
    still runs its main-only deploy step once `main` points at it.
    At most two runs execute at once (the Workflow's concurrency limit),
    each with at most two steps running together, so they fit the four
-   containers; more runs wait in the Workflows queue.
+   containers; more runs wait in the Workflows queue. A push that moves a
+   branch other than the default branch cancels that branch's runs still
+   queued or running for the commits it replaced, unless another branch
+   still points at the commit, so a rebased pull request's old runs do
+   not hold those two places. The default branch's runs (they deploy) and
+   mirror runs are never cancelled this way.
 3. `ore-ci` runs the steps in order with `@cloudflare/ci`. Each step is a
    Workflow step whose command runs in a Sandbox container, starting from
    the workspace the previous step left. A step with `cache` inputs reuses
