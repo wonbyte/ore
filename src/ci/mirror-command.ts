@@ -59,8 +59,9 @@ export function mirrorCommand(
 
 // The environment variable a pull mirror's run pushes to ore with: a token
 // minted for the run (src/ci/pullmirror.ts). No repository secret may take
-// this name.
-export const PULL_MIRROR_TOKEN = "ORE_PULL_TOKEN";
+// this name. Not ORE_-prefixed: ore-ci refuses step secrets that are
+// (isValidSecretName).
+export const PULL_MIRROR_TOKEN = "PULL_MIRROR_TOKEN";
 
 // A pull mirror step's command: clone the remote (with the token secret in
 // an extra header when there is one) and push its branches and tags to ore

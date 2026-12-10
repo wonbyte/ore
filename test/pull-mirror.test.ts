@@ -8,7 +8,8 @@ import { describe, expect, it } from "vitest";
 import { Catalog } from "../src/catalog/catalog";
 import { artifactsRepoName } from "../src/catalog/model";
 import { StrataClient } from "../src/catalog/stratadb";
-import type { CiStartRequest } from "../src/ci/contract";
+import { type CiStartRequest, isValidSecretName } from "../src/ci/contract";
+import { PULL_MIRROR_TOKEN } from "../src/ci/mirror-command";
 import {
   PULL_MIRROR_TOKEN_LABEL,
   pullMirrorMinute,
@@ -114,7 +115,7 @@ describe("the pull mirror API", () => {
       await put(owner.token, { url: REMOTE, tokenSecret: "NOT_SET" }),
     ).toBe(422);
     expect(
-      await put(owner.token, { url: REMOTE, tokenSecret: "ORE_PULL_TOKEN" }),
+      await put(owner.token, { url: REMOTE, tokenSecret: PULL_MIRROR_TOKEN }),
     ).toBe(422);
     expect(
       await put(owner.token, {
@@ -168,8 +169,10 @@ describe("pull mirror runs", () => {
     const [step] = request?.steps ?? [];
     expect(step).toMatchObject({
       name: "pull-mirror",
-      secrets: ["ORE_PULL_TOKEN", "UPSTREAM_TOKEN"],
+      secrets: ["PULL_MIRROR_TOKEN", "UPSTREAM_TOKEN"],
     });
+    // ore-ci refuses a start whose step secrets break its naming rule.
+    expect((step?.secrets ?? []).every(isValidSecretName)).toBe(true);
     expect(step?.sourceControl).toBeUndefined();
     expect(step?.run).toContain(`clone --quiet --mirror '${REMOTE}'`);
     expect(step?.run).toContain(
@@ -187,7 +190,7 @@ describe("pull mirror runs", () => {
     expect(opened.UPSTREAM_TOKEN).toBe("ghp_upstream");
     // The minted token is the admin's, and works.
     const whoami = await call("GET", "/api/user", {
-      token: opened.ORE_PULL_TOKEN ?? "",
+      token: opened[PULL_MIRROR_TOKEN] ?? "",
     });
     expect(whoami.status).toBe(200);
     expect(await whoami.json()).toMatchObject({
