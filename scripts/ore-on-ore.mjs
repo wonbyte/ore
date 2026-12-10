@@ -8,7 +8,8 @@ import { execFileSync } from "node:child_process";
 //      token (masked in the log at once, revoked at the end).
 //   2. Imports SOURCE_URL as ORE_LOGIN/REPO_NAME unless it exists, and
 //      waits for the import to finish.
-//   2b. Makes it public, like the GitHub repository.
+//   2b. Makes it public, like the GitHub repository, and gives it the
+//       GitHub repository's description.
 //   3. Adds an admin-only rule for main (keeping any other rules), which
 //      also lets main's runs receive secrets.
 //   4. Sets the deploy step's secrets from this job's environment.
@@ -93,6 +94,31 @@ async function call(method, path, { token, body } = {}) {
   return { status: response.status, json };
 }
 
+// GitHub's description of SOURCE_URL (public, so no token is needed;
+// GITHUB_TOKEN, the workflow's own, only lifts the rate limit). null when
+// GitHub cannot be read: the description is then left as it is.
+async function githubDescription() {
+  const match = /^https:\/\/github\.com\/([^/]+\/[^/]+?)(?:\.git)?$/.exec(
+    env.SOURCE_URL,
+  );
+  if (!match) return null;
+  try {
+    const response = await fetch(`https://api.github.com/repos/${match[1]}`, {
+      headers: {
+        accept: "application/vnd.github+json",
+        ...(env.GITHUB_TOKEN
+          ? { authorization: `Bearer ${env.GITHUB_TOKEN}` }
+          : {}),
+      },
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!response.ok) return null;
+    return ((await response.json()).description ?? "").slice(0, 300);
+  } catch {
+    return null;
+  }
+}
+
 function fail(step, result) {
   // Error bodies carry a reason and a request id, never a secret.
   console.error(
@@ -143,13 +169,19 @@ try {
   // code, issues and CI runs on ore without an account. CI secrets, the
   // mirror and settings stay admin-only, and step logs redact secret
   // values, as GitHub's public Actions logs do.
-  if (current.json.visibility !== "public") {
-    const updated = await call("PATCH", repoPath, {
-      token,
-      body: { visibility: "public" },
-    });
-    if (updated.status !== 200) fail("making it public", updated);
-    console.log(`${login}/${repo} is now public`);
+  const description = await githubDescription();
+  const changes = {
+    ...(current.json.visibility !== "public" ? { visibility: "public" } : {}),
+    ...(description !== null && description !== current.json.description
+      ? { description }
+      : {}),
+  };
+  if (Object.keys(changes).length > 0) {
+    const updated = await call("PATCH", repoPath, { token, body: changes });
+    if (updated.status !== 200) fail("updating the repository", updated);
+    if (changes.visibility) console.log(`${login}/${repo} is now public`);
+    if (changes.description !== undefined)
+      console.log(`${login}/${repo} has GitHub's description`);
   }
 
   // 3. main restricted to admins, other rules kept.

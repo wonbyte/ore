@@ -14,7 +14,8 @@ import { execFileSync } from "node:child_process";
 //      until a first copy has finished, then on each run an update (what
 //      is new since the last finished copy, and changes to what was
 //      copied).
-//   3. Makes it public if it is not.
+//   3. Makes it public if it is not, and gives it GitHub's current
+//      description.
 //   4. Pushes the checkout's default branch and tags to it (never forced:
 //      a ref ore has moved on its own is reported, not overwritten).
 //
@@ -174,14 +175,18 @@ try {
     );
   }
 
-  // 3. Public.
-  if (current.json.visibility !== "public") {
-    const updated = await call("PATCH", repoPath, {
-      token,
-      body: { visibility: "public" },
-    });
-    if (updated.status !== 200) fail("making it public", updated);
-    console.log(`${login}/${name} is now public`);
+  // 3. Public, with GitHub's current description.
+  const description = (source.description ?? "").slice(0, 300);
+  const changes = {
+    ...(current.json.visibility !== "public" ? { visibility: "public" } : {}),
+    ...(description !== current.json.description ? { description } : {}),
+  };
+  if (Object.keys(changes).length > 0) {
+    const updated = await call("PATCH", repoPath, { token, body: changes });
+    if (updated.status !== 200) fail("updating the repository", updated);
+    if (changes.visibility) console.log(`${login}/${name} is now public`);
+    if (changes.description !== undefined)
+      console.log(`${login}/${name} has GitHub's description`);
   }
 
   // 4. The default branch and tags, as GitHub has them. The token travels

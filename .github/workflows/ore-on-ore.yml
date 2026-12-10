@@ -81,6 +81,8 @@ jobs:
           SOURCE_URL: https://github.com/${{ github.repository }}.git
           PUSH_SHA: ${{ github.sha }}
           PUSH_REF: ${{ github.ref }}
+          # Read-only; lifts GitHub's rate limit for reading the description.
+          GITHUB_TOKEN: ${{ github.token }}
           # Run by hand (this workflow itself, not Deploy calling it):
           # restart the commit's run if it failed.
           RERUN_FAILED: ${{ github.event_name == 'workflow_dispatch' && inputs.after_deploy != true }}
