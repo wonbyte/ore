@@ -164,11 +164,30 @@ service binding to `stratadb-production`, the queue
 `ore-push-events-production`, and the CI Worker `ore-ci-production` with
 its container image, Workflow and R2 bucket `ore-ci-production`.
 
-ore deploys itself. Every push to `main` on GitHub runs the **ore on ore
-setup** workflow, which pushes the commit to `greg/ore` on ore; ore's own
-pipeline there tests it, builds the container images and deploys, and
-ore's mirror copies pushes made on ore back to GitHub. A pull request
-merged on GitHub is therefore deployed by ore a few minutes later.
+ore deploys itself, and `main` lives on ore: `greg/ore` on
+`git.wonbyte.dev` is the source of truth. A change lands as a pull request
+there, through `main`'s merge queue; ore's own pipeline then tests the
+new `main`, builds the container images and deploys, and ore's mirror
+copies every branch and tag to GitHub. GitHub's `main` only follows the
+mirror (see "Landing a change").
+
+### Landing a change
+
+Push a topic branch to ore, open a pull request into `main` and turn on
+auto-merge; the merge queue tests it (with up to four others) and lands
+it. `scripts/ore-pull.mjs` does all three for the checked-out branch:
+
+```sh
+node scripts/ore-pull.mjs --title "What it does" --body-file pr.md --wait
+```
+
+It reads `ORE_TOKEN`, a personal access token with write on `greg/ore`,
+and sends it only to ore in a header. In a Claude Code cloud session the
+environment's network secret for `git.wonbyte.dev` supplies the token, so
+`ORE_TOKEN` stays unset and git and the API go through the proxy without
+one. Sessions still clone from GitHub, which holds the same commits; they
+push to ore, never to GitHub's `main`. A pull request opened on GitHub is
+not merged there: push its branch to ore instead.
 
 The two container images (ore-ssh, the SSH gateway, and ore-ci, the image
 CI steps run in) are named in the Wrangler configs by a tag that is a
@@ -318,11 +337,13 @@ one-day token with the operator token, imports this repository, makes
 it public (as on GitHub; secrets, the mirror and settings stay
 admin-only), makes `main` admin-only with a merge queue that tests up to five pull
 requests per run, copies the ten deploy secrets from GitHub into ore,
-pushes the workflow's commit to ore's `main` (which starts a run there),
-and revokes the token (`scripts/ore-on-ore.mjs`). Run it again to bring
-ore's copy up to GitHub's `main`. A commit has one run, so run by hand
-when ore already has the commit, it restarts that run if it failed (for
-instance a runner that lost its log stream).
+pushes the workflow's commit to ore's `main` (which starts a run there;
+once ore holds `main`, GitHub's copy is the mirror and the push changes
+nothing), and revokes the token (`scripts/ore-on-ore.mjs`). It runs by
+hand only: run it again after rotating a deploy secret on GitHub, to
+copy the secrets into ore. A commit has one run, so when ore already has
+the commit it restarts that run if it failed (for instance a runner that
+lost its log stream).
 No secret leaves GitHub Actions. By hand, with `ORE_TOKEN` holding an
 admin-scoped personal access token:
 
@@ -357,7 +378,7 @@ admin-scoped personal access token:
    node -e 'process.stdout.write(JSON.stringify({ value: process.env.VALUE }))' | curl -X PUT https://git.wonbyte.dev/api/repos/greg/ore/ci/secrets/CLOUDFLARE_API_TOKEN -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' --data-binary @-
    ```
 
-4. Push to ore as well as GitHub:
+4. Add ore as a remote and push `main` to it once:
 
    ```sh
    git remote add ore https://git.wonbyte.dev/greg/ore.git
@@ -367,8 +388,7 @@ admin-scoped personal access token:
    git push ore main
    ```
 
-While both remotes deploy, a commit reaching both deploys twice; both
-deploys are of the same commit, so the second changes nothing.
+From then on changes land on ore ("Landing a change").
 
 ### The demo repositories
 

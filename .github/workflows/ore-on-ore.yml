@@ -1,23 +1,19 @@
-# Setup and sync of ore on ore: imports this repository into ore if it is
-# not there, makes its main admin-only with a batched merge queue, copies
-# the deploy secrets (and the GitHub mirror token) into ore, and pushes
-# main's commit to ore's main, which starts ore's pipeline there: tests,
-# then the deploy.
+# Setup of ore on ore: imports this repository into ore if it is not
+# there, makes its main admin-only with a batched merge queue, copies the
+# deploy secrets (and the GitHub mirror token) into ore, and pushes main's
+# commit to ore's main.
 #
-# It runs on every push to main, so a pull request merged on GitHub
-# reaches ore and is deployed by ore's pipeline. When ore's mirror pushes
-# ore's own changes back here, ore already has the commit and the sync
-# starts nothing new. It can also be started by hand, and the manual
-# Deploy workflow calls it after deploying. Every commit goes to ore: ore's
-# pipeline builds the container images and deploys ore-ci and ore itself.
-# See scripts/ore-on-ore.mjs and docs/development.md, "ore on ore". The
+# main lives on ore: changes land there through main's merge queue, ore's
+# pipeline deploys them, and ore's mirror copies them here. So this runs
+# by hand only (and after the break-glass Deploy workflow), not on pushes
+# to main: the pushes here are the mirror's, which ore already has. Run it
+# after rotating a deploy secret, to copy the secrets into ore. See
+# scripts/ore-on-ore.mjs and docs/development.md, "ore on ore". The
 # secrets never leave GitHub Actions.
 
 name: ore on ore setup
 
 on:
-  push:
-    branches: [main]
   workflow_call:
     inputs:
       after_deploy:
