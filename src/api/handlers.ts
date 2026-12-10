@@ -37,7 +37,7 @@ import {
 } from "../catalog/model";
 import { archivedError, HttpError, isHttpError, unauthorized } from "../errors";
 import type { BranchRule, BranchRules, Role, TagRule } from "../git/policy";
-import { roleAtLeast } from "../git/policy";
+import { MAX_QUEUE_BATCH, roleAtLeast } from "../git/policy";
 import { isValidBranchName, isValidBranchPattern } from "../git/refs";
 import {
   hashPatSecret,
@@ -2010,6 +2010,21 @@ function parseChecks(value: unknown): string[] | undefined {
   return [...new Set(value as string[])];
 }
 
+function parseQueueBatch(value: unknown): number | undefined {
+  if (value === undefined) return undefined;
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_QUEUE_BATCH
+  )
+    throw new HttpError(
+      "unprocessable",
+      `mergeQueueBatch must be an integer from 1 to ${MAX_QUEUE_BATCH}`,
+    );
+  return value;
+}
+
 function parseApprovals(
   value: unknown,
 ): { humans?: number; agents?: number } | undefined {
@@ -2096,6 +2111,7 @@ export const setBranchRules: ApiHandler = async (context) => {
       requireCodeOwnerReview?: boolean;
       requireUpToDate?: boolean;
       mergeQueue?: boolean;
+      mergeQueueBatch?: number;
     } = {
       pattern: parsePattern(rule["pattern"], "branch"),
     };
@@ -2131,6 +2147,9 @@ export const setBranchRules: ApiHandler = async (context) => {
     if (upToDate !== undefined) out.requireUpToDate = upToDate;
     const queue = parseFlag(rule["mergeQueue"], "mergeQueue");
     if (queue !== undefined) out.mergeQueue = queue;
+    const batch = parseQueueBatch(rule["mergeQueueBatch"]);
+    // 1 is the queue without batches: the default, not stored.
+    if (batch !== undefined && batch > 1) out.mergeQueueBatch = batch;
     return out;
   });
   const tagRules: TagRule[] = parseRuleList(body.tagRules, "tagRules").map(

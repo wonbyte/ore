@@ -2258,8 +2258,7 @@ export async function landMerge(
   options: { readonly method: MergeMethod; readonly deleteHeadBranch?: true },
 ): Promise<Response> {
   const baseRef = `refs/heads/${pull.base}`;
-  const headRef = headRefOf(pull);
-  const { baseOid, headOid } = plan;
+  const { baseOid } = plan;
   // Turned into a draft, or closed, while the merge was planned: the
   // record is read again just before the base moves.
   const fresh = await context.catalog.getPull(repo, pull.number);
@@ -2277,6 +2276,24 @@ export async function landMerge(
     plan.pack,
     pull.author,
   );
+  return finishMerge(context, repo, role, by, pull, plan, options);
+}
+
+// Records a pull request whose merge commit is on its base as merged:
+// its event, the issues it closes, and the head branch deleted when
+// asked. The merge queue calls it for each pull request of a batch once
+// the branch moved past all of them.
+export async function finishMerge(
+  context: ApiContext,
+  repo: RepoRecord,
+  role: Role,
+  by: string,
+  pull: PullRequestRecord,
+  plan: PlannedMerge,
+  options: { readonly method: MergeMethod; readonly deleteHeadBranch?: true },
+): Promise<Response> {
+  const headRef = headRefOf(pull);
+  const { baseOid, headOid } = plan;
   const merged = await context.catalog.updatePull(
     repo,
     pull.number,

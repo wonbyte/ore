@@ -542,6 +542,20 @@ export interface QueueBuild {
   readonly head: string;
   readonly at: string;
   readonly ci: boolean;
+  // A batch (a rule's mergeQueueBatch): every pull request in it in line
+  // order, this one first, each with the head it merged and its merge
+  // commit, made on top of the one before it (the first on `base`).
+  // `size` is how many of them, from the first, the test holds: all at
+  // first, then half after each failure; `commit` is the merge commit of
+  // the last one it holds. Neither is set for a test of one.
+  readonly batch?: readonly QueueBatchEntry[];
+  readonly size?: number;
+}
+
+export interface QueueBatchEntry {
+  readonly number: number;
+  readonly head: string;
+  readonly commit: string;
 }
 
 // A merge preview (src/api/preview.ts): the merge commit of the pull

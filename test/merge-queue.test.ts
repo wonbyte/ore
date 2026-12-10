@@ -117,12 +117,17 @@ interface Pull {
 
 interface Queue {
   enabled: boolean;
-  entries: { number: number; state: string; commit?: string }[];
+  entries: {
+    number: number;
+    state: string;
+    commit?: string;
+    tested?: string;
+  }[];
 }
 
 // A repository whose main merges through a queue, with the base commit,
 // `files` on main, and a writer who opens pull requests.
-async function fixture(pipeline = true) {
+async function fixture(pipeline = true, batch?: number) {
   const [owner, author] = await Promise.all([createUser(), createUser()]);
   const name = await createRepo(owner);
   const repo = `${owner.login}/${name}`;
@@ -141,7 +146,15 @@ async function fixture(pipeline = true) {
     (
       await call("PUT", `/api/repos/${repo}/branch-rules`, {
         token: owner.token,
-        body: { rules: [{ pattern: "main", mergeQueue: true }] },
+        body: {
+          rules: [
+            {
+              pattern: "main",
+              mergeQueue: true,
+              ...(batch !== undefined ? { mergeQueueBatch: batch } : {}),
+            },
+          ],
+        },
       })
     ).status,
   ).toBe(200);
@@ -554,6 +567,184 @@ describe("the merge queue", () => {
       })
     ).json()) as Queue;
     expect(other).toMatchObject({ enabled: false, entries: [] });
+  });
+});
+
+// The commit the queue tests once exactly `numbers` are under test.
+async function batchTested(f: Fixture, numbers: number[]): Promise<string> {
+  return waitFor(async () => {
+    const testing = (await queue(f)).entries.filter(
+      (entry) => entry.state === "testing",
+    );
+    return testing.map((entry) => entry.number).join() === numbers.join()
+      ? testing[0]!.tested
+      : undefined;
+  });
+}
+
+async function merged(f: Fixture, number: number): Promise<Pull> {
+  return waitFor(async () => {
+    const pull = await view(f, number);
+    return pull.state === "merged" ? pull : undefined;
+  });
+}
+
+async function dequeued(f: Fixture, number: number): Promise<void> {
+  await waitFor(async () =>
+    (await view(f, number)).autoMerge === undefined ? true : undefined,
+  );
+}
+
+describe("a batched merge queue", () => {
+  it("tests the next in line together and lands them with one move", async () => {
+    const f = await fixture(true, 3);
+    const a = await open(f, "topic-a", "a.txt");
+    const b = await open(f, "topic-b", "b.txt");
+    const c = await open(f, "topic-c", "c.txt");
+    const d = await open(f, "topic-d", "d.txt");
+    // a is alone in line when it joins: tested alone.
+    await enqueue(f, a.number);
+    const first = await batchTested(f, [a.number]);
+    for (const pull of [b, c, d]) await enqueue(f, pull.number);
+    await finish(f, first, "passed");
+    await merged(f, a.number);
+
+    // The next three go together, each merged on top of the one before.
+    const tested = await batchTested(f, [b.number, c.number, d.number]);
+    const entries = (await queue(f)).entries;
+    expect(entries.map((entry) => entry.tested)).toEqual([
+      tested,
+      tested,
+      tested,
+    ]);
+    expect(entries[2]!.commit).toBe(tested);
+    expect(new Set(entries.map((entry) => entry.commit)).size).toBe(3);
+    // One run, for the last commit of the batch.
+    const runs = (await started()).filter((run) =>
+      entries.some((entry) => entry.commit === run.sha),
+    );
+    expect(runs.map((run) => run.sha)).toEqual([tested]);
+    expect((await view(f, c.number)).mergeQueue).toEqual({
+      position: 2,
+      testing: true,
+    });
+    expect(await mainTip(f)).toBe(first);
+
+    await finish(f, tested, "passed");
+    const landed = await Promise.all(
+      [b, c, d].map((pull) => merged(f, pull.number)),
+    );
+    expect(landed.map((pull) => pull.merge?.commit)).toEqual(
+      entries.map((entry) => entry.commit),
+    );
+    expect(await mainTip(f)).toBe(tested);
+    expect((await queue(f)).entries).toEqual([]);
+  });
+
+  it("halves a failed batch: a half that passes lands, the failing one leaves alone", async () => {
+    const f = await fixture(true, 3);
+    const a = await open(f, "topic-a", "a.txt");
+    const b = await open(f, "topic-b", "b.txt");
+    const c = await open(f, "topic-c", "c.txt");
+    const d = await open(f, "topic-d", "d.txt");
+    await enqueue(f, a.number);
+    const first = await batchTested(f, [a.number]);
+    for (const pull of [b, c, d]) await enqueue(f, pull.number);
+    await finish(f, first, "passed");
+    await merged(f, a.number);
+
+    // c breaks the build: the batch fails, b alone passes and lands.
+    const all = await batchTested(f, [b.number, c.number, d.number]);
+    await finish(f, all, "failed");
+    const half = await batchTested(f, [b.number]);
+    expect(half).not.toBe(all);
+    await finish(f, half, "passed");
+    expect((await merged(f, b.number)).merge?.commit).toBe(half);
+    expect(await mainTip(f)).toBe(half);
+
+    // c and d again on the new tip; failing, c is tested alone and leaves.
+    const rest = await batchTested(f, [c.number, d.number]);
+    await finish(f, rest, "failed");
+    const alone = await batchTested(f, [c.number]);
+    await finish(f, alone, "failed");
+    await dequeued(f, c.number);
+    expect((await view(f, c.number)).state).toBe("open");
+
+    // d goes on alone and lands.
+    const last = await batchTested(f, [d.number]);
+    await finish(f, last, "passed");
+    await merged(f, d.number);
+    expect(await mainTip(f)).toBe(last);
+  });
+
+  it("makes the test again without a pull request that changed", async () => {
+    const f = await fixture(true, 3);
+    const a = await open(f, "topic-a", "a.txt");
+    const b = await open(f, "topic-b", "b.txt");
+    const c = await open(f, "topic-c", "c.txt");
+    const d = await open(f, "topic-d", "d.txt");
+    await enqueue(f, a.number);
+    const first = await batchTested(f, [a.number]);
+    for (const pull of [b, c, d]) await enqueue(f, pull.number);
+    await finish(f, first, "passed");
+    await merged(f, a.number);
+    const all = await batchTested(f, [b.number, c.number, d.number]);
+
+    // New commits on c end its auto-merge; the batch is made again
+    // without it, and its old test passing lands nothing.
+    await push(
+      f.author,
+      f.repo,
+      "refs/heads/topic-c",
+      await commitFiles(
+        { ...f.files, "c.txt": "changed\n" },
+        "more",
+        c.head,
+        true,
+      ),
+      c.head,
+    );
+    await sweep();
+    await dequeued(f, c.number);
+    await finish(f, all, "passed");
+    await sweep();
+    const again = await batchTested(f, [b.number, d.number]);
+    expect(again).not.toBe(all);
+    expect(await mainTip(f)).toBe(first);
+    await finish(f, again, "passed");
+    await merged(f, b.number);
+    await merged(f, d.number);
+    expect(await mainTip(f)).toBe(again);
+    expect((await view(f, c.number)).state).toBe("open");
+  });
+
+  it("is a size on the rule, from 1 to 10", async () => {
+    const f = await fixture();
+    const save = (batch: unknown) =>
+      call("PUT", `/api/repos/${f.repo}/branch-rules`, {
+        token: f.owner.token,
+        body: {
+          rules: [
+            { pattern: "main", mergeQueue: true, mergeQueueBatch: batch },
+          ],
+        },
+      });
+    expect((await save(11)).status).toBe(422);
+    expect((await save(0)).status).toBe(422);
+    expect((await save(2.5)).status).toBe(422);
+    expect((await save(4)).status).toBe(200);
+    const rules = async () =>
+      (
+        (await (
+          await call("GET", `/api/repos/${f.repo}/branch-rules`, {
+            token: f.owner.token,
+          })
+        ).json()) as { rules: { mergeQueueBatch?: number }[] }
+      ).rules;
+    expect((await rules())[0]!.mergeQueueBatch).toBe(4);
+    // 1 is no batches: not stored.
+    expect((await save(1)).status).toBe(200);
+    expect((await rules())[0]!.mergeQueueBatch).toBeUndefined();
   });
 });
 

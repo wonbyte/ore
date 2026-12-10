@@ -91,7 +91,11 @@ function ruleSummary(rule: BranchRule): string {
     rule.requireResolvedThreads === true ? "resolved threads" : null,
     rule.requireCodeOwnerReview === true ? "code owner approval" : null,
     rule.requireUpToDate === true ? "an up-to-date head" : null,
-    rule.mergeQueue === true ? "the merge queue" : null,
+    rule.mergeQueue === true
+      ? (rule.mergeQueueBatch ?? 1) > 1
+        ? `the merge queue (batches of up to ${rule.mergeQueueBatch})`
+        : "the merge queue"
+      : null,
   ].filter((part) => part !== null);
   return [
     `${rule.requiredRole === "admin" ? "Admins" : "Writers"} push`,
@@ -726,6 +730,19 @@ export const RepoSettingsPage = Html.component({
                               "Merge through a merge queue (each pull request is tested by CI on top of this branch before it lands)",
                               rule?.mergeQueue === true,
                             ),
+                            h.label
+                              .attr("for", id("batch"))
+                              .children(
+                                "Pull requests the merge queue may test together (1 tests each alone)",
+                              ),
+                            h.input.attrs({
+                              id: id("batch"),
+                              name: "mergeQueueBatch",
+                              type: "number",
+                              min: "1",
+                              max: "10",
+                              value: String(rule?.mergeQueueBatch ?? 1),
+                            }),
                             box(
                               "keepStaleApprovals",
                               "Keep approvals when new commits are pushed",
