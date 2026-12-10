@@ -2525,7 +2525,8 @@ refuses every `OreSSH` credential:
    `SSH_GATEWAY_SECRET` (32 or more random characters) and `SSH_HOST_KEY`
    (`ssh-keygen -t ed25519 -N '' -f host_key`, the private key file's
    contents). In production both secrets are set on the Worker itself,
-   not in the GitHub environment; deploys keep secrets they do not name.
+   not among the deploy step's CI secrets; deploys keep secrets they do
+   not name.
 2. The container and its Durable Object in the environment's
    configuration. Production names a prebuilt image,
    `registry.cloudflare.com/ore-ssh:<tag>`, so a deploy needs no Docker:

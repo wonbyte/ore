@@ -187,7 +187,9 @@ environment's network secret for `git.wonbyte.dev` supplies the token, so
 `ORE_TOKEN` stays unset and git and the API go through the proxy without
 one. Sessions still clone from GitHub, which holds the same commits; they
 push to ore, never to GitHub's `main`. A pull request opened on GitHub is
-not merged there: push its branch to ore instead.
+not merged there: push its branch to ore instead. GitHub runs nothing:
+the repository has no workflows, and it is only a copy for the tools that
+read from it.
 
 The two container images (ore-ssh, the SSH gateway, and ore-ci, the image
 CI steps run in) are named in the Wrangler configs by a tag that is a
@@ -205,15 +207,16 @@ its containers after its deploy and stops the CI steps running in them,
 this deploy step included; by then ore is already live. (Where ore-ci
 does not exist yet, ore-ci goes first: ore's CI service binding needs it.)
 
-GitHub's `.github/workflows/deploy.yml` is now the break-glass path, run
-by hand from the Actions tab: the gate, a deploy that waits for approval
-(images, both Workers), a read-only smoke test, then the sync. Use it when
-ore cannot deploy itself: ore down, a broken ore-ci, or a pipeline file
-the deployed ore cannot read yet (a new `.ore/ci.json` field must be live
-in ore before a commit uses it: land the parser first, the use after). By
-hand from a machine, `npm run deploy` runs the same `scripts/deploy.sh
-production`, which needs the environment variables it lists and Docker
-only through `scripts/build-images.sh`.
+When ore cannot deploy itself (ore down, a broken ore-ci, or a pipeline
+file the deployed ore cannot read yet: a new `.ore/ci.json` field must be
+live in ore before a commit uses it, so land the parser first, the use
+after), deploy from a machine. `npm run deploy` runs the same
+`scripts/deploy.sh production`, with the secrets below in its environment
+and Docker for `scripts/build-images.sh`:
+
+```sh
+scripts/build-images.sh && npm run deploy
+```
 
 Operator tasks on production run from a checkout with the operator
 token. `scripts/reindex-search.mjs` backfills the full-text search
@@ -225,21 +228,22 @@ ORE_URL=https://git.wonbyte.dev ADMIN_TOKEN=... OWNERS=greg node scripts/reindex
 
 ### One-time setup
 
-| Where                              | Name                    | Value                                                                                                                                      |
-| ---------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| Environment `production`, secret   | `CLOUDFLARE_API_TOKEN`  | token with Workers Scripts, Durable Objects, Queues and Artifacts edit, plus Workers Routes and DNS on `wonbyte.dev` for the custom domain |
-| Environment `production`, secret   | `CLOUDFLARE_ACCOUNT_ID` | the Cloudflare account id                                                                                                                  |
-| Actions variables                  | `RUNNER`                | `ember` for checks (omit to use GitHub-hosted runners)                                                                                     |
-| Actions variables                  | `DEPLOY_RUNNER`         | optional: a runner with Docker for the deploy job (default `ubuntu-latest`)                                                                |
-| Environment `production`, secret   | `STRATADB_TOKEN`        | stratadb production's `API_TOKEN`                                                                                                          |
-| Environment `production`, secret   | `ADMIN_TOKEN`           | `openssl rand -hex 32`                                                                                                                     |
-| Environment `production`, secret   | `PAT_PEPPER`            | a different `openssl rand -hex 32`; changing it invalidates every token                                                                    |
-| Environment `production`, secret   | `CI_SECRETS_KEY`        | another `openssl rand -hex 32`; changing it makes every stored CI secret unreadable                                                        |
-| Environment `production`, secret   | `R2_ACCESS_KEY_ID`      | an R2 API token's access key id, Object Read & Write on the bucket `ore-ci-production` only                                                |
-| Environment `production`, secret   | `R2_SECRET_ACCESS_KEY`  | the same token's secret access key                                                                                                         |
-| Environment `production`, secret   | `OAUTH_CLIENT_ID`       | optional: a GitHub OAuth app's client id (callback URL `https://git.wonbyte.dev/login/oauth/callback`); turns on signing in with GitHub    |
-| Environment `production`, secret   | `OAUTH_CLIENT_SECRET`   | optional: that app's client secret; set both or neither                                                                                    |
-| Environment `production`, variable | `WORKER_URL`            | `https://git.wonbyte.dev`                                                                                                                  |
+The deploy step's secrets are CI secrets of `greg/ore` on ore (see "ore
+on ore" for setting one); a deploy from a machine reads the same names
+from its environment.
+
+| Where                   | Name                    | Value                                                                                                                                      |
+| ----------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| CI secret on `greg/ore` | `CLOUDFLARE_API_TOKEN`  | token with Workers Scripts, Durable Objects, Queues and Artifacts edit, plus Workers Routes and DNS on `wonbyte.dev` for the custom domain |
+| CI secret on `greg/ore` | `CLOUDFLARE_ACCOUNT_ID` | the Cloudflare account id                                                                                                                  |
+| CI secret on `greg/ore` | `STRATADB_TOKEN`        | stratadb production's `API_TOKEN`                                                                                                          |
+| CI secret on `greg/ore` | `ADMIN_TOKEN`           | `openssl rand -hex 32`                                                                                                                     |
+| CI secret on `greg/ore` | `PAT_PEPPER`            | a different `openssl rand -hex 32`; changing it invalidates every token                                                                    |
+| CI secret on `greg/ore` | `CI_SECRETS_KEY`        | another `openssl rand -hex 32`; changing it makes every stored CI secret unreadable                                                        |
+| CI secret on `greg/ore` | `R2_ACCESS_KEY_ID`      | an R2 API token's access key id, Object Read & Write on the bucket `ore-ci-production` only                                                |
+| CI secret on `greg/ore` | `R2_SECRET_ACCESS_KEY`  | the same token's secret access key                                                                                                         |
+| CI secret on `greg/ore` | `OAUTH_CLIENT_ID`       | optional: a GitHub OAuth app's client id (callback URL `https://git.wonbyte.dev/login/oauth/callback`); turns on signing in with GitHub    |
+| CI secret on `greg/ore` | `OAUTH_CLIENT_SECRET`   | optional: that app's client secret; set both or neither                                                                                    |
 
 Before the first deploy, create the queues once (the consumer
 configuration in `wrangler.jsonc` needs them to exist):
@@ -333,20 +337,7 @@ catalog token and `CI_SECRETS_KEY` included, so it can read any
 repository's secrets. That is why secrets only reach refs restricted to
 admins: on this repository, `main` must allow admins alone.
 
-The quickest way to set it up is the **ore on ore setup** workflow
-(Actions, "Run workflow"): in the `production` environment it mints a
-one-day token with the operator token, imports this repository, makes
-it public (as on GitHub; secrets, the mirror and settings stay
-admin-only), makes `main` admin-only with a merge queue that tests up to five pull
-requests per run, copies the ten deploy secrets from GitHub into ore,
-pushes the workflow's commit to ore's `main` (which starts a run there;
-once ore holds `main`, GitHub's copy is the mirror and the push changes
-nothing), and revokes the token (`scripts/ore-on-ore.mjs`). It runs by
-hand only: run it again after rotating a deploy secret on GitHub, to
-copy the secrets into ore. A commit has one run, so when ore already has
-the commit it restarts that run if it failed (for instance a runner that
-lost its log stream).
-No secret leaves GitHub Actions. By hand, with `ORE_TOKEN` holding an
+It is set up once; production already is. With `ORE_TOKEN` holding an
 admin-scoped personal access token:
 
 1. Import the repository (it lands under the token's owner, here `greg`):
@@ -361,8 +352,7 @@ admin-scoped personal access token:
    curl -X PUT https://git.wonbyte.dev/api/repos/greg/ore/branch-rules -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' -d '{"rules":[{"pattern":"main","requiredRole":"admin"}]}'
    ```
 
-3. Set the deploy step's ten secrets, the same values as the GitHub
-   `production` environment and repository secrets: `CLOUDFLARE_API_TOKEN`,
+3. Set the deploy step's ten secrets ("One-time setup"): `CLOUDFLARE_API_TOKEN`,
    `CLOUDFLARE_ACCOUNT_ID`, `STRATADB_TOKEN`, `ADMIN_TOKEN`, `PAT_PEPPER`,
    `CI_SECRETS_KEY`, `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET`,
    `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` (the R2 pair is needed
@@ -370,8 +360,8 @@ admin-scoped personal access token:
    Cloudflare pair). The OAuth
    pair is optional for `scripts/deploy.sh`, but ore's own deploy step
    names it, so ore on ore needs it; to turn GitHub sign-in off there,
-   remove both names from `.ore/ci.json` and `scripts/ore-on-ore.mjs`
-   together. For each, put the value in the environment
+   remove both names from `.ore/ci.json`. For each, put the value in the
+   environment
    variable `VALUE` without echoing it (`read -s VALUE` in bash,
    `read -s -x VALUE` in fish), then send it as JSON so it never appears in
    a command line:
@@ -390,7 +380,12 @@ admin-scoped personal access token:
    git push ore main
    ```
 
-From then on changes land on ore ("Landing a change").
+From then on changes land on ore ("Landing a change"). To rotate a
+deploy secret, set it again the same way; the next deploy uploads it.
+
+To keep GitHub as a copy, set the push mirror (docs/how-it-works.md,
+"Mirroring") with a token that may push there, and protect GitHub's
+`main` with a ruleset so only that token's account updates it.
 
 ### The demo repositories
 
