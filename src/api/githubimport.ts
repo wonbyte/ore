@@ -19,7 +19,9 @@ import {
 import { recordRepoAudit } from "./audit";
 import { loadRepo, type ApiContext, type ApiHandler } from "./handlers";
 
-const MAX_TOKEN_CHARS = 255;
+// GitHub's tokens are no longer all short: an Actions job's installation
+// token runs past 255 characters.
+const MAX_TOKEN_CHARS = 1024;
 
 // The import as the API shows it: whether a token was given, never the
 // token.

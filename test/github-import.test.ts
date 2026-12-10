@@ -575,6 +575,20 @@ describe("GitHub import", () => {
     expect(
       (await start(user, name, { source, token: "has space" })).status,
     ).toBe(422);
+    // Long tokens pass to GitHub (an Actions job's runs past 255
+    // characters); only past 1024 is one refused unasked.
+    const long = await start(user, name, { source, token: "g".repeat(300) });
+    expect(((await long.json()) as { reason: string }).reason).not.toContain(
+      "printable characters",
+    );
+    const tooLong = await start(user, name, {
+      source,
+      token: "g".repeat(1025),
+    });
+    expect(tooLong.status).toBe(422);
+    expect(((await tooLong.json()) as { reason: string }).reason).toContain(
+      "printable characters",
+    );
 
     // Someone without admin cannot start one, nor see it.
     const other = await createUser();

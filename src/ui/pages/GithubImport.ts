@@ -168,7 +168,7 @@ export const GithubImportPage = Html.component({
             name: "token",
             type: "password",
             autocomplete: "off",
-            maxlength: "255",
+            maxlength: "1024",
           }),
           h.button
             .class("primary")
