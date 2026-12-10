@@ -232,8 +232,11 @@ describe("releases from tags", () => {
     await runDurableObjectAlarm(
       env.REPO_OBJECT.getByName(artifactsRepoName(owner.login, name)),
     );
+    // The release is written before its asset is attached: wait for both.
     const final = await waitFor(async () =>
-      (await releases(owner, repo)).find((each) => each.tag === "v1.0.0"),
+      (await releases(owner, repo)).find(
+        (each) => each.tag === "v1.0.0" && each.assets.length > 0,
+      ),
     );
     expect(final).toMatchObject({
       prerelease: false,

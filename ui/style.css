@@ -1430,6 +1430,20 @@ pre.text {
   flex-basis: 100%;
   margin-top: 0;
 }
+/* GitHub's convention for a picture per theme: an image whose URL ends
+   in #gh-dark-mode-only shows only in dark mode, and the other way round
+   (a README's <picture> is written this way, src/ui/markdownhtml.ts). */
+.markdown img[src$="#gh-dark-mode-only"] {
+  display: none;
+}
+@media (prefers-color-scheme: dark) {
+  .markdown img[src$="#gh-dark-mode-only"] {
+    display: inline;
+  }
+  .markdown img[src$="#gh-light-mode-only"] {
+    display: none;
+  }
+}
 /* A table written without header text has no header row to show. */
 .markdown thead:not(:has(th:not(:empty))) {
   display: none;
@@ -1443,6 +1457,7 @@ pre.text {
 }
 .markdown img {
   max-width: 100%;
+  vertical-align: middle;
 }
 .markdown pre {
   padding: 1rem;
@@ -2696,6 +2711,63 @@ time[title]:hover {
 }
 .feature p {
   margin: 0;
+  font-size: 0.875rem;
+}
+
+/* The repositories a visitor can look around in, under the hero's buttons. */
+.try-it {
+  margin: 3rem 0 0;
+}
+.try-it h2 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+.try-it > p {
+  margin: 0.375rem auto 0;
+  max-width: 38rem;
+  font-size: 0.9375rem;
+}
+.try-it-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  margin: 1.25rem 0 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+}
+@media (min-width: 700px) {
+  .try-it-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.try-it-card {
+  position: relative;
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.try-it-card:hover {
+  border-color: var(--brand);
+}
+.try-it-card a {
+  font-size: 1.0625rem;
+  text-decoration: none;
+}
+/* The whole card follows its link. */
+.try-it-card a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.try-it-owner {
+  color: var(--muted);
+  font-weight: 400;
+}
+.try-it-card p {
+  margin: 0.5rem 0 0;
   font-size: 0.875rem;
 }
 

@@ -692,6 +692,9 @@ export interface GithubImportCounts {
   readonly comments: number;
   // Records left out: past a limit, or for a number not reserved.
   readonly skipped: number;
+  // An update's issues and pull requests imported before that changed on
+  // GitHub since (absent in imports made before updates existed).
+  readonly updated?: number;
 }
 
 export interface GithubImportJob {
@@ -707,6 +710,11 @@ export interface GithubImportJob {
   readonly page: number;
   // For items and comments: GitHub's update time the phase reached.
   readonly since?: string;
+  // An update of an earlier import: items and comments are read from
+  // this GitHub update time (when the last finished import started), new
+  // ones are added and imported issues and pull requests that changed
+  // are brought up to date. Absent: a first import.
+  readonly from?: string;
   // GitHub's issues are turned off: pull requests are listed on their
   // own, and their comments fetched one pull request at a time.
   readonly issuesOff?: true;

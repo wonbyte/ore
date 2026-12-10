@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 //      token (masked in the log at once, revoked at the end).
 //   2. Imports SOURCE_URL as ORE_LOGIN/REPO_NAME unless it exists, and
 //      waits for the import to finish.
+//   2b. Makes it public, like the GitHub repository.
 //   3. Adds an admin-only rule for main (keeping any other rules), which
 //      also lets main's runs receive secrets.
 //   4. Sets the deploy step's secrets from this job's environment.
@@ -137,6 +138,19 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 5_000));
   }
   console.log(`${login}/${repo} is active`);
+
+  // 2b. Public, as the GitHub repository is: anyone may browse ore's own
+  // code, issues and CI runs on ore without an account. CI secrets, the
+  // mirror and settings stay admin-only, and step logs redact secret
+  // values, as GitHub's public Actions logs do.
+  if (current.json.visibility !== "public") {
+    const updated = await call("PATCH", repoPath, {
+      token,
+      body: { visibility: "public" },
+    });
+    if (updated.status !== 200) fail("making it public", updated);
+    console.log(`${login}/${repo} is now public`);
+  }
 
   // 3. main restricted to admins, other rules kept.
   const rules = await call("GET", `${repoPath}/branch-rules`, { token });

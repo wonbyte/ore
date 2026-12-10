@@ -122,6 +122,7 @@ export type FormError =
   | "github-rate"
   | "github-has-issues"
   | "github-running"
+  | "github-update"
   | "github-busy"
   | "github-not-started"
   | "none-checked"
@@ -4108,7 +4109,9 @@ function githubRefusal(status: number, message: string): FormError | undefined {
   if (status === 409)
     return message.startsWith("the repository already has")
       ? "github-has-issues"
-      : "github-running";
+      : message.startsWith("a GitHub import is already running")
+        ? "github-running"
+        : "github-update";
   return undefined;
 }
 
@@ -4120,9 +4123,11 @@ export const startGithubImport = formRoute({
   body: (form) => ({
     source: (form.get("source") ?? "").trim(),
     ...githubTokenField(form),
+    ...(form.get("update") === "1" ? { update: true } : {}),
   }),
   back: githubImportPath,
-  done: (params) => `${githubImportPath(params)}?done=started`,
+  done: (params, _answer, form) =>
+    `${githubImportPath(params)}?done=${form?.get("update") === "1" ? "updating" : "started"}`,
   refusal: githubRefusal,
 });
 

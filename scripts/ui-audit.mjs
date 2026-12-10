@@ -85,6 +85,11 @@ async function api(token, method, path, body) {
 }
 
 // A file long enough that a line link has to scroll to its line.
+// A wordmark in one colour, for the README's picture.
+function logo(fill) {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="40" viewBox="0 0 160 40"><text x="0" y="30" font-family="sans-serif" font-size="30" fill="${fill}">app</text></svg>\n`;
+}
+
 function sourceFile() {
   const lines = [
     "// A small module, long enough to scroll.",
@@ -219,8 +224,27 @@ async function seed() {
   // The first commit goes by git: the contents API edits a branch that
   // exists, and an empty repository has none.
   pushFirstCommit(owner, token, {
-    "README.md":
-      "# app\n\nA repository for the layout audit.\n\n- [ ] one\n- [x] two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n",
+    // Written as a GitHub README often is: an HTML header with a picture
+    // per theme, a <br> and relative links (src/ui/markdownhtml.ts).
+    "README.md": [
+      '<p align="center">',
+      "  <picture>",
+      '    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">',
+      '    <img alt="app" src="docs/logo.svg" width="160">',
+      "  </picture>",
+      "</p>",
+      "",
+      '<p align="center">',
+      "  <b>A repository for the layout audit.</b><br>",
+      '  <a href="docs/guide.md">Guide</a> &middot; <a href="#tasks">Tasks</a>',
+      "</p>",
+      "",
+      "## Tasks",
+      "",
+      "- [ ] one\n- [x] two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n",
+    ].join("\n"),
+    "docs/logo.svg": logo("#1f2328"),
+    "docs/logo-dark.svg": logo("#f0f6fc"),
     "src/index.ts": sourceFile(),
     "docs/guide.md": "# Guide\n\nRead this first.\n",
   });
@@ -620,6 +644,7 @@ try {
       errors = [];
       await page.goto(base + path, { waitUntil: "networkidle" });
       const filled = view.tag === "desktop" ? await checkFilled(page) : [];
+      const rendered = await page.evaluate(checkMarkdown);
       // The page as a visitor first sees it: before the checks below tab
       // through it and open its disclosures.
       if (shots !== null) {
@@ -651,6 +676,7 @@ try {
         ...access,
         ...focus,
         ...filled,
+        ...rendered,
         ...errors,
       ])
         findings.push(`${view.tag} ${key} (${path}): ${fault}`);
@@ -663,6 +689,38 @@ try {
   }
 } finally {
   await browser.close();
+}
+
+// Rendered Markdown that shows HTML as text, or a shown image that did not
+// load (relative README images come from the repository).
+function checkMarkdown() {
+  const found = [];
+  for (const block of document.querySelectorAll(".markdown")) {
+    const tag = /<\/?(?:p|a|img|b|br|picture|div)(?:\s[^<>]*)?>/i.exec(
+      block.textContent ?? "",
+    );
+    if (tag !== null) found.push(`Markdown shows HTML as text: ${tag[0]}`);
+    for (const a of block.querySelectorAll("a[href]")) {
+      const href = a.getAttribute("href");
+      if (
+        href.startsWith("#") &&
+        document.getElementById(href.slice(1)) === null
+      )
+        found.push(`a link to no anchor: ${href}`);
+      // A README's relative links name files in the repository.
+      if (
+        block.closest(".readme") !== null &&
+        !/^(\/|#|[a-z][a-z0-9+.-]*:)/i.test(href)
+      )
+        found.push(`a relative link left unresolved: ${href}`);
+    }
+    for (const img of block.querySelectorAll("img")) {
+      if (img.getClientRects().length === 0) continue;
+      if (img.complete && img.naturalWidth === 0)
+        found.push(`an image did not load: ${img.getAttribute("src")}`);
+    }
+  }
+  return found;
 }
 
 // Tabbing through the page: every stop shows where focus is (WCAG 2.4.7),

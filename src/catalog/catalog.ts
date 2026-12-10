@@ -4114,7 +4114,9 @@ export class Catalog {
   // Records a new import and keeps its numbers: the repository's next
   // issue or pull request number moves past `job.highest`. Refused when
   // the repository already has issues or pull requests (their numbers
-  // would collide) or an import is running.
+  // would collide) or an import is running. An update (`job.from`) is
+  // refused unless an import of the same source was recorded before; it
+  // only ever moves the next number forward.
   async startGithubImport(repo: RepoRef, job: GithubImportJob): Promise<void> {
     await withRetry(RETRIES, async () => {
       const metaKey = keys.repoHomeMeta(repo);
@@ -4134,14 +4136,20 @@ export class Catalog {
         throw new HttpError("not_found", "repository not found");
       if (meta.value.archived !== undefined) throw archivedError();
       const numbers = parse<NumberCounter>(rawNumbers);
-      if ((numbers?.value.next ?? 1) > 1)
+      const next = numbers?.value.next ?? 1;
+      const existing = parse<GithubImportJob>(rawJob);
+      if (existing?.value.state === "running")
+        throw new HttpError("conflict", "a GitHub import is already running");
+      if (job.from === undefined && next > 1)
         throw new HttpError(
           "conflict",
           "the repository already has issues or pull requests; import them into a new repository",
         );
-      const existing = parse<GithubImportJob>(rawJob);
-      if (existing?.value.state === "running")
-        throw new HttpError("conflict", "a GitHub import is already running");
+      if (job.from !== undefined && existing?.value.source !== job.source)
+        throw new HttpError(
+          "conflict",
+          "only an earlier import of the same GitHub repository can be updated",
+        );
       await this.#db.commit(
         [
           { key: metaKey, version: meta.version },
@@ -4152,7 +4160,7 @@ export class Catalog {
           {
             key: numbersKey,
             value: JSON.stringify({
-              next: job.highest + 1,
+              next: Math.max(next, job.highest + 1),
             } satisfies NumberCounter),
           },
           { key: jobKey, value: JSON.stringify(job) },
@@ -4232,6 +4240,102 @@ export class Catalog {
         ],
       );
       return "added";
+    });
+  }
+
+  // An update's newer copy of an issue or pull request imported before:
+  // what GitHub decides (title, text, state, labels, merge) is replaced,
+  // and what ore keeps (comments, reactions, locks, milestone,
+  // assignees) stays. "updated", "same" when nothing changed, "gone" when
+  // the number holds something else now or an issue that was moved away
+  // or is moving.
+  async refreshImported(
+    repo: RepoRef,
+    record:
+      | { readonly kind: "issue"; readonly value: IssueRecord }
+      | { readonly kind: "pull"; readonly value: PullRequestRecord },
+  ): Promise<"updated" | "same" | "gone"> {
+    return withRetry(RETRIES, async () => {
+      const number = record.value.number;
+      const key =
+        record.kind === "issue"
+          ? keys.repoIssue(repo, number)
+          : keys.repoPull(repo, number);
+      const raw = parse<IssueRecord | PullRequestRecord>(
+        await this.#db.get(key),
+      );
+      const current = raw?.value;
+      const importedFrom = record.value.importedFrom;
+      if (
+        raw === null ||
+        current === undefined ||
+        importedFrom === undefined ||
+        current.importedFrom?.url !== importedFrom.url
+      )
+        return "gone";
+      let next: IssueRecord | PullRequestRecord;
+      if (record.kind === "issue") {
+        const issue = current as IssueRecord;
+        if (
+          issue.transferred !== undefined ||
+          issue.transferring !== undefined ||
+          issue.pendingTransfer !== undefined
+        )
+          return "gone";
+        const {
+          closedAt: _closedAt,
+          closeReason: _closeReason,
+          closedBy: _closedBy,
+          closedByPull: _closedByPull,
+          ...open
+        } = issue;
+        const fresh = record.value;
+        next = {
+          ...open,
+          title: fresh.title,
+          body: fresh.body,
+          state: fresh.state,
+          labels: fresh.labels,
+          updatedAt: fresh.updatedAt,
+          importedFrom,
+          ...(fresh.state === "closed"
+            ? {
+                ...(fresh.closedAt !== undefined
+                  ? { closedAt: fresh.closedAt }
+                  : {}),
+                ...(fresh.closeReason !== undefined
+                  ? { closeReason: fresh.closeReason }
+                  : {}),
+              }
+            : {}),
+        } satisfies IssueRecord;
+      } else {
+        const pull = current as PullRequestRecord;
+        const { closedAt: _closedAt, merge: _merge, ...rest } = pull;
+        const fresh = record.value;
+        next = {
+          ...rest,
+          title: fresh.title,
+          body: fresh.body,
+          state: fresh.state,
+          updatedAt: fresh.updatedAt,
+          importedFrom,
+          ...(fresh.merge !== undefined ? { merge: fresh.merge } : {}),
+          // A pull request still open on GitHub keeps the time ore closed
+          // it at, as its first import did.
+          ...(fresh.merge === undefined
+            ? {
+                closedAt:
+                  importedFrom.state === "open" && pull.closedAt !== undefined
+                    ? pull.closedAt
+                    : (fresh.closedAt ?? pull.closedAt ?? fresh.updatedAt),
+              }
+            : {}),
+        } satisfies PullRequestRecord;
+      }
+      if (JSON.stringify(next) === JSON.stringify(current)) return "same";
+      await this.#db.put(key, JSON.stringify(next), { ifMatch: raw.version });
+      return "updated";
     });
   }
 

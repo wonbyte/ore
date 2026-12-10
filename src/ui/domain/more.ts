@@ -93,7 +93,10 @@ export const GithubImport = Schema.Struct({
     pulls: Schema.Number,
     comments: Schema.Number,
     skipped: Schema.Number,
+    updated: Schema.optional(Schema.Number),
   }),
+  // Set on an update of an earlier import.
+  from: Schema.optional(Schema.String),
   finishedAt: Schema.optional(Schema.String),
   error: Schema.optional(Schema.String),
 });
@@ -1134,6 +1137,19 @@ export const SiteSearch = Schema.Struct({
   next: Schema.optional(Schema.NullOr(Schema.Number)),
 });
 export type SiteSearch = typeof SiteSearch.Type;
+
+// The repositories the front page offers visitors (src/api/explore.ts,
+// FEATURED_REPOS).
+export const Featured = Schema.Struct({
+  repos: Schema.Array(
+    Schema.Struct({
+      owner: Schema.String,
+      name: Schema.String,
+      description: Schema.String,
+    }),
+  ),
+});
+export type Featured = typeof Featured.Type;
 
 // The explore page's repositories (src/api/explore.ts).
 export const Explored = Schema.Struct({

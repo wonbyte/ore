@@ -58,6 +58,7 @@ import {
   SecretScanning,
   DependencyAlerts,
   Explored,
+  Featured,
   SiteSearch,
   Tokens,
   SavedReplies,
@@ -1303,6 +1304,23 @@ export class ListExplore extends Query.Service<ListExplore>()(
           `/explore${query({ topic, page: page?.toString() })}`,
           Explored,
         );
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// The repositories the front page offers visitors.
+export class ListFeatured extends Query.Service<ListFeatured>()(
+  "ore/ListFeatured",
+  {
+    success: Featured,
+    error: ApiError,
+    staleTime: "5 minutes",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return () => ore.get("/featured", Featured);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

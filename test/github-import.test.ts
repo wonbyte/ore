@@ -749,3 +749,205 @@ describe("the import page's forms", () => {
     });
   });
 });
+
+describe("GitHub import updates", () => {
+  // Changed on GitHub after the import: GitHub's clock, ahead of it.
+  const later = (minutes: number) =>
+    new Date(Date.now() + minutes * 60_000).toISOString();
+
+  async function read(user: TestUser, name: string, path: string) {
+    const response = await call(
+      "GET",
+      `/api/repos/${user.login}/${name}/${path}`,
+      { token: user.token },
+    );
+    expect(response.status, path).toBe(200);
+    return (await response.json()) as Record<string, unknown>;
+  }
+
+  it("add what is new and bring changed records up to date", async () => {
+    const { user, name, source } = await setup();
+    expect((await start(user, name, { source })).status).toBe(202);
+    expect(await runUntilDone(user.login, name)).toMatchObject({
+      state: "done",
+    });
+    // A reaction on ore stays through an update.
+    expect(
+      (
+        await call(
+          "PUT",
+          `/api/repos/${user.login}/${name}/issues/4/reactions/heart`,
+          { token: user.token },
+        )
+      ).status,
+    ).toBeLessThan(300);
+
+    const repo = fake.repos.get(source)!;
+    const html = (path: string) => `https://github.com/${source}/${path}`;
+    // Issue 4 is renamed and closed, pull request 3 merged, issue 5 and
+    // a comment on issue 2 are new; issue 2 itself did not change.
+    const four = repo.issues.find(
+      (each) => (each as { number: number }).number === 4,
+    ) as Record<string, unknown>;
+    Object.assign(four, {
+      title: "Document the CLI and its flags",
+      state: "closed",
+      state_reason: "not_planned",
+      closed_at: later(1),
+      updated_at: later(1),
+      labels: [{ name: "bug" }],
+    });
+    const three = repo.pulls.find(
+      (each) => (each as { number: number }).number === 3,
+    ) as Record<string, unknown>;
+    Object.assign(three, {
+      state: "closed",
+      merged_at: later(2),
+      closed_at: later(2),
+      updated_at: later(2),
+      merge_commit_sha: "d".repeat(40),
+    });
+    repo.issues.push({
+      number: 5,
+      title: "Opened on GitHub since",
+      body: "New.",
+      state: "open",
+      user: { login: "mona" },
+      html_url: html("issues/5"),
+      labels: [],
+      created_at: later(3),
+      updated_at: later(3),
+    });
+    repo.comments.push({
+      id: 104,
+      issue_url: `https://api.github.com/repos/${source}/issues/2`,
+      html_url: html("issues/2#issuecomment-104"),
+      user: { login: "octocat" },
+      body: "Still fixed.",
+      created_at: later(4),
+    });
+
+    // Only an earlier import of the same repository can be updated.
+    expect(
+      (await start(user, name, { source: `${source}-other`, update: true }))
+        .status,
+    ).toBe(409);
+    expect((await start(user, name, { source, update: "yes" })).status).toBe(
+      422,
+    );
+    const requestsBefore = fake.requests.length;
+    const updating = await start(user, name, { source, update: true });
+    expect(updating.status).toBe(202);
+    expect(
+      ((await updating.json()) as { import: ImportView }).import,
+    ).toMatchObject({ state: "running", highest: 5 });
+    const done = await runUntilDone(user.login, name);
+    expect(done).toMatchObject({
+      state: "done",
+      counts: { issues: 1, pulls: 0, comments: 1, updated: 2 },
+    });
+    // Items and comments were read from the last import's start only.
+    const lists = fake.requests
+      .slice(requestsBefore)
+      .filter(
+        (each) =>
+          /\/issues(\/comments)?\?/.test(each.url) &&
+          each.url.includes("sort=updated&direction=asc"),
+      );
+    expect(lists.length).toBeGreaterThan(0);
+    for (const each of lists) expect(each.url).toContain("since=");
+
+    expect(await read(user, name, "issues/4")).toMatchObject({
+      title: "Document the CLI and its flags",
+      state: "closed",
+      closeReason: "not_planned",
+    });
+    const four_ = await read(user, name, "issues/4");
+    expect((four_["labels"] as unknown[]).length).toBe(1);
+    expect(JSON.stringify(four_["reactions"] ?? four_)).toContain("heart");
+    expect(await read(user, name, "pulls/3")).toMatchObject({
+      state: "merged",
+      importedFrom: { state: "merged" },
+    });
+    expect(await read(user, name, "issues/5")).toMatchObject({
+      title: "Opened on GitHub since",
+      importedFrom: { url: html("issues/5"), author: "mona" },
+    });
+    const comments = (await read(user, name, "issues/2/comments"))[
+      "comments"
+    ] as { body: string }[];
+    expect(comments.map((each) => each.body)).toContain("Still fixed.");
+    expect(comments).toHaveLength(3);
+
+    // The next issue opened on ore is numbered after GitHub's.
+    const local = await call(
+      "POST",
+      `/api/repos/${user.login}/${name}/issues`,
+      { token: user.token, body: { title: "Opened on ore" } },
+    );
+    expect(((await local.json()) as { number: number }).number).toBe(6);
+
+    // Nothing changed since: an update writes nothing.
+    expect((await start(user, name, { source, update: true })).status).toBe(
+      202,
+    );
+    expect(await runUntilDone(user.login, name)).toMatchObject({
+      state: "done",
+      counts: { issues: 0, pulls: 0, comments: 0 },
+    });
+  });
+
+  it("start from the import page's form", async () => {
+    const FORM = "application/x-www-form-urlencoded";
+    const { user, name, source } = await setup();
+    expect((await start(user, name, { source })).status).toBe(202);
+    await runUntilDone(user.login, name);
+    const login = await call("POST", "/login", {
+      headers: { "content-type": FORM, origin: BASE },
+      rawBody: new URLSearchParams({ token: user.token }).toString(),
+    });
+    const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const { csrf } = (await (
+      await call("GET", "/api/session", { headers: { cookie } })
+    ).json()) as { csrf: string };
+    const page = `/${user.login}/${name}/settings/import`;
+    const post = (fields: Record<string, string>) =>
+      call("POST", page, {
+        headers: { "content-type": FORM, origin: BASE, cookie },
+        rawBody: new URLSearchParams({ csrf, ...fields }).toString(),
+      });
+    const other = await post({ source: `${source}-other`, update: "1" });
+    expect(other.headers.get("location")).toBe(`${page}?error=github-update`);
+    const updating = await post({ source, update: "1" });
+    expect(updating.headers.get("location")).toBe(`${page}?done=updating`);
+    expect(await runUntilDone(user.login, name)).toMatchObject({
+      state: "done",
+    });
+    // The page offers the update, not a first import.
+    const html = await (
+      await call("GET", page, { headers: { cookie } })
+    ).text();
+    expect(html).toContain("Update from GitHub");
+    expect(html).not.toContain("Import issues and pull requests</button>");
+  });
+
+  it("are refused where nothing was imported, or the first import failed", async () => {
+    const { user, name, source } = await setup();
+    expect((await start(user, name, { source, update: true })).status).toBe(
+      409,
+    );
+    expect((await start(user, name, { source })).status).toBe(202);
+    expect(
+      (
+        await call("DELETE", `/api/repos/${user.login}/${name}/import/github`, {
+          token: user.token,
+        })
+      ).status,
+    ).toBe(200);
+    const refused = await start(user, name, { source, update: true });
+    expect(refused.status).toBe(409);
+    expect(((await refused.json()) as { reason: string }).reason).toContain(
+      "did not finish",
+    );
+  });
+});

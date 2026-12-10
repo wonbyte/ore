@@ -2,7 +2,7 @@
 // (src/imports/github.ts).
 //
 //   GET    /api/repos/:owner/:name/import/github   admin  { import: … | null }
-//   POST   /api/repos/:owner/:name/import/github   admin  { source, token? }
+//   POST   /api/repos/:owner/:name/import/github   admin  { source, token?, update? }
 //   DELETE /api/repos/:owner/:name/import/github   admin  (stops a running one)
 
 import type { GithubImportJob, RepoRef } from "../catalog/model";
@@ -78,8 +78,37 @@ export async function probeSource(
   }
 }
 
-// Starts the import (after probeSource) and records it in the owner's
-// audit log.
+// Where an update of the repository's last import reads from: when the
+// last finished import started (an update that failed or was stopped
+// keeps the time its own run read from). Refused while one runs, for
+// another source, and when no import has finished yet.
+export function updateFrom(
+  existing: GithubImportJob | null,
+  source: string,
+): string {
+  if (existing === null)
+    throw new HttpError(
+      "conflict",
+      "nothing was imported from GitHub here yet; import first",
+    );
+  if (existing.state === "running")
+    throw new HttpError("conflict", "a GitHub import is already running");
+  if (existing.source !== source)
+    throw new HttpError(
+      "conflict",
+      `only ${existing.source}, the GitHub repository imported here, can be updated from`,
+    );
+  const from = existing.state === "done" ? existing.startedAt : existing.from;
+  if (from === undefined)
+    throw new HttpError(
+      "conflict",
+      "the first import did not finish; import into a new repository instead",
+    );
+  return from;
+}
+
+// Starts the import (after probeSource) and records a first import in
+// the owner's audit log.
 export async function beginGithubImport(
   context: ApiContext,
   repo: RepoRef,
@@ -87,12 +116,14 @@ export async function beginGithubImport(
   source: string,
   token: string | undefined,
   highest: number,
+  from?: string,
 ): Promise<GithubImportJob> {
   const job = await startGithubImport(context.env, context.catalog, repo, {
     source,
     by,
     token,
     highest,
+    from,
   });
   context.logger.info("github_import.started", {
     owner: repo.owner,
@@ -100,15 +131,19 @@ export async function beginGithubImport(
     source,
     by,
     highest,
+    update: from !== undefined,
   });
-  await recordRepoAudit(
-    context,
-    repo.owner,
-    by,
-    "repo.github_import_started",
-    repo.name,
-    source,
-  );
+  // An update is routine (the demo repositories take one an hour) and
+  // would crowd the audit log: it is logged above, not audited.
+  if (from === undefined)
+    await recordRepoAudit(
+      context,
+      repo.owner,
+      by,
+      "repo.github_import_started",
+      repo.name,
+      source,
+    );
   return job;
 }
 
@@ -126,11 +161,33 @@ export const postGithubImport: ApiHandler = async (context) => {
       "forbidden",
       "a read-only token cannot start an import",
     );
-  const body = await readJson<{ source?: unknown; token?: unknown }>(
-    context.request,
-  );
+  const body = await readJson<{
+    source?: unknown;
+    token?: unknown;
+    update?: unknown;
+  }>(context.request);
   const source = parseGithubSourceField(body.source);
   const token = parseGithubToken(body.token);
+  if (body.update !== undefined && typeof body.update !== "boolean")
+    throw new HttpError("unprocessable", "update must be true or false");
+  if (body.update === true) {
+    // Refused here before GitHub is asked, and again where it commits.
+    const from = updateFrom(
+      await context.catalog.getGithubImport(repo),
+      source,
+    );
+    const highest = await probeSource(source, token);
+    const job = await beginGithubImport(
+      context,
+      repo,
+      principal.user.login,
+      source,
+      token,
+      highest,
+      from,
+    );
+    return json({ import: githubImportView(job) }, 202);
+  }
   // Refused here before GitHub is asked, and again where it commits.
   const [existing, next] = await Promise.all([
     context.catalog.getGithubImport(repo),

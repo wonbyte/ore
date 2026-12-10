@@ -484,8 +484,16 @@ function diffFile<Msg>(
                     ? "No lines changed."
                     : "This diff was not loaded."),
               ))
-        : h.div
+        : // A region that can take focus: a diff with long lines scrolls
+          // sideways, and the keyboard scrolls only what has focus
+          // (WCAG 2.1.1).
+          h.div
             .class("diff")
+            .attrs({
+              role: "region",
+              tabindex: "0",
+              "aria-label": `Changes to ${file.path}`,
+            })
             .children(...pairedLines(file.patch).flatMap(line)),
     );
 }

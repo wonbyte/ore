@@ -5,7 +5,8 @@ import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { CurrentSession, CurrentUser } from "../api";
+import { CurrentSession, CurrentUser, ListFeatured } from "../api";
+import type { ApiError, Featured } from "../domain";
 import { AppRoute } from "../routes";
 import { failed, formError, loading, writeForm } from "../views";
 import { OwnerPage } from "./Owner";
@@ -98,6 +99,52 @@ function feature<Msg>(h: Html.H<Msg>, title: string, text: string) {
     .children(h.h3(title), h.p.class("muted").children(text));
 }
 
+// The repositories a visitor can look around in without an account, as
+// cards under the hero's buttons: ore itself and what it is built on, on
+// git.wonbyte.dev. Nothing while they load, fail or none are set.
+function tryIt<Msg>(
+  h: Html.H<Msg>,
+  featured: AsyncResult.AsyncResult<Featured, ApiError>,
+) {
+  if (!AsyncResult.isSuccess(featured) || featured.value.repos.length === 0)
+    return null;
+  return h.section
+    .class("try-it")
+    .attr("aria-labelledby", "try-it")
+    .children(
+      h.h2.attr("id", "try-it").children("Look around"),
+      h.p
+        .class("muted")
+        .children(
+          "These repositories are public: browse their code, history, issues, pull requests and CI runs without an account.",
+        ),
+      h.ul.class("try-it-list").children(
+        featured.value.repos.map((repo) =>
+          h.li
+            .key(`${repo.owner}/${repo.name}`)
+            .class("try-it-card")
+            .children(
+              h.a
+                .attr(
+                  "href",
+                  AppRoute.Repo.href({
+                    params: { owner: repo.owner, name: repo.name },
+                  }),
+                )
+                .children(
+                  h.span.class("try-it-owner").children(`${repo.owner} /`),
+                  " ",
+                  h.strong(repo.name),
+                ),
+              repo.description === ""
+                ? null
+                : h.p.class("muted").children(repo.description),
+            ),
+        ),
+      ),
+    );
+}
+
 export const HomePage = Html.component({
   name: "HomePage",
   props: Schema.Struct({
@@ -109,6 +156,14 @@ export const HomePage = Html.component({
   queries: {
     me: { query: CurrentUser, args: () => ({}) },
     session: { query: CurrentSession, args: () => ({}) },
+    // For a visitor: the repositories to look around in.
+    featured: {
+      query: ListFeatured,
+      args: ({ queries }) =>
+        AsyncResult.isSuccess(queries.me) && queries.me.value === null
+          ? {}
+          : undefined,
+    },
   },
 })
   .make({
@@ -200,6 +255,7 @@ export const HomePage = Html.component({
                     .attr("href", AppRoute.Explore.href({ search: {} }))
                     .children("Explore repositories"),
                 ),
+                tryIt(h, h.queries.featured),
                 h.ul
                   .class("features")
                   .children(
@@ -268,4 +324,10 @@ export const HomePage = Html.component({
       });
     },
   })
-  .pipe(Component.provide([CurrentUser.layer, CurrentSession.layer]));
+  .pipe(
+    Component.provide([
+      CurrentUser.layer,
+      CurrentSession.layer,
+      ListFeatured.layer,
+    ]),
+  );

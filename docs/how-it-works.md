@@ -601,6 +601,20 @@ assignees, reactions and timeline events are not imported. Records go
 into the search index as they are written, and nothing an import writes
 notifies anyone or calls a webhook.
 
+An import that finished can be brought up to date: the same request with
+`update: true` and the same source starts an update. It runs the same
+phases, reading issues, pull requests and comments from the time the
+last finished import started (an update that failed or was stopped
+keeps the time it read from, so the next one covers its gap). What is
+new on GitHub is added under its number, the next number moving past
+GitHub's highest again; an issue or pull request imported before that
+changed there gets GitHub's title, text, state and labels again, while
+what ore keeps (its comments, reactions, lock, milestone and assignees)
+stays; anything else at that number now is left alone. A comment's later
+edits on GitHub are not brought over. An update reindexes what it
+touches as it goes and skips the last phase, and is logged, not
+audited: the demo repositories take one an hour.
+
 ## Forking
 
 `POST /api/repos/:owner/:name/forks` copies a repository the caller can

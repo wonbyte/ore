@@ -111,6 +111,8 @@
     // Optional: "github" lets anyone with a GitHub account join without
     // an invitation (docs/how-it-works.md, "Joining"). Unset: invitation
     // only.
+    // Optional: FEATURED_REPOS, "owner/name" of up to six public
+    // repositories the front page offers visitors. Unset: none.
     // Optional: MAIL_FROM, the address ore's email comes from, with a
     // send_email binding EMAIL (as in production below). Unset: no email.
   },
@@ -220,6 +222,11 @@
       "vars": {
         "PUBLIC_URL": "https://git.wonbyte.dev",
         "MAIL_FROM": "notifications@wonbyte.dev",
+        // The repositories the front page offers visitors (GET
+        // /api/featured): ore itself and the two it is built on, kept in
+        // step with GitHub by the "demo repositories" and "ore on ore"
+        // workflows.
+        "FEATURED_REPOS": "greg/ore greg/ember greg/stratadb",
         // Static sites (src/sites/host.ts) are off: "SITES_DOMAIN":
         // "wonbyte.dev" turns them on, with the wildcard DNS record
         // (docs/runbook.md, "Static sites"). Held back while sites would
