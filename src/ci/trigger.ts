@@ -43,6 +43,7 @@ import {
   waitingRun,
 } from "./environments";
 import { startMirror } from "./mirror";
+import { cancelSuperseded } from "./supersede";
 import { releaseFromRun } from "./release";
 import { planSteps } from "./plan";
 import { planRunSecrets, sealRunSecrets, secretNamesOf } from "./secrets";
@@ -441,7 +442,8 @@ async function ownerBusy(
 
 // The runs a batch of pushes to one repository asks for: one per ref a
 // branch or tag push moved to a commit (the newest push of each ref), and
-// the mirror run when a mirror is set. Deletes start no CI run but are
+// the mirror run when a mirror is set, cancelling runs these pushes
+// superseded (src/ci/supersede.ts). Deletes start no CI run but are
 // mirrored. ore-ci decides when two candidates are the same run (same
 // commit, ref kind and steps), so the same commit pushed to two branches
 // with the same steps runs once, while main's longer step list or a tag
@@ -467,6 +469,7 @@ export async function startRunsForPushes(
   }
   const first = events[0];
   if (first === undefined) return;
+  const before = new Date().toISOString();
 
   try {
     const repo = await catalog.findRepo(
@@ -501,6 +504,11 @@ export async function startRunsForPushes(
         });
       }
     }
+    // Runs of commits these pushes replaced on their branches.
+    const heads = new Map<string, string>();
+    for (const [ref, event] of newest)
+      if (ref.startsWith("refs/heads/")) heads.set(ref, event.after);
+    await cancelSuperseded(env, catalog, logger, repo, heads, before);
     try {
       await startMirror(env, catalog, logger, repo, events);
     } catch (error) {
