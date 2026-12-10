@@ -522,6 +522,7 @@ const FORM_ERRORS: Record<string, string> = {
     "Nothing to run there: it has no .ore/ci.json, the file is not valid, or no step runs on that ref.",
   "ci-unavailable": "CI is not answering right now. Try again shortly.",
   "run-active": "That run has not finished yet: re-run it once it has.",
+  "run-finished": "That run has already finished.",
   "branch-exists": "A branch with that name already exists.",
   "tag-exists": "A tag with that name already exists.",
   "delete-failed":

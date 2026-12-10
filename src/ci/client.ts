@@ -106,6 +106,21 @@ export class CiClient {
     await (await expectOk(response, "restart a run")).body?.cancel();
   }
 
+  // Stops a queued or running run. False when it had already finished.
+  async cancel(id: string): Promise<boolean> {
+    const response = await this.#call("POST", `/runs/${id}/cancel`);
+    if (response.status === 409) {
+      await response.body?.cancel();
+      return false;
+    }
+    if (response.status === 404) {
+      await response.body?.cancel();
+      throw new HttpError("not_found", "run not found");
+    }
+    await (await expectOk(response, "cancel a run")).body?.cancel();
+    return true;
+  }
+
   async #call(method: string, path: string, body?: unknown): Promise<Response> {
     try {
       return await this.#fetcher.fetch(`https://ore-ci${path}`, {
