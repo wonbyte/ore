@@ -1,6 +1,6 @@
-// Setting something to what it already is writes nothing. scripts/ore-on-ore.mjs
-// sets every secret, the branch rules and the mirror on every deploy; before
-// this, each run rewrote all of them (a secret re-sealed under a fresh IV is
+// Setting something to what it already is writes nothing. A setup script
+// that sets every secret, the branch rules and the mirror on each run
+// rewrote all of them before this (a secret re-sealed under a fresh IV is
 // a different stored value every time).
 
 import { describe, expect, it } from "vitest";

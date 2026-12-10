@@ -2,9 +2,9 @@
 // for every repository of the given owners, plus every owner of a public
 // repository on Explore. ore keeps no list of every owner, and Explore
 // holds only the 250 most recently active public repositories, so an
-// owner found in neither is not covered: name them in OWNERS. Run by the Maintenance workflow
-// (.github/workflows/maintenance.yml); safe to run again at any time,
-// since each document is simply written again.
+// owner found in neither is not covered: name them in OWNERS. Run by
+// hand with the operator token (docs/development.md); safe to run again
+// at any time, since each document is simply written again.
 //
 // Required environment:
 //   ORE_URL      ore's base URL, e.g. https://git.wonbyte.dev
