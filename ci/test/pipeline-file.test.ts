@@ -27,6 +27,7 @@ describe("ore's own .ore/ci.json", () => {
       "e2e",
       "test-1",
       "test-2",
+      "images",
       "deploy",
       "smoke",
     ]);
@@ -37,7 +38,8 @@ describe("ore's own .ore/ci.json", () => {
     expect(byName.get("check")?.needs).toEqual(["install"]);
     expect(byName.get("check")?.run).toContain("npm run check:static");
     expect(byName.get("e2e")?.needs).toEqual(["install"]);
-    expect(byName.get("deploy")?.needs).toEqual(["test"]);
+    expect(byName.get("images")?.needs).toEqual(["test"]);
+    expect(byName.get("deploy")?.needs).toEqual(["images"]);
     expect(byName.get("smoke")?.needs).toEqual(["deploy"]);
     const main = new Map(
       stepsFor(config, "refs/heads/main").map((step) => [step.name, step]),
@@ -52,7 +54,8 @@ describe("ore's own .ore/ci.json", () => {
       expect(test?.env).toEqual({ MATRIX_SHARD: shard });
       expect(test?.run).toBe("npm test -- --shard=$MATRIX_SHARD/2");
     }
-    expect(main.get("deploy")?.needs).toEqual(["test-1", "test-2"]);
+    expect(main.get("images")?.needs).toEqual(["test-1", "test-2"]);
+    expect(main.get("deploy")?.needs).toEqual(["images"]);
     // On a topic branch, deploy and smoke are left out and the rest fits.
     const topic = stepsFor(config, "refs/heads/topic");
     expect(topic.map((step) => step.name)).toEqual([
@@ -66,14 +69,23 @@ describe("ore's own .ore/ci.json", () => {
 
   it("keeps deploy and smoke short, and smoke off the previous workspace", () => {
     const byName = new Map(config.steps.map((step) => [step.name, step]));
-    expect(byName.get("deploy")?.timeoutMinutes).toBeLessThanOrEqual(5);
+    // ore-ci and ore, each a bundle and an upload: a hung workspace restore
+    // must not hold the run long before the retry.
+    expect(byName.get("deploy")?.timeoutMinutes).toBeLessThanOrEqual(10);
     expect(byName.get("smoke")).toMatchObject({ fresh: true });
     expect(byName.get("smoke")?.timeoutMinutes).toBeLessThanOrEqual(5);
   });
 
-  it("deploys the ore Worker alone, with only the secrets that needs", () => {
+  it("builds the images, then deploys ore-ci when it changed and ore, with only the secrets those need", () => {
+    const images = config.steps.find((step) => step.name === "images");
+    expect(images?.run).toBe("scripts/build-images.sh");
+    expect(images?.branches).toEqual(["main"]);
+    expect([...(images?.secrets ?? [])].sort()).toEqual([
+      "CLOUDFLARE_ACCOUNT_ID",
+      "CLOUDFLARE_API_TOKEN",
+    ]);
     const deploy = config.steps.find((step) => step.name === "deploy");
-    expect(deploy?.run).toBe("scripts/deploy.sh production --ore-only");
+    expect(deploy?.run).toBe("scripts/deploy.sh production --ci-if-changed");
     expect([...(deploy?.secrets ?? [])].sort()).toEqual([
       "ADMIN_TOKEN",
       "CI_SECRETS_KEY",
@@ -82,6 +94,8 @@ describe("ore's own .ore/ci.json", () => {
       "OAUTH_CLIENT_ID",
       "OAUTH_CLIENT_SECRET",
       "PAT_PEPPER",
+      "R2_ACCESS_KEY_ID",
+      "R2_SECRET_ACCESS_KEY",
       "STRATADB_TOKEN",
     ]);
     // The smoke test, on main only, gets the operator token for its
@@ -93,6 +107,6 @@ describe("ore's own .ore/ci.json", () => {
       config.steps
         .filter((step) => step.secrets !== undefined)
         .map((step) => step.name),
-    ).toEqual(["deploy", "smoke"]);
+    ).toEqual(["images", "deploy", "smoke"]);
   });
 });

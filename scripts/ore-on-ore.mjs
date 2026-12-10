@@ -37,6 +37,9 @@ const DEPLOY_SECRETS = [
   "CI_SECRETS_KEY",
   "OAUTH_CLIENT_ID",
   "OAUTH_CLIENT_SECRET",
+  // ore-ci's R2 keys: ore's pipeline deploys ore-ci too, when it changed.
+  "R2_ACCESS_KEY_ID",
+  "R2_SECRET_ACCESS_KEY",
 ];
 
 // The most pull requests main's merge queue tests in one CI run.

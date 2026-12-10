@@ -89,7 +89,12 @@
       "containers": [
         {
           "class_name": "CiSandbox",
-          "image": "./Dockerfile",
+          // Built and pushed by ore's own pipeline (the "images" step,
+          // scripts/build-images.sh) under the tag of its sources, so
+          // deploying needs no Docker. A change to ci/Dockerfile or
+          // ci/ore-docker.sh sets the new tag here: `node
+          // scripts/image-tag.mjs ci`, checked by ci/test/images.test.ts.
+          "image": "registry.cloudflare.com/ore-ci:57e82af534a4",
           "max_instances": 4,
           "instance_type": "standard-3",
         },

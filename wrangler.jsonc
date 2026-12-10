@@ -162,8 +162,8 @@
       // The SSH gateway (docs/how-it-works.md, "SSH gateway"): Spectrum sends ssh.wonbyte.dev
       // port 22 to this Worker's connect handler, which passes each
       // connection to the SshGateway container. The image is built and
-      // pushed by GitHub's Deploy workflow; its tag is
-      // `node scripts/ssh-image-tag.mjs`, checked by ci/test/ssh-image.test.ts.
+      // pushed by ore's own pipeline (the "images" step); its tag is
+      // `node scripts/image-tag.mjs ssh`, checked by ci/test/images.test.ts.
       "containers": [
         {
           "class_name": "SshGateway",

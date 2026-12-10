@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # Deploys one environment and sets its secrets in the same step.
 #
-# Usage: scripts/deploy.sh <environment> [--ore-only]
-#   <environment>  an entry under "env" in wrangler.jsonc
-#   --ore-only     deploy the ore Worker alone, leaving ore-ci as it is.
-#                  ore's own CI pipeline (.ore/ci.json) deploys this way: a
-#                  CI step has no Docker to build ore-ci's container image,
-#                  and must not redeploy the CI Worker it is running on.
+# Usage: scripts/deploy.sh <environment> [--ore-only | --ci-if-changed]
+#   <environment>    an entry under "env" in wrangler.jsonc
+#   --ore-only       deploy the ore Worker alone, leaving ore-ci as it is.
+#   --ci-if-changed  deploy ore-ci only when what it would upload differs
+#                    from what is deployed (scripts/ci-source.mjs), then
+#                    ore. ore's own pipeline (.ore/ci.json) deploys this
+#                    way: a run must not redeploy the CI Worker it runs on
+#                    without a reason. Neither needs Docker: the container
+#                    images are built and pushed beforehand
+#                    (scripts/build-images.sh) and only referenced here.
 #
 # Required environment variables:
 #   CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID   read by Wrangler
@@ -16,7 +20,8 @@
 #   PAT_PEPPER       the HMAC key personal access tokens are hashed with.
 #                    Changing it invalidates every existing token.
 #   R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, CLOUDFLARE_ACCOUNT_ID
-#                    for ore-ci (not needed with --ore-only): an R2 API
+#                    for ore-ci (not needed with --ore-only, nor with
+#                    --ci-if-changed when ore-ci is unchanged): an R2 API
 #                    token for ore-ci's bucket, which Sandbox writes
 #                    workspace snapshots to, and the account id ore-ci
 #                    builds clone URLs from.
@@ -38,11 +43,24 @@
 # the single source of truth.
 set -euo pipefail
 
-environment="${1:?usage: scripts/deploy.sh <environment> [--ore-only]}"
+environment="${1:?usage: scripts/deploy.sh <environment> [--ore-only | --ci-if-changed]}"
 ore_only=false
+ci_source=""
 case "${2:-}" in
   "") ;;
   --ore-only) ore_only=true ;;
+  --ci-if-changed)
+    # {"fingerprint", "deployed"}; ore-ci is left alone when they match.
+    source_json="$(node scripts/ci-source.mjs "${environment}")"
+    ci_source="$(node -e 'console.log(JSON.parse(process.argv[1]).fingerprint)' "${source_json}")"
+    deployed_source="$(node -e 'console.log(JSON.parse(process.argv[1]).deployed)' "${source_json}")"
+    if [ "${ci_source}" = "${deployed_source}" ]; then
+      echo "deploy: ore-ci is unchanged (${ci_source}), leaving it as it is"
+      ore_only=true
+    else
+      echo "deploy: ore-ci changed (${deployed_source:-unknown} -> ${ci_source}), deploying it first"
+    fi
+    ;;
   *)
     echo "deploy: unknown option ${2}" >&2
     exit 2
@@ -113,15 +131,22 @@ SECRETS_FILE="${secrets_file}" CI_SECRETS_FILE="${ci_secrets_file}" node -e '
 '
 
 # ore-ci builds its clone URLs from the account id, which is passed as a
-# var here rather than written into ci/wrangler.jsonc.
+# var here rather than written into ci/wrangler.jsonc. CI_SOURCE records
+# what was deployed, for the next --ci-if-changed.
 if [ "${ore_only}" = false ]; then
+  if [ -z "${ci_source}" ]; then
+    ci_source="$(node scripts/ci-source.mjs "${environment}" | node -e '
+      let t = ""; process.stdin.on("data", (c) => (t += c));
+      process.stdin.on("end", () => console.log(JSON.parse(t).fingerprint));')"
+  fi
   (
     cd ci
     npx wrangler deploy --env "${environment}" --secrets-file "${ci_secrets_file}" \
-      --var "CLOUDFLARE_ACCOUNT_ID:${CLOUDFLARE_ACCOUNT_ID}"
+      --var "CLOUDFLARE_ACCOUNT_ID:${CLOUDFLARE_ACCOUNT_ID}" \
+      --var "CI_SOURCE:${ci_source}"
   )
 else
-  echo "deploy: --ore-only, leaving ore-ci as it is"
+  echo "deploy: leaving ore-ci as it is"
 fi
 
 # The web UI's browser bundle ships as static assets with the Worker,
