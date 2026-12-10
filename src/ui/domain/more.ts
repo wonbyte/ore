@@ -1135,6 +1135,19 @@ export const SiteSearch = Schema.Struct({
 });
 export type SiteSearch = typeof SiteSearch.Type;
 
+// The repositories the front page offers visitors (src/api/explore.ts,
+// FEATURED_REPOS).
+export const Featured = Schema.Struct({
+  repos: Schema.Array(
+    Schema.Struct({
+      owner: Schema.String,
+      name: Schema.String,
+      description: Schema.String,
+    }),
+  ),
+});
+export type Featured = typeof Featured.Type;
+
 // The explore page's repositories (src/api/explore.ts).
 export const Explored = Schema.Struct({
   topic: Schema.NullOr(Schema.String),

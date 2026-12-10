@@ -2273,6 +2273,11 @@ const SAFE_INLINE_TYPES = new Set([
   "image/gif",
   "image/webp",
   "image/avif",
+  // An SVG can hold scripts, but an <img> never runs them, and opened
+  // directly the file is a download under a sandbox policy with no
+  // scripts or same-origin access (getContents, getBlob), so it may keep
+  // its type and show in a README.
+  "image/svg+xml",
 ]);
 
 // The content type a repository file is served with. Repository contents
@@ -2285,6 +2290,14 @@ export function safeContentType(type: string): string {
   if (SAFE_INLINE_TYPES.has(base)) return base;
   if (base.startsWith("text/")) return "text/plain; charset=utf-8";
   return "application/octet-stream";
+}
+
+// A file's content type: an image type from its name (what Artifacts
+// names an SVG, if anything, may read as text), else its own when safe,
+// else opaque bytes. Bytes that are not the image their name says fail
+// to decode; with nosniff nothing else is tried.
+function contentTypeOf(type: string, path: string): string {
+  return imageType(path) ?? safeContentType(type);
 }
 
 export const getContents: ApiHandler = async (context) => {
@@ -2312,7 +2325,7 @@ export const getContents: ApiHandler = async (context) => {
   return new Response(file.stream(), {
     status: 200,
     headers: {
-      "content-type": safeContentType(file.type),
+      "content-type": contentTypeOf(file.type, path),
       "content-length": String(file.size),
       // A download, never a page: and should a browser render it anyway,
       // the sandbox policy denies it scripts, forms and same-origin access.
@@ -2333,6 +2346,7 @@ const IMAGE_TYPES: Record<string, string> = {
   gif: "image/gif",
   webp: "image/webp",
   avif: "image/avif",
+  svg: "image/svg+xml",
 };
 
 export function imageType(path: string): string | undefined {

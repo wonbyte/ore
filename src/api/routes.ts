@@ -111,6 +111,7 @@ export function buildRouter(): Router<h.ApiHandler> {
       .add("GET", "/api/user/notifications", notifications.listNotifications)
       .add("GET", "/api/user/work", work.listWork)
       .add("GET", "/api/explore", exploreApi.explore)
+      .add("GET", "/api/featured", exploreApi.featured)
       .add("GET", "/api/search", sitesearch.search)
       .add(
         "PUT",

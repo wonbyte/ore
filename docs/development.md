@@ -294,7 +294,8 @@ admins: on this repository, `main` must allow admins alone.
 The quickest way to set it up is the **ore on ore setup** workflow
 (Actions, "Run workflow"): in the `production` environment it mints a
 one-day token with the operator token, imports this repository, makes
-`main` admin-only, copies the eight deploy secrets from GitHub into ore,
+it public (as on GitHub; secrets, the mirror and settings stay
+admin-only), makes `main` admin-only, copies the eight deploy secrets from GitHub into ore,
 pushes the workflow's commit to ore's `main` (which starts a run there),
 and revokes the token (`scripts/ore-on-ore.mjs`). Run it again to bring
 ore's copy up to GitHub's `main`. A commit has one run, so run by hand
@@ -306,7 +307,7 @@ admin-scoped personal access token:
 1. Import the repository (it lands under the token's owner, here `greg`):
 
    ```sh
-   curl -X POST https://git.wonbyte.dev/api/repos/import -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' -d '{"name":"ore","source":{"url":"https://github.com/wonbyte/ore.git"}}'
+   curl -X POST https://git.wonbyte.dev/api/repos/import -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' -d '{"name":"ore","source":{"url":"https://github.com/wonbyte/ore.git"},"visibility":"public"}'
    ```
 
 2. Restrict `main` to admins, which also lets its runs receive secrets:
@@ -361,6 +362,14 @@ workflow's matrix; to start a sync now:
 ```sh
 gh api -X POST repos/wonbyte/ore/actions/workflows/demo-repos.yml/dispatches -f ref=main
 ```
+
+The front page offers all three to visitors under "Look around": the
+production `FEATURED_REPOS` variable in `wrangler.jsonc` names them, and
+`GET /api/featured` lists those that are public. A README written for
+GitHub, with an HTML header, `<picture>` wordmarks and badges, reads as
+it does there: ore turns the HTML into the Markdown it means before
+parsing (`src/ui/markdownhtml.ts`) and resolves its relative links and
+images against the repository.
 
 ## Code layout
 

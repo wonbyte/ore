@@ -3,6 +3,12 @@
 
 import { highlightLines, highlights, type Token } from "./highlight";
 import { linkMentions } from "../mentions";
+import {
+  ANCHOR_PREFIX,
+  headingSlug,
+  htmlToMarkdown,
+  repoPath,
+} from "./markdownhtml";
 import { REACTION_EMOJI, REACTIONS } from "../reactions";
 import { Effect, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -275,20 +281,86 @@ export function descriptionField<Msg>(
   ];
 }
 
+// Where a repository file's Markdown sits, so its relative links open
+// the files they name and its relative images load from the repository.
+export interface MarkdownFile {
+  readonly owner: string;
+  readonly name: string;
+  // The ref the file was read at; empty for the default branch.
+  readonly ref: string;
+  // The file's directory, "" at the root.
+  readonly dir: string;
+}
+
+// The plain text of inline nodes: a heading's anchor.
+function inlineText(nodes: ReadonlyArray<Markdown.Inline>): string {
+  return nodes
+    .map((node) =>
+      node._tag === "Text" || node._tag === "InlineCode"
+        ? node.value
+        : node._tag === "Image"
+          ? node.alt
+          : node._tag === "HardBreak"
+            ? " "
+            : inlineText(node.content),
+    )
+    .join("");
+}
+
+// A relative link or image in a repository file, made absolute: a link
+// opens the file or folder it names, an image loads the file's bytes.
+// Anything else is returned as it was.
+function fileUrl(
+  file: MarkdownFile,
+  url: string,
+  kind: "link" | "image",
+): string {
+  if (kind === "link" && url.startsWith("#") && url.length > 1)
+    return `#${ANCHOR_PREFIX}${url.slice(1)}`;
+  const found = repoPath(file.dir, url);
+  if (found === null) return url;
+  const ref = file.ref === "" ? undefined : file.ref;
+  const params = { owner: file.owner, name: file.name };
+  if (kind === "image")
+    return `/api/repos/${encodeURIComponent(file.owner)}/${encodeURIComponent(file.name)}/contents/${found.path
+      .split("/")
+      .map(encodeURIComponent)
+      .join(
+        "/",
+      )}${ref === undefined ? "" : `?ref=${encodeURIComponent(ref)}`}${found.hash}`;
+  if (found.folder)
+    return found.path === ""
+      ? AppRoute.Repo.href({ params })
+      : AppRoute.Tree.href({
+          params,
+          search: { ...(ref ? { ref } : {}), path: found.path },
+        });
+  return `${AppRoute.Blob.href({
+    params,
+    search: { ...(ref ? { ref } : {}), path: found.path },
+  })}${found.hash}`;
+}
+
 // User-written Markdown, rendered without raw HTML and with only safe
-// URLs (the parser's rules). In a repository's issues, pull requests and
+// URLs (the parser's rules). HTML a README or an imported issue was
+// written with is turned into the Markdown it means first
+// (src/ui/markdownhtml.ts). In a repository's issues, pull requests and
 // releases, @mentions link to profiles and #numbers to the issue or pull
-// request (src/mentions.ts).
+// request (src/mentions.ts). A repository file's Markdown (`file`) also
+// gets heading anchors and working relative links and images.
 export function markdown<Msg>(
   h: Html.H<Msg>,
   text: string,
   repo?: { readonly owner: string; readonly name: string },
+  file?: MarkdownFile,
 ): View.Content<Msg> {
   if (text.trim() === "") return h.p.class("muted").children("No description.");
   if (text.length > MAX_MARKDOWN_CHARS)
     return h.pre.class("text").children(text);
-  const linked = repo === undefined ? text : linkMentions(text, repo);
+  const converted = htmlToMarkdown(text);
+  const linked = repo === undefined ? converted : linkMentions(converted, repo);
   const parsed = MarkdownParser.parseMarkdownLenient(linked, { islands: {} });
+  const slugs = new Map<string, number>();
   return h.div.class("markdown").children(
     Markdown.view(h, parsed.document, {
       views: {
@@ -306,6 +378,27 @@ export function markdown<Msg>(
                 ]
               : blocks,
           ),
+        ...(file === undefined
+          ? {}
+          : {
+              Heading: (h, heading, content) =>
+                (h[`h${heading.level}`] as typeof h.h1)
+                  .attr(
+                    "id",
+                    `${ANCHOR_PREFIX}${headingSlug(inlineText(heading.content), slugs)}`,
+                  )
+                  .children(content),
+              Link: (h, { title, url }, content) =>
+                h.a
+                  .attr("href", fileUrl(file, url, "link"))
+                  .attr("title", Option.getOrUndefined(title))
+                  .children(content),
+              Image: (h, { alt, title, url }) =>
+                h.img
+                  .attr("src", fileUrl(file, url, "image"))
+                  .attr("alt", alt)
+                  .attr("title", Option.getOrUndefined(title)),
+            }),
       },
     }),
   );

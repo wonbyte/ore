@@ -649,14 +649,19 @@ export const TreePage = Html.component({
           onSuccess: ({ value }) =>
             value.text === undefined
               ? null
-              : h.article
-                  .class("readme")
-                  .children(
-                    h.h2(value.path.split("/").pop() ?? value.path),
-                    /\.(md|markdown)$/i.test(value.path)
-                      ? markdown(h, value.text)
-                      : h.pre.class("text").children(value.text),
-                  ),
+              : h.article.class("readme").children(
+                  h.h2(value.path.split("/").pop() ?? value.path),
+                  /\.(md|markdown)$/i.test(value.path)
+                    ? markdown(h, value.text, undefined, {
+                        owner,
+                        name,
+                        ref: ref ?? "",
+                        dir: value.path.includes("/")
+                          ? value.path.slice(0, value.path.lastIndexOf("/"))
+                          : "",
+                      })
+                    : h.pre.class("text").children(value.text),
+                ),
         }),
       );
     },

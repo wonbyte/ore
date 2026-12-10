@@ -143,9 +143,21 @@ describe("rich diffs", () => {
     expect(blob.headers.get("content-security-policy")).toContain("sandbox");
     expect(blob.headers.get("cache-control")).toContain("immutable");
     expect(new Uint8Array(await blob.arrayBuffer())).toEqual(png(1));
-    const opaque = await call(
+    // An SVG keeps its type (an <img> never runs its scripts, and opened
+    // directly it is a sandboxed download); other names are opaque bytes.
+    const svg = await call(
       "GET",
       `/api/repos/${repo}/blobs/${logo.oldOid}?path=logo.svg`,
+    );
+    await svg.arrayBuffer();
+    expect(svg.headers.get("content-type")).toBe("image/svg+xml");
+    expect(svg.headers.get("content-security-policy")).toBe(
+      "default-src 'none'; sandbox",
+    );
+    expect(svg.headers.get("content-disposition")).toBe("attachment");
+    const opaque = await call(
+      "GET",
+      `/api/repos/${repo}/blobs/${logo.oldOid}?path=logo.html`,
     );
     await opaque.arrayBuffer();
     expect(opaque.headers.get("content-type")).toBe("application/octet-stream");
