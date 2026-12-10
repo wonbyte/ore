@@ -93,7 +93,10 @@ export const GithubImport = Schema.Struct({
     pulls: Schema.Number,
     comments: Schema.Number,
     skipped: Schema.Number,
+    updated: Schema.optional(Schema.Number),
   }),
+  // Set on an update of an earlier import.
+  from: Schema.optional(Schema.String),
   finishedAt: Schema.optional(Schema.String),
   error: Schema.optional(Schema.String),
 });

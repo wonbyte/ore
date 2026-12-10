@@ -352,8 +352,10 @@ ember and stratadb are public on ore beside ore itself
 them there without an account. GitHub stays where their commits land:
 the "demo repositories" workflow (`.github/workflows/demo-repos.yml`,
 hourly and by hand) imports a repository that is not on ore yet (public,
-with GitHub's description and its issues and pull requests, copied once),
-makes it public if it is not, and pushes GitHub's default branch and tags
+with GitHub's description and its issues and pull requests), brings
+those up to date on each run (new ones added, changed ones updated;
+docs/how-it-works.md, "Issues and pull requests from GitHub"), makes it
+public if it is not, and pushes GitHub's default branch and tags
 to it, never forced (`scripts/demo-repos.mjs`). It mints a one-day token
 for `greg` with the operator token and revokes it at the end; nothing is
 stored in ember or stratadb. To add a repository, add it to the

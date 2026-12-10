@@ -37,6 +37,14 @@
 // GitHub pages, index writes), shared with the rest of the scheduled
 // handler's minute.
 //
+// An update (job.from, the time the last finished import started) runs
+// the same phases, with items and comments read from that time: what is
+// new on GitHub is added, and issues and pull requests imported before
+// that changed there get GitHub's title, text, state and labels again
+// (catalog.refreshImported). A comment's later edits are not brought over.
+// An update reindexes what it touched as it goes, so it skips the index
+// phase.
+//
 // Nothing an import writes notifies anyone or calls a webhook: the people
 // in a GitHub conversation are not ore users, and a thousand old issues
 // are not news.
@@ -377,11 +385,13 @@ export async function startGithubImport(
     by,
     token,
     highest,
+    from,
   }: {
     readonly source: string;
     readonly by: string;
     readonly token: string | undefined;
     readonly highest: number;
+    readonly from?: string | undefined;
   },
 ): Promise<GithubImportJob> {
   const id = crypto.randomUUID();
@@ -396,6 +406,7 @@ export async function startGithubImport(
     phase: "labels",
     page: 1,
     highest,
+    ...(from !== undefined ? { from } : {}),
     counts: NO_COUNTS,
     ...(token !== undefined
       ? {
@@ -497,7 +508,7 @@ interface Run {
 type Count = keyof GithubImportCounts;
 
 function count(run: Run, field: Count, by = 1): void {
-  run.counts = { ...run.counts, [field]: run.counts[field] + by };
+  run.counts = { ...run.counts, [field]: (run.counts[field] ?? 0) + by };
 }
 
 function spend(run: Run, cost: number): void {
@@ -776,14 +787,21 @@ function after(
   more: boolean,
 ): Step {
   if (!more) return { kind: "next" };
+  const since = sinceOf(job);
   const last = text(record(items.at(-1))["updated_at"]);
-  if (last === "" || last === job.since)
+  if (last === "" || last === since)
     return {
       kind: "on",
       page: job.page + 1,
-      ...(job.since !== undefined ? { since: job.since } : {}),
+      ...(since !== undefined ? { since } : {}),
     };
   return { kind: "on", page: 1, since: last };
+}
+
+// The update time a phase read by update time is at: where it reached,
+// or, at an update's start, the time the update reads from.
+function sinceOf(job: GithubImportJob): string | undefined {
+  return job.since ?? job.from;
 }
 
 // Fetches and writes the job's next page (or batch); where the phase
@@ -792,8 +810,9 @@ async function phase(run: Run): Promise<Step> {
   const job = run.job;
   const base = `/repos/${job.source}`;
   const pageQuery = `page=${job.page}`;
+  const reached = sinceOf(job);
   const since =
-    job.since === undefined ? "" : `&since=${encodeURIComponent(job.since)}`;
+    reached === undefined ? "" : `&since=${encodeURIComponent(reached)}`;
   switch (job.phase) {
     case "labels": {
       const got = await list(
@@ -858,7 +877,8 @@ async function phase(run: Run): Promise<Step> {
       return pullComments(run);
     }
     case "index":
-      return reindexCommented(run);
+      // An update reindexed each record it touched.
+      return job.from !== undefined ? { kind: "next" } : reindexCommented(run);
   }
 }
 
@@ -1053,6 +1073,11 @@ async function importPull(
     return;
   }
   if (written === "added") count(run, "pulls");
+  else if (
+    run.job.from !== undefined &&
+    !(await refreshed(run, { kind: "pull", value: pull }))
+  )
+    return;
   await reindex(run, "pull", number);
 }
 
@@ -1166,12 +1191,32 @@ async function importIssue(
     return;
   }
   if (written === "added") count(run, "issues");
+  else if (
+    run.job.from !== undefined &&
+    !(await refreshed(run, { kind: "issue", value: issue }))
+  )
+    return;
   // Again for one an earlier attempt wrote: both are idempotent.
   if (milestone !== undefined) {
     spend(run, 5);
     await run.catalog.syncMilestoneIssue(run.repo, number, undefined);
   }
   await reindex(run, "issue", number);
+}
+
+// An update's newer copy of a record imported before, written when it
+// changed. False when nothing needs writing after it (no change, or the
+// number holds something else now).
+async function refreshed(
+  run: Run,
+  record:
+    | { readonly kind: "issue"; readonly value: IssueRecord }
+    | { readonly kind: "pull"; readonly value: PullRequestRecord },
+): Promise<boolean> {
+  spend(run, 2);
+  const result = await run.catalog.refreshImported(run.repo, record);
+  if (result === "updated") count(run, "updated");
+  return result === "updated";
 }
 
 async function importComment(
@@ -1192,6 +1237,7 @@ async function importComment(
   };
   const body = cutBytes(text(github["body"]), MAX_COMMENT_BYTES);
   spend(run, 4);
+  let kind: "issue" | "pull" = "issue";
   let result = await run.catalog.importComment(run.repo, number, {
     kind: "issue",
     value: {
@@ -1204,6 +1250,7 @@ async function importComment(
     },
   });
   if (result === "missing") {
+    kind = "pull";
     spend(run, 4);
     result = await run.catalog.importComment(run.repo, number, {
       kind: "pull",
@@ -1219,8 +1266,11 @@ async function importComment(
       },
     });
   }
-  if (result === "added") count(run, "comments");
-  else if (result !== "exists") count(run, "skipped");
+  if (result === "added") {
+    count(run, "comments");
+    // A first import reindexes commented issues in its last phase.
+    if (run.job.from !== undefined) await reindex(run, kind, number);
+  } else if (result !== "exists") count(run, "skipped");
 }
 
 async function comments(run: Run, page: readonly unknown[]): Promise<void> {

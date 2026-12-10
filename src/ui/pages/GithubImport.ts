@@ -23,6 +23,8 @@ const DONE: Record<string, string> = {
   started:
     "Import started. It works through a few pages of GitHub a minute; refresh to see how far it got.",
   stopped: "Import stopped. What it brought over so far stays.",
+  updating:
+    "Update started: what is new on GitHub since the last import is added, and what changed there is brought up to date. Refresh to see how far it got.",
 };
 
 const PHASES: Record<string, string> = {
@@ -53,6 +55,7 @@ function counts(job: GithubImport): string {
     `${c.labels} labels`,
     `${c.milestones} milestones`,
   ];
+  if ((c.updated ?? 0) > 0) parts.push(`${c.updated} updated`);
   return c.skipped > 0
     ? `${parts.join(" · ")} · ${c.skipped} left out`
     : parts.join(" · ");
@@ -176,6 +179,38 @@ export const GithubImportPage = Html.component({
             .children("Import issues and pull requests"),
         );
 
+      // An import that finished (or an update, which keeps where it read
+      // from) can be brought up to date from the same GitHub repository.
+      const updateForm = (csrf: string, job: GithubImport) =>
+        writeForm(
+          h,
+          `${base}/settings/import`,
+          csrf,
+          h.input.attrs({ type: "hidden", name: "source", value: job.source }),
+          h.input.attrs({ type: "hidden", name: "update", value: "1" }),
+          h.p
+            .class("muted")
+            .children(
+              `Bring this import up to date with ${job.source}: issues, pull requests and comments new on GitHub are added, and issues and pull requests that changed there get GitHub's title, text, state and labels. Comments, reactions and milestones given here stay.`,
+            ),
+          h.label
+            .attr("for", "github-update-token")
+            .children(
+              "GitHub token (optional: needed for a private repository, and raises GitHub's rate limit)",
+            ),
+          h.input.attrs({
+            id: "github-update-token",
+            name: "token",
+            type: "password",
+            autocomplete: "off",
+            maxlength: "1024",
+          }),
+          h.button
+            .class("primary")
+            .attr("type", "submit")
+            .children("Update from GitHub"),
+        );
+
       return h.section(
         repoHeader(h, owner, name, "settings", h.queries.repo),
         formError(h, h.props.error),
@@ -195,9 +230,12 @@ export const GithubImportPage = Html.component({
               job === null
                 ? h.p.class("muted").children("No import yet.")
                 : progress(job),
-              session !== null && job?.state !== "running"
-                ? startForm(session.csrf)
-                : null,
+              session === null || job?.state === "running"
+                ? null
+                : job !== null &&
+                    (job.state === "done" || job.from !== undefined)
+                  ? updateForm(session.csrf, job)
+                  : startForm(session.csrf),
             ];
           },
         }),

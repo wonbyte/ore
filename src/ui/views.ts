@@ -542,6 +542,8 @@ const FORM_ERRORS: Record<string, string> = {
   "github-has-issues":
     "This repository already has issues or pull requests, whose numbers would collide: import into a new repository.",
   "github-running": "A GitHub import is already running here.",
+  "github-update":
+    "Only a finished import can be updated, from the GitHub repository it came from.",
   "github-busy":
     "Too many GitHub imports are running on this site. Try again later.",
   "github-not-started":

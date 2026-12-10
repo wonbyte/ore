@@ -10,16 +10,17 @@ import { execFileSync } from "node:child_process";
 //      token (masked in the log at once, revoked at the end).
 //   2. Imports github.com/SOURCE_REPO as ORE_LOGIN/<name> unless it exists,
 //      public, with GitHub's description, and waits for the copy to finish.
-//   2b. Copies its issues and pull requests from GitHub, once: started on
-//      each run until a copy has finished.
+//   2b. Copies its issues and pull requests from GitHub: the whole lot
+//      until a first copy has finished, then on each run an update (what
+//      is new since the last finished copy, and changes to what was
+//      copied).
 //   3. Makes it public if it is not.
 //   4. Pushes the checkout's default branch and tags to it (never forced:
 //      a ref ore has moved on its own is reported, not overwritten).
 //
 // Required environment: ORE_URL, ADMIN_TOKEN, ORE_LOGIN, SOURCE_REPO
 // (owner/name on github.com); optional GITHUB_TOKEN, used only to read the
-// repository from GitHub (its description, and its issues and pull
-// requests on the first import). Run from a full clone of SOURCE_REPO with
+// repository from GitHub (its description, issues and pull requests). Run from a full clone of SOURCE_REPO with
 // its default branch checked out.
 
 const env = process.env;
@@ -132,26 +133,30 @@ try {
   }
   console.log(`${login}/${name} is active`);
 
-  // 2b. Its issues and pull requests, copied once from GitHub's API (with
-  // this job's token, for its rate limit): started until one copy has
-  // finished, and waited for, as the token ends with the job. ore refuses
-  // it once the repository has issues of its own.
+  // 2b. Its issues and pull requests from GitHub's API (with this job's
+  // token, for its rate limit), waited for, as the token ends with the
+  // job: a first copy until one has finished (ore refuses it once the
+  // repository has issues of its own), then an update on each run.
   const issuesPath = `${repoPath}/import/github`;
   const before = await call("GET", issuesPath, { token });
   if (before.status !== 200) fail("reading the issue import", before);
   let job = before.json?.import ?? null;
-  if (job === null || job.state === "failed") {
+  // A first copy that never finished has no `from`: it is tried again.
+  const first =
+    job === null || (job.state === "failed" && job.from === undefined);
+  if (first || job.state !== "running") {
     const started = await call("POST", issuesPath, {
       token,
       body: {
         source: env.SOURCE_REPO,
         ...(env.GITHUB_TOKEN ? { token: env.GITHUB_TOKEN } : {}),
+        ...(first ? {} : { update: true }),
       },
     });
     job = started.status === 202 ? started.json.import : null;
     if (job === null)
       console.log(
-        `issues and pull requests not copied (${started.status}): ${started.json?.reason ?? "no reason given"}`,
+        `issues and pull requests not ${first ? "copied" : "updated"} (${started.status}): ${started.json?.reason ?? "no reason given"}`,
       );
   }
   if (job !== null) {
@@ -161,8 +166,11 @@ try {
       const read = await call("GET", issuesPath, { token });
       job = read.status === 200 ? read.json?.import : null;
     }
+    const counts = job?.counts
+      ? ` (${job.counts.issues} issues, ${job.counts.pulls} pull requests, ${job.counts.comments} comments added; ${job.counts.updated ?? 0} updated)`
+      : "";
     console.log(
-      `issues and pull requests: ${job?.state ?? "unknown"}${job?.error ? ` (${job.error})` : ""}`,
+      `issues and pull requests${job?.from ? ", updated" : ""}: ${job?.state ?? "unknown"}${counts}${job?.error ? ` (${job.error})` : ""}`,
     );
   }
 
