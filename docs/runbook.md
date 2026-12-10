@@ -189,12 +189,17 @@ that can be provided to this Durable Object": every instance of the
 `ore-ci-production-cisandbox-production` container app is held. The
 platform may still start a container for a step that already failed;
 that orphan holds an instance with nothing to stop it, so the next steps
-fail the same way. `ci/src/sandbox.ts` destroys every sandbox 75 minutes
-after its step began (`ci.sandbox_reaped`, a warning). To free the
-instances at once, list the app's instances (`instances-v2` in the
-Containers API): any `running` while no ore-ci run is, is an orphan, and
-a rollout with the same image (`POST .../rollouts`, strategy `rolling`,
-`step_percentage` 100) replaces them all. Keep `max_instances` well above
+fail the same way. Since `SANDBOX_INSTANCE_TIMEOUT_MS` (180 s) gives a
+container time to start, an orphan is rare. `ci/src/sandbox.ts` wakes
+each sandbox every 5 minutes and, once its step has ended, destroys its
+container again, so an orphan lasts at most 5 minutes; every sandbox is
+destroyed 75 minutes after its step began (`ci.sandbox_reaped`, a
+warning). To see orphans, list the app's instances (`instances-v2` in the
+Containers API): each instance's `name` is its sandbox, named after the
+step (`install-<uuid>`), and any `running` while no ore-ci run is, is an
+orphan. The API cannot stop one instance, and a rollout restarts
+orphans rather than removing them: wait for the heartbeat, or raise
+`max_instances` for a while. Keep `max_instances` well above
 the Workflow's concurrency limit times `MAX_CI_PARALLEL`.
 
 **A run missing after a push.** The consumer records a batch's pushes,
