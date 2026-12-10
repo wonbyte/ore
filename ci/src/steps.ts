@@ -19,9 +19,16 @@ import {
 // How long a step's workspace snapshot stays restorable: long enough to
 // restart a run the next day, short enough not to pile up in R2.
 const SNAPSHOT_RETENTION_SECONDS = 7 * 24 * 60 * 60;
+// How long a step waits for a container instance when every one is busy:
+// SANDBOX_INSTANCE_TIMEOUT_MS in ci/wrangler.jsonc, which the Sandbox SDK
+// reads (its own default is 30 seconds, after which the step fails with
+// "There is no container instance that can be provided"). Kept equal to
+// that var by ci/test/steps.test.ts.
+export const INSTANCE_WAIT_MS = 180_000;
 // The Workflow step outlives the command by this much, so a command that
-// times out is reported as such instead of the step being cut off.
-export const STEP_MARGIN_MS = 60_000;
+// times out is reported as such instead of the step being cut off, even
+// after the longest wait for an instance.
+export const STEP_MARGIN_MS = 60_000 + INSTANCE_WAIT_MS;
 
 export interface SealedRunSecrets {
   readonly repo: string;

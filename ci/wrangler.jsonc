@@ -66,6 +66,11 @@
     // The account that owns the Artifacts namespace; @cloudflare/ci builds
     // the clone URL from it. Not a secret. Set per environment.
     "CLOUDFLARE_ACCOUNT_ID": "00000000000000000000000000000000",
+    // How long the Sandbox SDK waits for a container instance when all of
+    // max_instances are busy, before the step fails (INSTANCE_WAIT_MS in
+    // src/steps.ts). Its default, 30 seconds, failed steps whenever runs
+    // briefly outnumbered instances.
+    "SANDBOX_INSTANCE_TIMEOUT_MS": "180000",
   },
   // Sandbox writes workspace snapshots to R2 over its S3 API with the R2
   // keys (an R2 API token scoped to the bucket). Locally, without FUSE,
@@ -119,6 +124,7 @@
         "BACKUP_BUCKET_NAME": "ore-ci-production",
         // Filled in by scripts/deploy.sh from CLOUDFLARE_ACCOUNT_ID.
         "CLOUDFLARE_ACCOUNT_ID": "00000000000000000000000000000000",
+        "SANDBOX_INSTANCE_TIMEOUT_MS": "180000",
       },
       "secrets": {
         "required": [

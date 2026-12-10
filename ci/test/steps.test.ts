@@ -4,6 +4,7 @@ import {
   boundedCommand,
   openSecrets,
   runnerOptions,
+  STEP_MARGIN_MS,
   STEP_OUTPUT_BYTES,
   STEP_PATH,
 } from "../src/steps";
@@ -134,7 +135,7 @@ describe("a run's secrets", () => {
       config: {
         retries: { limit: 1 },
         commandTimeoutMs: 600_000,
-        timeout: 660_000,
+        timeout: 600_000 + STEP_MARGIN_MS,
       },
     });
   });
