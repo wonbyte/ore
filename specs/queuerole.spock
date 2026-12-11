@@ -1,0 +1,140 @@
+// A branch rule's queueRole (src/git/policy.ts, src/api/pulls.ts
+// mergeDecision, src/api/queue.ts): a writer queues a pull request into a
+// branch only admins push to, and the merge queue lands it for them.
+//
+// The person's part is the approval, so it must cover exactly what lands.
+// The pull request's head moves (the writer pushes), a reviewer approves
+// a head or has the approval dismissed, the writer queues the head they
+// see, and the queue decides twice: once as the pull request joins the
+// line, and again just before the branch moves (between the two its CI
+// test runs, and anything may happen).
+//
+// What must hold:
+// - whenever the queue lands a head, a human approval of that very head
+//   stood at that moment.
+
+// Pushes to the pull request's head after the first.
+const PUSHES: Int;
+// Whether the queue decides again as it lands (land calls mergeDecision),
+// and whether an approval of an earlier head stops counting (a rule with
+// queueRole must dismiss stale approvals: setBranchRules refuses
+// otherwise).
+const RECHECK: Bool;
+const DISMISS_STALE: Bool;
+
+type Commit = 0..=PUSHES;
+
+struct State {
+    head: Commit,
+    // The head the standing approval was given for, if one stands.
+    approved: Option<Commit>,
+    // The head the writer queued (auto-merge's head), and whether it has
+    // joined the line.
+    queued: Option<Commit>,
+    joined: Bool,
+    // What landed, and the approval that stood as it did.
+    landed: Option<(Commit, Option<Commit>)>,
+}
+
+impl State {
+    action init() -> State {
+        State { head: 0, approved: None, queued: None, joined: false, landed: None }
+    }
+
+    // Whether the approval lets the head land now (decide's counts).
+    fn approval_counts(self) -> Bool {
+        match self.approved {
+            Some(c) => !DISMISS_STALE || c == self.head,
+            None => false,
+        }
+    }
+
+    // The writer pushes: a queued head that is no longer the head ends
+    // the auto-merge (attempt), as does any later step that sees it.
+    action push(self) -> State {
+        require self.landed == None;
+        require self.head < PUSHES;
+        Self { ..self, head: self.head + 1, queued: None, joined: false }
+    }
+
+    action approve(self) -> State {
+        require self.landed == None;
+        Self { ..self, approved: Some(self.head) }
+    }
+
+    // An admin dismisses the review, or the reviewer loses access.
+    action dismiss(self) -> State {
+        require self.landed == None;
+        Self { ..self, approved: None }
+    }
+
+    action enqueue(self) -> State {
+        require self.landed == None;
+        require self.queued == None;
+        Self { ..self, queued: Some(self.head), joined: false }
+    }
+
+    // queueStep: joins once nothing blocks it.
+    action join(self) -> State {
+        require self.landed == None;
+        require self.queued == Some(self.head);
+        require !self.joined;
+        require self.approval_counts();
+        Self { ..self, joined: true }
+    }
+
+    // land: the test passed; the branch moves.
+    action land(self) -> State {
+        require self.landed == None;
+        require self.joined;
+        require self.queued == Some(self.head);
+        require !RECHECK || self.approval_counts();
+        Self { ..self, landed: Some((self.head, self.approved)) }
+    }
+
+    action next(self) -> State {
+        any {
+            self.push(),
+            self.approve(),
+            self.dismiss(),
+            self.enqueue(),
+            self.join(),
+            self.land(),
+        }
+    }
+
+    // What lands was approved, as it was then, at that head.
+    fn approved_landing(self) -> Bool {
+        match self.landed {
+            Some((c, approval)) => approval == Some(c),
+            None => true,
+        }
+    }
+}
+
+model fixed {
+    const PUSHES = 2;
+    const RECHECK = true;
+    const DISMISS_STALE = true;
+    init = State::init;
+    next = State::next;
+    invariants = [State::approved_landing];
+    deadlock = false;
+}
+
+// Deciding only as it joins the line: an approval dismissed while the
+// test runs does not hold the pull request back.
+model no_recheck {
+    ..fixed;
+    const RECHECK = false;
+    expect = invariant(State::approved_landing);
+}
+
+// Keeping stale approvals: the writer pushes after the approval, queues
+// the new head, and it lands on the strength of an approval of the old
+// one.
+model stale_kept {
+    ..fixed;
+    const DISMISS_STALE = false;
+    expect = invariant(State::approved_landing);
+}

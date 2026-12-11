@@ -66,6 +66,7 @@ import {
   type Role,
 } from "../git/policy";
 import { isValidBranchName, isValidOid } from "../git/refs";
+import type { RefCommand } from "../git/receive";
 import type { PullRequestAction, PullRequestEvent } from "../events/pull";
 import { json, readJson } from "../http";
 import { effectiveRole } from "../auth/principal";
@@ -519,6 +520,7 @@ interface Decision {
   readonly approvals: { readonly humans: number; readonly agents: number };
   readonly changesRequested: readonly string[];
   readonly staleApprovals: number;
+  readonly approvers: readonly string[];
   readonly checks: (ReturnType<typeof checkView> & {
     readonly counted?: false;
   })[];
@@ -555,6 +557,10 @@ async function decide(
     conflicts?: readonly string[];
     mergeBase?: string | null;
     behindBy?: number;
+    // A party whose approvals do not count: the writer's who queued the
+    // pull request under a rule's queueRole (an agent stands for its
+    // owner), so the approval that lets it land is someone else's.
+    notFrom?: string;
   } = {},
 ): Promise<Decision> {
   const [rules, reviews, threads, checks] = await Promise.all([
@@ -596,10 +602,14 @@ async function decide(
       )
       .map((check) => [check.id, check.state]),
   );
-  const counted = await withoutPushers(
+  const counted = await withoutParty(
     context.catalog,
-    pull,
-    await withoutLostAccess(context, repo, reviews),
+    await withoutPushers(
+      context.catalog,
+      pull,
+      await withoutLostAccess(context, repo, reviews),
+    ),
+    extra.notFrom,
   );
   const sameAs = baseMergedFrom(pull, head);
   const state = reviewState(counted, head, requirements.dismissStale, sameAs);
@@ -777,6 +787,40 @@ async function withoutPushers(
   );
 }
 
+// Approvals from one party (decide's notFrom) are treated as dismissed,
+// like a pusher's.
+async function withoutParty(
+  catalog: Catalog,
+  reviews: ReviewIndex,
+  party: string | undefined,
+): Promise<ReviewIndex> {
+  if (party === undefined) return reviews;
+  const approvers = [
+    ...new Set(
+      reviews
+        .filter((r) => r.verdict === "approve" && r.dismissed !== true)
+        .map((r) => r.author),
+    ),
+  ];
+  const users = await Promise.all(
+    approvers.map((login) => catalog.getUser(login)),
+  );
+  const theirs = new Set(
+    approvers.filter((login, index) => {
+      const user = users[index];
+      return (
+        (user === null || user === undefined ? login : partyOf(user)) === party
+      );
+    }),
+  );
+  if (theirs.size === 0) return reviews;
+  return reviews.map((review) =>
+    review.verdict === "approve" && theirs.has(review.author)
+      ? { ...review, dismissed: true as const }
+      : review,
+  );
+}
+
 // The logins among `logins` that cannot write to the repository now.
 async function withoutWrite(
   context: ApiContext,
@@ -848,6 +892,7 @@ export async function emit(
     | "reviewers"
     | "teams"
     | "reason"
+    | "queued"
   > = {},
 ): Promise<void> {
   const event: PullRequestEvent = {
@@ -2194,17 +2239,38 @@ export async function mergeDecision(
   pull: PullRequestRecord,
   tips: { readonly base: string; readonly head: string },
 ): Promise<
-  | { readonly kind: "ok"; readonly comparison: Compared }
+  | {
+      readonly kind: "ok";
+      readonly comparison: Compared;
+      // Who approved, among the approvals that counted.
+      readonly approvers: readonly string[];
+      // Whether only a rule's queueRole let this caller merge.
+      readonly byQueueRole: boolean;
+    }
   | { readonly kind: "refused"; readonly response: Response }
 > {
   const baseRef = `refs/heads/${pull.base}`;
   const headRef = headRefOf(pull);
   const rules = await context.catalog.getBranchRules(repo);
-  const refused = refusedCommands(
-    [{ ref: baseRef, oldOid: tips.base, newOid: tips.head, kind: "update" }],
-    { role, defaultBranch: repo.defaultBranch, rules },
-  ).get(baseRef);
-  if (refused !== undefined) throw new HttpError("forbidden", refused);
+  const update: RefCommand[] = [
+    { ref: baseRef, oldOid: tips.base, newOid: tips.head, kind: "update" },
+  ];
+  const policy = { role, defaultBranch: repo.defaultBranch, rules };
+  const refused = refusedCommands(update, policy).get(baseRef);
+  // Below the rule's requiredRole, the merge queue may still land it for
+  // a writer the rule's queueRole lets queue: with a human approval from
+  // outside the writer's party, which decide counts below.
+  const byQueueRole =
+    refused !== undefined &&
+    context.queued === true &&
+    refusedCommands(update, { ...policy, queued: true }).get(baseRef) ===
+      undefined;
+  if (refused !== undefined && !byQueueRole)
+    throw new HttpError("forbidden", refused);
+  // The queue acts as the writer who queued: without them, no queueRole.
+  const queuer = byQueueRole ? context.principal : undefined;
+  if (byQueueRole && queuer === undefined)
+    throw new HttpError("forbidden", refused ?? "requiredRole not met");
   const run = (
     await tipRuns(context, repo, [{ name: headRef, oid: tips.head }])
   ).get(headRef);
@@ -2218,8 +2284,19 @@ export async function mergeDecision(
     tips.base,
     tips.head,
     run?.status,
-    { mergeBase: comparison.mergeBase, behindBy: comparison.behindBy },
+    {
+      mergeBase: comparison.mergeBase,
+      behindBy: comparison.behindBy,
+      ...(queuer !== undefined ? { notFrom: partyOf(queuer.user) } : {}),
+    },
   );
+  // setBranchRules keeps a rule with queueRole from asking for no human
+  // approval; checked again here, as the merge lands.
+  if (byQueueRole && decision.requirements.humans < 1)
+    throw new HttpError(
+      "forbidden",
+      `${pull.base} lets writers queue only with a human approval required`,
+    );
   if (decision.blockers.length > 0 && comparison.ahead.length > 0)
     return {
       kind: "refused",
@@ -2233,7 +2310,7 @@ export async function mergeDecision(
         409,
       ),
     };
-  return { kind: "ok", comparison };
+  return { kind: "ok", comparison, approvers: decision.approvers, byQueueRole };
 }
 
 // The merge commit `input.method` makes of the pull request on the base
@@ -2368,6 +2445,17 @@ export async function planMerge(
   };
 }
 
+// How a merge lands: its method, whether the head branch goes, and for
+// the merge queue who approved it (recorded on the merge and its event).
+export interface MergeOptions {
+  readonly method: MergeMethod;
+  readonly deleteHeadBranch?: true;
+  readonly queued?: {
+    readonly approvedBy: readonly string[];
+    readonly byQueueRole?: true;
+  };
+}
+
 // Moves the base to the planned merge commit (refused, 409, if the base
 // moved since) and records the pull request as merged: its event, the
 // issues it closes, and the head branch deleted when asked.
@@ -2378,7 +2466,7 @@ export async function landMerge(
   by: string,
   pull: PullRequestRecord,
   plan: PlannedMerge,
-  options: { readonly method: MergeMethod; readonly deleteHeadBranch?: true },
+  options: MergeOptions,
 ): Promise<Response> {
   const baseRef = `refs/heads/${pull.base}`;
   const { baseOid } = plan;
@@ -2414,7 +2502,7 @@ export async function finishMerge(
   by: string,
   pull: PullRequestRecord,
   plan: PlannedMerge,
-  options: { readonly method: MergeMethod; readonly deleteHeadBranch?: true },
+  options: MergeOptions,
 ): Promise<Response> {
   const headRef = headRefOf(pull);
   const { baseOid, headOid } = plan;
@@ -2431,10 +2519,18 @@ export async function finishMerge(
         commit: plan.newOid,
         head: headOid,
         base: baseOid,
+        ...(options.queued !== undefined ? { queued: options.queued } : {}),
       },
     }),
   );
-  await emit(context, repo, merged, "merged", by);
+  await emit(
+    context,
+    repo,
+    merged,
+    "merged",
+    by,
+    options.queued !== undefined ? { queued: options.queued } : {},
+  );
   await releasePreview(context, repo, merged, true);
   await closeLinkedIssues(
     context.env,

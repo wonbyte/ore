@@ -282,6 +282,7 @@ export async function applyAsPush(
     role,
     defaultBranch: repo.defaultBranch,
     rules,
+    queued: context.queued === true,
   }).get(command.ref);
   if (reason !== undefined) throw new HttpError("forbidden", reason);
 
