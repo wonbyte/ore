@@ -88,10 +88,11 @@ flowchart LR
    report still leaves out is treated as possibly applied: it is
    verified, scanned and reverted like an accepted one.
 4. The commands are validated (ref names per `git check-ref-format` and
-   valid UTF-8, 40 hex ids) and checked against the repository's branch rules: writers need
-   write access, protected patterns may demand admin, deletes are refused
-   unless a rule allows them, the default branch can never be deleted, and
-   only `refs/heads`, `refs/tags` and `refs/notes` may be written.
+   valid UTF-8, 40 hex ids) and checked against the repository's branch
+   rules: writers need write access, protected patterns may demand admin,
+   deletes are refused unless a rule allows them, the default branch can
+   never be deleted, and only `refs/heads`, `refs/tags` and `refs/notes`
+   may be written.
 5. A refused ref is answered in the status report, not with an HTTP
    error, so git prints the reason beside it:
    `! [remote rejected] main -> main (protected branch (main) requires admin access)`.
