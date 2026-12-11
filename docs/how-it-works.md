@@ -1654,7 +1654,11 @@ reason (admins). Its Files changed tab numbers each line; selecting a
 number opens a form to start a review thread on that line (a removed
 line on the old side), and threads written against the head show beneath
 their lines. Writers start a CI run at a branch's tip, re-run a finished
-one and cancel one that has not finished. Writers also create and delete branches and tags from the
+one and cancel one that has not finished. A run that received secrets
+starts again as a new run with the current secrets; for a branch or tag
+a rule restricts to admins, only an admin re-runs a commit that is no
+longer its tip. Mirror and pull-mirror runs are not re-run: the next
+push, hour or sync starts a new one. Writers also create and delete branches and tags from the
 branches page, and edit a text file (Edit on its page), write a new one
 (New file in the tree) or delete a file (on its page) as a commit to a
 branch, through its rules. Upload files in the tree

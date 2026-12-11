@@ -362,7 +362,7 @@ describe("a mirror's setter", () => {
     );
     await deliver(owner.login, name);
     const runs = await runsOf(owner, owner.login, name, 2);
-    expect(runs[0]).toMatchObject({ trigger: "mirror" });
+    expect(runs[0]).toMatchObject({ trigger: "mirror", sealed: true });
     expect(runs[0]?.id).not.toBeNull();
   });
 
@@ -378,6 +378,22 @@ describe("a mirror's setter", () => {
 });
 
 describe("a mirror run", () => {
+  it("is not re-run, which would replay its remote and token", async () => {
+    const { owner, name } = await withMirror();
+    await pushOne(owner, owner.login, name);
+    const [run] = await runsOf(owner, owner.login, name, 1);
+    expect(run).toMatchObject({ trigger: "mirror", sealed: true });
+    const rerun = await call(
+      "POST",
+      `/api/repos/${owner.login}/${name}/ci/runs/${run?.id}/rerun`,
+      { token: owner.token },
+    );
+    expect(rerun.status).toBe(422);
+    expect(await startedFor(artifactsRepoName(owner.login, name))).toHaveLength(
+      1,
+    );
+  });
+
   it("counts against its owner's share of ore-ci's pool", async () => {
     const { owner, name } = await withMirror();
     for (let index = 0; index < MAX_ACTIVE_CI_RUNS_PER_OWNER; index++) {

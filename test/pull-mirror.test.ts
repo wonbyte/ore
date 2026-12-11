@@ -381,6 +381,29 @@ describe("pull mirror runs", () => {
     ).toHaveLength(0);
   });
 
+  it("are not re-run, which would replay their tokens", async () => {
+    const { owner, name } = await withCommit();
+    const base = `/api/repos/${owner.login}/${name}`;
+    await call("PUT", `${base}/pull-mirror`, {
+      token: owner.token,
+      body: { url: REMOTE },
+    });
+    const { id } = (await (
+      await call("POST", `${base}/pull-mirror/sync`, { token: owner.token })
+    ).json()) as { id: string };
+    const { runs } = (await (
+      await call("GET", `${base}/ci/runs`, { token: owner.token })
+    ).json()) as { runs: { id: string; sealed?: boolean }[] };
+    expect(runs.find((run) => run.id === id)?.sealed).toBe(true);
+    expect(
+      (
+        await call("POST", `${base}/ci/runs/${id}/rerun`, {
+          token: owner.token,
+        })
+      ).status,
+    ).toBe(422);
+  });
+
   it("drop the mirror of a repository that is gone", async () => {
     const { owner, name } = await withCommit();
     await call("PUT", `/api/repos/${owner.login}/${name}/pull-mirror`, {

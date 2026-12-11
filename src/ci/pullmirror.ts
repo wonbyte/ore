@@ -220,7 +220,12 @@ export async function startPullMirror(
     });
     if (started.created)
       await recordActive(catalog, logger, repo.owner, started.id);
-    await catalog.recordCiRun(repo, { ...base, id: started.id });
+    // Sealed: a rerun would replay the tokens as they were (src/api/ci.ts).
+    await catalog.recordCiRun(repo, {
+      ...base,
+      id: started.id,
+      sealed: true,
+    });
     logger.info("ci.pull_mirror_started", {
       owner: repo.owner,
       repo: repo.name,
