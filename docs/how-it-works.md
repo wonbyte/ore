@@ -2691,8 +2691,11 @@ Object, so a gateway restarted by a deploy mid-connection still stops);
 a later connection to one waits for it to start, or for a stop under way
 to finish, as after a deploy. Room is taken before the connection
 is passed on, and room taken by a connection that never arrives comes
-back after 30 seconds. With every gateway full the connection is closed
-and `ssh gateway: full` is logged.
+back after 30 seconds. One client address holds at most a tenth of a
+gateway's connections (at least 2), counted before it authenticates; an
+IPv6 address counts as its /48, so a network with many /64s gets one
+share. With every gateway full the connection is closed and
+`ssh gateway: full` is logged.
 
 Clone with `git clone ssh://git@<host>:<port>/<owner>/<name>.git`.
 `scripts/e2e.sh` runs `ore-ssh` beside `wrangler dev` and clones, pushes
