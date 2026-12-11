@@ -2,8 +2,11 @@
 // multipart part boundary), digests checked, manifests and tags pushed and
 // pulled, image indexes, deletes, and the repository's access throughout.
 
+import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { OCI_PART_BYTES } from "../src/oci/registry";
+import { Catalog } from "../src/catalog/catalog";
+import { StrataClient } from "../src/catalog/stratadb";
+import { MAX_OCI_REPO_BYTES, OCI_PART_BYTES } from "../src/oci/registry";
 import {
   basic,
   call,
@@ -79,7 +82,90 @@ async function imageManifest(
 
 const OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json";
 
+const catalog = new Catalog(new StrataClient(env.STRATADB, env.STRATADB_TOKEN));
+
 describe("container registry", () => {
+  it("counts stored bytes and refuses uploads past the repository's limit", async () => {
+    const owner = await createUser();
+    const repo = await createRepo(owner);
+    const name = `${owner.login}/${repo}`;
+    const record = (await catalog.getRepo(owner.login, repo))!;
+    const object = env.REPO_OBJECT.getByName(record.artifactsName);
+    const used = () => object.storageUsed("oci", record.generation);
+    const errorCode = async (response: Response) =>
+      ((await response.json()) as { errors: { code: string }[] }).errors[0]!
+        .code;
+
+    const manifest = await imageManifest(owner, name);
+    // The config ("{}") and the layer, each counted once.
+    expect(await used()).toBe(2 + "layer bytes".length);
+    await pushBlob(owner, name, new TextEncoder().encode("{}"));
+    expect(await used()).toBe(2 + "layer bytes".length);
+    expect(
+      (
+        await v2("PUT", `${name}/manifests/v1`, owner, manifest, {
+          "content-type": OCI_MANIFEST,
+        })
+      ).status,
+    ).toBe(201);
+    expect(await used()).toBe(2 + "layer bytes".length + manifest.length);
+
+    // An upload started while there was room.
+    const started = await v2("POST", `${name}/blobs/uploads/`, owner);
+    const location = started.headers.get("location")!;
+    const late = new TextEncoder().encode("late blob!");
+    expect(
+      (await call("PATCH", location, { headers: auth(owner), rawBody: late }))
+        .status,
+    ).toBe(202);
+
+    // Fill the repository to within a few bytes of its limit.
+    expect(
+      await object.reserveStorage(
+        "oci",
+        record.generation,
+        MAX_OCI_REPO_BYTES - (await used()) - 4,
+        MAX_OCI_REPO_BYTES,
+      ),
+    ).toBe(true);
+    const blob = new TextEncoder().encode("ten bytes!");
+    const digest = await digestOf(blob);
+    const whole = await v2(
+      "POST",
+      `${name}/blobs/uploads/?digest=${digest}`,
+      owner,
+      blob,
+    );
+    expect(whole.status).toBe(403);
+    expect(await errorCode(whole)).toBe("DENIED");
+    expect((await v2("HEAD", `${name}/blobs/${digest}`, owner)).status).toBe(
+      404,
+    );
+    // Nor in chunks: the bytes are cut off as they arrive.
+    const chunked = await v2("POST", `${name}/blobs/uploads/`, owner);
+    const refused = await call("PATCH", chunked.headers.get("location")!, {
+      headers: auth(owner),
+      rawBody: blob,
+    });
+    expect(refused.status).toBe(403);
+    expect(await errorCode(refused)).toBe("DENIED");
+    // The upload started earlier cannot end in a blob either.
+    const ended = await call(
+      "PUT",
+      `${location}?digest=${await digestOf(late)}`,
+      { headers: auth(owner) },
+    );
+    expect(ended.status).toBe(403);
+    expect(await errorCode(ended)).toBe("DENIED");
+    // A blob already stored is still mounted, and pulls.
+    const config = JSON.parse(manifest).config.digest as string;
+    expect(
+      (await v2("POST", `${name}/blobs/uploads/?mount=${config}`, owner))
+        .status,
+    ).toBe(201);
+    expect((await v2("GET", `${name}/manifests/v1`, owner)).status).toBe(200);
+  });
+
   it("answers /v2/ only for working credentials", async () => {
     const user = await createUser();
     const anonymous = await v2("GET", "", null);

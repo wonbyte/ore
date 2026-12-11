@@ -81,12 +81,18 @@ flowchart LR
    gzipped the body) and then cancelled; the other is forwarded whole and
    untouched. The command section is capped at 1 MiB and 10,000 commands,
    which bounds what the tee holds before forwarding starts; Artifacts
-   itself accepts at most 1 MiB of ref updates per push.
-4. The commands are validated (ref names per `git check-ref-format`, 40 hex
-   ids) and checked against the repository's branch rules: writers need
-   write access, protected patterns may demand admin, deletes are refused
-   unless a rule allows them, the default branch can never be deleted, and
-   only `refs/heads`, `refs/tags` and `refs/notes` may be written.
+   itself accepts at most 1 MiB of ref updates per push. A push whose
+   capabilities ask for neither `report-status` nor `report-status-v2`
+   is refused with 422: every check below reads Artifacts' per-ref status
+   report, which it writes only when asked (git always asks). A ref the
+   report still leaves out is treated as possibly applied: it is
+   verified, scanned and reverted like an accepted one.
+4. The commands are validated (ref names per `git check-ref-format` and
+   valid UTF-8, 40 hex ids) and checked against the repository's branch
+   rules: writers need write access, protected patterns may demand admin,
+   deletes are refused unless a rule allows them, the default branch can
+   never be deleted, and only `refs/heads`, `refs/tags` and `refs/notes`
+   may be written.
 5. A refused ref is answered in the status report, not with an HTTP
    error, so git prints the reason beside it:
    `! [remote rejected] main -> main (protected branch (main) requires admin access)`.
@@ -127,10 +133,15 @@ the rule allows it.
 ### Secret scanning
 
 A push that adds a credential is refused before anyone can fetch it for
-long. Once the push has applied, the proxy diffs each created or updated
-ref against what it pointed at before (a new branch against the default
-branch as it was), reads the files that changed, and scans only the lines
-the change adds (`src/git/secrets.ts`). Each detector matches one kind
+long. Once the push has applied, the proxy scans only what each created
+or updated ref adds, as `git rev-list <new> --not --all` would before
+the push: a ref created or moved at a commit some ref already reached
+adds nothing and is not scanned; otherwise the ref's new commit is diffed
+against the nearest commit on its first-parent line that a ref already
+reached (when a bounded walk cannot find one, against what the ref
+pointed at before, or for a new ref the default branch as it was). It
+reads the files that changed and scans only the lines the change adds
+(`src/git/secrets.ts`). Each detector matches one kind
 of credential by its documented shape: private keys, AWS access keys,
 GitHub, GitLab, Slack, Stripe, Google, npm, PyPI, SendGrid, Anthropic and
 OpenAI keys, Slack webhook URLs, and ore's own tokens. A match that is
@@ -543,9 +554,14 @@ a token cannot read or write anything else; a transfer may instead carry
 the repository's own credentials (git-lfs sends `http.extraHeader`
 there). Uploads stream through the Worker into R2, which checks the body
 against its SHA-256 oid and the token's size, so a stored object is
-always what its name says. Objects are keyed by the repository's
-generation; deleting a repository removes them after the response, and
-any left behind are unreachable. File locking is not served: git-lfs
+always what its name says. A repository keeps at most 50 GB of LFS
+objects (`MAX_LFS_REPO_BYTES`), counted in its Durable Object as uploads
+land (objects stored before the count began are not in it); a batch or
+upload past that is answered 507, as the batch API specifies for a full
+server. Objects are kept until the repository is deleted, also once no
+commit points to them, so the room they take is not given back.
+Objects are keyed by the repository's generation; deleting a repository
+removes them after the response, and any left behind are unreachable. File locking is not served: git-lfs
 reports that and pushes anyway (`git config lfs.<url>.locksverify false`
 silences it).
 
@@ -1654,7 +1670,11 @@ reason (admins). Its Files changed tab numbers each line; selecting a
 number opens a form to start a review thread on that line (a removed
 line on the old side), and threads written against the head show beneath
 their lines. Writers start a CI run at a branch's tip, re-run a finished
-one and cancel one that has not finished. Writers also create and delete branches and tags from the
+one and cancel one that has not finished. A run that received secrets
+starts again as a new run with the current secrets; for a branch or tag
+a rule restricts to admins, only an admin re-runs a commit that is no
+longer its tip. Mirror and pull-mirror runs are not re-run: the next
+push, hour or sync starts a new one. Writers also create and delete branches and tags from the
 branches page, and edit a text file (Edit on its page), write a new one
 (New file in the tree) or delete a file (on its page) as a commit to a
 branch, through its rules. Upload files in the tree
@@ -2085,7 +2105,12 @@ bucket, through a presigned URL (`ORE_OUTPUTS_URL`) that can write that
 one object, for the step's life and its retry, and nothing else: no R2
 credential reaches the container. When the step's pass is recorded,
 ore-ci pins the object it uploaded by its etag, so anything written to
-the key later is never served. Packing and uploading get ten minutes of
+the key later is never served. R2 cannot bound the size of a presigned
+upload, so when the step ends ore-ci deletes an output or report object
+over its limit, and the step's live tail, rather than keep them until
+the lifecycle rule. The URL stays valid until the step and its retry
+could have ended; anything written through it after the step ended
+stays until the lifecycle rule removes the run. Packing and uploading get ten minutes of
 their own beyond `timeoutMinutes`. A path that matches nothing, an
 archive over 250 MB packed or a failed upload fails the step, saying why
 at the end of its log.
@@ -2211,8 +2236,8 @@ then it is that run.
 
 ## Mirroring
 
-A repository can copy every push to another git remote, which keeps
-GitHub current while ore takes over. Set a repository secret holding a
+A repository can copy every push to another git remote, such as a
+GitHub copy of a repository that lives on ore. Set a repository secret holding a
 token that may push there (for GitHub, a fine-grained token with Contents
 and Workflows write on that repository), then the mirror:
 
@@ -2223,12 +2248,30 @@ curl -X PUT https://git.wonbyte.dev/api/repos/wonbyte/ore/mirror -H "Authorizati
 After each batch of pushes, ore starts a mirror run in ore-ci (listed
 with the other runs, trigger `mirror`). Its single step is a command ore
 writes, not code from the repository: it clones the repository from
-Artifacts with a one-hour read-only token, force-pushes every branch and
-tag to the mirror, and deletes there the refs the pushes deleted. Refs
-that exist only on the mirror, such as a bot's branches, are left alone.
+Artifacts with a one-hour read-only token, pushes every branch and tag
+to the mirror, and deletes there the refs the pushes deleted. Nothing is
+forced: a branch moves on the mirror only by a fast-forward, a tag is
+only created, and a deleted ref is deleted there only while it still
+points where it did on ore. A branch or tag that differs on the mirror,
+because commits were made there (as when the same remote is also this
+repository's pull mirror), is left as it is: the other refs are still
+copied, the push's rejections are in the run's log, and the run fails
+saying refs were left, until the two are brought together. Refs that
+exist only on the mirror, such as a bot's branches, are left alone.
 Because no repository code runs, the mirror token reaches mirror runs for
 any branch, unlike CI secrets. Pushing to GitHub's `main` this way also
 starts GitHub's own workflows there.
+
+The mirror copies with the authority of the admin who set it, so it runs
+only while they could set it again: they still exist, are not suspended,
+are still an admin of the repository, and have not revoked their tokens
+(a revoke-all, or a suspension) since they set it. Otherwise each push
+records a mirror run that did not start, saying why, until a current
+admin sets the mirror again (the same `PUT`), which makes it theirs.
+
+Mirror and pull-mirror runs count toward the owner's limit of 8 CI runs
+queued or running at once, like any other run: one past it is recorded
+as not started, saying so.
 
 ## Pull mirrors
 
@@ -2253,8 +2296,15 @@ naming it, rather than ore's commits being overwritten; refs that exist
 only on ore are left alone. The run pushes with a token minted for it:
 the token of the admin who set the pull mirror, at most admin scope,
 for one hour (listed in their tokens as "pull mirror (CI run)", and
-removed once expired when the next run mints its own). Removing that
-admin's access makes the runs fail at the push.
+removed once expired when the next run mints its own). The runs go on
+only while that admin could set the pull mirror again: they still exist,
+are not suspended, are still an admin of the repository, and have not
+revoked their tokens since they set it. Otherwise each hour records a run
+that did not start, saying why, and nothing is fetched, until a current
+admin sets the pull mirror again. The run's token is of the lineage of
+the token that set the mirror, so a revoke-all ends it at once too. A
+sync by hand runs as the admin who asks, with a token minted in their
+own account.
 
 ## Releases
 
@@ -2339,7 +2389,11 @@ chunks. Manifests (image manifests and indexes, OCI or Docker, up to
 4 MiB) are kept per image: everything one names must have been pushed
 first. Up to 500 manifests and 500 tags per image; deleting a tag keeps
 its manifest, and deleting a manifest by digest takes its tags. Blobs
-and manifests' bytes stay until the repository is deleted. Names are at
+and manifests' bytes stay until the repository is deleted. A repository
+keeps at most 100 GiB of them (`MAX_OCI_REPO_BYTES`), counted in its
+Durable Object as they are written (bytes stored before the count began
+are not in it); past that, an upload is refused with `DENIED` (403), as
+soon as its bytes would not fit. Names are at
 most 255 characters, the path below the repository at most 128; a blob
 is at most 5 GiB less 1 MiB, what R2 writes in one put. The repository's Packages tab
 lists its images, their tags and the pull command.
@@ -2401,7 +2455,11 @@ to start as not sent, so a slow endpoint cannot hold up pushes, CI and
 notifications. An issue's or pull request's title, state and author are
 read at delivery, so they are the current ones. Each webhook keeps its
 latest 20 deliveries, and a Ping delivers a `ping` event at once to test
-the endpoint. URLs must name a host by its DNS name: IP addresses,
+the endpoint. A webhook delivers for the admin who last saved it (created
+or changed it): once they are no longer an admin of the repository, are
+suspended, or have revoked their tokens since, its deliveries are
+recorded as not sent, saying why, until a current admin saves it again
+(a `PATCH` with no changes will do). URLs must name a host by its DNS name: IP addresses,
 single-label names, local suffixes and ore's own host are refused. The
 check is on the name; reaching private addresses is left to the Workers
 runtime, which sends requests to the public internet only.
@@ -2562,8 +2620,10 @@ git ──ssh──► Spectrum ──TCP──► Worker connect() ──► Ss
                                                            └─HTTPS─► ore's smart HTTP, as the key's owner
 ```
 
-`ore-ssh` is a small Go SSH server (golang.org/x/crypto/ssh). When a
-client offers a key it asks ore whose it is (`GET /api/ssh-gateway/whoami`),
+`ore-ssh` is a small Go SSH server (golang.org/x/crypto/ssh). Once a
+client has proved it holds a key (its signature verified; a key merely
+offered is not looked up, since ore counts the lookup against the key
+owner's rate limit) it asks ore whose it is (`GET /api/ssh-gateway/whoami`),
 then replays git over ore's own smart HTTP endpoints, so every rule
 (roles, branch rules, the push inspection) applies exactly as over
 HTTPS. A key acts with write scope, never admin. The gateway holds no
@@ -2575,7 +2635,8 @@ protocol.version 2` on older clients); a shell gets a greeting naming the
 user and exits. Git LFS does not run over SSH: an LFS repository keeps
 an HTTPS remote (or `lfs.url`) with a token for its objects. A silent
 connection is dropped after 10 seconds before authenticating, and after
-5 minutes idle.
+5 minutes idle. A connection may have at most 4 sessions open at once
+(git uses one), since each can buffer up to 16 MiB of a request.
 
 It stays shut unless all of these are in place (production has them);
 until then the Worker's connect handler closes every connection and
@@ -2650,8 +2711,11 @@ Object, so a gateway restarted by a deploy mid-connection still stops);
 a later connection to one waits for it to start, or for a stop under way
 to finish, as after a deploy. Room is taken before the connection
 is passed on, and room taken by a connection that never arrives comes
-back after 30 seconds. With every gateway full the connection is closed
-and `ssh gateway: full` is logged.
+back after 30 seconds. One client address holds at most a tenth of a
+gateway's connections (at least 2), counted before it authenticates; an
+IPv6 address counts as its /48, so a network with many /64s gets one
+share. With every gateway full the connection is closed and
+`ssh gateway: full` is logged.
 
 Clone with `git clone ssh://git@<host>:<port>/<owner>/<name>.git`.
 `scripts/e2e.sh` runs `ore-ssh` beside `wrangler dev` and clones, pushes

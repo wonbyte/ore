@@ -50,6 +50,7 @@ import {
   type RefCommand,
 } from "./receive";
 import { scanPushedSecrets } from "./pushsecrets";
+import { ZERO_OID } from "./refs";
 import { prepend, skipBytes } from "./streams";
 import {
   acquirePushLock,
@@ -321,6 +322,19 @@ async function receivePack(
       return reportResponse(null);
     }
     push = body.push;
+    // Every verdict below (protected-branch checks, secret scanning, push
+    // history) reads storage's per-ref status report, and storage writes
+    // one only when the client asks for it. git always asks; a push that
+    // does not would land refs the proxy never learns about.
+    if (
+      !push.capabilities.includes("report-status") &&
+      !push.capabilities.includes("report-status-v2")
+    ) {
+      throw new HttpError(
+        "unprocessable",
+        "pushes must request the report-status capability",
+      );
+    }
     // Where the packfile starts in the (decoded) body: everything before
     // it is the command section the proxy may rewrite.
     headBytes = reader.consumed;
@@ -582,14 +596,15 @@ async function guardedReceivePack(
       parsed.results.filter((result) => result.ok).map((result) => result.ref),
     );
 
-    // A protected update the report does not mention at all (no report,
-    // or one that cannot be parsed) may still have landed: it is verified
-    // as if accepted, so a missing report never skips the check.
+    // A forwarded ref the report does not mention at all (no report, or
+    // one that cannot be parsed or leaves it out) may still have landed:
+    // it is verified, scanned and reverted as if accepted, so a missing
+    // status line never skips a check.
     const reported = new Set(parsed.results.map((result) => result.ref));
     const mayHaveLanded = new Set([
       ...accepted,
-      ...checks
-        .map((check) => check.command.ref)
+      ...forwarded
+        .map((command) => command.ref)
         .filter((ref) => !reported.has(ref)),
     ]);
     const violations = await verifyProtectedUpdates(
@@ -620,11 +635,26 @@ async function guardedReceivePack(
                 ).filter((listed) => listed.name === ref);
                 return found?.peeled ?? null;
               },
+              // Every ref as it was before the push: the pushed ones at
+              // their old ids (none, for those it created).
+              tipsBefore: async () => {
+                const before = new Map(
+                  push.commands.map((command) => [command.ref, command.oldOid]),
+                );
+                const tips = new Set<string>();
+                for (const listed of await listRefs(repo, token, [], deps)) {
+                  if (listed.symrefTarget !== undefined) continue;
+                  const old = before.get(listed.name);
+                  if (old === undefined) tips.add(listed.peeled ?? listed.oid);
+                  else if (old !== ZERO_OID) tips.add(old);
+                }
+                return [...tips];
+              },
             },
             repo,
             scanned.filter(
               (command) =>
-                accepted.has(command.ref) && !violations.has(command.ref),
+                mayHaveLanded.has(command.ref) && !violations.has(command.ref),
             ),
             push.commands,
             new URL(request.url).origin,
@@ -657,7 +687,7 @@ async function guardedReceivePack(
       (command) =>
         (reportBytes === null
           ? violations.has(command.ref)
-          : accepted.has(command.ref)) &&
+          : mayHaveLanded.has(command.ref)) &&
         (atomic || violations.has(command.ref)),
     );
     const restored = new Map<string, boolean>();

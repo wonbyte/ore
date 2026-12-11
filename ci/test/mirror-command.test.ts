@@ -48,6 +48,7 @@ function setup() {
   const mirror = join(root, "mirror.git");
   git(root, "init", "-q", "-b", "main", work);
   git(work, "commit", "-q", "--allow-empty", "-m", "one");
+  const one = git(work, "rev-parse", "HEAD").trim();
   git(root, "init", "-q", "--bare", mirror);
   git(work, "push", "-q", mirror, "main:main", "main:stale", "main:bot-only");
   git(work, "commit", "-q", "--allow-empty", "-m", "two");
@@ -55,7 +56,7 @@ function setup() {
   git(work, "tag", "v1");
   git(root, "init", "-q", "--bare", source);
   git(work, "push", "-q", source, "main", "topic", "v1");
-  return { root, work, source, mirror };
+  return { root, work, source, mirror, one };
 }
 
 function run(command: string, source: string, cwd: string) {
@@ -73,11 +74,11 @@ function run(command: string, source: string, cwd: string) {
 
 describe("the mirror command", () => {
   it("copies branches and tags, deletes what the pushes deleted, keeps mirror-only refs", () => {
-    const { root, source, mirror, work } = setup();
+    const { root, source, mirror, work, one } = setup();
     // The command clones into /tmp/ore-mirror; point it at this test's own
     // directory instead so tests cannot collide.
     const command = mirrorCommand(mirror, "MIRROR_TOKEN", [
-      "refs/heads/stale",
+      { ref: "refs/heads/stale", before: one },
     ]).replaceAll("/tmp/ore-mirror", join(root, "clone"));
     const result = run(command, source, root);
     expect(result.status, result.stderr).toBe(0);
@@ -92,29 +93,46 @@ describe("the mirror command", () => {
     );
   });
 
-  it("force-pushes a rewritten branch and tolerates a delete the mirror never had", () => {
-    const { root, source, mirror, work } = setup();
-    const clone = join(root, "clone");
-    const first = mirrorCommand(mirror, "MIRROR_TOKEN", []).replaceAll(
-      "/tmp/ore-mirror",
-      clone,
+  it("never forces: a branch or tag that differs on the mirror is left, the rest copied, and the step fails", () => {
+    const { root, source, mirror, work, one } = setup();
+    // Commits made on the mirror itself: main moved on, and a tag v1 at
+    // another commit.
+    const other = join(root, "other");
+    git(root, "clone", "-q", "-b", "main", mirror, other);
+    git(other, "commit", "-q", "--allow-empty", "-m", "mirror-only");
+    git(other, "tag", "v1");
+    git(other, "push", "-q", "origin", "main", "v1");
+    const mirrorMain = git(mirror, "rev-parse", "main").trim();
+    const mirrorTag = git(mirror, "rev-parse", "v1").trim();
+    const command = mirrorCommand(mirror, "MIRROR_TOKEN", [
+      { ref: "refs/heads/stale", before: one },
+    ]).replaceAll("/tmp/ore-mirror", join(root, "clone"));
+    const result = run(command, source, root);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/left as they are/);
+    expect(result.stdout).toMatch(/refs\/heads\/main/);
+    // Nothing made on the mirror is lost.
+    expect(git(mirror, "rev-parse", "main").trim()).toBe(mirrorMain);
+    expect(git(mirror, "rev-parse", "v1").trim()).toBe(mirrorTag);
+    // The rest went through.
+    expect(git(mirror, "rev-parse", "topic").trim()).toBe(
+      git(work, "rev-parse", "topic").trim(),
     );
-    expect(run(first, source, root).status).toBe(0);
-    git(work, "commit", "-q", "--amend", "--allow-empty", "-m", "rewritten");
-    git(work, "push", "-q", "--force", source, "main");
-    rmSync(clone, { recursive: true, force: true });
-    const second = mirrorCommand(mirror, "MIRROR_TOKEN", [
-      "refs/heads/never-there",
-    ]).replaceAll("/tmp/ore-mirror", clone);
-    const result = run(second, source, root);
-    expect(result.status, result.stderr).toBe(0);
+    expect(refs(mirror)).not.toContain("refs/heads/stale");
+  });
 
-    // Local git accepts deleting a missing ref with a warning; GitHub
-    // refuses it, which the command's fallback turns into a message.
-    // Either way the run succeeds.
-    expect(git(mirror, "rev-parse", "main").trim()).toBe(
-      git(work, "rev-parse", "main").trim(),
-    );
+  it("deletes a ref only while it is where ore had it, and tolerates one the mirror never had", () => {
+    const { root, source, mirror, work } = setup();
+    const two = git(work, "rev-parse", "HEAD").trim();
+    // On ore, stale was at "two" when deleted; the mirror still has "one".
+    const command = mirrorCommand(mirror, "MIRROR_TOKEN", [
+      { ref: "refs/heads/stale", before: two },
+      { ref: "refs/heads/never-there", before: two },
+    ]).replaceAll("/tmp/ore-mirror", join(root, "clone"));
+    const result = run(command, source, root);
+    expect(result.status, result.stderr).toBe(0);
+    expect(refs(mirror)).toContain("refs/heads/stale");
+    expect(result.stdout).toMatch(/refs\/heads\/stale was not deleted/);
   });
 
   it("treats a hostile deleted ref name as data, not shell", () => {
@@ -122,10 +140,9 @@ describe("the mirror command", () => {
     const marker = join(root, "pwned");
     // Valid per git check-ref-format, and full of shell syntax.
     const hostile = `refs/heads/x$(touch${"${IFS}"}${marker})';touch${"${IFS}"}${marker};'"\`touch${"${IFS}"}${marker}\``;
-    const command = mirrorCommand(mirror, "MIRROR_TOKEN", [hostile]).replaceAll(
-      "/tmp/ore-mirror",
-      join(root, "clone"),
-    );
+    const command = mirrorCommand(mirror, "MIRROR_TOKEN", [
+      { ref: hostile, before: "0".repeat(40) },
+    ]).replaceAll("/tmp/ore-mirror", join(root, "clone"));
     const result = run(command, source, root);
     expect(result.status, result.stderr).toBe(0);
     expect(spawnSync("test", ["-e", marker]).status).not.toBe(0);

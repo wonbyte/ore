@@ -1,7 +1,11 @@
 // Git LFS: the batch API authenticated as git is, transfers authorised by
 // short-lived tokens, objects checked against their oid.
 
+import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { Catalog } from "../src/catalog/catalog";
+import { StrataClient } from "../src/catalog/stratadb";
+import { MAX_LFS_REPO_BYTES } from "../src/git/lfs";
 import {
   basic,
   call,
@@ -11,6 +15,17 @@ import {
 } from "./helpers/api";
 
 const LFS_TYPE = "application/vnd.git-lfs+json";
+const catalog = new Catalog(new StrataClient(env.STRATADB, env.STRATADB_TOKEN));
+
+// The repository's LFS storage counter, and its generation.
+async function storageOf(repo: string) {
+  const [owner, name] = repo.split("/") as [string, string];
+  const record = (await catalog.getRepo(owner, name))!;
+  return {
+    object: env.REPO_OBJECT.getByName(record.artifactsName),
+    generation: record.generation,
+  };
+}
 
 async function sha256(bytes: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", bytes);
@@ -179,6 +194,71 @@ describe("git lfs", () => {
     ).toBe(400);
     const down = await batch(owner, repo, "download", [{ oid, size }]);
     expect(down.body.objects?.[0]?.error?.code).toBe(404);
+  });
+
+  it("counts stored bytes and refuses uploads past the repository's limit with 507", async () => {
+    const { owner, repo, content, oid } = await fixture();
+    const size = content.byteLength;
+    const { object, generation } = await storageOf(repo);
+    const up = await batch(owner, repo, "upload", [{ oid, size }]);
+    const action = up.body.objects![0]!.actions!.upload!;
+    // A body that is not the object stores nothing and counts nothing.
+    const wrong = new Uint8Array(content);
+    wrong[0] = 0x58;
+    expect(
+      (await send(action, "PUT", wrong, { "content-length": String(size) }))
+        .status,
+    ).toBe(422);
+    expect(await object.storageUsed("lfs", generation)).toBe(0);
+    expect(
+      (await send(action, "PUT", content, { "content-length": String(size) }))
+        .status,
+    ).toBe(200);
+    expect(await object.storageUsed("lfs", generation)).toBe(size);
+    // Sending a stored object again counts nothing more.
+    expect(
+      (await send(action, "PUT", content, { "content-length": String(size) }))
+        .status,
+    ).toBe(200);
+    expect(await object.storageUsed("lfs", generation)).toBe(size);
+
+    // Fill the repository to within a few bytes of its limit.
+    const other = new TextEncoder().encode("another object\n");
+    const otherOid = await sha256(other);
+    const ready = await batch(owner, repo, "upload", [
+      { oid: otherOid, size: other.byteLength },
+    ]);
+    const otherAction = ready.body.objects![0]!.actions!.upload!;
+    expect(
+      await object.reserveStorage(
+        "lfs",
+        generation,
+        MAX_LFS_REPO_BYTES - size - 4,
+        MAX_LFS_REPO_BYTES,
+      ),
+    ).toBe(true);
+    const full = await batch(owner, repo, "upload", [
+      { oid: otherOid, size: other.byteLength },
+    ]);
+    expect(full.status).toBe(507);
+    expect(full.response.headers.get("content-type")).toBe(LFS_TYPE);
+    expect(full.body.message).toMatch(/Git LFS storage is full/);
+    // An action issued before the repository filled up is refused too.
+    expect(
+      (
+        await send(otherAction, "PUT", other, {
+          "content-length": String(other.byteLength),
+        })
+      ).status,
+    ).toBe(507);
+    // Objects already stored still need no upload, and still download.
+    expect((await batch(owner, repo, "upload", [{ oid, size }])).status).toBe(
+      200,
+    );
+    expect(
+      (await batch(owner, repo, "download", [{ oid, size }])).body.objects?.[0]
+        ?.actions?.download,
+    ).toBeDefined();
   });
 
   it("binds a transfer token to its object and operation", async () => {

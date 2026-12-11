@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { CiStartRequest } from "../../src/ci/contract";
+import {
+  MAX_CI_OUTPUT_BYTES,
+  MAX_CI_REPORT_BYTES,
+  type CiStartRequest,
+} from "../../src/ci/contract";
 import {
   handle,
   runStatus,
@@ -33,12 +37,15 @@ class FakeBucket implements RecordBucket {
         };
   }
   readonly uploaded = new Map<string, Date>();
+  // Sizes to report in place of the stored text's, for objects too large
+  // to hold.
+  readonly sizes = new Map<string, number>();
   async head(key: string) {
     const value = this.objects.get(key);
     return value === undefined
       ? null
       : {
-          size: new TextEncoder().encode(value).length,
+          size: this.sizes.get(key) ?? new TextEncoder().encode(value).length,
           uploaded: this.uploaded.get(key) ?? new Date(),
           etag: `"${value}"`,
         };
@@ -597,6 +604,44 @@ describe("restarting runs", () => {
     const done = await call("GET", `/runs/${ID}/steps/test/log`);
     expect(done.headers.get("x-ore-live")).toBeNull();
     expect(await done.text()).toContain("done");
+    // The live tail is not kept once the step has ended.
+    expect(bucket.objects.has(`runs/${ID}/live/test`)).toBe(false);
+  });
+
+  it("removes what a step uploaded past the limits when it ends", async () => {
+    const { bucket } = setup();
+    const at = new Date("2026-12-02T00:00:00Z");
+    const put = (key: string, bytes: number) => {
+      bucket.objects.set(key, "x");
+      bucket.sizes.set(key, bytes);
+      bucket.uploaded.set(key, new Date(at.getTime() + 500));
+    };
+    const end = async (step: string) => {
+      await recordStepStart(bucket, ID, step, at);
+      await recordStepEnd(
+        bucket,
+        ID,
+        step,
+        "passed",
+        { cacheHit: false, durationMs: 1000, logs: { stdout: "", stderr: "" } },
+        new Date(at.getTime() + 1000),
+      );
+    };
+    put(`runs/${ID}/outputs/big.tar.gz`, MAX_CI_OUTPUT_BYTES + 1);
+    put(`runs/${ID}/reports/big.tar.gz`, MAX_CI_REPORT_BYTES + 1);
+    put(`runs/${ID}/live/big`, 10);
+    await end("big");
+    expect(bucket.objects.has(`runs/${ID}/outputs/big.tar.gz`)).toBe(false);
+    expect(bucket.objects.has(`runs/${ID}/reports/big.tar.gz`)).toBe(false);
+    expect(bucket.objects.has(`runs/${ID}/live/big`)).toBe(false);
+    // Within the limits, kept and pinned.
+    put(`runs/${ID}/outputs/fine.tar.gz`, 10);
+    put(`runs/${ID}/reports/fine.tar.gz`, 10);
+    await end("fine");
+    expect(bucket.objects.has(`runs/${ID}/outputs/fine.tar.gz`)).toBe(true);
+    expect(bucket.objects.has(`runs/${ID}/outputs/fine.json`)).toBe(true);
+    expect(bucket.objects.has(`runs/${ID}/reports/fine.tar.gz`)).toBe(true);
+    expect(bucket.objects.has(`runs/${ID}/reports/fine.json`)).toBe(true);
   });
 
   it("answers a reported result while the Workflow finishes", async () => {

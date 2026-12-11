@@ -403,7 +403,12 @@ deploy secret, set it again the same way; the next deploy uploads it.
 
 To keep GitHub as a copy, set the push mirror (docs/how-it-works.md,
 "Mirroring") with a token that may push there, and protect GitHub's
-`main` with a ruleset so only that token's account updates it.
+`main` with a ruleset so only that token's account updates it. The mirror
+never forces: a commit made on GitHub's `main` stops `main` from being
+copied (the mirror run fails, naming it) until it reaches ore as a pull
+request, so land changes on ore, never on GitHub. Do not also set a pull
+mirror from GitHub on `wonbyte/ore`: two-way copying lets the two `main`s
+drift apart.
 
 ### The demo repositories
 

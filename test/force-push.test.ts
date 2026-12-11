@@ -14,7 +14,12 @@ import {
 } from "../src/pktline";
 import { basic, call, createRepo, createUser } from "./helpers/api";
 import { simpleCommit, type GitObject } from "./helpers/git-objects";
-import { pushBody, ZERO, type PushCommand } from "./helpers/push";
+import {
+  pushBody,
+  withReportNamingNoRef,
+  ZERO,
+  type PushCommand,
+} from "./helpers/push";
 
 // Status-report lines, whether the server framed them in side-band
 // packets (band 1 carries a pkt-line stream) or sent them plain.
@@ -348,6 +353,90 @@ describe("force-push protection", () => {
     );
     expect(await headOf(owner.login, name, "refs/heads/topic")).toBe(
       topic.commitOid,
+    );
+  });
+
+  it("refuses a push that does not ask for a status report, before forwarding it", async () => {
+    const { owner, name, b } = await protectedRepo({
+      rules: [{ pattern: "main" }],
+    });
+    const rewrite = await simpleCommit("g", "x", "rewrite");
+    const response = await call(
+      "POST",
+      `/${owner.login}/${name}.git/git-receive-pack`,
+      {
+        headers: {
+          authorization: basic(owner.token),
+          "content-type": "application/x-git-receive-pack-request",
+        },
+        rawBody: await pushBody(
+          [
+            {
+              ref: "refs/heads/main",
+              oldOid: b.commitOid,
+              newOid: rewrite.commitOid,
+            },
+          ],
+          rewrite.objects,
+          "side-band-64k",
+        ),
+      },
+    );
+    expect(response.status).toBe(422);
+    expect(await headOf(owner.login, name, "refs/heads/main")).toBe(
+      b.commitOid,
+    );
+    // report-status-v2 is as good as report-status.
+    const c = await simpleCommit("f", "3", "c", b.commitOid);
+    expect(
+      (
+        await push(
+          owner.login,
+          name,
+          owner.token,
+          [
+            {
+              ref: "refs/heads/main",
+              oldOid: b.commitOid,
+              newOid: c.commitOid,
+            },
+          ],
+          c.objects,
+          "report-status-v2 side-band-64k",
+        )
+      ).status,
+    ).toBe(200);
+    expect(await headOf(owner.login, name, "refs/heads/main")).toBe(
+      c.commitOid,
+    );
+  });
+
+  it("reverts a force push the storage's report does not name", async () => {
+    const { owner, name, b } = await protectedRepo({
+      rules: [{ pattern: "main" }],
+    });
+    const rewrite = await simpleCommit("g", "x", "rewrite");
+    const result = await withReportNamingNoRef(() =>
+      push(
+        owner.login,
+        name,
+        owner.token,
+        [
+          {
+            ref: "refs/heads/main",
+            oldOid: b.commitOid,
+            newOid: rewrite.commitOid,
+          },
+        ],
+        rewrite.objects,
+      ),
+    );
+    expect(result.lines).toEqual([
+      "unpack ok",
+      "ng refs/heads/main force push to protected branch (main) refused",
+    ]);
+    expect(await headOf(owner.login, name, "refs/heads/main")).toBe(
+      b.commitOid,
     );
   });
 

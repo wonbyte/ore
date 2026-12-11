@@ -16,12 +16,13 @@ import {
   isLineageLive,
   isPasskeyLive,
   type GithubLink,
+  type RepoRecord,
   type SessionRecord,
   type UserRecord,
 } from "../catalog/model";
 import { unauthorized } from "../errors";
 import type { Role } from "../git/policy";
-import { minRole } from "../git/policy";
+import { minRole, roleAtLeast } from "../git/policy";
 import { credentialFrom } from "./credentials";
 import { cookieName, findSession, readCookie } from "./session";
 import {
@@ -166,6 +167,31 @@ export async function tokenLives(
     !isExpired(pat, now) &&
     !isRevokedBy(pat, user.tokensValidFrom)
   );
+}
+
+// Why a standing setting of a repository that acts with its setter's
+// authority (a push mirror, a pull mirror, a webhook) may no longer act,
+// or null while it may: the admin who set it still exists, is not
+// suspended, is still an admin of the repository, and has not revoked
+// their tokens since setting it under a token of lineage `lineageAt`.
+// Asked each time the setting acts, as the SSH gateway asks of a deploy
+// key's adder and the GitHub import of its starter, so removing the admin
+// or a revoke-all after a leak ends it without anyone finding it first.
+export async function adminStandingProblem(
+  catalog: Catalog,
+  repo: RepoRecord,
+  login: string,
+  lineageAt: string,
+): Promise<string | null> {
+  const user = login === "" ? null : await catalog.getUser(login);
+  if (user === null) return `the admin who set it (${login}) is gone`;
+  if (user.suspended !== undefined)
+    return `the admin who set it (${login}) is suspended`;
+  if (!isLineageLive(lineageAt, user))
+    return `the admin who set it (${login}) revoked their tokens since`;
+  if (!roleAtLeast(await catalog.resolveRole(repo, user), "admin"))
+    return `the user who set it (${login}) is no longer an admin of the repository`;
+  return null;
 }
 
 // Whether a passkey or another second factor still counts after a
