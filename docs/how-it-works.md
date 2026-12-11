@@ -2257,7 +2257,9 @@ moves the bad end down, and the next middle commit runs, so 500 commits
 take at most ten runs. When one
 commit is left it is the culprit, shown with the runs that were tried. A
 run that is cancelled or cannot start stops the bisect with the reason,
-and a writer can stop it at any time. Each run's result advances the
+as does the writer who started it being removed, suspended, no longer
+able to write, or having revoked their tokens since (its runs start in
+their name), and a writer can stop it at any time. Each run's result advances the
 bisect as it finishes, and opening the bisect page advances it too, so a
 lost callback only waits until the next look (an archived repository's
 bisect does not move). One bisect runs per repository at a time, and the

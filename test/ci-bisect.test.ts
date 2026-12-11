@@ -243,6 +243,38 @@ describe("CI bisect", () => {
     );
   });
 
+  it("stops once the writer who started it can no longer write", async () => {
+    const owner = await createUser();
+    const writer = await createUser();
+    const name = await createRepo(owner);
+    const repo = `${owner.login}/${name}`;
+    await call("PUT", `/api/repos/${repo}/collaborators/${writer.login}`, {
+      token: owner.token,
+      body: { role: "write" },
+    });
+    const commits = await chain(owner, repo, 6);
+    const begun = (
+      (await (
+        await call("POST", `/api/repos/${repo}/ci/bisects`, {
+          token: writer.token,
+          body: { good: commits[0] },
+        })
+      ).json()) as { bisect: Bisect }
+    ).bisect;
+    expect(begun.state).toBe("running");
+    await call("DELETE", `/api/repos/${repo}/collaborators/${writer.login}`, {
+      token: owner.token,
+    });
+    const before = (await started()).length;
+    await settle(begun.probe!.run as string, "failed");
+    const [after] = await list(repo, owner);
+    expect(after?.state).toBe("stopped");
+    expect(after?.reason).toBe(
+      `the writer who started it (${writer.login}) can no longer write to the repository`,
+    );
+    expect((await started()).length).toBe(before);
+  });
+
   it("stops when the bad commit passes", async () => {
     const owner = await createUser();
     const name = await createRepo(owner);

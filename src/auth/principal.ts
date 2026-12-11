@@ -205,14 +205,43 @@ export async function adminStandingProblem(
   login: string,
   lineageAt: string,
 ): Promise<string | null> {
+  return standingProblem(catalog, repo, login, lineageAt, "admin", {
+    who: "the admin who set it",
+    lost: `the user who set it (${login}) is no longer an admin of the repository`,
+  });
+}
+
+const ROLE_VERBS: Record<Role, string> = {
+  none: "see",
+  read: "read",
+  write: "write to",
+  admin: "administer",
+};
+
+// The same question for anything else that goes on acting for the user
+// who started or asked for it, at the role it needs (a bisect's runs, a
+// held deployment run, an approval that stands): null while they still
+// exist, are not suspended, have revoked no tokens since `lineageAt`, and
+// resolve to at least `role` on the repository.
+export async function standingProblem(
+  catalog: Catalog,
+  repo: RepoRecord,
+  login: string,
+  lineageAt: string,
+  role: Role,
+  words: { readonly who: string; readonly lost?: string },
+): Promise<string | null> {
   const user = login === "" ? null : await catalog.getUser(login);
-  if (user === null) return `the admin who set it (${login}) is gone`;
+  if (user === null) return `${words.who} (${login}) is gone`;
   if (user.suspended !== undefined)
-    return `the admin who set it (${login}) is suspended`;
+    return `${words.who} (${login}) is suspended`;
   if (!isLineageLive(lineageAt, user))
-    return `the admin who set it (${login}) revoked their tokens since`;
-  if (!roleAtLeast(await catalog.resolveRole(repo, user), "admin"))
-    return `the user who set it (${login}) is no longer an admin of the repository`;
+    return `${words.who} (${login}) revoked their tokens since`;
+  if (!roleAtLeast(await catalog.resolveRole(repo, user), role))
+    return (
+      words.lost ??
+      `${words.who} (${login}) can no longer ${ROLE_VERBS[role]} the repository`
+    );
   return null;
 }
 

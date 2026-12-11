@@ -13,8 +13,11 @@
 // The search moves on when ore-ci reports a run (src/ci/callback.ts) and
 // whenever the bisects are read; a cancelled run, or a commit whose
 // pipeline cannot run, stops it with the reason. One bisect runs at a
-// time per repository.
+// time per repository. It stops once the writer who started it is gone,
+// suspended, can no longer write or revoked their tokens since.
 
+import { lineageOf } from "../auth/pat";
+import { standingProblem } from "../auth/principal";
 import type { Catalog } from "../catalog/catalog";
 import {
   MAX_BISECT_COMMITS,
@@ -226,6 +229,17 @@ async function nextState(
     ? bisect.commits[Math.floor((bisect.lo + bisect.hi) / 2)]
     : bisect.commits[bisect.hi];
   if (sha === undefined) return stopped(bisect, "the search lost its place");
+  // Its runs start in the name of the writer who started it: only while
+  // they still could.
+  const problem = await standingProblem(
+    deps.catalog,
+    repo,
+    bisect.by,
+    bisect.lineageAt ?? bisect.at,
+    "write",
+    { who: "the writer who started it" },
+  );
+  if (problem !== null) return stopped(bisect, problem);
   const run = await startRun(
     deps.env,
     deps.catalog,
@@ -357,6 +371,7 @@ export const startBisect: ApiHandler = async (context) => {
       bad,
       by: principal?.user.login ?? "",
       at: new Date().toISOString(),
+      ...(principal === null ? {} : { lineageAt: lineageOf(principal.pat) }),
       commits,
       lo: -1,
       hi: commits.length - 1,

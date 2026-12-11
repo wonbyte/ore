@@ -1775,6 +1775,9 @@ export interface BisectRecord {
   readonly bad: string;
   readonly by: string;
   readonly at: string;
+  // The lineage of the token that started it: its runs start in `by`'s
+  // name only while they still could (standingProblem).
+  readonly lineageAt?: string;
   readonly commits: readonly string[];
   readonly lo: number;
   readonly hi: number;
