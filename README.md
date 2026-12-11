@@ -24,7 +24,7 @@ Cloudflare containers. It scales to zero when nobody is using it and
 serves every request from the edge close to you.
 
 ore hosts itself: its own code lives at
-[git.wonbyte.dev/greg/ore](https://git.wonbyte.dev/greg/ore), and its own
+[git.wonbyte.dev/wonbyte/ore](https://git.wonbyte.dev/wonbyte/ore), and its own
 pipeline tests and deploys every change.
 
 ## Features

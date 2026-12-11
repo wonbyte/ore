@@ -2217,7 +2217,7 @@ token that may push there (for GitHub, a fine-grained token with Contents
 and Workflows write on that repository), then the mirror:
 
 ```sh
-curl -X PUT https://git.wonbyte.dev/api/repos/greg/ore/mirror -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' -d '{"url":"https://github.com/wonbyte/ore.git","tokenSecret":"GITHUB_MIRROR_TOKEN"}'
+curl -X PUT https://git.wonbyte.dev/api/repos/wonbyte/ore/mirror -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' -d '{"url":"https://github.com/wonbyte/ore.git","tokenSecret":"GITHUB_MIRROR_TOKEN"}'
 ```
 
 After each batch of pushes, ore starts a mirror run in ore-ci (listed
@@ -2239,7 +2239,7 @@ HTTPS URL, with a repository secret holding a token for a private one;
 to date, once a first GitHub import into the repository has finished:
 
 ```sh
-curl -X PUT https://git.wonbyte.dev/api/repos/greg/ember/pull-mirror -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' -d '{"url":"https://github.com/wonbyte/ember.git","issues":true}'
+curl -X PUT https://git.wonbyte.dev/api/repos/wonbyte/ember/pull-mirror -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' -d '{"url":"https://github.com/wonbyte/ember.git","issues":true}'
 ```
 
 Each hour, at a minute of the repository's own, ore starts a run in

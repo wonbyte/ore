@@ -164,7 +164,7 @@ service binding to `stratadb-production`, the queue
 `ore-push-events-production`, and the CI Worker `ore-ci-production` with
 its container image, Workflow and R2 bucket `ore-ci-production`.
 
-ore deploys itself, and `main` lives on ore: `greg/ore` on
+ore deploys itself, and `main` lives on ore: `wonbyte/ore` on
 `git.wonbyte.dev` is the source of truth. A change lands as a pull request
 there, through `main`'s merge queue; ore's own pipeline then tests the
 new `main`, builds the container images and deploys, and ore's mirror
@@ -181,7 +181,7 @@ it. `scripts/ore-pull.mjs` does all three for the checked-out branch:
 node scripts/ore-pull.mjs --title "What it does" --body-file pr.md --wait
 ```
 
-It reads `ORE_TOKEN`, a personal access token with write on `greg/ore`,
+It reads `ORE_TOKEN`, a personal access token with write on `wonbyte/ore`,
 and sends it only to ore in a header. In a Claude Code cloud session the
 environment's network secret for `git.wonbyte.dev` supplies the token, so
 `ORE_TOKEN` stays unset and git and the API go through the proxy without
@@ -225,27 +225,27 @@ token. `scripts/reindex-search.mjs` backfills the full-text search
 index; it is safe to run again:
 
 ```sh
-ORE_URL=https://git.wonbyte.dev ADMIN_TOKEN=... OWNERS=greg node scripts/reindex-search.mjs
+ORE_URL=https://git.wonbyte.dev ADMIN_TOKEN=... OWNERS=wonbyte node scripts/reindex-search.mjs
 ```
 
 ### One-time setup
 
-The deploy step's secrets are CI secrets of `greg/ore` on ore (see "ore
+The deploy step's secrets are CI secrets of `wonbyte/ore` on ore (see "ore
 on ore" for setting one); a deploy from a machine reads the same names
 from its environment.
 
-| Where                   | Name                    | Value                                                                                                                                      |
-| ----------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| CI secret on `greg/ore` | `CLOUDFLARE_API_TOKEN`  | token with Workers Scripts, Durable Objects, Queues and Artifacts edit, plus Workers Routes and DNS on `wonbyte.dev` for the custom domain |
-| CI secret on `greg/ore` | `CLOUDFLARE_ACCOUNT_ID` | the Cloudflare account id                                                                                                                  |
-| CI secret on `greg/ore` | `STRATADB_TOKEN`        | stratadb production's `API_TOKEN`                                                                                                          |
-| CI secret on `greg/ore` | `ADMIN_TOKEN`           | `openssl rand -hex 32`                                                                                                                     |
-| CI secret on `greg/ore` | `PAT_PEPPER`            | a different `openssl rand -hex 32`; changing it invalidates every token                                                                    |
-| CI secret on `greg/ore` | `CI_SECRETS_KEY`        | another `openssl rand -hex 32`; changing it makes every stored CI secret unreadable                                                        |
-| CI secret on `greg/ore` | `R2_ACCESS_KEY_ID`      | an R2 API token's access key id, Object Read & Write on the bucket `ore-ci-production` only                                                |
-| CI secret on `greg/ore` | `R2_SECRET_ACCESS_KEY`  | the same token's secret access key                                                                                                         |
-| CI secret on `greg/ore` | `OAUTH_CLIENT_ID`       | optional: a GitHub OAuth app's client id (callback URL `https://git.wonbyte.dev/login/oauth/callback`); turns on signing in with GitHub    |
-| CI secret on `greg/ore` | `OAUTH_CLIENT_SECRET`   | optional: that app's client secret; set both or neither                                                                                    |
+| Where                      | Name                    | Value                                                                                                                                      |
+| -------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| CI secret on `wonbyte/ore` | `CLOUDFLARE_API_TOKEN`  | token with Workers Scripts, Durable Objects, Queues and Artifacts edit, plus Workers Routes and DNS on `wonbyte.dev` for the custom domain |
+| CI secret on `wonbyte/ore` | `CLOUDFLARE_ACCOUNT_ID` | the Cloudflare account id                                                                                                                  |
+| CI secret on `wonbyte/ore` | `STRATADB_TOKEN`        | stratadb production's `API_TOKEN`                                                                                                          |
+| CI secret on `wonbyte/ore` | `ADMIN_TOKEN`           | `openssl rand -hex 32`                                                                                                                     |
+| CI secret on `wonbyte/ore` | `PAT_PEPPER`            | a different `openssl rand -hex 32`; changing it invalidates every token                                                                    |
+| CI secret on `wonbyte/ore` | `CI_SECRETS_KEY`        | another `openssl rand -hex 32`; changing it makes every stored CI secret unreadable                                                        |
+| CI secret on `wonbyte/ore` | `R2_ACCESS_KEY_ID`      | an R2 API token's access key id, Object Read & Write on the bucket `ore-ci-production` only                                                |
+| CI secret on `wonbyte/ore` | `R2_SECRET_ACCESS_KEY`  | the same token's secret access key                                                                                                         |
+| CI secret on `wonbyte/ore` | `OAUTH_CLIENT_ID`       | optional: a GitHub OAuth app's client id (callback URL `https://git.wonbyte.dev/login/oauth/callback`); turns on signing in with GitHub    |
+| CI secret on `wonbyte/ore` | `OAUTH_CLIENT_SECRET`   | optional: that app's client secret; set both or neither                                                                                    |
 
 Before the first deploy, create the queues once (the consumer
 configuration in `wrangler.jsonc` needs them to exist):
@@ -358,7 +358,7 @@ admins: on this repository, `main` must allow admins alone.
 It is set up once; production already is. With `ORE_TOKEN` holding an
 admin-scoped personal access token:
 
-1. Import the repository (it lands under the token's owner, here `greg`):
+1. Import the repository (it lands under the token's owner, here `wonbyte`):
 
    ```sh
    curl -X POST https://git.wonbyte.dev/api/repos/import -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' -d '{"name":"ore","source":{"url":"https://github.com/wonbyte/ore.git"},"visibility":"public"}'
@@ -367,7 +367,7 @@ admin-scoped personal access token:
 2. Restrict `main` to admins, which also lets its runs receive secrets:
 
    ```sh
-   curl -X PUT https://git.wonbyte.dev/api/repos/greg/ore/branch-rules -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' -d '{"rules":[{"pattern":"main","requiredRole":"admin"}]}'
+   curl -X PUT https://git.wonbyte.dev/api/repos/wonbyte/ore/branch-rules -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' -d '{"rules":[{"pattern":"main","requiredRole":"admin"}]}'
    ```
 
 3. Set the deploy step's ten secrets ("One-time setup"): `CLOUDFLARE_API_TOKEN`,
@@ -385,13 +385,13 @@ admin-scoped personal access token:
    a command line:
 
    ```sh
-   node -e 'process.stdout.write(JSON.stringify({ value: process.env.VALUE }))' | curl -X PUT https://git.wonbyte.dev/api/repos/greg/ore/ci/secrets/CLOUDFLARE_API_TOKEN -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' --data-binary @-
+   node -e 'process.stdout.write(JSON.stringify({ value: process.env.VALUE }))' | curl -X PUT https://git.wonbyte.dev/api/repos/wonbyte/ore/ci/secrets/CLOUDFLARE_API_TOKEN -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' --data-binary @-
    ```
 
 4. Add ore as a remote and push `main` to it once:
 
    ```sh
-   git remote add ore https://git.wonbyte.dev/greg/ore.git
+   git remote add ore https://git.wonbyte.dev/wonbyte/ore.git
    ```
 
    ```sh
@@ -408,7 +408,7 @@ To keep GitHub as a copy, set the push mirror (docs/how-it-works.md,
 ### The demo repositories
 
 ember and stratadb are public on ore beside ore itself
-(`git.wonbyte.dev/greg/ember`, `/greg/stratadb`), so anyone can browse
+(`git.wonbyte.dev/wonbyte/ember`, `/wonbyte/stratadb`), so anyone can browse
 them there without an account. GitHub stays where their commits land,
 and each follows it with a pull mirror (docs/how-it-works.md, "Pull
 mirrors"): each hour ore pulls GitHub's branches and tags into it, never
@@ -418,10 +418,10 @@ issues and pull requests (`POST /api/repos/:owner/:name/import/github`),
 then set its pull mirror with `issues`:
 
 ```sh
-curl -X PUT https://git.wonbyte.dev/api/repos/greg/ember/pull-mirror -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' -d '{"url":"https://github.com/wonbyte/ember.git","issues":true}'
+curl -X PUT https://git.wonbyte.dev/api/repos/wonbyte/ember/pull-mirror -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' -d '{"url":"https://github.com/wonbyte/ember.git","issues":true}'
 ```
 
-To sync now, `POST /api/repos/greg/ember/pull-mirror/sync`.
+To sync now, `POST /api/repos/wonbyte/ember/pull-mirror/sync`.
 
 The front page offers all three to visitors under "Look around": the
 production `FEATURED_REPOS` variable in `wrangler.jsonc` names them, and

@@ -226,7 +226,7 @@
         // /api/featured): ore itself and the two it is built on, kept in
         // step with GitHub by the "demo repositories" and "ore on ore"
         // workflows.
-        "FEATURED_REPOS": "greg/ore greg/ember greg/stratadb",
+        "FEATURED_REPOS": "wonbyte/ore wonbyte/ember wonbyte/stratadb",
         // Static sites (src/sites/host.ts) are off: "SITES_DOMAIN":
         // "wonbyte.dev" turns them on, with the wildcard DNS record
         // (docs/runbook.md, "Static sites"). Held back while sites would
