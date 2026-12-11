@@ -1014,7 +1014,10 @@ Auto-merge ends when the pull request closes or merges (reopening does
 not bring it back), when its base changes, when new commits reach its
 head (whoever pushed them; ask again for the new head), when a writer
 turns it off (`DELETE`, or "Turn off"), when the writer who asked can no
-longer write or has revoked all their tokens since, and when a merge
+longer write or has revoked all their tokens since, when the token that
+asked is deleted or expires (for a passkey or GitHub session: when the
+session ends, or loses its write scope because the passkey is removed,
+GitHub is unlinked or the token behind it is gone), and when a merge
 fails for a reason waiting will not fix (a first attempt that ends it
 answers with that reason).
 Turning it on or off is an `auto_merge_enabled` or `auto_merge_disabled`

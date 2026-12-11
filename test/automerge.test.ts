@@ -15,6 +15,7 @@ import { artifactsRepoName } from "../src/catalog/model";
 import { StrataClient } from "../src/catalog/stratadb";
 import { requestLogger } from "../src/log";
 import {
+  BASE,
   basic,
   call,
   createRepo,
@@ -24,6 +25,8 @@ import {
 } from "./helpers/api";
 import { simpleCommit } from "./helpers/git-objects";
 import { pushBody, ZERO } from "./helpers/push";
+import { parsePat } from "../src/auth/pat";
+import { createSession } from "../src/auth/session";
 
 const catalog = new Catalog(new StrataClient(env.STRATADB, env.STRATADB_TOKEN));
 
@@ -423,6 +426,79 @@ describe("auto-merge", () => {
     pull = await view(third.owner, third.repo, third.number);
     expect(pull.state).toBe("open");
     expect(pull.autoMerge).toBeUndefined();
+  });
+
+  it("ends when the GitHub session that asked signs out or loses write", async () => {
+    // A GitHub session writes through forms while the token that made
+    // the link lives; auto-merge asked through it lasts as long.
+    const turnOn = async (user: TestUser, repo: string, number: number) => {
+      const githubId = `gh-${user.login}`;
+      expect(
+        await catalog.linkGithub(user.login, {
+          id: githubId,
+          login: user.login,
+          linkedAt: new Date(Date.now() - 1000).toISOString(),
+          patId: parsePat(user.token)!.id,
+        }),
+      ).toBe(true);
+      const value = await createSession(catalog, env.PAT_PEPPER, user.login, {
+        githubId,
+      });
+      const cookie = `ore_session=${value}`;
+      const { csrf } = (await (
+        await call("GET", "/api/session", { headers: { cookie } })
+      ).json()) as { csrf: string };
+      const posted = await call("POST", `/${repo}/pulls/${number}/auto-merge`, {
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          origin: BASE,
+          cookie,
+        },
+        rawBody: new URLSearchParams({ csrf, method: "merge" }).toString(),
+      });
+      expect(posted.status).toBe(303);
+      expect((await view(user, repo, number)).autoMerge?.by).toBe(user.login);
+      return value.split(".")[0]!;
+    };
+
+    // Signed out: the session is gone.
+    const first = await fixture();
+    const sessionId = await turnOn(first.reviewer, first.repo, first.number);
+    await catalog.deleteSession((await catalog.getSession(sessionId))!);
+    await approve(first.owner, first.repo, first.number);
+    await sweep();
+    let pull = await view(first.owner, first.repo, first.number);
+    expect(pull.state).toBe("open");
+    expect(pull.autoMerge).toBeUndefined();
+
+    // The token behind its write scope deleted: the session reads only.
+    const second = await fixture();
+    await turnOn(second.reviewer, second.repo, second.number);
+    expect(
+      (
+        await call(
+          "DELETE",
+          `/api/user/tokens/${parsePat(second.reviewer.token)!.id}`,
+          {
+            token: second.reviewer.token,
+          },
+        )
+      ).status,
+    ).toBe(204);
+    await approve(second.owner, second.repo, second.number);
+    await sweep();
+    pull = await view(second.owner, second.repo, second.number);
+    expect(pull.state).toBe("open");
+    expect(pull.autoMerge).toBeUndefined();
+
+    // While the session stands, it merges.
+    const third = await fixture();
+    await turnOn(third.reviewer, third.repo, third.number);
+    await approve(third.owner, third.repo, third.number);
+    await sweep();
+    expect((await view(third.owner, third.repo, third.number)).state).toBe(
+      "merged",
+    );
   });
 
   it("rotates the entries tried behind the rest", async () => {

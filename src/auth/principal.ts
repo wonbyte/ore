@@ -109,6 +109,40 @@ async function anySessionPrincipal(
   const session = await findSession(catalog, pepper, value, now);
   // A pending session waits for its second factor: it lets nothing in.
   if (session === null || session.pending === true) return null;
+  const standing = await sessionStanding(catalog, session, now);
+  if (standing !== null)
+    return {
+      user: standing.user,
+      pat: standInPat(
+        session,
+        standing.scope,
+        session.passkeyId !== undefined ? "Passkey sign-in" : "GitHub sign-in",
+      ),
+    };
+  if (session.passkeyId !== undefined || session.githubId !== undefined)
+    return null;
+  if (session.patId === undefined) return null;
+  const pat = await catalog.getPat(session.patId);
+  if (pat === null || pat.login !== session.login || isExpired(pat, now))
+    return null;
+  const user = await catalog.getUser(pat.login);
+  if (user === null || isRevokedBy(pat, user.tokensValidFrom)) return null;
+  return { user, pat };
+}
+
+// What a passkey or GitHub session (one with a stand-in token) stands
+// for now: its user, and write scope while the token that made the link
+// or added the passkey lives, else read. Null when it no longer lets
+// anything in (the passkey removed, the GitHub account unlinked or linked
+// again since), or for a session of another kind. Asked again by what
+// acts later on the strength of such a session (auto-merge), so ending
+// the session's grant ends that too.
+export async function sessionStanding(
+  catalog: Catalog,
+  session: SessionRecord,
+  now: Date,
+): Promise<{ user: UserRecord; scope: "read" | "write" } | null> {
+  if (session.pending === true) return null;
   if (session.passkeyId !== undefined) {
     const user = await catalog.getUser(session.login);
     if (user === null) return null;
@@ -120,10 +154,7 @@ async function anySessionPrincipal(
     if (Date.parse(session.createdAt) < Date.parse(passkey.createdAt))
       return null;
     const writes = await tokenLives(catalog, passkey.patId, user, now);
-    return {
-      user,
-      pat: standInPat(session, writes ? "write" : "read", "Passkey sign-in"),
-    };
+    return { user, scope: writes ? "write" : "read" };
   }
   if (session.githubId !== undefined) {
     const linked = await catalog.userForGithub(session.githubId);
@@ -139,18 +170,9 @@ async function anySessionPrincipal(
     const writes =
       linked.link.patId !== undefined &&
       (await tokenLives(catalog, linked.link.patId, user, now));
-    return {
-      user,
-      pat: standInPat(session, writes ? "write" : "read", "GitHub sign-in"),
-    };
+    return { user, scope: writes ? "write" : "read" };
   }
-  if (session.patId === undefined) return null;
-  const pat = await catalog.getPat(session.patId);
-  if (pat === null || pat.login !== session.login || isExpired(pat, now))
-    return null;
-  const user = await catalog.getUser(pat.login);
-  if (user === null || isRevokedBy(pat, user.tokensValidFrom)) return null;
-  return { user, pat };
+  return null;
 }
 
 // Whether one of the user's tokens is live: theirs, unexpired, unrevoked.

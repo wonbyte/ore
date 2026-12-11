@@ -620,10 +620,14 @@ export interface AutoMerge {
   // The asking token: its lineage (a revoke-all ends auto-merge exactly
   // when it ends the token, even for a request that raced it) and, for a
   // stored token, its id, so that deleting or expiring it ends auto-merge
-  // too; a session's stand-in gives its end instead.
+  // too; a session's stand-in gives its end and the session's id instead,
+  // so signing out, removing the passkey, unlinking GitHub or losing the
+  // token behind the session's write scope ends auto-merge too
+  // (sessionStanding, src/auth/principal.ts).
   readonly lineageAt?: string;
   readonly patId?: string;
   readonly expiresAt?: string;
+  readonly sessionId?: string;
   readonly deleteHeadBranch?: true;
   // On a branch with a merge queue (src/api/queue.ts): when it joined the
   // line, once nothing blocked it, and, first in line, the merge commit
