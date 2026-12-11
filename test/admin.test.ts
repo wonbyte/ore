@@ -13,8 +13,10 @@ const catalog = new Catalog(strata);
 
 const FORM = "application/x-www-form-urlencoded";
 
-async function allUsers(admin: TestUser): Promise<{ login: string }[]> {
-  const out: { login: string }[] = [];
+async function allUsers(
+  admin: TestUser,
+): Promise<{ id: string; login: string }[]> {
+  const out: { id: string; login: string }[] = [];
   let after: string | null = null;
   do {
     const response = await call(
@@ -24,7 +26,7 @@ async function allUsers(admin: TestUser): Promise<{ login: string }[]> {
     );
     expect(response.status).toBe(200);
     const page = (await response.json()) as {
-      users: { login: string }[];
+      users: { id: string; login: string }[];
       next: string | null;
     };
     out.push(...page.users);
@@ -67,10 +69,11 @@ describe("administration", () => {
   it("lists every user made", async () => {
     const admin = await createUser(true);
     const made = await createUser();
-    const logins = (await allUsers(admin)).map((user) => user.login);
-    expect(logins).toContain(made.login);
-    expect(logins).toContain(admin.login);
-    expect([...logins].sort()).toEqual(logins);
+    const ids = (await allUsers(admin)).map((user) => user.id);
+    expect(ids).toContain(made.login);
+    expect(ids).toContain(admin.login);
+    // In order of the accounts' ids (logins), which renames keep.
+    expect([...ids].sort()).toEqual(ids);
   });
 
   it("lists an account from before the directory on its next request", async () => {

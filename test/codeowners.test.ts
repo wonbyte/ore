@@ -224,6 +224,7 @@ describe("codeOwnerGaps", () => {
   const catalog = {
     getMembers: async (name: string) =>
       name === "org" ? { dave: "member" } : {},
+    findUser: async () => null,
   } as unknown as Catalog;
   const found = {
     kind: "found" as const,
