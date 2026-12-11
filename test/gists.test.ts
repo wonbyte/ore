@@ -11,6 +11,7 @@ import {
 import { clipJson, GIST_ENTRY_TEXT_BYTES } from "../src/catalog/catalog";
 import { byteLength } from "../src/catalog/stratadb";
 import { isHttpError } from "../src/errors";
+import { draftKey } from "../src/ui/pages/Gists";
 import { BASE, call, createUser, type TestUser } from "./helpers/api";
 
 const FORM = "application/x-www-form-urlencoded";
@@ -120,6 +121,16 @@ describe("gist files", () => {
     expect(parseFiles([{ name: " a.txt ", content: "one\r\ntwo" }])).toEqual([
       { name: "a.txt", content: "one\ntwo" },
     ]);
+  });
+});
+
+describe("gist editor drafts", () => {
+  it("are kept per account", () => {
+    // Another account signed in later in the same tab is not offered
+    // the first one's unsaved gist.
+    expect(draftKey("alice", null)).not.toBe(draftKey("bob", null));
+    expect(draftKey("alice", "abc")).not.toBe(draftKey("bob", "abc"));
+    expect(draftKey("alice", null)).not.toBe(draftKey("alice", "abc"));
   });
 });
 

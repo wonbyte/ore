@@ -302,7 +302,9 @@ an organisation's audit log.
   unrevoked; it then runs the API's own handler as that session's user,
   under the token's scope. So another site cannot make a signed-in
   browser change anything. A stale cookie reads
-  as signed out. `POST /logout` ends the session; signing in over a live
+  as signed out. `POST /logout` ends the session and, with
+  `Clear-Site-Data: "storage"`, has the browser forget the editors'
+  unsaved drafts kept in its session storage; signing in over a live
   session ends that one; a user keeps at most 20 sessions (the oldest
   ends) and expired ones are pruned at each sign-in.
 - The web UI can also sign in with GitHub, when the server has a GitHub
@@ -1406,7 +1408,8 @@ served as plain text that a browser never runs.
 
 Every save is a new version and names the version it was made from: a
 save from an older one is refused (409), and the editor comes back with
-the files that were typed (kept in the tab until the gist is shown saved).
+the files that were typed (kept in the tab, for the account that typed
+them, until the gist is shown saved or the account signs out).
 The files of the last 10 versions are kept and can be read back from the
 gist's revisions. A gist holds at most 10 files and 40 KiB of text (less
 when it is mostly quotes, backslashes or control characters), and a user

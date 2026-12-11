@@ -68,9 +68,11 @@ function secretBadge<Msg>(h: Html.H<Msg>, visible: boolean) {
         .children("Secret");
 }
 
-// The key under which the editor keeps what was typed.
-function draftKey(id: string | null): string {
-  return `ore-gist-draft:${id ?? "new"}`;
+// The key under which the editor keeps what was typed: the signed-in
+// account's own, so that another account signed in later in the same tab
+// is not offered it (signing out also clears the tab's storage).
+export function draftKey(login: string, id: string | null): string {
+  return `ore-gist-draft:${login}:${id ?? "new"}`;
 }
 
 const ClearGistDrafts = Mount.make(
@@ -452,7 +454,10 @@ export const GistPage = Html.component({
                     .children()
                     .onMount(
                       ClearGistDrafts({
-                        keys: [draftKey(null), draftKey(gist.id)],
+                        keys: [
+                          draftKey(session.login, null),
+                          draftKey(session.login, gist.id),
+                        ],
                       }).pipe(Mount.map(() => Component.noop)),
                     )
                 : null,
@@ -828,9 +833,10 @@ export const GistEditPage = Html.component({
           h.input
             .attrs({ type: "hidden", "aria-hidden": "true" })
             .onMount(
-              GistDraft({ key: draftKey(gist?.id ?? null), restore }).pipe(
-                Mount.map(() => Component.noop),
-              ),
+              GistDraft({
+                key: draftKey(session.login, gist?.id ?? null),
+                restore,
+              }).pipe(Mount.map(() => Component.noop)),
             )
             .on("input", ({ value }) => {
               const restored = slotsFrom(value);
