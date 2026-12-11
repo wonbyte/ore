@@ -133,6 +133,23 @@ ore was built in numbered steps; each row is one shipped piece.
 | 6da  | Batched merge queue: up to 10 pull requests tested in one CI run, failures found by halving the batch             | done  |
 | 6db  | Scheduled steps: a step's own cron schedule runs it with its needs and secrets                                    | done  |
 
+## Next: first class for agents
+
+Planned, in this order: 7a and 7b first, so an agent lands work with a
+narrow token and a human approval instead of an admin's.
+
+| Step | Scope                                                                                                        | State   |
+| ---- | ------------------------------------------------------------------------------------------------------------ | ------- |
+| 7a   | Agents queue their own pull requests: a branch rule lets writers queue, and a human approval is the gate     | planned |
+| 7b   | Fine-grained tokens: chosen repositories, chosen actions, a short expiry; agents get only those              | planned |
+| 7c   | An API for every setting: webhooks, branch rules, release files and mirrors writable as JSON, not only forms | planned |
+| 7d   | One machine-readable API description (OpenAPI), JSON errors with stable codes, idempotency keys on POSTs     | planned |
+| 7e   | Waiting without polling: a live stream (SSE) or long poll on the event feed                                  | planned |
+| 7f   | ore as a remote MCP server: browse and search code, open pull requests, read CI, post review findings        | planned |
+| 7g   | CI for agents fixing failures: step logs and failed cases by API, a command to run a failed step locally     | planned |
+| 7h   | Provenance and limits per agent: owner and session on its work, its own quotas, a page of what it did        | planned |
+| 7i   | Docs for agents: `llms.txt`, and an `AGENTS.md` convention for how to build, check and land a change         | planned |
+
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; the CI
 runner image does not include it.
