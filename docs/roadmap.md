@@ -131,6 +131,7 @@ ore was built in numbered steps; each row is one shipped piece.
 | 6cz  | Releases from tags: a passed tag run's release steps attach their outputs                                         | done  |
 | 6ck  | Static sites: a public repository's branch folder served at `<owner>.wonbyte.dev/<repo>/`                         | done  |
 | 6da  | Batched merge queue: up to 10 pull requests tested in one CI run, failures found by halving the batch             | done  |
+| 6db  | Scheduled steps: a step's own cron schedule runs it with its needs and secrets                                    | done  |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; the CI

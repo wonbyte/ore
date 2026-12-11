@@ -10,7 +10,7 @@ import {
   MAX_CI_SCHEDULED_REPOS_PER_OWNER,
 } from "../src/catalog/model";
 import { StrataClient } from "../src/catalog/stratadb";
-import { parseCiConfig } from "../src/ci/config";
+import { parseCiConfig, scheduledSteps, stepsFor } from "../src/ci/config";
 import type { CiStartRequest } from "../src/ci/contract";
 import { CronError, cronMatches, parseCron } from "../src/ci/cron";
 import { runCiSchedules, scheduleKey } from "../src/ci/schedule";
@@ -118,6 +118,128 @@ describe("cron schedules", () => {
       const parsed = parseCiConfig(JSON.stringify({ on: { schedule }, steps }));
       expect(parsed.ok, JSON.stringify(schedule)).toBe(false);
     }
+  });
+});
+
+describe("scheduled steps", () => {
+  const PIPE = {
+    on: { branches: ["main"], schedule: ["17 3 * * *"] },
+    steps: [
+      { name: "install", run: "npm ci" },
+      { name: "check", run: "npm test", needs: ["install"] },
+      {
+        name: "deploy",
+        run: "./deploy",
+        on: { branches: ["main"] },
+        secrets: ["TOKEN"],
+        needs: ["check"],
+      },
+      {
+        name: "latency",
+        run: "./latency",
+        on: { schedule: ["41 * * * *"] },
+        secrets: ["TOKEN"],
+        needs: ["install"],
+      },
+      {
+        name: "drill",
+        run: "./drill",
+        on: { schedule: ["17 3 * * *"] },
+        secrets: ["ADMIN"],
+      },
+    ],
+  };
+  const parse = (value: unknown) => {
+    const parsed = parseCiConfig(JSON.stringify(value));
+    if (!parsed.ok) throw new Error(parsed.error);
+    return parsed.config;
+  };
+  const names = (steps: { name: string }[]) => steps.map((step) => step.name);
+  const main = "refs/heads/main";
+
+  it("join the pipeline's schedules and never run for a push", () => {
+    const config = parse(PIPE);
+    expect(config.schedule).toEqual(["17 3 * * *", "41 * * * *"]);
+    expect(config.pipelineSchedule).toEqual(["17 3 * * *"]);
+    expect(names(stepsFor(config, main))).toEqual([
+      "install",
+      "check",
+      "deploy",
+    ]);
+  });
+
+  it("run on their schedule with what they need, secrets and all", () => {
+    const config = parse(PIPE);
+    const hourly = scheduledSteps(config, main, "41  * * * *");
+    expect(names(hourly)).toEqual(["install", "latency"]);
+    expect(hourly[1]).toMatchObject({ secrets: ["TOKEN"], needs: ["install"] });
+    expect(hourly[1]).not.toHaveProperty("schedule");
+    // A schedule of the pipeline and a step runs both, the pipeline's
+    // without the steps that hold secrets.
+    expect(names(scheduledSteps(config, main, "17 3 * * *"))).toEqual([
+      "install",
+      "check",
+      "drill",
+    ]);
+    expect(scheduledSteps(config, main, "0 0 * * *")).toEqual([]);
+  });
+
+  it("refuse what would mean nothing", () => {
+    const step = (on: unknown, extra: object = {}) => ({
+      steps: [{ name: "x", run: "true", on, ...extra }],
+    });
+    for (const bad of [
+      step({ schedule: ["41 * * * *"], branches: ["main"] }),
+      step({ schedule: [] }),
+      step({ schedule: ["* * * * *"] }),
+      step({ schedule: ["41 * * * *"] }, { release: true, outputs: ["a"] }),
+      {
+        on: { schedule: ["1 * * * *", "2 * * * *", "3 * * * *"] },
+        steps: [
+          { name: "a", run: "true", on: { schedule: ["4 * * * *"] } },
+          {
+            name: "b",
+            run: "true",
+            on: { schedule: ["5 * * * *", "6 * * * *"] },
+          },
+        ],
+      },
+    ])
+      expect(parseCiConfig(JSON.stringify(bad)).ok, JSON.stringify(bad)).toBe(
+        false,
+      );
+    // Steps of different schedules never run together, nor with the
+    // push's steps: each run's plan is checked on its own.
+    expect(
+      parseCiConfig(
+        JSON.stringify({
+          steps: [
+            { name: "install", run: "true" },
+            { name: "a", run: "true", needs: ["install"] },
+            { name: "b", run: "true", needs: ["install"] },
+            {
+              name: "c",
+              run: "true",
+              needs: ["install"],
+              on: { schedule: ["4 * * * *"] },
+            },
+            {
+              name: "d",
+              run: "true",
+              needs: ["install"],
+              on: { schedule: ["5 * * * *"] },
+            },
+          ],
+        }),
+      ).ok,
+    ).toBe(true);
+    // The same schedule in the pipeline and a step counts once.
+    expect(
+      parse({
+        on: { schedule: ["1 * * * *"] },
+        steps: [{ name: "a", run: "true", on: { schedule: ["1 * * * *"] } }],
+      }).schedule,
+    ).toEqual(["1 * * * *"]);
   });
 });
 
@@ -264,6 +386,56 @@ describe("scheduled runs", () => {
     await waitFor(async () =>
       (await entryFor(name)) === undefined ? true : undefined,
     );
+  });
+
+  it("run a scheduled step with its secrets on an admin-only branch", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    await call("PUT", `/api/repos/${owner.login}/${name}/branch-rules`, {
+      token: owner.token,
+      body: { rules: [{ pattern: "main", requiredRole: "admin" }] },
+    });
+    await call("PUT", `/api/repos/${owner.login}/${name}/ci/secrets/TOKEN`, {
+      token: owner.token,
+      body: { value: "hourly-s3cret" },
+    });
+    const pipeline = JSON.stringify({
+      on: { branches: ["main"] },
+      steps: [
+        { name: "test", run: "npm test" },
+        {
+          name: "watch",
+          run: "./watch",
+          on: { schedule: ["41 * * * *"] },
+          secrets: ["TOKEN"],
+        },
+      ],
+    });
+    const first = await commitWith(pipeline, "watch");
+    await push(owner, name, ZERO, first);
+    const entry = await waitFor(() => entryFor(name));
+    expect(entry?.crons).toEqual(["41 * * * *"]);
+    // The push ran the test alone.
+    const pushed = await waitFor(async () =>
+      (await started()).find((s) => s.name === name && s.key === undefined),
+    );
+    expect(pushed.steps.map((step) => step.name)).toEqual(["test"]);
+
+    await runCiSchedules(env, catalog, logger, at("2026-12-08T05:41:00Z"));
+    const scheduled = (await started()).filter(
+      (s) => s.name === name && s.key?.startsWith("schedule:"),
+    );
+    expect(scheduled).toHaveLength(1);
+    expect(scheduled[0]!.steps.map((step) => step.name)).toEqual(["watch"]);
+    expect(scheduled[0]!.secrets).toBeDefined();
+    const runs = (await (
+      await call("GET", `/api/repos/${owner.login}/${name}/ci/runs`, {
+        token: owner.token,
+      })
+    ).json()) as { runs: { trigger: string; schedule?: string }[] };
+    expect(runs.runs.find((run) => run.trigger === "schedule")).toMatchObject({
+      schedule: "41 * * * *",
+    });
   });
 
   it("run nothing for a schedule the pipeline no longer lists", async () => {

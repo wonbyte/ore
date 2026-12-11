@@ -2031,10 +2031,35 @@ branch's head runs with trigger `schedule`, whether or not that commit
 ran before, so a nightly build of an unchanged branch still runs (the
 run's identity includes a hash of the schedule and the minute). Like a
 merge queue's run it leaves out the steps that name secrets or hold
-source-control credentials: a schedule tests, and never deploys or
-publishes on its own. Nor does it change the commit's `ore/ci` check or
-the status a branch shows: those stay the push's. Its result is in the
-repository's run history.
+source-control credentials: a pipeline's schedule tests, and never
+deploys or publishes on its own. Nor does it change the commit's `ore/ci`
+check or the status a branch shows: those stay the push's. Its result is
+in the repository's run history.
+
+A step may have a schedule of its own instead, for work that needs
+credentials but no push, such as an hourly health check or a monthly
+restore drill:
+
+```json
+{
+  "name": "latency",
+  "run": "node scripts/latency-check.mjs",
+  "on": { "schedule": ["41 * * * *"] },
+  "secrets": ["ANALYTICS_API_TOKEN"],
+  "needs": ["install"]
+}
+```
+
+Such a step never runs for a push. When its schedule fires, the run holds
+that step and every step it needs, directly or through others, and those
+keep their secrets: the run is of the default branch's head, which a push
+to that branch runs with secrets too, and the usual rule still decides
+whether the branch's runs receive them (secrets go only to refs a rule
+restricts to admins). A step's schedule may not also name branches or
+tags, and a release step has none. The pipeline's schedules and its
+steps' together are at most five; one written in both places runs both
+sets of steps in one run. Every schedule due in a minute starts its own
+run, and the run records its schedule, so a re-run runs the same steps.
 
 The schedules that count are those of the pipeline on the default
 branch, recorded when that branch is pushed (src/ci/schedule.ts): a

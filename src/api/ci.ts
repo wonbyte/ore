@@ -339,7 +339,10 @@ export const rerun: ApiHandler = async (context) => {
         sha: record.sha,
         ref: record.ref,
         by: principal?.user.login ?? "",
-        trigger: "api",
+        // A scheduled run runs what its schedule names again.
+        ...(record.trigger === "schedule" && record.schedule !== undefined
+          ? { trigger: "schedule" as const, schedule: record.schedule }
+          : { trigger: "api" as const }),
         key: `rerun:${Date.now().toString(36)}`,
         ...(record.inputs !== undefined ? { inputs: record.inputs } : {}),
         byAdmin: role === "admin",

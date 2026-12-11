@@ -444,6 +444,9 @@ export interface CiRunRecord {
   // A run started by hand with inputs other than the defaults: all of the
   // run's inputs (src/ci/inputs.ts).
   readonly inputs?: Readonly<Record<string, string>>;
+  // A scheduled run's schedule, which says what it ran (scheduledSteps);
+  // a re-run runs the same.
+  readonly schedule?: string;
   // A run held for a deployment's approval (src/ci/environments.ts): the
   // id of its deployments' group. Replaced by the started run, or by an
   // error when a reviewer rejects it.

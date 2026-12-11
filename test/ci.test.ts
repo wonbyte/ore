@@ -147,6 +147,7 @@ describe("the pipeline file", () => {
         branches: ["main", "release/*"],
         tags: ["v1.0", "stable/*"],
         schedule: [],
+        pipelineSchedule: [],
         inputs: [],
         steps: [
           {

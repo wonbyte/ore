@@ -25,6 +25,7 @@ import {
   MAX_CI_CONFIG_BYTES,
   parseCiConfig,
   queueSteps,
+  scheduledSteps,
   stepsFor,
 } from "./config";
 import {
@@ -163,6 +164,9 @@ export async function startRun(
     ref: run.ref,
     sha: run.sha,
     trigger: run.trigger,
+    ...(run.trigger === "schedule" && run.schedule !== undefined
+      ? { schedule: run.schedule }
+      : {}),
   };
   const parsed = tooLarge
     ? ({
@@ -196,15 +200,18 @@ export async function startRun(
     return { kind: "filtered" };
   // Steps with their own "on" that excludes this ref are left out; a
   // pipeline with none left has nothing to run here. A merge queue's run
-  // and a scheduled one also leave out the steps that hold credentials.
+  // also leaves out the steps that hold credentials; a scheduled one runs
+  // what its schedule names (scheduledSteps).
   const forRef = stepsFor(parsed.config, run.ref);
   let steps =
-    run.trigger === "queue" ||
-    run.trigger === "schedule" ||
-    run.trigger === "preview" ||
-    run.trigger === "bisect"
-      ? queueSteps(forRef)
-      : forRef;
+    run.trigger === "schedule" && run.schedule !== undefined
+      ? scheduledSteps(parsed.config, run.ref, run.schedule)
+      : run.trigger === "queue" ||
+          run.trigger === "schedule" ||
+          run.trigger === "preview" ||
+          run.trigger === "bisect"
+        ? queueSteps(forRef)
+        : forRef;
   if (steps.length === 0) return { kind: "no_steps" };
   // A merge preview runs a head no rule vetted (a fork's, or a writer's
   // the branch's rules bar from it) as the base branch, whose cache scope
