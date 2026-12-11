@@ -1589,10 +1589,13 @@ digits (punctuation alone, such as `->`, is left to the scan):
   now (40 repositories a page), so a private repository's issues show
   only to its readers; a deleted repository's documents are removed when
   a search meets them.
-- `owner:` narrows to that owner's repositories (the first 120).
-- `offset` pages on (the `next` a page answers), up to 10,000; `before`
-  is refused with words, since it is the scan's cursor. `next` is null
-  when no more rows match.
+- `owner:` narrows to that owner's repositories the caller may read
+  (the first 120 of them).
+- `offset` pages on (the `next` a page answers, an opaque cursor sealed
+  to the query and the caller, since the rows it counts include ones the
+  caller may not read), up to 10,000 rows; `before` is refused with
+  words, since it is the scan's cursor. `next` is null when no more rows
+  the caller may read match.
 - If the index fails, the search is answered by the scan below.
 - Records written before the index existed are added by the operator:
   `POST /admin/search/reindex { owner, name, before? }` indexes 50
@@ -1612,6 +1615,8 @@ what it covered:
   issues and pull requests, those under a topic named by a word, and
   recently active public ones (signed out, only these last two). At
   most 120 records are read; `complete` is false when there were more.
+  With `owner:`, only the owner's repositories the caller may read
+  count toward the 120 (the rest are passed over).
 - Issues and pull requests within one repository match by title and
   text, 100 numbers per page, newest first, with `next` the cursor for
   older ones. Without `repo:`, a search covers the caller's Your work
