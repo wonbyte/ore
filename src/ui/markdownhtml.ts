@@ -274,9 +274,15 @@ function convertTags(text: string, state: State): string {
   );
 }
 
-// List items on lines of their own, with no blank line between them.
+// List items on lines of their own, with no blank line between them:
+// each marker, with the space before it, becomes one line break. Split
+// and trimmed by hand: `/\s*\u0001 /g` rescanned a long run of spaces
+// from each of its characters (quadratic work on any long run).
 function items(text: string): string {
-  return text.replace(/\s*\u0001 /g, "\n");
+  const parts = text.split("\u0001 ");
+  return parts
+    .map((part, index) => (index < parts.length - 1 ? part.trimEnd() : part))
+    .join("\n");
 }
 
 // Tags in a prose line, outside its inline code spans.

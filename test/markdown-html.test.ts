@@ -130,6 +130,17 @@ describe("htmlToMarkdown", () => {
       htmlToMarkdown('a<br/>b <img src="x.png"/> <img alt="y" src=y.png />'),
     ).toBe("a\\\nb ![](x.png) ![y](y.png)");
   });
+
+  it("reads a long run of spaces in prose in linear time", () => {
+    const line = `x${" ".repeat(100_000)}y`;
+    const started = Date.now();
+    expect(htmlToMarkdown(`<b>bold</b>\n${line}`)).toBe(`**bold**\n${line}`);
+    expect(Date.now() - started).toBeLessThan(1000);
+    // The space before an item still folds into its line break.
+    expect(htmlToMarkdown("<ul><li>one</li>  \n  <li>two</li></ul>")).toBe(
+      "- one\n- two",
+    );
+  });
 });
 
 describe("repoPath", () => {
