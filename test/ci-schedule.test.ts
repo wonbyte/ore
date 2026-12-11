@@ -420,6 +420,15 @@ describe("scheduled runs", () => {
       (await started()).find((s) => s.name === name && s.key === undefined),
     );
     expect(pushed.steps.map((step) => step.name)).toEqual(["test"]);
+    // Its run ends, leaving the owner's place in CI to the schedule.
+    const repo = (await catalog.getRepo(owner.login, name))!;
+    const pushRun = await waitFor(async () =>
+      (await catalog.listCiRuns(repo)).find((run) => run.id !== null),
+    );
+    await env.CI.fetch(`http://ci/__test/runs/${pushRun.id}`, {
+      method: "POST",
+      body: JSON.stringify({ status: "passed" }),
+    });
 
     await runCiSchedules(env, catalog, logger, at("2026-12-08T05:41:00Z"));
     const scheduled = (await started()).filter(

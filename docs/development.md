@@ -152,8 +152,12 @@ searches that read it (docs/how-it-works.md, "The code index"); its
 `fixed` model is the design as built and must hold, and each of its other
 models is the design without one of its safeguards and must fail on the
 invariant that safeguard keeps. A change to the sync or to how searches
-read the index changes the spec with it. `scripts/spock.sh check
-specs/codeindex.spock --model fixed` prints a shortest run to any
+read the index changes the spec with it. `specs/ciqueue.spock` models
+each user's share of CI and their CI queue (docs/how-it-works.md, "CI
+queue") the same way: `fixed` and `drains` must hold, the cap and no
+lost wakeup, and every queued run starting though callbacks are lost;
+its other models drop one safeguard each and must fail. `scripts/spock.sh
+check specs/codeindex.spock --model fixed` prints a shortest run to any
 violation.
 
 ## Deploying
@@ -446,6 +450,7 @@ images against the repository.
 | `src/index.ts`                                                         | Worker entry: git, then UI pages, then the API; queue handler  |
 | `src/ci/config.ts`                                                     | The `.ore/ci.json` format and its validation                   |
 | `src/ci/trigger.ts`, `client.ts`, `contract.ts`                        | Starting runs, the ore-ci client and the shared contract       |
+| `src/ci/active.ts`, `queue.ts`                                         | Each user's share of CI, and the queue of runs waiting for it  |
 | `src/ci/secrets.ts`, `sealed.ts`                                       | Which runs get secrets; AES-GCM sealing shared with ore-ci     |
 | `src/api/ci.ts`                                                        | The CI runs API                                                |
 | `ci/src/pipeline.ts`                                                   | ore-ci's Workflow: the steps, in order, in Sandbox containers  |

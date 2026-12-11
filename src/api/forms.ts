@@ -15,7 +15,12 @@
 
 import { safeEqual } from "../auth/compare";
 import { sessionAndOwner } from "../auth/principal";
-import { ownsName, RESERVED_OWNER_NAMES, TEAM_SLUG } from "../catalog/model";
+import {
+  CI_QUEUED_ID,
+  ownsName,
+  RESERVED_OWNER_NAMES,
+  TEAM_SLUG,
+} from "../catalog/model";
 import { csrfToken, readCookie } from "../auth/session";
 import { ARCHIVED_REASON, HttpError, isHttpError } from "../errors";
 import { json } from "../http";
@@ -853,11 +858,16 @@ export const rerunRun = formRoute({
 });
 
 // POST /<owner>/<name>/ci/<run>/cancel: stop a run that has not finished.
+// A run waiting in its user's CI queue has no page: back to the list.
+const cancelledPath = (params: RouteParams) =>
+  CI_QUEUED_ID.test(String(params["run"]))
+    ? ciPath(params)
+    : ciPath(params, params["run"]);
 export const cancelRun = formRoute({
   handler: ci.cancelRun,
   body: () => ({}),
-  back: (params) => ciPath(params, params["run"]),
-  done: (params) => ciPath(params, params["run"]),
+  back: cancelledPath,
+  done: cancelledPath,
   refusal: (status) => (status === 409 ? "run-finished" : ciRefusal(status)),
 });
 

@@ -14,6 +14,7 @@ import {
   call,
   createRepo,
   createUser,
+  finishRuns,
   waitFor,
   type TestUser,
 } from "./helpers/api";
@@ -165,6 +166,7 @@ describe("runs with inputs", () => {
     // The defaults set by hand: the run the commit already has.
     const same = await start({ ref: "main", inputs: { target: "staging" } });
     expect(same.status).toBe(200);
+    await finishRuns(owner.token, `${owner.login}/${name}`);
     // Other values: a run of its own, recording them.
     const prod = await start({
       ref: "main",
@@ -218,6 +220,7 @@ describe("runs with inputs", () => {
     const head = await commitWith(PIPELINE, "form");
     await pushMain(owner, name, head);
     await waitFor(async () => (await started(head.oid))[0]);
+    await finishRuns(owner.token, `${owner.login}/${name}`);
 
     const FORM = "application/x-www-form-urlencoded";
     const login = await call("POST", "/login", {
@@ -259,6 +262,7 @@ describe("runs with inputs", () => {
       INPUT_NOTE: "none",
     });
     // A text field cleared on purpose sends "".
+    await finishRuns(owner.token, `${owner.login}/${name}`);
     await post({
       "input.target": "staging",
       "default.target": "staging",

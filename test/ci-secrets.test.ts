@@ -604,7 +604,12 @@ describe("secrets in runs", () => {
       head.objects,
     );
     await deliver(owner.login, name);
-    await runsEventually(owner, owner.login, name, 1);
+    const [topic] = await runsEventually(owner, owner.login, name, 1);
+    // It ends, leaving the owner's place in CI to main's run.
+    await env.CI.fetch(`http://ci/__test/runs/${topic?.id}`, {
+      method: "POST",
+      body: JSON.stringify({ status: "passed" }),
+    });
     // main now points at the same commit: its run has the deploy step.
     await push(
       owner,

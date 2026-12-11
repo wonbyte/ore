@@ -17,12 +17,14 @@ import { StrataClient } from "../src/catalog/stratadb";
 import { reportRunFinished } from "../src/ci/callback";
 import { queueSteps } from "../src/ci/config";
 import type { CiStartRequest } from "../src/ci/contract";
+import { drainCiQueue } from "../src/ci/queue";
 import { requestLogger } from "../src/log";
 import {
   basic,
   call,
   createRepo,
   createUser,
+  finishRuns,
   waitFor,
   type TestUser,
 } from "./helpers/api";
@@ -106,6 +108,9 @@ async function push(
   const text = new TextDecoder().decode(await response.arrayBuffer());
   if (response.status !== 200 || !text.includes("unpack ok"))
     throw new Error(`push failed: ${response.status} ${text}`);
+  // The push's own runs end, so the queue's test has the owner's one place
+  // in CI.
+  await finishRuns(user.token, repo, "push");
   return made.oid;
 }
 
@@ -226,9 +231,13 @@ async function started(): Promise<CiStartRequest[]> {
   ).json()) as CiStartRequest[];
 }
 
-// The queue's run for `commit`, as the repository recorded it.
+// The queue's run for `commit`, as the repository recorded it. Runs of
+// main's pushes (the queue landing a commit starts one) end first, and the
+// owner's CI queue moves on, so the test has the owner's one place in CI.
 async function queueRun(f: Fixture, commit: string): Promise<string> {
   return waitFor(async () => {
+    await finishRuns(f.owner.token, f.repo, "push");
+    await drainCiQueue(env, catalog, requestLogger("test"), f.owner.login);
     const response = await call("GET", `/api/repos/${f.repo}/ci/runs`, {
       token: f.owner.token,
     });
@@ -275,8 +284,13 @@ async function sweep(): Promise<void> {
   await waitOnExecutionContext(ctx);
 }
 
+// The commit the queue tests for `number`, once its run has started.
 async function testing(f: Fixture, number: number): Promise<string> {
-  return waitFor(async () => (await view(f, number)).autoMerge?.queue?.commit);
+  const commit = await waitFor(
+    async () => (await view(f, number)).autoMerge?.queue?.commit,
+  );
+  await queueRun(f, commit);
+  return commit;
 }
 
 describe("the merge queue", () => {
@@ -441,7 +455,7 @@ describe("the merge queue", () => {
     const b = await open(f, "topic-b", "b.txt");
     await enqueue(f, a.number);
     await enqueue(f, b.number);
-    await testing(f, a.number);
+    const first = await testing(f, a.number);
     await push(
       f.author,
       f.repo,
@@ -458,6 +472,11 @@ describe("the merge queue", () => {
     await waitFor(async () =>
       (await view(f, a.number)).autoMerge === undefined ? true : undefined,
     );
+    // a's test runs on in ore-ci, holding the owner's place until it ends.
+    await env.CI.fetch(`http://ci/__test/runs/${await queueRun(f, first)}`, {
+      method: "POST",
+      body: JSON.stringify({ status: "passed" }),
+    });
     await testing(f, b.number);
   });
 
@@ -610,7 +629,7 @@ describe("the merge queue", () => {
 
 // The commit the queue tests once exactly `numbers` are under test.
 async function batchTested(f: Fixture, numbers: number[]): Promise<string> {
-  return waitFor(async () => {
+  const tested = await waitFor(async () => {
     const testing = (await queue(f)).entries.filter(
       (entry) => entry.state === "testing",
     );
@@ -618,6 +637,8 @@ async function batchTested(f: Fixture, numbers: number[]): Promise<string> {
       ? testing[0]!.tested
       : undefined;
   });
+  await queueRun(f, tested);
+  return tested;
 }
 
 async function merged(f: Fixture, number: number): Promise<Pull> {

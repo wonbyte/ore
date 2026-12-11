@@ -1970,6 +1970,54 @@ reports"), and
    does for any finished check) instead of leaving them to the next
    minute's sweep, which still catches a report that was lost.
 
+### CI queue
+
+ore-ci runs every tenant's runs in one small pool, so each user has a
+share of it: one run in ore-ci at once (`MAX_ACTIVE_CI_RUNS_PER_OWNER`),
+queued there or running. Every run ore starts counts, a pipeline's, a
+mirror's, a pull mirror's or a re-run's. A run that finds its user's
+place taken is not refused: it waits in the user's CI queue, shown in the
+run history as `queued` with a `queued` id and no run id yet, and starts
+on its own when the place comes free, oldest first. At most 20 wait
+(`MAX_QUEUED_CI_RUNS_PER_USER`); one more is recorded as not started,
+saying so. A writer cancels a queued run like any run (its `queued` id in
+place of the run id, or Cancel on the CI page); a push that supersedes
+it takes it out too. Either way it shows as `cancelled` and never reaches
+ore-ci. The same start twice (a redelivered push, a pull
+mirror's next hour while the last still waits) waits once.
+
+The share is a user's, not a repository owner's: a user's own
+repositories and every organisation they created share one place (an
+agent's runs are its owner's). An organisation with several admins is
+charged to its creator (`createdBy`), for good: making organisations
+gains no places, handing one over does not move its runs to another
+user, and no admin can charge someone else for it by making them admin
+and leaving. A creator who has left an organisation is still charged for
+it.
+
+When its turn comes a queued run is started again from what was asked
+for, as if asked for then: the pipeline at its commit, the environments'
+rules, the secrets and the mirror's settings are read afresh, so a run
+whose environment has since gained a reviewer waits for approval, and a
+mirror removed meanwhile copies nothing. Its record takes the queued
+one's place.
+
+The user's share and queue are one catalog value, changed under its
+version: two starts at once cannot both take the last place, and two
+drains cannot start the same queued run. What frees a place drains the
+queue at once: the run's end (ore-ci's callback), a cancel, or a start
+that ended without a run. Nothing is lost when one of those is: every
+start first marks its user, and each minute the scheduled handler drains
+every marked user's queue, asking ore-ci which of their runs have
+finished, so a run whose callback was lost, or that died, gives its place
+up within a minute, and one ore-ci never answers for after two days. The
+sweep removes a mark only once the user's queue is empty and the mark is
+older than any start takes, under the version it read. A start that
+stops half way holds its place for five minutes; its queued run is then
+started again, and ore-ci answers a second start of the same run with
+the first. `specs/ciqueue.spock` checks that the cap holds and that a
+queued run always starts, even when callbacks are lost.
+
 ### CI matrix
 
 ```json
@@ -2334,9 +2382,9 @@ are still an admin of the repository, and have not revoked their tokens
 records a mirror run that did not start, saying why, until a current
 admin sets the mirror again (the same `PUT`), which makes it theirs.
 
-Mirror and pull-mirror runs count toward the owner's limit of 8 CI runs
-queued or running at once, like any other run: one past it is recorded
-as not started, saying so.
+Mirror and pull-mirror runs take a place in their user's share of CI,
+like any other run, and wait in the user's CI queue when it has none
+free (see "CI queue" above).
 
 ## Pull mirrors
 

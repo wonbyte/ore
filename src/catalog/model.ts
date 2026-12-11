@@ -470,6 +470,13 @@ export interface CiRunRecord {
   // Started with sealed secrets: ore-ci would replay them as they were
   // then, so a re-run starts a new run, which seals them afresh.
   readonly sealed?: true;
+  // A run waiting in its user's CI queue (src/ci/queue.ts): the queued
+  // run's id. Replaced by the started run when its turn comes, or by an
+  // error when it cannot start then or is cancelled.
+  readonly queued?: string;
+  // Cancelled (by hand, or superseded) while it waited in that queue: it
+  // never reached ore-ci, and shows as cancelled with `error` saying why.
+  readonly cancelled?: true;
   readonly error?: string;
 }
 
@@ -729,19 +736,104 @@ export interface CiScheduleEntry {
 // reads them all, from one catalog value (64 KiB; an entry with five long
 // schedules takes about 250 bytes).
 export const MAX_CI_SCHEDULED_REPOS = 200;
-// The most CI runs one owner's repositories may have queued or running
-// at once: ore-ci runs every tenant's runs in one small pool, so one
-// owner's long pipelines would otherwise hold it all.
-export const MAX_ACTIVE_CI_RUNS_PER_OWNER = 8;
+// The most CI runs one user may have in ore-ci at once, queued there or
+// running, across their own repositories and the organisations they
+// created (src/ci/active.ts, chargedUser): ore-ci runs every tenant's
+// runs in one small pool, so one user's long pipelines would otherwise
+// hold it all. Runs past it wait in ore, in the user's CI queue.
+export const MAX_ACTIVE_CI_RUNS_PER_OWNER = 1;
+// The most runs one user's CI queue holds; one more is refused, and
+// recorded as not started.
+export const MAX_QUEUED_CI_RUNS_PER_USER = 20;
 
-// A run an owner's repository started; an entry older than the longest a
+// A run in ore-ci charged to a user; an entry older than the longest a
 // run can take (MAX_CI_STEPS steps of MAX_CI_TIMEOUT_MINUTES, waiting
-// aside) no longer counts.
+// aside) no longer counts. While ore asks ore-ci to start a run, its
+// place is held by an entry whose id is CI_SLOT_PREFIX and a token,
+// which counts for CI_START_CLAIM_MS only.
 export interface CiActiveEntry {
   readonly id: string;
   readonly at: number;
 }
 export const CI_ACTIVE_TTL_MS = 2 * 24 * 60 * 60 * 1000;
+export const CI_SLOT_PREFIX = "slot:";
+// How long a start may take before its place (a slot held, or a queued
+// run claimed) is taken for dead: a Worker that stopped half way frees
+// it, and the queued run is started again (ore-ci answers a second start
+// of the same run with the first).
+export const CI_START_CLAIM_MS = 5 * 60 * 1000;
+
+// A run waiting in a user's CI queue, oldest first. Its start, which may
+// be long (a mirror's deleted refs), is under its own key,
+// keys.userCiQueued. `claimed` is when a drain took it to start it: it
+// stays at the head, holding a place, until the start settles or the
+// claim runs out.
+export interface CiQueuedEntry {
+  readonly id: string;
+  readonly at: number;
+  readonly owner: string;
+  readonly name: string;
+  readonly generation: string;
+  readonly kind: CiQueuedStart["kind"];
+  // Two starts with the same one are one queued run (the same push
+  // delivered twice, a pull mirror's next hour).
+  readonly dedupe?: string;
+  // Not yet in its repository's run history: no drain takes it (nor one
+  // queued after it) until it is, or CI_START_CLAIM_MS have passed.
+  readonly pending?: true;
+  readonly claimed?: number;
+}
+
+// What starts a queued run again: everything is read afresh from it when
+// its turn comes (the pipeline at the commit, the environments' rules,
+// the secrets, the mirror's settings), as for any other start.
+export type CiQueuedStart =
+  | {
+      readonly kind: "run";
+      readonly request: {
+        readonly sha: string;
+        readonly ref: string;
+        readonly by: string;
+        readonly trigger: CiRunRecord["trigger"];
+        readonly schedule?: string;
+        readonly key?: string;
+        readonly inputs?: Readonly<Record<string, string>>;
+        readonly byAdmin?: boolean;
+        readonly approved?: string;
+      };
+    }
+  | {
+      readonly kind: "mirror";
+      readonly sha: string;
+      readonly ref: string;
+      readonly by: string;
+      readonly requestId: string;
+      readonly deleted: readonly {
+        readonly ref: string;
+        readonly before: string;
+      }[];
+    }
+  // A finished run started again from its first step, as it was
+  // (src/api/ci.ts, rerun).
+  | { readonly kind: "restart"; readonly id: string }
+  | {
+      readonly kind: "pull-mirror";
+      readonly key: string;
+      // Who it runs as: the admin who set it, or the one who asked for a
+      // sync.
+      readonly by: string;
+      readonly lineageAt?: string;
+    };
+
+// A user's share of ore-ci's pool: the runs in ore-ci and those waiting
+// for a place. One value, so a place is taken under its version.
+export interface CiPool {
+  readonly active: readonly CiActiveEntry[];
+  readonly queued: readonly CiQueuedEntry[];
+}
+
+// A queued run's id (CiRunRecord.queued): ore's own, never ore-ci's.
+export const CI_QUEUED_ID = /^q-[0-9a-f]{32}$/;
 
 // One owner's share of that list, so that one account cannot fill it.
 export const MAX_CI_SCHEDULED_REPOS_PER_OWNER = 10;
@@ -1788,8 +1880,13 @@ export interface BisectRecord {
   readonly hi: number;
   // Whether the bad commit's run failed.
   readonly confirmed?: boolean;
-  // The commit being tested and its run (null when it never got an id).
-  readonly probe?: { readonly sha: string; readonly run: string | null };
+  // The commit being tested and its run (null when it never got an id,
+  // or while it waits in its user's CI queue as `queued`).
+  readonly probe?: {
+    readonly sha: string;
+    readonly run: string | null;
+    readonly queued?: string;
+  };
   // Each tested commit's outcome, in the order tested.
   readonly tried: readonly {
     readonly sha: string;
@@ -2274,9 +2371,17 @@ export const keys = {
     `{ore:user:${login}}:starred:${generation}`,
   autoMerges: () => "{ore:auto-merge}:pending",
   ciSchedules: () => "{ore:ci-schedule}:repos",
-  // The CI runs an owner's repositories started that may still be queued
-  // or running: CiActiveEntry[].
+  // A user's share of ore-ci's pool (CiPool; before the CI queue, a
+  // CiActiveEntry[] per repository owner), and each queued run's start
+  // (CiQueuedStart), in the same slot so that both change in one commit.
   userCiActive: (login: string) => `{ore:user:${login}}:ci-active`,
+  userCiQueued: (login: string, id: string) =>
+    `{ore:user:${login}}:ci-queued:${id}`,
+  // A user whose CI queue may hold runs: the minute's sweep drains each
+  // (src/ci/queue.ts). Written ({ at }) before every start asks for a
+  // place, and removed only once old, under the version the sweep read.
+  ciQueueMark: (login: string) => `{ore:ci-queue}:user:${login}`,
+  ciQueueMarkPrefix: () => "{ore:ci-queue}:user:",
   githubImports: () => "{ore:github-import}:repos",
   pullMirrors: () => "{ore:pull-mirror}:repos",
   dependencyScans: () => "{ore:dependency-scan}:repos",

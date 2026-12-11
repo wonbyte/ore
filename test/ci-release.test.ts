@@ -168,6 +168,25 @@ describe("releases from tags", () => {
       env.REPO_OBJECT.getByName(artifactsRepoName(owner.login, name)),
     );
     const record = (await catalog.getRepo(owner.login, name))!;
+    // main's run goes first; the tag's waits in the owner's CI queue
+    // until it ends.
+    const mainRun = await waitFor(async () =>
+      (await catalog.listCiRuns(record)).find(
+        (run) => run.ref === "refs/heads/main" && run.id !== null,
+      ),
+    );
+    await env.CI.fetch(`http://ci/__test/runs/${mainRun.id}`, {
+      method: "POST",
+      body: JSON.stringify({ status: "passed" }),
+    });
+    await reportRunFinished(env, catalog, requestLogger("test"), {
+      id: mainRun.id!,
+      artifactsName: record.artifactsName,
+      owner: owner.login,
+      name,
+      sha: second.oid,
+      status: "passed",
+    });
     const tagRun = await waitFor(async () =>
       (await catalog.listCiRuns(record)).find(
         (run) => run.ref === "refs/tags/v1.0.0-rc.1" && run.id !== null,

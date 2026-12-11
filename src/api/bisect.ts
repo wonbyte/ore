@@ -148,6 +148,7 @@ async function replace(
       found.state !== seen.state ||
       found.probe?.sha !== seen.probe?.sha ||
       found.probe?.run !== seen.probe?.run ||
+      found.probe?.queued !== seen.probe?.queued ||
       found.lo !== seen.lo ||
       found.hi !== seen.hi
     )
@@ -189,7 +190,22 @@ async function nextState(
   repo: RepoRecord,
   bisect: BisectRecord,
 ): Promise<BisectRecord | null> {
-  const probe = bisect.probe;
+  let probe = bisect.probe;
+  // Its run waited in its user's CI queue: the record that took the
+  // queued one's place says what became of it (a run of the commit
+  // recorded before, when ore-ci answered with that one).
+  if (probe?.queued !== undefined) {
+    const queued = probe.queued;
+    const sha = probe.sha;
+    const records = await deps.catalog.listCiRuns(repo);
+    const record =
+      records.find((entry) => entry.queued === queued) ??
+      records.find((entry) => entry.sha === sha && entry.id !== null);
+    if (record === undefined)
+      return stopped(bisect, `the run of ${sha.slice(0, 7)} was lost`);
+    if (record.id === null && record.error === undefined) return null;
+    probe = { sha, run: record.id };
+  }
   if (probe !== undefined) {
     if (probe.run === null)
       return stopped(bisect, `the run of ${probe.sha} could not start`);
@@ -257,6 +273,13 @@ async function nextState(
     case "started":
     case "existing":
       return { ...bisect, probe: { sha, run: run.record.id } };
+    // Its user's CI has no place free: it starts on its own, and the
+    // bisect finds its run by the queued record.
+    case "queued":
+      return {
+        ...bisect,
+        probe: { sha, run: null, queued: run.record.queued ?? "" },
+      };
     case "failed":
       return null;
     case "invalid":

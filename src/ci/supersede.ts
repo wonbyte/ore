@@ -15,12 +15,17 @@
 // under the first branch. So a run whose commit is still the tip of any
 // branch is kept: another branch may be waiting on it.
 //
+// A superseded run still waiting in its user's CI queue (src/ci/queue.ts)
+// leaves it without starting, on the same terms. The places cancelled
+// runs held come free: the caller drains the queue.
+//
 // Best effort: a failure is logged and the runs keep going.
 
 import type { Catalog } from "../catalog/catalog";
 import type { CiRunRecord, RepoRecord } from "../catalog/model";
 import { listRefs, upstreamToken } from "../git/upstream";
 import type { RequestLogger } from "../log";
+import { chargedUser } from "./active";
 import { CiClient } from "./client";
 import { MAX_STATUS_IDS } from "./contract";
 
@@ -46,7 +51,11 @@ export function supersededCandidates(
   const seen = new Set<string>();
   const found: (CiRunRecord & { readonly id: string })[] = [];
   for (const run of runs) {
-    if (run.id === null || seen.has(run.id)) continue;
+    // A queued run goes by its queued id until it has ore-ci's.
+    const id =
+      run.id ??
+      (run.queued !== undefined && run.error === undefined ? run.queued : null);
+    if (id === null || seen.has(id)) continue;
     const head = heads.get(run.ref);
     if (
       run.trigger !== "push" ||
@@ -57,13 +66,14 @@ export function supersededCandidates(
       run.at >= before
     )
       continue;
-    seen.add(run.id);
-    found.push({ ...run, id: run.id });
+    seen.add(id);
+    found.push({ ...run, id });
     if (found.length === MAX_STATUS_IDS) break;
   }
   return found;
 }
 
+// Answers how many runs it cancelled, queued or in ore-ci.
 export async function cancelSuperseded(
   env: Env,
   catalog: Catalog,
@@ -71,7 +81,8 @@ export async function cancelSuperseded(
   repo: RepoRecord,
   heads: ReadonlyMap<string, string>,
   before: string,
-): Promise<void> {
+): Promise<number> {
+  let cancelled = 0;
   try {
     const candidates = supersededCandidates(
       await catalog.listCiRuns(repo),
@@ -79,14 +90,17 @@ export async function cancelSuperseded(
       repo.defaultBranch,
       before,
     );
-    if (candidates.length === 0) return;
+    if (candidates.length === 0) return 0;
+    const user = await chargedUser(catalog, repo.owner);
     const client = new CiClient(env.CI);
-    const statuses = await client.statuses(candidates.map((run) => run.id));
+    const started = candidates.filter((run) => run.queued === undefined);
+    const statuses = await client.statuses(started.map((run) => run.id));
     const active = candidates.filter((run) => {
+      if (run.queued !== undefined) return true;
       const status = statuses.get(run.id)?.status;
       return status === "queued" || status === "running";
     });
-    if (active.length === 0) return;
+    if (active.length === 0) return 0;
     const deps = { env, logger, ctx: NO_CONTEXT };
     const token = await upstreamToken(repo, "read", deps);
     const tips = new Set(
@@ -97,13 +111,30 @@ export async function cancelSuperseded(
     for (const run of active) {
       if (tips.has(run.sha)) continue;
       try {
-        if (await client.cancel(run.id))
-          logger.info("ci.run_superseded", {
-            owner: repo.owner,
-            repo: repo.name,
-            run: run.id,
-            ref: run.ref,
+        if (run.queued !== undefined) {
+          if (
+            (await catalog.cancelCiQueued(user, Date.now(), run.queued)) !==
+            "cancelled"
+          )
+            continue;
+          const { queued: _queued, ...rest } = run;
+          await catalog.replaceQueuedCiRun(repo, run.queued, {
+            ...rest,
+            id: null,
+            cancelled: true,
+            error: "superseded by a newer push to the branch before it started",
           });
+        } else {
+          if (!(await client.cancel(run.id))) continue;
+          await catalog.updateCiActive(user, Date.now(), { done: [run.id] });
+        }
+        cancelled++;
+        logger.info("ci.run_superseded", {
+          owner: repo.owner,
+          repo: repo.name,
+          run: run.id,
+          ref: run.ref,
+        });
       } catch (error) {
         logger.warn("ci.supersede_failed", {
           owner: repo.owner,
@@ -120,4 +151,5 @@ export async function cancelSuperseded(
       message: error instanceof Error ? error.message : String(error),
     });
   }
+  return cancelled;
 }

@@ -2,10 +2,12 @@
 // ore-ci reaches this entrypoint over a service binding (ci/wrangler.jsonc,
 // ORE); it is not a route, so nothing on the Internet can call it.
 //
-// A finished run becomes an ore/ci check event on the repository's
-// outbox, so webhooks hear of it and the queue consumer retries the
-// repository's waiting auto-merges at once, instead of at the next
-// minute's sweep (which still catches anything this misses).
+// A finished run gives its place in its user's share of CI up, starting
+// the next run in their queue (src/ci/queue.ts), and becomes an ore/ci
+// check event on the repository's outbox, so webhooks hear of it and the
+// queue consumer retries the repository's waiting auto-merges at once,
+// instead of at the next minute's sweep (which still catches anything
+// this misses).
 
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { advanceBisects } from "../api/bisect";
@@ -16,6 +18,7 @@ import type { CheckEvent } from "../events/check";
 import { requestLogger, type RequestLogger } from "../log";
 import { CI_RUN_ID, type CiRunFinished } from "./contract";
 import { recordFinished } from "./environments";
+import { runEnded } from "./queue";
 import { releaseFromRun } from "./release";
 
 export class CiCallback extends WorkerEntrypoint<Env> {
@@ -47,6 +50,11 @@ export async function reportRunFinished(
     logger.warn("ci.callback_refused", { reason: "malformed" });
     return false;
   }
+  // Whatever the run was (a mirror's too, and one of a repository renamed
+  // or deleted since), its place in its user's share of CI comes free and
+  // their queue goes on. A run charged to another user (its repository
+  // moved since it started) is found finished by that user's next drain.
+  await runEnded(env, catalog, logger, run.owner, run.id);
   // Called by ore-ci over its service binding, not by a user: no role.
   // semguard: -repo-access-checked -- a service binding callback, no caller
   const repo = await catalog.getRepo(run.owner, run.name);

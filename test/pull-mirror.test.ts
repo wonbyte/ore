@@ -25,6 +25,7 @@ import {
   call,
   createRepo,
   createUser,
+  finishRuns,
   type TestUser,
 } from "./helpers/api";
 import { simpleCommit } from "./helpers/git-objects";
@@ -224,6 +225,8 @@ describe("pull mirror runs", () => {
     await runPullMirrors(env, catalog, logger, at(3, 1));
     expect(await startedFor(artifactsName)).toHaveLength(0);
     await runPullMirrors(env, catalog, logger, at(3));
+    // It ends before the next hour, leaving the owner's one place free.
+    await finishRuns(owner.token, `${owner.login}/${name}`);
     await runPullMirrors(env, catalog, logger, at(5));
     const keys = (await startedFor(artifactsName)).map((r) => r.key);
     expect(keys).toHaveLength(2);
@@ -371,9 +374,13 @@ describe("pull mirror runs", () => {
     const sync = await call("POST", `${base}/pull-mirror/sync`, {
       token: owner.token,
     });
-    expect(sync.status).toBe(422);
+    // It waits in the owner's CI queue.
+    expect(sync.status).toBe(202);
+    expect(await sync.json()).toEqual({
+      queued: expect.stringMatching(/^q-[0-9a-f]{32}$/),
+    });
     expect(await startedFor(artifactsRepoName(owner.login, name))).toEqual([]);
-    // Refused before a token was minted for it.
+    // No token is minted for it until it starts.
     expect(
       (await catalog.listPats(owner.login)).filter(
         (pat) => pat.label === PULL_MIRROR_TOKEN_LABEL,

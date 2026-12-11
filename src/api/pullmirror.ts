@@ -129,5 +129,9 @@ export const syncPullMirror: ApiHandler = async (context) => {
     `pull-mirror:${repo.generation}:sync:${crypto.randomUUID()}`,
   );
   if (!started.ok) throw new HttpError("unprocessable", started.error);
-  return json({ id: started.id }, 202);
+  // No place free for its user in CI: it waits in their queue.
+  return json(
+    "id" in started ? { id: started.id } : { queued: started.queued },
+    202,
+  );
 };

@@ -31,6 +31,8 @@ export const CiRun = Schema.Struct({
   failure: Schema.optional(Schema.String),
   inputs: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   waiting: Schema.optional(Schema.String),
+  // Waiting in its user's CI queue for a place: the queued run's id.
+  queued: Schema.optional(Schema.String),
 });
 export type CiRun = typeof CiRun.Type;
 // Deployment environments and their history (src/api/environments.ts).
