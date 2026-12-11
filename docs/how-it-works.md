@@ -2600,8 +2600,10 @@ git ──ssh──► Spectrum ──TCP──► Worker connect() ──► Ss
                                                            └─HTTPS─► ore's smart HTTP, as the key's owner
 ```
 
-`ore-ssh` is a small Go SSH server (golang.org/x/crypto/ssh). When a
-client offers a key it asks ore whose it is (`GET /api/ssh-gateway/whoami`),
+`ore-ssh` is a small Go SSH server (golang.org/x/crypto/ssh). Once a
+client has proved it holds a key (its signature verified; a key merely
+offered is not looked up, since ore counts the lookup against the key
+owner's rate limit) it asks ore whose it is (`GET /api/ssh-gateway/whoami`),
 then replays git over ore's own smart HTTP endpoints, so every rule
 (roles, branch rules, the push inspection) applies exactly as over
 HTTPS. A key acts with write scope, never admin. The gateway holds no
@@ -2613,7 +2615,8 @@ protocol.version 2` on older clients); a shell gets a greeting naming the
 user and exits. Git LFS does not run over SSH: an LFS repository keeps
 an HTTPS remote (or `lfs.url`) with a token for its objects. A silent
 connection is dropped after 10 seconds before authenticating, and after
-5 minutes idle.
+5 minutes idle. A connection may have at most 4 sessions open at once
+(git uses one), since each can buffer up to 16 MiB of a request.
 
 It stays shut unless all of these are in place (production has them);
 until then the Worker's connect handler closes every connection and
