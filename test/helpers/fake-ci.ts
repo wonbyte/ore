@@ -10,7 +10,7 @@
 //                                   touching that repository 503s. Scoped to
 //                                   one repository because the fake is shared
 //                                   by test files running in parallel.
-//   GET  /__test/restarts/<id>      { count }
+//   GET  /__test/restarts/<id>      { count, last?: { failedOnly } }
 
 import type {
   CiRunStatus,
@@ -32,6 +32,7 @@ interface Run {
   // A step's packed test reports, base64.
   reports?: Record<string, string>;
   restarts: number;
+  lastRestart?: { failedOnly: boolean };
 }
 
 export class FakeCi {
@@ -107,10 +108,23 @@ export class FakeCi {
     if (parts[2] === "restart") {
       if (run.status === "queued" || run.status === "running")
         return json({ error: "the run has not finished" }, 409);
+      const text = await request.text();
+      const failedOnly =
+        text !== "" &&
+        (JSON.parse(text) as { failedOnly?: boolean }).failedOnly === true;
+      // As ore-ci carries a recorded pass (ci/src/records.ts carryPasses):
+      // here, every passed step.
+      const carried = run.steps
+        .filter((step) => step.status === "passed")
+        .map((step) => step.name);
       run.restarts++;
+      run.lastRestart = { failedOnly };
       run.status = "queued";
       run.steps = [];
-      return json({ id: parts[1], created: false }, 202);
+      return json(
+        { id: parts[1], created: false, ...(failedOnly ? { carried } : {}) },
+        202,
+      );
     }
     if (parts[2] === "steps" && parts[4] === "log") {
       const log = run.logs[parts[3] ?? ""];
@@ -160,7 +174,8 @@ export class FakeCi {
     }
     const run = this.#runs.get(parts[2] ?? "");
     if (run === undefined) return json({ error: "no such run" }, 404);
-    if (parts[1] === "restarts") return json({ count: run.restarts });
+    if (parts[1] === "restarts")
+      return json({ count: run.restarts, last: run.lastRestart });
     if (parts[1] === "runs") {
       const update = (await request.json()) as Partial<Run>;
       Object.assign(run, update);

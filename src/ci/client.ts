@@ -5,6 +5,7 @@
 
 import { HttpError } from "../errors";
 import type {
+  CiRestartResponse,
   CiRunSummary,
   CiRunView,
   CiStartRequest,
@@ -90,8 +91,18 @@ export class CiClient {
     return expectOk(response, "read a step's test reports");
   }
 
-  async restart(id: string): Promise<void> {
-    const response = await this.#call("POST", `/runs/${id}/restart`);
+  // Restarts a finished run. With `failedOnly`, the passed steps ore-ci
+  // recorded are replayed rather than run (`carried` names them); an
+  // ore-ci that predates it carries none.
+  async restart(
+    id: string,
+    failedOnly = false,
+  ): Promise<{ carried: readonly string[] }> {
+    const response = await this.#call(
+      "POST",
+      `/runs/${id}/restart`,
+      failedOnly ? { failedOnly: true } : undefined,
+    );
     if (response.status === 409) {
       await response.body?.cancel();
       throw new HttpError(
@@ -103,7 +114,10 @@ export class CiClient {
       await response.body?.cancel();
       throw new HttpError("not_found", "run not found");
     }
-    await (await expectOk(response, "restart a run")).body?.cancel();
+    const body: CiRestartResponse = await (
+      await expectOk(response, "restart a run")
+    ).json();
+    return { carried: failedOnly ? (body.carried ?? []) : [] };
   }
 
   // Stops a queued or running run. False when it had already finished.

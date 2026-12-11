@@ -738,7 +738,11 @@ describe("the runs API", () => {
     expect(await view.json()).toMatchObject({
       id,
       status: "failed",
-      failure: "test failed with exit code 1",
+      failure: {
+        error: "test failed with exit code 1",
+        step: "test",
+        exitCode: 1,
+      },
       steps: [{ name: "install" }, { name: "test", status: "failed" }],
     });
     const log = await call("GET", `${base}/${id}/steps/test/log`, {

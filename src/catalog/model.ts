@@ -819,7 +819,12 @@ export type CiQueuedStart =
     }
   // A finished run started again from its first step, as it was
   // (src/api/ci.ts, rerun).
-  | { readonly kind: "restart"; readonly id: string }
+  | {
+      readonly kind: "restart";
+      readonly id: string;
+      // Only the failed steps run again; passed ones are replayed (7g).
+      readonly failedOnly?: true;
+    }
   | {
       readonly kind: "pull-mirror";
       readonly key: string;

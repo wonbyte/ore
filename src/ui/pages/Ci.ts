@@ -69,7 +69,7 @@ function canWrite(
   );
 }
 
-function runSummary<Msg>(h: Html.H<Msg>, run: CiRun) {
+function runSummary<Msg>(h: Html.H<Msg>, run: Omit<CiRun, "failure">) {
   return [
     h.code(run.sha.slice(0, 7)),
     ` on ${shortRef(run.ref)} · ${run.trigger} by ${run.by || "ore"}${
@@ -405,9 +405,9 @@ export const CiRunPage = Html.component({
                   .children(h.code(value.sha.slice(0, 7))),
                 ...runSummary(h, value).slice(1),
               ),
-              value.failure === undefined
+              value.failure?.error === undefined
                 ? null
-                : h.p.attr("role", "alert").children(value.failure),
+                : h.p.attr("role", "alert").children(value.failure.error),
               value.status === "expired"
                 ? h.p
                     .class("muted")

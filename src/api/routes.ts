@@ -66,8 +66,10 @@ import * as backups from "./backups";
 import * as llms from "./llms";
 import { Router } from "./router";
 
+// The table is three chains: one chain of every route overflows
+// prettier's stack (the first two are each half of it).
 export function buildRouter(): Router<h.ApiHandler> {
-  return (
+  return repoRoutes(
     new Router<h.ApiHandler>()
       .add("GET", "/health", h.health)
       .add("GET", "/llms.txt", llms.llmsTxt)
@@ -311,7 +313,14 @@ export function buildRouter(): Router<h.ApiHandler> {
       .add("GET", "/api/repos/:owner/:name/tags", refs.listTags)
       .add("GET", "/api/repos/:owner/:name/tags/*tag", refs.getTag)
       .add("PUT", "/api/repos/:owner/:name/tags/*tag", refs.createTag)
-      .add("DELETE", "/api/repos/:owner/:name/tags/*tag", refs.deleteTag)
+      .add("DELETE", "/api/repos/:owner/:name/tags/*tag", refs.deleteTag),
+  );
+}
+
+// From CI on.
+function repoRoutes(router: Router<h.ApiHandler>): Router<h.ApiHandler> {
+  return laterRoutes(
+    router
       .add("GET", "/api/repos/:owner/:name/ci/runs", ci.listRuns)
       .add("POST", "/api/repos/:owner/:name/ci/runs", ci.startRunForRef)
       .add("GET", "/api/repos/:owner/:name/ci/inputs", ci.pipelineInputs)
@@ -863,7 +872,17 @@ export function buildRouter(): Router<h.ApiHandler> {
         "DELETE",
         "/api/repos/:owner/:name/contents/*path",
         contents.deleteContents,
-      )
+      ),
+  );
+}
+
+// Routes added since the split, kept apart so neither chain above grows
+// back past what prettier formats. Matched after every route above.
+function laterRoutes(router: Router<h.ApiHandler>): Router<h.ApiHandler> {
+  return router.add(
+    "GET",
+    "/api/repos/:owner/:name/ci/runs/:run/failures",
+    ci.getRunFailures,
   );
 }
 

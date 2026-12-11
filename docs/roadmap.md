@@ -146,7 +146,7 @@ narrow token and a human approval instead of an admin's.
 | 7d   | One machine-readable API description (OpenAPI), JSON errors with stable codes, idempotency keys on POSTs     | planned |
 | 7e   | Waiting without polling: a live stream (SSE) or long poll on the event feed                                  | planned |
 | 7f   | ore as a remote MCP server: browse and search code, open pull requests, read CI, post review findings        | done    |
-| 7g   | CI for agents fixing failures: step logs and failed cases by API, a command to run a failed step locally     | planned |
+| 7g   | CI for agents fixing failures: step logs and failed cases by API, a command to run a failed step locally     | done    |
 | 7h   | Provenance and limits per agent: owner and session on its work, its own quotas, a page of what it did        | planned |
 | 7i   | Docs for agents: `llms.txt`, and an `AGENTS.md` convention for how to build, check and land a change         | done    |
 

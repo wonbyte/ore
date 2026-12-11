@@ -48,6 +48,9 @@ export interface AttemptRecord {
   readonly stderr: string;
   // A passed attempt's workspace snapshot.
   readonly snapshot?: AttemptSnapshot;
+  // Carried over from before a re-run of only the failed steps
+  // (records.ts carryPasses): the pass is replayed in the re-run.
+  readonly carried?: true;
 }
 
 // A run id and a step name as ore-ci makes them; anything else is not a
@@ -100,12 +103,13 @@ export function decodeAttempt(
   }
   if (typeof value !== "object" || value === null) return null;
   const record = value as Record<string, unknown>;
-  const { at, exitCode, stdout, stderr, snapshot } = record;
+  const { at, exitCode, stdout, stderr, snapshot, carried } = record;
   if (
     typeof at !== "string" ||
     !Number.isInteger(exitCode) ||
     typeof stdout !== "string" ||
-    typeof stderr !== "string"
+    typeof stderr !== "string" ||
+    (carried !== undefined && carried !== true)
   )
     return null;
   if (restartedAt !== "" && at < restartedAt) return null;
@@ -132,6 +136,7 @@ export function decodeAttempt(
     stdout,
     stderr,
     ...(kept === undefined ? {} : { snapshot: kept }),
+    ...(carried === true ? { carried: true as const } : {}),
   };
 }
 
@@ -159,13 +164,19 @@ export function processFiles(
   return { stdout: match[1] as string, stderr: match[2] as string };
 }
 
+// The line a replay adds instead when the record was carried over into a
+// re-run of only the failed steps.
+export const CARRIED_NOTE =
+  "ore: this step passed before the run was re-run for its failed steps; this is that pass's result, not a second run";
+
 // The line that replays a record in place of the command, writing the
 // same two files the command would have.
 export function replayLine(
   record: AttemptRecord,
   files: { stdout: string; stderr: string },
 ): string {
-  const stdout = `${record.stdout}${record.stdout === "" || record.stdout.endsWith("\n") ? "" : "\n"}${REPLAY_NOTE}\n`;
+  const note = record.carried === true ? CARRIED_NOTE : REPLAY_NOTE;
+  const stdout = `${record.stdout}${record.stdout === "" || record.stdout.endsWith("\n") ? "" : "\n"}${note}\n`;
   return [
     `(printf '%s' ${shellLiteral(stdout)} | base64 -d`,
     `printf '%s' ${shellLiteral(record.stderr)} | base64 -d >&2`,
