@@ -164,32 +164,43 @@ service binding to `stratadb-production`, the queue
 `ore-push-events-production`, and the CI Worker `ore-ci-production` with
 its container image, Workflow and R2 bucket `ore-ci-production`.
 
-ore deploys itself, and `main` lives on ore: `greg/ore` on
-`git.wonbyte.dev` is the source of truth. A change lands as a pull request
-there, through `main`'s merge queue; ore's own pipeline then tests the
-new `main`, builds the container images and deploys, and ore's mirror
-copies every branch and tag to GitHub. GitHub's `main` only follows the
-mirror (see "Landing a change").
+ore deploys itself, but like ember and stratadb its commits land on
+GitHub: `main` lives on `github.com/wonbyte/ore`, and `greg/ore` on
+`git.wonbyte.dev` follows it with a pull mirror (docs/how-it-works.md,
+"Pull mirrors"). Each hour ore pulls GitHub's branches and tags into
+`greg/ore`, never forced; `POST /api/repos/greg/ore/pull-mirror/sync`
+pulls now. The pulled `main` starts ore's own pipeline there, which tests
+it, builds the container images and deploys, so a change merged on
+GitHub deploys after the next hourly sync or a sync by hand. The push
+mirror can stay set as a copy the other way: it never forces, so it only
+fast-forwards GitHub and leaves alone anything that exists only there
+(see "Landing a change").
 
 ### Landing a change
 
-Push a topic branch to ore, open a pull request into `main` and turn on
-auto-merge; the merge queue tests it (with up to four others) and lands
-it. `scripts/ore-pull.mjs` does all three for the checked-out branch:
+A change lands on GitHub: a pull request into `main` on
+`github.com/wonbyte/ore`. ore then pulls the new `main` into `greg/ore`
+at its hourly sync (or at once, with
+`POST /api/repos/greg/ore/pull-mirror/sync` and an admin token), and
+ore's pipeline there tests and deploys it. GitHub runs nothing: the
+repository has no workflows, and ore's pipeline is the only CI.
+
+Do not land changes on ore's `main` directly. The pull mirror never
+forces, so once `greg/ore`'s `main` has a commit GitHub lacks, the next
+sync refuses GitHub's `main` and its run fails naming it, until the two
+are brought together on GitHub. `scripts/ore-pull.mjs`, which lands the
+checked-out branch through an ore merge queue, is for a repository whose
+`main` lives on ore:
 
 ```sh
 node scripts/ore-pull.mjs --title "What it does" --body-file pr.md --wait
 ```
 
-It reads `ORE_TOKEN`, a personal access token with write on `greg/ore`,
-and sends it only to ore in a header. In a Claude Code cloud session the
-environment's network secret for `git.wonbyte.dev` supplies the token, so
-`ORE_TOKEN` stays unset and git and the API go through the proxy without
-one. Sessions still clone from GitHub, which holds the same commits; they
-push to ore, never to GitHub's `main`. A pull request opened on GitHub is
-not merged there: push its branch to ore instead. GitHub runs nothing:
-the repository has no workflows, and it is only a copy for the tools that
-read from it.
+It reads `ORE_TOKEN`, a personal access token with write on the
+repository, and sends it only to ore in a header. In a Claude Code cloud
+session the environment's network secret for `git.wonbyte.dev` supplies
+the token, so `ORE_TOKEN` stays unset and git and the API go through the
+proxy without one.
 
 The two container images (ore-ssh, the SSH gateway, and ore-ci, the image
 CI steps run in) are named in the Wrangler configs by a tag that is a
@@ -382,12 +393,20 @@ admin-scoped personal access token:
    git push ore main
    ```
 
-From then on changes land on ore ("Landing a change"). To rotate a
-deploy secret, set it again the same way; the next deploy uploads it.
+5. Set the pull mirror that brings GitHub's commits in (it runs as the
+   admin who sets it, who must stay an admin of `greg/ore`):
 
-To keep GitHub as a copy, set the push mirror (docs/how-it-works.md,
-"Mirroring") with a token that may push there, and protect GitHub's
-`main` with a ruleset so only that token's account updates it.
+   ```sh
+   curl -X PUT https://git.wonbyte.dev/api/repos/greg/ore/pull-mirror -H "Authorization: Bearer $ORE_TOKEN" -H 'content-type: application/json' -d '{"url":"https://github.com/wonbyte/ore.git"}'
+   ```
+
+From then on changes land on GitHub and reach ore through the pull
+mirror ("Landing a change"). To rotate a deploy secret, set it again the
+same way; the next deploy uploads it.
+
+A push mirror to GitHub (docs/how-it-works.md, "Mirroring") may stay set
+alongside: it pushes only fast-forwards, so it never overwrites commits
+made on GitHub, and a branch that differs there fails its run instead.
 
 ### The demo repositories
 

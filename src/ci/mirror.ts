@@ -5,8 +5,11 @@
 //
 // The copy is a run in ore-ci with one step whose command ore writes: it
 // clones the repository from Artifacts with a one-hour read-only token,
-// force-pushes every branch and tag to the mirror, and deletes there the
-// refs the pushes deleted. No code from the repository runs, so the token
+// pushes every branch and tag to the mirror, never forced, and deletes
+// there the refs the pushes deleted, only while they are where ore had
+// them. A branch or tag that differs on the mirror (commits made there,
+// as when the mirror is also pull-mirrored, pullmirror.ts) is left as it
+// is and named in the run's log, and the run fails. No code from the repository runs, so the token
 // may go to mirror runs for any branch, unlike CI secrets (secrets.ts).
 // Refs that exist only on the mirror (a bot's branches there) are never
 // touched. Each push gets its own run, keyed by the push's request id.
@@ -20,7 +23,7 @@ import { adminStandingProblem } from "../auth/principal";
 import { ownerBusy, ownerBusyError, recordActive } from "./active";
 import { CiClient } from "./client";
 import type { CiStepSpec } from "./contract";
-import { mirrorCommand } from "./mirror-command";
+import { mirrorCommand, type MirrorDelete } from "./mirror-command";
 import { sealSecrets } from "./secrets";
 
 export { mirrorCommand, mirrorUrlProblem } from "./mirror-command";
@@ -44,16 +47,15 @@ export async function startMirror(
 
   const mirrored = (event: PushEvent) =>
     event.ref.startsWith("refs/heads/") || event.ref.startsWith("refs/tags/");
-  const deleted = [
-    ...new Set(
-      events
-        .filter((event) => event.kind === "delete" && mirrored(event))
-        .map((event) => event.ref),
-    ),
-  ];
+  const sorted = [...events].sort(newestFirst);
+  // Each deleted ref once, with where it was on ore just before its
+  // newest delete: the mirror deletes it only while it is still there.
+  const deleted = new Map<string, MirrorDelete>();
+  for (const event of sorted)
+    if (event.kind === "delete" && mirrored(event) && !deleted.has(event.ref))
+      deleted.set(event.ref, { ref: event.ref, before: event.before });
   // The run needs a commit to start from (the runner checks one out): the
   // newest pushed commit, or the default branch's tip for deletes only.
-  const sorted = [...events].sort(newestFirst);
   const latest = sorted[0];
   const newest = sorted.find((event) => event.after !== ZERO_OID);
   let sha = newest?.after;
@@ -93,7 +95,7 @@ export async function startMirror(
   const steps: CiStepSpec[] = [
     {
       name: "mirror",
-      run: mirrorCommand(mirror.url, mirror.tokenSecret, deleted),
+      run: mirrorCommand(mirror.url, mirror.tokenSecret, [...deleted.values()]),
       timeoutMinutes: 15,
       secrets: [mirror.tokenSecret],
       sourceControl: true,
@@ -138,7 +140,7 @@ export async function startMirror(
       owner: repo.owner,
       repo: repo.name,
       run: started.id,
-      deleted: deleted.length,
+      deleted: deleted.size,
     });
   } catch (error) {
     logger.error("ci.mirror_failed", {

@@ -2215,8 +2215,8 @@ then it is that run.
 
 ## Mirroring
 
-A repository can copy every push to another git remote, which keeps
-GitHub current while ore takes over. Set a repository secret holding a
+A repository can copy every push to another git remote, such as a
+GitHub copy of a repository that lives on ore. Set a repository secret holding a
 token that may push there (for GitHub, a fine-grained token with Contents
 and Workflows write on that repository), then the mirror:
 
@@ -2227,9 +2227,16 @@ curl -X PUT https://git.wonbyte.dev/api/repos/greg/ore/mirror -H "Authorization:
 After each batch of pushes, ore starts a mirror run in ore-ci (listed
 with the other runs, trigger `mirror`). Its single step is a command ore
 writes, not code from the repository: it clones the repository from
-Artifacts with a one-hour read-only token, force-pushes every branch and
-tag to the mirror, and deletes there the refs the pushes deleted. Refs
-that exist only on the mirror, such as a bot's branches, are left alone.
+Artifacts with a one-hour read-only token, pushes every branch and tag
+to the mirror, and deletes there the refs the pushes deleted. Nothing is
+forced: a branch moves on the mirror only by a fast-forward, a tag is
+only created, and a deleted ref is deleted there only while it still
+points where it did on ore. A branch or tag that differs on the mirror,
+because commits were made there (as when the same remote is also this
+repository's pull mirror), is left as it is: the other refs are still
+copied, the push's rejections are in the run's log, and the run fails
+saying refs were left, until the two are brought together. Refs that
+exist only on the mirror, such as a bot's branches, are left alone.
 Because no repository code runs, the mirror token reaches mirror runs for
 any branch, unlike CI secrets. Pushing to GitHub's `main` this way also
 starts GitHub's own workflows there.

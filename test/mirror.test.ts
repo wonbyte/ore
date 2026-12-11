@@ -183,6 +183,9 @@ describe("mirror runs", () => {
       sourceControl: true,
     });
     expect(step?.run).toContain(`push --porcelain '${MIRROR}'`);
+    // Never forced: commits made on the mirror are not overwritten.
+    expect(step?.run).not.toContain("'+refs/");
+    expect(step?.run).not.toMatch(/--force(?!-with-lease)/);
     expect(JSON.stringify(request)).not.toContain("ghp_mirror_token");
     const opened = await open(
       env.CI_SECRETS_KEY,
@@ -242,6 +245,10 @@ describe("mirror runs", () => {
       ref: "refs/heads/main",
     });
     expect(deleteRun?.steps[0]?.run).toContain(`':refs/heads/topic'`);
+    // Deleted there only while it is where ore had it.
+    expect(deleteRun?.steps[0]?.run).toContain(
+      `'--force-with-lease=refs/heads/topic:${head.commitOid}'`,
+    );
     expect(deleteRun?.key).not.toBe(requests[0]?.key);
   });
 
