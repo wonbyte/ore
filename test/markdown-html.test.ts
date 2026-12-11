@@ -141,6 +141,15 @@ describe("htmlToMarkdown", () => {
       "- one\n- two",
     );
   });
+
+  it("reads a <pre> of many blank lines in linear time", () => {
+    const started = Date.now();
+    expect(htmlToMarkdown(`<pre>x${"\n".repeat(190_000)}y</pre>`)).toBe(
+      `\`\`\`\nx${"\n".repeat(190_000)}y\n\`\`\``,
+    );
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(htmlToMarkdown("<pre>\n\na\n\n</pre>")).toBe("```\na\n```");
+  });
 });
 
 describe("repoPath", () => {

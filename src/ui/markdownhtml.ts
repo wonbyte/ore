@@ -342,7 +342,18 @@ function preBlock(lines: string[]): string {
     ...[...text.matchAll(/`+/g)].map((m) => m[0].length),
   );
   const fence = "`".repeat(longest + 1);
-  return `${fence}\n${text.replace(/^\n+|\n+$/g, "")}\n${fence}`;
+  return `${fence}\n${trimNewlines(text)}\n${fence}`;
+}
+
+// The text without line breaks at its start and end. By hand: `\n+$`
+// rescanned a long run of blank lines from each of its line breaks
+// (quadratic work on a <pre> holding many of them).
+function trimNewlines(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && text[start] === "\n") start++;
+  while (end > start && text[end - 1] === "\n") end--;
+  return text.slice(start, end);
 }
 
 export function htmlToMarkdown(text: string): string {
