@@ -112,6 +112,21 @@ pushes and comments, and `admin` can also create repositories and
 organizations and manage tokens. Give scripts and CI the smallest scope
 they need. The [API reference](docs/api.md) lists every endpoint.
 
+### Use ore from Claude Code
+
+ore is also a remote MCP server at `/mcp`, with tools to browse and
+search code, open and review pull requests, file issues and read CI. Add
+it to Claude Code with a token (a fine-grained one, limited to the
+repositories and actions the agent needs, is best):
+
+```sh
+claude mcp add --transport http ore https://git.wonbyte.dev/mcp \
+  --header "Authorization: Bearer <your ore token>"
+```
+
+Any MCP client that speaks Streamable HTTP and can send a header works
+the same way. The [API reference](docs/api.md#mcp) lists the tools.
+
 ## How it's built
 
 ```mermaid

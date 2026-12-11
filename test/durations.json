@@ -51,6 +51,7 @@
   "test/lines.test.ts": 100,
   "test/locks.test.ts": 6600,
   "test/markdown-html.test.ts": 100,
+  "test/mcp.test.ts": 8000,
   "test/mention-notify.test.ts": 34300,
   "test/mentions.test.ts": 100,
   "test/merge-preview.test.ts": 16800,

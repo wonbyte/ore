@@ -1576,6 +1576,8 @@ export const RESERVED_OWNER_NAMES: ReadonlySet<string> = new Set([
   "join",
   "login",
   "logout",
+  // ore's MCP server (src/mcp/endpoint.ts).
+  "mcp",
   "new",
   "robots.txt",
   "search",
