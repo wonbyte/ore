@@ -191,7 +191,19 @@ export async function loadRepo(
   const owner = param(context, "owner");
   const name = param(context, "name");
   let found = await context.catalog.getRepo(owner, name);
-  if (found?.state === "importing") {
+  // Bringing an import up to date asks Artifacts, which takes time: only
+  // for a caller with a role on it, so that a private repository being
+  // imported or forked answers an outsider as fast as a missing one.
+  if (
+    found?.state === "importing" &&
+    effectiveRole(
+      principal,
+      await context.catalog.resolveRole(
+        { ...found, state: "active" },
+        principal?.user ?? null,
+      ),
+    ) !== "none"
+  ) {
     found = await reconcileImport(
       context.env,
       context.catalog,

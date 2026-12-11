@@ -366,6 +366,46 @@ describe("repository import", () => {
     ).toBe(201);
   });
 
+  it("asks storage about a private import only for callers with a role on it", async () => {
+    const owner = await createUser();
+    const outsider = await createUser();
+    const name = unique("imp");
+    const old = new Date(
+      Date.now() - IMPORT_NOT_FOUND_GRACE_MS - 1000,
+    ).toISOString();
+    await plantImporting(owner.login, name, `never-created-${name}`, old);
+    // An outsider gets the answer a missing repository gets, without the
+    // storage round trip that would tell the two apart by time: the
+    // record is not brought up to date.
+    for (const path of [
+      `/api/repos/${owner.login}/${name}`,
+      `/api/repos/${owner.login}/${name}/issues`,
+    ]) {
+      expect((await call("GET", path)).status).toBe(401);
+      expect((await call("GET", path, { token: outsider.token })).status).toBe(
+        404,
+      );
+    }
+    for (const authorization of [undefined, basic(outsider.token)])
+      expect(
+        (
+          await call(
+            "GET",
+            `/${owner.login}/${name}.git/info/refs?service=git-upload-pack`,
+            authorization === undefined ? {} : { headers: { authorization } },
+          )
+        ).status,
+      ).toBe(authorization === undefined ? 401 : 404);
+    expect((await catalog.getRepo(owner.login, name))?.state).toBe("importing");
+    // Its owner's read does.
+    const view = (await (
+      await call("GET", `/api/repos/${owner.login}/${name}`, {
+        token: owner.token,
+      })
+    ).json()) as View;
+    expect(view.state).toBe("import_failed");
+  });
+
   it("gives up an import that Artifacts keeps reporting in progress past the maximum age", async () => {
     const owner = await createUser();
     const name = unique("imp");

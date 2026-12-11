@@ -586,7 +586,9 @@ Artifacts may still be copying when the call returns. The repository is
 then in state `importing`: only its admins can see it (the API shows the
 state and the source), and git answers 503 with `Retry-After` until it is
 ready, so a clone started early simply retries. The next read after the
-copy finishes moves it to `active`. If the copy never completes, for
+copy finishes, by a caller with a role on the repository, moves it to
+`active` (others are answered as for a missing repository without
+asking storage, so the time taken does not tell them it exists). If the copy never completes, for
 example because the source exceeds the repository limits, the state
 becomes `import_failed` with the reason, and a `DELETE` removes it so the
 name can be reused. Two timers guard the transitions: storage that is not
