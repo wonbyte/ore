@@ -4,7 +4,9 @@
 import { env, runDurableObjectAlarm } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { parseQuery, SCAN } from "../src/api/sitesearch";
+import { Catalog } from "../src/catalog/catalog";
 import { artifactsRepoName } from "../src/catalog/model";
+import { StrataClient } from "../src/catalog/stratadb";
 import { HttpError } from "../src/errors";
 import {
   basic,
@@ -365,6 +367,31 @@ describe("search", () => {
     expect(repoNames(await search(q(key), owner))).toEqual([
       `${owner.login}/${renamed}`,
     ]);
+  });
+
+  it("reads an owner's repositories without counting those the caller may not read", async () => {
+    const owner = await createUser();
+    const key = word();
+    const open = await createRepo(owner, `${key}-open`, {
+      visibility: "public",
+    });
+    await createRepo(owner, `${key}-secret`);
+    // More names than a search reads, all matching: their records stand
+    // for private repositories, which a stranger may not read either.
+    const catalog = new Catalog(
+      new StrataClient(env.STRATADB, env.STRATADB_TOKEN),
+    );
+    for (let n = 0; n < 125; n++)
+      await catalog.reserveRepoName(owner.login, `${key}-hidden-${n}`);
+    const stranger = await createUser();
+    const theirs = await search(q(`owner:${owner.login} ${key}`), stranger);
+    expect(repoNames(theirs)).toEqual([`${owner.login}/${open}`]);
+    // Every repository they may read was read: `complete` tells nothing
+    // of the private ones.
+    expect(theirs.complete).toBe(true);
+    const signedOut = await search(q(`owner:${owner.login}`));
+    expect(repoNames(signedOut)).toEqual([`${owner.login}/${open}`]);
+    expect(signedOut.complete).toBe(true);
   });
 
   it("refuses bad queries", async () => {

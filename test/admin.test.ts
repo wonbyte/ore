@@ -128,6 +128,13 @@ describe("administration", () => {
   it("suspends, revoking everything, and restores with a new token", async () => {
     const admin = await createUser(true);
     const user = await createUser();
+    // An address set and verified before the suspension (perhaps by an
+    // intruder the suspension cuts off).
+    await catalog.updateEmailSettings(user.login, (current) => ({
+      ...current,
+      address: "someone@example.test",
+      verifiedAt: new Date().toISOString(),
+    }));
     const suspended = await call(
       "POST",
       `/api/admin/users/${user.login}/suspend`,
@@ -173,6 +180,12 @@ describe("administration", () => {
     expect((await call("GET", "/api/user", { token: body.token })).status).toBe(
       200,
     );
+    // The address from before is gone: mail waits for one verified again.
+    expect(
+      await (
+        await call("GET", "/api/user/email", { token: body.token })
+      ).json(),
+    ).toMatchObject({ address: null, verifiedAt: null });
     expect(
       (
         await call("POST", `/api/admin/users/${user.login}/restore`, {

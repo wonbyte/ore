@@ -30,6 +30,7 @@
 //   {ore:repo:<owner>/<name>}:<generation>:collaborators  Collaborators (login -> role)
 //   {ore:repo:<owner>/<name>}:<generation>:teams          RepoTeams (its owner's team ids -> role)
 //   {ore:repo:<owner>/<name>}:<generation>:pushes         PushRecord[] (newest first, bounded)
+//   {ore:repo:<owner>/<name>}:<generation>:secret-holds   SecretHold[] (bounded)
 //   {ore:repo:<owner>/<name>}:<generation>:ci-runs        CiRunRecord[] (newest first, bounded)
 //   {ore:repo:<owner>/<name>}:<generation>:ci-secrets     CiSecretIndex (name -> metadata)
 //   {ore:repo:<owner>/<name>}:<generation>:ci-secret:<n>  Sealed (AES-GCM, src/ci/sealed.ts)
@@ -405,6 +406,21 @@ export function teamSlug(name: string): string {
     .replace(/-+$/, "");
 }
 
+// A commit that was on a branch or tag before a rule restricted that ref
+// to admins: whoever could push then (any writer) may have put it there,
+// so runs of it at that ref get no repository secrets (src/ci/secrets.ts)
+// until an admin puts another commit there.
+export interface SecretHold {
+  readonly ref: string;
+  readonly sha: string;
+}
+
+// Secret holds a repository keeps: room for every branch and tag of far
+// more than a usual repository when a rule over all of them turns
+// admin-only. A rule that would hold more is refused (delete or re-push
+// some refs first), so nothing held is ever forgotten.
+export const MAX_SECRET_HOLDS = 2000;
+
 export interface PushRecord {
   readonly at: string;
   readonly by: string;
@@ -620,10 +636,14 @@ export interface AutoMerge {
   // The asking token: its lineage (a revoke-all ends auto-merge exactly
   // when it ends the token, even for a request that raced it) and, for a
   // stored token, its id, so that deleting or expiring it ends auto-merge
-  // too; a session's stand-in gives its end instead.
+  // too; a session's stand-in gives its end and the session's id instead,
+  // so signing out, removing the passkey, unlinking GitHub or losing the
+  // token behind the session's write scope ends auto-merge too
+  // (sessionStanding, src/auth/principal.ts).
   readonly lineageAt?: string;
   readonly patId?: string;
   readonly expiresAt?: string;
+  readonly sessionId?: string;
   readonly deleteHeadBranch?: true;
   // On a branch with a merge queue (src/api/queue.ts): when it joined the
   // line, once nothing blocked it, and, first in line, the merge commit
@@ -765,6 +785,12 @@ export interface PullRequestRecord {
   // head it merged the base into (the last MAX_BASE_MERGES): an approval
   // of that head still counts for them, as only the base came in.
   readonly baseMerges?: readonly BaseMerge[];
+  // Everyone who pushed commits to the head branch while the pull request
+  // was open (the last MAX_PULL_PUSHERS): their code is in it, so neither
+  // they nor their party may approve it, as its author may not
+  // (src/api/reviews.ts, and the merge decision in src/api/pulls.ts).
+  // Updating the branch with its base and merging do not count.
+  readonly pushers?: readonly string[];
   // Users asked to review it who have not reviewed since (at most
   // MAX_REVIEWERS); a review by one takes them off.
   readonly reviewers?: readonly string[];
@@ -965,6 +991,9 @@ export const MAX_DEPENDENCY_DISMISSALS = 100;
 // About 230 bytes an entry at worst (two 63-character names), so the
 // list stays one catalog value; it is also checked in bytes when written.
 export const MAX_DEPENDENCY_SCANNED_REPOS = 250;
+// One owner's share of that list, so that one account cannot fill it
+// and leave everyone else's repositories without daily scans.
+export const MAX_DEPENDENCY_SCANNED_REPOS_PER_OWNER = 25;
 export type IssueCloseReason = "completed" | "not_planned";
 
 // An issue: a bug, a task or a question, with labels and assignees.
@@ -1256,6 +1285,10 @@ export interface DiscussionCommentRecord {
   readonly deleted?: { readonly at: string; readonly by: string };
 }
 export const MAX_BASE_MERGES = 20;
+// Pushers a pull request remembers (PullRequestRecord.pushers): far more
+// distinct writers than ever push to one pull request's head; past it the
+// earliest are forgotten.
+export const MAX_PULL_PUSHERS = 50;
 export const MAX_REVIEWERS = 15;
 export const MAX_TEAM_REVIEWERS = 5;
 
@@ -1570,6 +1603,13 @@ export interface EmailSettings {
     readonly count: number;
     readonly lastAt: string;
   };
+  // Mention and review-request emails sent in `hour` (UTC,
+  // YYYY-MM-DDTHH), per actor's login, so that one user cannot make ore
+  // email another without end (src/events/notify.ts).
+  readonly prompted?: {
+    readonly hour: string;
+    readonly by: readonly (readonly [login: string, sent: number])[];
+  };
 }
 
 // One entry of a user's session index: enough to prune without reading
@@ -1699,6 +1739,11 @@ export interface CheckRecord extends CheckSummary {
 }
 
 export const MAX_CHECKS_PER_COMMIT = 50;
+// Room kept past MAX_CHECKS_PER_COMMIT for checks a branch rule requires
+// (requiredChecks), so that one poster filling a commit with throwaway
+// checks cannot keep a required one off it: as many as one rule may
+// require (MAX_REQUIRED_CHECKS), which keeps the index small.
+export const REQUIRED_CHECK_ROOM = 20;
 export const MAX_ANNOTATIONS_PER_CHECK = 100;
 // A check record stays well under stratadb's 64 KiB value cap.
 export const MAX_CHECK_RECORD_BYTES = 56 * 1024;
@@ -1735,6 +1780,9 @@ export interface BisectRecord {
   readonly bad: string;
   readonly by: string;
   readonly at: string;
+  // The lineage of the token that started it: its runs start in `by`'s
+  // name only while they still could (standingProblem).
+  readonly lineageAt?: string;
   readonly commits: readonly string[];
   readonly lo: number;
   readonly hi: number;
@@ -2169,6 +2217,8 @@ export const keys = {
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:collaborators`,
   repoPushes: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:pushes`,
+  repoSecretHolds: (repo: RepoRef) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:secret-holds`,
   repoCiRuns: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:ci-runs`,
   repoCiSecrets: (repo: RepoRef) =>

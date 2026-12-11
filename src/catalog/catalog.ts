@@ -34,6 +34,8 @@ import {
   MAX_PATS_PER_USER,
   MAX_CI_RUN_HISTORY_BYTES,
   MAX_CI_RUN_RECORDS,
+  MAX_PULL_PUSHERS,
+  MAX_SECRET_HOLDS,
   MAX_PUSH_HISTORY_BYTES,
   MAX_PUSH_RECORDS,
   MAX_REPOS_PER_OWNER,
@@ -83,6 +85,7 @@ import {
   type CheckRecord,
   type CheckSummary,
   MAX_CHECKS_PER_COMMIT,
+  REQUIRED_CHECK_ROOM,
   type ReviewIndex,
   type ReviewRecord,
   type ReviewSummary,
@@ -100,6 +103,7 @@ import {
   type LabelRecord,
   MAX_COMMENTS_PER_ISSUE,
   type PushRecord,
+  type SecretHold,
   type RepoRecord,
   type RepoRef,
   type IssueTransfer,
@@ -117,6 +121,7 @@ import {
   type DependencyScanEntry,
   MAX_DEPENDENCY_DISMISSALS,
   MAX_DEPENDENCY_SCANNED_REPOS,
+  MAX_DEPENDENCY_SCANNED_REPOS_PER_OWNER,
   type GithubImportJob,
   MAX_GITHUB_IMPORTS,
   MAX_GITHUB_IMPORTS_PER_OWNER,
@@ -2123,6 +2128,7 @@ export class Catalog {
       this.#db.delete(keys.repoCollaborators(repo)),
       this.#db.delete(keys.repoTeams(repo)),
       this.#db.delete(keys.repoPushes(repo)),
+      this.#db.delete(keys.repoSecretHolds(repo)),
       this.#deleteForks(repo),
       this.#deleteStars(repo),
       this.#db.delete(keys.repoWatchers(repo)),
@@ -2145,6 +2151,44 @@ export class Catalog {
         rules: [],
       }
     );
+  }
+
+  // Commits held back from repository secrets (SecretHold).
+  async getSecretHolds(repo: RepoRef): Promise<SecretHold[]> {
+    return (
+      parse<SecretHold[]>(await this.#db.get(keys.repoSecretHolds(repo)))
+        ?.value ?? []
+    );
+  }
+
+  // Adds holds, keeping those already there; refused (422) past
+  // MAX_SECRET_HOLDS.
+  async addSecretHolds(
+    repo: RepoRef,
+    holds: readonly SecretHold[],
+  ): Promise<void> {
+    if (holds.length === 0) return;
+    await withRetry(RETRIES, async () => {
+      const key = keys.repoSecretHolds(repo);
+      const current = parse<SecretHold[]>(await this.#db.get(key));
+      const seen = new Set(
+        (current?.value ?? []).map((hold) => `${hold.ref}\n${hold.sha}`),
+      );
+      const added = holds.filter((hold) => {
+        const id = `${hold.ref}\n${hold.sha}`;
+        if (seen.has(id)) return false;
+        seen.add(id);
+        return true;
+      });
+      if (added.length === 0) return;
+      const next = [...(current?.value ?? []), ...added];
+      if (next.length > MAX_SECRET_HOLDS)
+        throw new HttpError(
+          "unprocessable",
+          `the rules would hold back more than ${MAX_SECRET_HOLDS} commits that writers may have put on refs now restricted to admins; delete some of those refs, or have an admin push to them, first`,
+        );
+      await this.#db.put(key, JSON.stringify(next), writeOptions(current));
+    });
   }
 
   // Replaces the rules; with `expected`, only while it accepts the rules
@@ -3143,6 +3187,45 @@ export class Catalog {
     return (
       parse<OpenPull[]>(await this.#db.get(keys.repoOpenPulls(repo)))?.value ??
       []
+    );
+  }
+
+  // Records `login` as a pusher (PullRequestRecord.pushers) of every open
+  // pull request of this repository whose head branch is one of
+  // `branches` (names without refs/heads/).
+  async notePullPushers(
+    repo: RepoRef,
+    branches: readonly string[],
+    login: string,
+  ): Promise<void> {
+    if (login === "" || branches.length === 0) return;
+    const hit = (await this.openPullIndex(repo)).filter(
+      (entry) => entry.headRepo === undefined && branches.includes(entry.head),
+    );
+    await Promise.all(
+      hit.map(async (entry) => {
+        try {
+          await this.updatePull(
+            repo,
+            entry.number,
+            (current) =>
+              current.state !== "open" ||
+              current.headRepo !== undefined ||
+              current.head !== entry.head ||
+              current.pushers?.includes(login) === true
+                ? current
+                : {
+                    ...current,
+                    pushers: [...(current.pushers ?? []), login].slice(
+                      -MAX_PULL_PUSHERS,
+                    ),
+                  },
+            { touch: false },
+          );
+        } catch (error) {
+          if (!isHttpError(error) || error.status !== 404) throw error;
+        }
+      }),
     );
   }
 
@@ -4247,8 +4330,8 @@ export class Catalog {
 
   // Keeps a repository on the daily rescan list with its last scan time
   // (`scannedAt` null takes it off), clearing a push's mark. Past the
-  // limit, in entries or bytes, a new one is left off: it is scanned when
-  // a writer asks.
+  // limit, in entries, bytes or its owner's share, a new one is left off:
+  // it is scanned when a writer asks.
   async indexDependencyScan(
     repo: RepoRef,
     scannedAt: string | null,
@@ -4294,7 +4377,9 @@ export class Catalog {
       if (
         changed !== null &&
         entry === undefined &&
-        others.length >= MAX_DEPENDENCY_SCANNED_REPOS
+        (others.length >= MAX_DEPENDENCY_SCANNED_REPOS ||
+          others.filter((each) => each.owner === repo.owner).length >=
+            MAX_DEPENDENCY_SCANNED_REPOS_PER_OWNER)
       )
         return;
       const next = changed === null ? others : [...others, changed];
@@ -6387,6 +6472,8 @@ export class Catalog {
     sha: string,
     id: string,
     change: (current: CheckRecord | null) => CheckRecord,
+    // A check a branch rule requires: it may use REQUIRED_CHECK_ROOM.
+    required = false,
   ): Promise<{ check: CheckRecord; previous: CheckRecord | null }> {
     return withRetry(RETRIES, async () => {
       const indexKey = keys.commitChecks(repo, sha);
@@ -6398,7 +6485,11 @@ export class Catalog {
       const index = parse<CheckSummary[]>(rawIndex);
       const current = parse<CheckRecord>(rawRecord);
       const entries = index?.value ?? [];
-      if (current === null && entries.length >= MAX_CHECKS_PER_COMMIT)
+      if (
+        current === null &&
+        entries.length >=
+          MAX_CHECKS_PER_COMMIT + (required ? REQUIRED_CHECK_ROOM : 0)
+      )
         throw new HttpError(
           "unprocessable",
           `a commit holds at most ${MAX_CHECKS_PER_COMMIT} checks`,

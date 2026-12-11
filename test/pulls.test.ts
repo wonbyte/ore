@@ -90,6 +90,7 @@ async function push(
   branch: string,
   objects: GitObject[],
   newOid: string,
+  as: TestUser = repo.owner,
 ) {
   const ref = `refs/heads/${branch}`;
   const response = await call(
@@ -97,7 +98,7 @@ async function push(
     `/${repo.owner.login}/${repo.name}.git/git-receive-pack`,
     {
       headers: {
-        authorization: basic(repo.owner.token),
+        authorization: basic(as.token),
         "content-type": "application/x-git-receive-pack-request",
       },
       rawBody: await pushBody(
@@ -121,6 +122,7 @@ async function commitOn(
   changes: Record<string, string | null>,
   message: string,
   from = "main",
+  as?: TestUser,
 ): Promise<string> {
   const parent = repo.tips.get(branch) ?? (repo.tips.get(from) as string);
   const files = { ...(repo.files.get(parent) ?? {}) };
@@ -131,7 +133,7 @@ async function commitOn(
   repo.time += 60;
   const made = await snapshot(files, [parent], message, repo.time);
   repo.files.set(made.oid, files);
-  await push(repo, branch, made.objects, made.oid);
+  await push(repo, branch, made.objects, made.oid, as);
   return made.oid;
 }
 
@@ -1004,6 +1006,8 @@ describe("pull request reviews", () => {
       "topic",
       { "b.txt": "b1\nb2 fixed\nb3\n" },
       "fix b",
+      "main",
+      repo.writer,
     );
     const resolved = await api(
       "PATCH",
@@ -1056,7 +1060,14 @@ describe("pull request reviews", () => {
     });
 
     // A new push makes both approvals stale.
-    await commitOn(repo, "topic", { "c.txt": "c\n" }, "add c");
+    await commitOn(
+      repo,
+      "topic",
+      { "c.txt": "c\n" },
+      "add c",
+      "main",
+      repo.writer,
+    );
     const moved = await api("GET", repo, "/pulls/1", repo.reader);
     expect(moved.body).toMatchObject({
       reviewDecision: "review_required",
@@ -1229,6 +1240,65 @@ describe("pull request reviews", () => {
     expect(other.status).toBe(201);
   });
 
+  it("refuse approvals from whoever pushed commits to the pull request", async () => {
+    const repo = await fixture();
+    await commitOn(repo, "topic", { "b.txt": "b\n" }, "add b");
+    await api("POST", repo, "/pulls", repo.owner, {
+      title: "Add b",
+      head: "topic",
+    });
+    await api("PUT", repo, "/branch-rules", repo.owner, {
+      rules: [{ pattern: "main", requiredApprovals: { humans: 1 } }],
+    });
+    // The writer approves, then pushes their own commit: the approval no
+    // longer counts, and a new one is refused.
+    const early = await api("POST", repo, "/pulls/1/reviews", repo.writer, {
+      verdict: "approve",
+    });
+    expect(early.status).toBe(201);
+    await commitOn(
+      repo,
+      "topic",
+      { "c.txt": "c\n" },
+      "add c",
+      "main",
+      repo.writer,
+    );
+    expect((await api("GET", repo, "/pulls/1", repo.owner)).body).toMatchObject(
+      {
+        reviewDecision: "review_required",
+        approvals: { humans: 0, agents: 0 },
+      },
+    );
+    const late = await api("POST", repo, "/pulls/1/reviews", repo.writer, {
+      verdict: "approve",
+    });
+    expect(late.status).toBe(403);
+    expect(late.body["reason"]).toMatch(/pushed commits/);
+    // A comment or a request for changes is still theirs to give.
+    expect(
+      (
+        await api("POST", repo, "/pulls/1/reviews", repo.writer, {
+          verdict: "request_changes",
+          body: "hm",
+        })
+      ).status,
+    ).toBe(201);
+
+    // An agent's push binds its owner too.
+    await commitOn(repo, "other", { "d.txt": "d\n" }, "add d");
+    await api("POST", repo, "/pulls", repo.writer, {
+      title: "Add d",
+      head: "other",
+    });
+    const agent = await agentFor(repo);
+    await commitOn(repo, "other", { "e.txt": "e\n" }, "add e", "main", agent);
+    const owner = await api("POST", repo, "/pulls/2/reviews", repo.owner, {
+      verdict: "approve",
+    });
+    expect(owner.status).toBe(403);
+  });
+
   it("stop counting approvals from reviewers who lost write access", async () => {
     const repo = await fixture();
     await commitOn(repo, "topic", { "b.txt": "b\n" }, "add b");
@@ -1278,6 +1348,46 @@ describe("pull request reviews", () => {
 });
 
 describe("checks", () => {
+  it("keep room for a required check on a commit others filled", async () => {
+    const repo = await fixture();
+    const head = await commitOn(repo, "topic", { "b.txt": "b\n" }, "add b");
+    await api("PUT", repo, "/branch-rules", repo.owner, {
+      rules: [
+        { pattern: "main", requiredChecks: [`${repo.owner.login}/build`] },
+      ],
+    });
+    // One writer fills the commit with throwaway checks.
+    for (let i = 0; i < 50; i++)
+      expect(
+        (
+          await api(
+            "PUT",
+            repo,
+            `/commits/${head}/checks/junk-${i}`,
+            repo.writer,
+            { status: "queued" },
+          )
+        ).status,
+      ).toBe(201);
+    const more = await api(
+      "PUT",
+      repo,
+      `/commits/${head}/checks/junk-50`,
+      repo.writer,
+      { status: "queued" },
+    );
+    expect(more.status).toBe(422);
+    // The required one still gets on.
+    const required = await api(
+      "PUT",
+      repo,
+      `/commits/${head}/checks/build`,
+      repo.owner,
+      { conclusion: "success" },
+    );
+    expect(required.status).toBe(201);
+  });
+
   it("are posted by their author and gate a merge when required", async () => {
     const repo = await fixture();
     const head = await commitOn(repo, "topic", { "b.txt": "b\n" }, "add b");

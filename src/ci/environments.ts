@@ -38,6 +38,7 @@ import {
   MAX_ENVIRONMENT_REVIEWERS,
   MAX_WAITING_DEPLOYMENTS,
 } from "../catalog/model";
+import { standingProblem } from "../auth/principal";
 import { HttpError } from "../errors";
 import {
   branchPatternMatches,
@@ -269,6 +270,14 @@ export async function recordFinished(
   );
 }
 
+// The repository as its reviewers' access is asked of: as if private, so
+// that only a role it grants (as collaborator, team, organisation member
+// or owner, which an organisation's two-factor rule holds back) counts,
+// never the read access a public repository gives anyone.
+export function reviewerGrant(repo: RepoRecord): RepoRecord {
+  return { ...repo, visibility: "private" };
+}
+
 export type Review =
   // Approved, and the run may now start: every environment of its group
   // that needs approval has it.
@@ -316,14 +325,45 @@ export async function review(
       parties.set(who, (user === null ? who : partyOf(user)).toLowerCase());
     }),
   );
-  // An approval counts while its reviewer still reviews the environment
-  // and the environment's rule against self-review still lets them.
+  // The approvals given earlier (by entry and time: one given again now
+  // is new) whose reviewer has since lost their
+  // standing (gone, suspended, no role on the repository, held back by
+  // two-factor, or revoked their tokens since approving): looked up
+  // beforehand like the parties. The reviewer deciding now was checked
+  // by the caller.
+  const lapsed = new Set<string>();
+  await Promise.all(
+    known
+      .filter(
+        (entry) =>
+          entry.group === group0 &&
+          entry.state === "approved" &&
+          entry.reviewedBy !== undefined,
+      )
+      .map(async (entry) => {
+        if (
+          (await standingProblem(
+            catalog,
+            reviewerGrant(repo),
+            entry.reviewedBy as string,
+            entry.reviewedAt ?? entry.at,
+            "read",
+            { who: "the reviewer" },
+          )) !== null
+        )
+          lapsed.add(`${entry.id} ${entry.reviewedAt ?? ""}`);
+      }),
+  );
+  // An approval counts while its reviewer still reviews the environment,
+  // still has their standing, and the environment's rule against
+  // self-review still lets them.
   const approvalStands = (entry: DeploymentRecord): boolean => {
     const environment = environmentOf(environments, entry.environment);
     const by = entry.reviewedBy?.toLowerCase();
     return (
       entry.state === "approved" &&
       by !== undefined &&
+      !lapsed.has(`${entry.id} ${entry.reviewedAt ?? ""}`) &&
       environment?.reviewers.includes(by) === true &&
       !(environment.preventSelfReview === true && party(by) === party(entry.by))
     );

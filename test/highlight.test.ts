@@ -8,6 +8,7 @@ import {
   highlights,
   languageOf,
   MAX_HIGHLIGHT_LINE,
+  MAX_HIGHLIGHT_WORK,
   type Token,
   type TokenKind,
 } from "../src/ui/highlight";
@@ -267,5 +268,27 @@ describe("long lines", () => {
     ]);
     expect(Date.now() - started).toBeLessThan(1000);
     expect(line.length).toBeGreaterThan(MAX_HIGHLIGHT_LINE);
+  });
+
+  it("show the rest of a file plain once its work runs out", () => {
+    // Lines just under the limit, each built to make the tokenizer look
+    // back and ahead along the line at every "/".
+    const line = "(/[".repeat(666);
+    const text = Array.from({ length: 500 }, () => line).join("\n");
+    const started = Date.now();
+    const lines = highlight("a.js", text);
+    const diff = highlightLines("a.js", text.split("\n"));
+    expect(Date.now() - started).toBeLessThan(1000);
+    for (const tokens of [lines.at(-1), diff.at(-1)])
+      expect(tokens).toEqual([{ text: line, kind: "plain" }]);
+    expect(500 * line.length ** 2).toBeGreaterThan(MAX_HIGHLIGHT_WORK);
+    // A long source file is highlighted to its end.
+    const source = Array.from(
+      { length: 5000 },
+      (_, i) => `const value${i} = compute(${"x, ".repeat(25)}${i}); // n`,
+    ).join("\n");
+    expect(marked(highlight("a.js", source).at(-1) ?? [])).toContain(
+      "comment:// n",
+    );
   });
 });

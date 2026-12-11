@@ -88,6 +88,21 @@ function keptRanges(text: string): Range[] {
 
 // Inline code, links, autolinks and escapes within one paragraph.
 function inline(text: string, from: number, to: number, kept: Range[]): void {
+  // The next "]", ")" and line break at or after a position (`to` when
+  // there is none), each remembered with the position it was looked up
+  // from. Lookups move forward, so each is a scan of text not yet
+  // scanned: a paragraph of "[" with no "]" on its line costs one pass,
+  // not one pass per "[".
+  const found = new Map<string, readonly [from: number, at: number]>();
+  const next = (char: string, at: number): number => {
+    const known = found.get(char);
+    if (known !== undefined && known[0] <= at && at <= known[1])
+      return known[1];
+    const index = text.indexOf(char, at);
+    const end = index === -1 || index > to ? to : index;
+    found.set(char, [at, end]);
+    return end;
+  };
   for (let i = from; i < to;) {
     const char = text[i] as string;
     const rest = text.slice(i, to);
@@ -121,10 +136,19 @@ function inline(text: string, from: number, to: number, kept: Range[]): void {
     }
     if (char === "[" || (char === "!" && text[i + 1] === "[")) {
       // A link or image: its text and destination are the author's.
-      const link = /^!?\[[^\]\n]*\](?:\([^)\n]*\)|\[[^\]\n]*\])?/.exec(rest);
-      if (link !== null && link[0].length > (char === "!" ? 2 : 1)) {
-        kept.push([i, i + link[0].length]);
-        i += link[0].length;
+      // `[text]`, then `(destination)` or `[reference]`, each on one line.
+      const line = next("\n", i);
+      const close = next("]", char === "!" ? i + 2 : i + 1);
+      if (close < line) {
+        let end = close + 1;
+        const after = text[end];
+        const closer = after === "(" ? ")" : after === "[" ? "]" : null;
+        if (closer !== null) {
+          const last = next(closer, end + 1);
+          if (last < line) end = last + 1;
+        }
+        kept.push([i, end]);
+        i = end;
         continue;
       }
     }
@@ -173,12 +197,14 @@ function scan(text: string): Found[] {
     i += match[0].length - 1;
     const team = match[2];
     // A login's trailing dots are punctuation; a team's organisation is
-    // followed by its "/".
-    const login =
-      team === undefined
-        ? (match[1] as string).replace(/\.+$/, "")
-        : (match[1] as string);
-    if (login.length > MAX_LOGIN) continue;
+    // followed by its "/". Trimmed by hand: `/\.+$/` rescanned a long run
+    // of dots from each of them.
+    const captured = match[1] as string;
+    let length = captured.length;
+    if (team === undefined)
+      while (length > 0 && captured[length - 1] === ".") length--;
+    if (length > MAX_LOGIN) continue;
+    const login = captured.slice(0, length);
     const name = team === undefined ? login : `${login}/${team}`;
     out.push({
       at: start,

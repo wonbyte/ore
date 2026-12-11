@@ -94,8 +94,13 @@ const DROPPED = new Set(["script", "style", "textarea", "iframe", "noscript"]);
 
 const KNOWN = new Set([...BLOCK_TAGS, ...INLINE_TAGS, ...DROPPED, "pre"]);
 
-// One tag: its name, whether it closes, and its attributes' text.
-const TAG = /<(\/?)([a-z][a-z0-9-]*)((?:\s+[^<>]*?)?)\s*(\/?)>/gi;
+// One tag: its name, whether it closes, and its attributes' text (which
+// may end in spaces and a self-closing "/": convertTags drops them).
+// One part takes the attributes, so a "<a" before a long run of spaces
+// with no ">" fails in one pass: with `\s+`, a lazy `[^<>]*?` and `\s*`
+// side by side, the regex tried every way to split the run among them
+// (cubic work, seconds of CPU for a few kilobytes of a comment).
+const TAG = /<(\/?)([a-z][a-z0-9-]*)((?:\s[^<>]*)?)\/?>/gi;
 
 const ENTITIES: Record<string, string> = {
   amp: "&",
@@ -189,7 +194,9 @@ interface State {
 function convertTags(text: string, state: State): string {
   return text.replace(
     TAG,
-    (all, closing: string, rawName: string, rest: string) => {
+    (all, closing: string, rawName: string, attrs: string) => {
+      const trimmed = attrs.trimEnd();
+      const rest = trimmed.endsWith("/") ? trimmed.slice(0, -1) : trimmed;
       const name = rawName.toLowerCase();
       if (!KNOWN.has(name) || DROPPED.has(name) || name === "pre") return all;
       const close = closing === "/";
@@ -267,9 +274,15 @@ function convertTags(text: string, state: State): string {
   );
 }
 
-// List items on lines of their own, with no blank line between them.
+// List items on lines of their own, with no blank line between them:
+// each marker, with the space before it, becomes one line break. Split
+// and trimmed by hand: `/\s*\u0001 /g` rescanned a long run of spaces
+// from each of its characters (quadratic work on any long run).
 function items(text: string): string {
-  return text.replace(/\s*\u0001 /g, "\n");
+  const parts = text.split("\u0001 ");
+  return parts
+    .map((part, index) => (index < parts.length - 1 ? part.trimEnd() : part))
+    .join("\n");
 }
 
 // Tags in a prose line, outside its inline code spans.
@@ -329,7 +342,18 @@ function preBlock(lines: string[]): string {
     ...[...text.matchAll(/`+/g)].map((m) => m[0].length),
   );
   const fence = "`".repeat(longest + 1);
-  return `${fence}\n${text.replace(/^\n+|\n+$/g, "")}\n${fence}`;
+  return `${fence}\n${trimNewlines(text)}\n${fence}`;
+}
+
+// The text without line breaks at its start and end. By hand: `\n+$`
+// rescanned a long run of blank lines from each of its line breaks
+// (quadratic work on a <pre> holding many of them).
+function trimNewlines(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && text[start] === "\n") start++;
+  while (end > start && text[end - 1] === "\n") end--;
+  return text.slice(start, end);
 }
 
 export function htmlToMarkdown(text: string): string {

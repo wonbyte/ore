@@ -32,6 +32,7 @@
 // Every result is one the caller can read now.
 
 import { effectiveRole } from "../auth/principal";
+import { fromBase64Url, toBase64Url } from "../auth/webauthn";
 import {
   handleOf,
   isValidName,
@@ -171,15 +172,67 @@ async function listedOwner(context: ApiContext, name: string): Promise<string> {
   return user === null ? name : handleOf(user);
 }
 
+// An owner's repositories the caller may read, in the order of `names`:
+// the first `limit` of them, and whether there are more. The ones the
+// caller may not read are passed over without counting, since a bound or
+// a flag that counted them would tell how many private repositories the
+// owner keeps; so every name may be read to fill the limit, which is at
+// most MAX_REPOS_PER_OWNER records (as the owner's repository list reads).
+async function readableRepos(
+  context: ApiContext,
+  owner: string,
+  names: readonly string[],
+  limit: number,
+  // The search's reader, to share what it learnt.
+  canRead = reader(context),
+): Promise<{ repos: RepoRecord[]; more: boolean }> {
+  const repos: RepoRecord[] = [];
+  for (let at = 0; at < names.length; at += 8) {
+    const records = await Promise.all(
+      names
+        .slice(at, at + 8)
+        .map((name) => context.catalog.getRepo(owner, name)),
+    );
+    const readable = await Promise.all(
+      records.map((repo) => (repo === null ? false : canRead(repo))),
+    );
+    for (const [i, repo] of records.entries()) {
+      if (repo === null || !readable[i]) continue;
+      if (repos.length >= limit) return { repos, more: true };
+      repos.push(repo);
+    }
+  }
+  return { repos, more: false };
+}
+
 async function searchRepos(context: ApiContext, query: Query) {
   const principal = await callerOf(context);
   const login = principal?.user.login ?? null;
   const mine = principal === null ? null : handleOf(principal.user);
+  const canRead = reader(context);
   const candidates: Candidate[] = [];
+  // An owner's repositories are read first and only the readable ones
+  // are candidates (name matches first, to fill REPO_READS).
+  const prefetched = new Map<string, RepoRecord>();
+  let more = false;
   if (query.owner !== null) {
     const owner = await listedOwner(context, query.owner);
-    for (const name of await context.catalog.listRepos(owner))
-      candidates.push({ owner, name });
+    const names = await context.catalog.listRepos(owner);
+    const nameMatches = new Set(
+      names.filter((name) => matches(`${owner}/${name}`, query.terms)),
+    );
+    const readable = await readableRepos(
+      context,
+      owner,
+      [...nameMatches, ...names.filter((name) => !nameMatches.has(name))],
+      REPO_READS,
+      canRead,
+    );
+    more = readable.more;
+    for (const repo of readable.repos) {
+      prefetched.set(`${owner}/${repo.name}`, repo);
+      candidates.push({ owner, name: repo.name });
+    }
   } else {
     const topic = query.terms.find((term) => TOPIC_PATTERN.test(term));
     const [own, stars, work, recent, topical] = await Promise.all([
@@ -219,7 +272,6 @@ async function searchRepos(context: ApiContext, query: Query) {
       : unique.filter((candidate) => !named.has(candidate))),
   ];
   const reading = ordered.slice(0, REPO_READS);
-  const canRead = reader(context);
   const found: { repo: RepoRecord; byName: boolean }[] = [];
   // Old names (in stars and Your work) resolve to the same repository.
   const kept = new Set<string>();
@@ -229,7 +281,8 @@ async function searchRepos(context: ApiContext, query: Query) {
     const records = await Promise.all(
       chunk.map((candidate) =>
         candidate.generation === undefined
-          ? context.catalog.getRepo(candidate.owner, candidate.name)
+          ? (prefetched.get(`${candidate.owner}/${candidate.name}`) ??
+            context.catalog.getRepo(candidate.owner, candidate.name))
           : context.catalog.findRepo(
               candidate.owner,
               candidate.name,
@@ -280,7 +333,7 @@ async function searchRepos(context: ApiContext, query: Query) {
     type: "repositories",
     repositories: found.map(({ repo }) => repoSummary(repo)),
     // Whether every candidate was read (more may exist beyond them).
-    complete: read >= ordered.length,
+    complete: read >= ordered.length && !more,
     scope: query.owner !== null ? "owner" : login === null ? "public" : "yours",
   };
 }
@@ -445,23 +498,18 @@ async function searchIndex(
   let generations: string[] | undefined;
   let complete = true;
   if (query.owner !== null && generation === undefined) {
-    const names = await context.catalog.listRepos(
-      await listedOwner(context, query.owner),
+    const readable = await readableRepos(
+      context,
+      query.owner,
+      await context.catalog.listRepos(await listedOwner(context, query.owner)),
+      REPO_READS,
+      canRead,
     );
-    if (names.length > REPO_READS) complete = false;
+    if (readable.more) complete = false;
     generations = [];
-    const reading = names.slice(0, REPO_READS);
-    for (let at = 0; at < reading.length; at += 8) {
-      const records = await Promise.all(
-        reading
-          .slice(at, at + 8)
-          .map((name) => context.catalog.getRepo(query.owner as string, name)),
-      );
-      for (const repo of records)
-        if (repo !== null && (await canRead(repo))) {
-          generations.push(repo.generation);
-          repos.set(repo.generation, Promise.resolve(repo));
-        }
+    for (const repo of readable.repos) {
+      generations.push(repo.generation);
+      repos.set(repo.generation, Promise.resolve(repo));
     }
   }
   const filter = {
@@ -473,20 +521,32 @@ async function searchIndex(
   const items: IndexHit[] = [];
   let at = offset;
   let next: number | null = null;
+  // Once the page is full, the scan goes on to see whether a row the
+  // caller may read follows: "more results" must not count the rows they
+  // may not read (it would tell that such a row matches).
+  let full = false;
+  let more = false;
+  let ended = false;
   scan: while (at - offset < INDEX_ROWS) {
     const rows = await searchDocs(db, query.terms, filter, at, INDEX_BATCH);
     for (const row of rows) {
       const found = resolve(row);
       // Past the repositories one page checks: the next page starts here.
       if (found === null) {
-        next = at;
-        complete = false;
+        if (!full) {
+          next = at;
+          complete = false;
+        }
         break scan;
       }
       const repo = await found;
       at++;
       if (repo === null) continue;
       if (query.owner !== null && repo.owner !== query.owner) continue;
+      if (full) {
+        more = true;
+        break scan;
+      }
       items.push({
         owner: repo.owner,
         name: repo.name,
@@ -501,18 +561,18 @@ async function searchIndex(
       });
       if (items.length >= RESULTS) {
         next = at;
-        break scan;
+        full = true;
       }
     }
-    if (rows.length < INDEX_BATCH) break;
-    if (at - offset >= INDEX_ROWS) next = at;
+    if (rows.length < INDEX_BATCH) {
+      ended = true;
+      break;
+    }
+    if (!full && at - offset >= INDEX_ROWS) next = at;
   }
-  // "More results" only when there is another row to show.
-  if (
-    next !== null &&
-    (await searchDocs(db, query.terms, filter, next, 1)).length === 0
-  )
-    next = null;
+  // "More results" only when there is another row to show: none if the
+  // rows ran out before one the caller may read.
+  if (full && !more && ended) next = null;
   return {
     type: "issues",
     scope: query.repo !== null ? "repository-index" : "index",
@@ -606,13 +666,20 @@ async function searchCodeIndex(
   let at = offset;
   let next: number | null = null;
   let complete = true;
+  // As in searchIndex: once the page is full, whether a file the caller
+  // may read follows.
+  let full = false;
+  let more = false;
+  let ended = false;
   scan: while (at - offset < INDEX_ROWS) {
     const rows = await searchCode(db, text, filter, at, INDEX_BATCH);
     for (const row of rows) {
       const found = resolve(row);
       if (found === null) {
-        next = at;
-        complete = false;
+        if (!full) {
+          next = at;
+          complete = false;
+        }
         break scan;
       }
       const repo = await found;
@@ -626,6 +693,10 @@ async function searchCodeIndex(
           : matchingLines(text, fold, needle);
       // The index matches what folding case differently would not.
       if (!pathMatch && count === 0) continue;
+      if (full) {
+        more = true;
+        break scan;
+      }
       files.push({
         owner: repo.owner,
         name: repo.name,
@@ -637,17 +708,16 @@ async function searchCodeIndex(
       });
       if (files.length >= CODE_RESULTS) {
         next = at;
-        break scan;
+        full = true;
       }
     }
-    if (rows.length < INDEX_BATCH) break;
-    if (at - offset >= INDEX_ROWS) next = at;
+    if (rows.length < INDEX_BATCH) {
+      ended = true;
+      break;
+    }
+    if (!full && at - offset >= INDEX_ROWS) next = at;
   }
-  if (
-    next !== null &&
-    (await searchCode(db, text, filter, next, 1)).length === 0
-  )
-    next = null;
+  if (full && !more && ended) next = null;
   // A repository whose index a push is changing in place is left out
   // until the change lands, so the answer may lack its files.
   // Only a repository the caller may read counts: another's would tell
@@ -721,10 +791,10 @@ async function searchYourWork(context: ApiContext, query: Query) {
 }
 
 // A page of indexed results goes on from a cursor the page before gave:
-// its offset in rows read and a MAC over it, the query and the caller.
+// its offset in rows read, sealed (AES-GCM) to the query and the caller.
 // Rows the caller may not read count toward the offset, so an offset of
-// the client's own choosing (or the number in a cursor) would tell how
-// many such rows match: neither is shown or taken.
+// the client's own choosing, or one a cursor showed, would tell how many
+// such rows match: the offset is neither shown nor taken.
 const cursorKeys = new Map<string, Promise<CryptoKey>>();
 
 function cursorKey(context: ApiContext): Promise<CryptoKey> {
@@ -739,18 +809,18 @@ function cursorKey(context: ApiContext): Promise<CryptoKey> {
         false,
         ["sign"],
       );
-      // Its own key, derived, so a cursor's MAC is no use elsewhere.
+      // Its own key, derived, so a cursor is no use elsewhere.
       const derived = await crypto.subtle.sign(
         "HMAC",
         root,
-        new TextEncoder().encode("ore search cursor"),
+        new TextEncoder().encode("ore search cursor sealed"),
       );
       return crypto.subtle.importKey(
         "raw",
         derived,
-        { name: "HMAC", hash: "SHA-256" },
+        { name: "AES-GCM", length: 256 },
         false,
-        ["sign"],
+        ["encrypt", "decrypt"],
       );
     })();
     cursorKeys.set(pepper, key);
@@ -758,21 +828,41 @@ function cursorKey(context: ApiContext): Promise<CryptoKey> {
   return key;
 }
 
-async function cursorMac(
+// What a cursor is bound to: the search type, the caller and the query.
+async function cursorBinding(
+  context: ApiContext,
+  type: string,
+): Promise<Uint8Array> {
+  const caller = (await callerOf(context))?.user.login ?? "";
+  const q = context.url.searchParams.get("q") ?? "";
+  return new TextEncoder().encode(`${type}\n${caller}\n${q}`);
+}
+
+// A 12-byte IV, then the offset as 4 bytes (a fixed length, so the
+// cursor's length tells nothing) sealed with its 16-byte tag.
+const CURSOR_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+
+async function sealCursor(
   context: ApiContext,
   type: string,
   offset: number,
 ): Promise<string> {
-  const caller = (await callerOf(context))?.user.login ?? "";
-  const q = context.url.searchParams.get("q") ?? "";
-  const mac = await crypto.subtle.sign(
-    "HMAC",
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const plain = new Uint8Array(4);
+  new DataView(plain.buffer).setUint32(0, offset);
+  const sealed = await crypto.subtle.encrypt(
+    {
+      name: "AES-GCM",
+      iv,
+      additionalData: await cursorBinding(context, type),
+    },
     await cursorKey(context),
-    new TextEncoder().encode(`${type}\n${caller}\n${offset}\n${q}`),
+    plain,
   );
-  return Array.from(new Uint8Array(mac).slice(0, 12), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
+  const bytes = new Uint8Array(iv.length + sealed.byteLength);
+  bytes.set(iv);
+  bytes.set(new Uint8Array(sealed), iv.length);
+  return toBase64Url(bytes);
 }
 
 // The offset a cursor stands for: 0 without one.
@@ -782,28 +872,30 @@ async function readCursor(
   raw: string | null,
 ): Promise<number> {
   if (raw === null || raw === "" || raw === "0") return 0;
-  const match = /^([1-9][0-9]{0,4})\.([0-9a-f]{24})$/.exec(raw);
-  const offset = Number(match?.[1]);
-  if (
-    match === null ||
-    offset > MAX_OFFSET ||
-    !timingSafeEqualHex(
-      match[2] as string,
-      await cursorMac(context, type, offset),
-    )
-  )
-    throw new HttpError(
-      "unprocessable",
-      "offset must be the next cursor of an earlier page of this search",
+  const refused = new HttpError(
+    "unprocessable",
+    "offset must be the next cursor of an earlier page of this search",
+  );
+  if (!CURSOR_PATTERN.test(raw)) throw refused;
+  const bytes = fromBase64Url(raw);
+  let plain: ArrayBuffer;
+  try {
+    plain = await crypto.subtle.decrypt(
+      {
+        name: "AES-GCM",
+        iv: bytes.slice(0, 12),
+        additionalData: await cursorBinding(context, type),
+      },
+      await cursorKey(context),
+      bytes.slice(12),
     );
+  } catch {
+    throw refused;
+  }
+  if (plain.byteLength !== 4) throw refused;
+  const offset = new DataView(plain).getUint32(0);
+  if (offset > MAX_OFFSET) throw refused;
   return offset;
-}
-
-function timingSafeEqualHex(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
 }
 
 // The page with its next offset as a cursor.
@@ -815,9 +907,7 @@ async function withCursor<T extends { readonly next: number | null }>(
   return {
     ...page,
     next:
-      page.next === null
-        ? null
-        : `${page.next}.${await cursorMac(context, type, page.next)}`,
+      page.next === null ? null : await sealCursor(context, type, page.next),
   };
 }
 

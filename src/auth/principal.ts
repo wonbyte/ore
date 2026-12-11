@@ -109,6 +109,40 @@ async function anySessionPrincipal(
   const session = await findSession(catalog, pepper, value, now);
   // A pending session waits for its second factor: it lets nothing in.
   if (session === null || session.pending === true) return null;
+  const standing = await sessionStanding(catalog, session, now);
+  if (standing !== null)
+    return {
+      user: standing.user,
+      pat: standInPat(
+        session,
+        standing.scope,
+        session.passkeyId !== undefined ? "Passkey sign-in" : "GitHub sign-in",
+      ),
+    };
+  if (session.passkeyId !== undefined || session.githubId !== undefined)
+    return null;
+  if (session.patId === undefined) return null;
+  const pat = await catalog.getPat(session.patId);
+  if (pat === null || pat.login !== session.login || isExpired(pat, now))
+    return null;
+  const user = await catalog.getUser(pat.login);
+  if (user === null || isRevokedBy(pat, user.tokensValidFrom)) return null;
+  return { user, pat };
+}
+
+// What a passkey or GitHub session (one with a stand-in token) stands
+// for now: its user, and write scope while the token that made the link
+// or added the passkey lives, else read. Null when it no longer lets
+// anything in (the passkey removed, the GitHub account unlinked or linked
+// again since), or for a session of another kind. Asked again by what
+// acts later on the strength of such a session (auto-merge), so ending
+// the session's grant ends that too.
+export async function sessionStanding(
+  catalog: Catalog,
+  session: SessionRecord,
+  now: Date,
+): Promise<{ user: UserRecord; scope: "read" | "write" } | null> {
+  if (session.pending === true) return null;
   if (session.passkeyId !== undefined) {
     const user = await catalog.getUser(session.login);
     if (user === null) return null;
@@ -120,10 +154,7 @@ async function anySessionPrincipal(
     if (Date.parse(session.createdAt) < Date.parse(passkey.createdAt))
       return null;
     const writes = await tokenLives(catalog, passkey.patId, user, now);
-    return {
-      user,
-      pat: standInPat(session, writes ? "write" : "read", "Passkey sign-in"),
-    };
+    return { user, scope: writes ? "write" : "read" };
   }
   if (session.githubId !== undefined) {
     const linked = await catalog.userForGithub(session.githubId);
@@ -139,18 +170,9 @@ async function anySessionPrincipal(
     const writes =
       linked.link.patId !== undefined &&
       (await tokenLives(catalog, linked.link.patId, user, now));
-    return {
-      user,
-      pat: standInPat(session, writes ? "write" : "read", "GitHub sign-in"),
-    };
+    return { user, scope: writes ? "write" : "read" };
   }
-  if (session.patId === undefined) return null;
-  const pat = await catalog.getPat(session.patId);
-  if (pat === null || pat.login !== session.login || isExpired(pat, now))
-    return null;
-  const user = await catalog.getUser(pat.login);
-  if (user === null || isRevokedBy(pat, user.tokensValidFrom)) return null;
-  return { user, pat };
+  return null;
 }
 
 // Whether one of the user's tokens is live: theirs, unexpired, unrevoked.
@@ -183,14 +205,43 @@ export async function adminStandingProblem(
   login: string,
   lineageAt: string,
 ): Promise<string | null> {
+  return standingProblem(catalog, repo, login, lineageAt, "admin", {
+    who: "the admin who set it",
+    lost: `the user who set it (${login}) is no longer an admin of the repository`,
+  });
+}
+
+const ROLE_VERBS: Record<Role, string> = {
+  none: "see",
+  read: "read",
+  write: "write to",
+  admin: "administer",
+};
+
+// The same question for anything else that goes on acting for the user
+// who started or asked for it, at the role it needs (a bisect's runs, a
+// held deployment run, an approval that stands): null while they still
+// exist, are not suspended, have revoked no tokens since `lineageAt`, and
+// resolve to at least `role` on the repository.
+export async function standingProblem(
+  catalog: Catalog,
+  repo: RepoRecord,
+  login: string,
+  lineageAt: string,
+  role: Role,
+  words: { readonly who: string; readonly lost?: string },
+): Promise<string | null> {
   const user = login === "" ? null : await catalog.getUser(login);
-  if (user === null) return `the admin who set it (${login}) is gone`;
+  if (user === null) return `${words.who} (${login}) is gone`;
   if (user.suspended !== undefined)
-    return `the admin who set it (${login}) is suspended`;
+    return `${words.who} (${login}) is suspended`;
   if (!isLineageLive(lineageAt, user))
-    return `the admin who set it (${login}) revoked their tokens since`;
-  if (!roleAtLeast(await catalog.resolveRole(repo, user), "admin"))
-    return `the user who set it (${login}) is no longer an admin of the repository`;
+    return `${words.who} (${login}) revoked their tokens since`;
+  if (!roleAtLeast(await catalog.resolveRole(repo, user), role))
+    return (
+      words.lost ??
+      `${words.who} (${login}) can no longer ${ROLE_VERBS[role]} the repository`
+    );
   return null;
 }
 

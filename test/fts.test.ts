@@ -258,8 +258,11 @@ describe("full-text index", () => {
     expect(rows[0]!.number).toBe(7);
     const first = await search(word, owner.token);
     expect(first.items).toHaveLength(30);
-    // The next page starts from a cursor bound to this search and caller.
-    expect(first.next).toMatch(/^30\.[0-9a-f]{24}$/);
+    // The next page starts from a cursor bound to this search and caller,
+    // sealed: the offset it stands for counts rows the caller may not
+    // read, so it is not shown.
+    expect(first.next).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(first.next).not.toContain("30");
     const second = await search(word, owner.token, `&offset=${first.next}`);
     expect(second.items).toHaveLength(5);
     expect(second.next).toBeNull();
@@ -452,5 +455,75 @@ describe("full-text index", () => {
     const page = await search(word, owner.token);
     expect(page.items).toHaveLength(30);
     expect(page.next).toBeNull();
+  });
+
+  it("offers more results only when the caller may read them", async () => {
+    const db = env.SEARCH!;
+    const owner = await createUser();
+    const [open, secret] = await Promise.all([
+      createRepo(owner, undefined, { visibility: "public" }),
+      createRepo(owner, undefined, { visibility: "private" }),
+    ]);
+    const word = unique("takin");
+    const [openRepo, secretRepo] = await Promise.all([
+      catalog.getRepo(owner.login, open),
+      catalog.getRepo(owner.login, secret),
+    ]);
+    const doc = (repo: string, generation: string, n: number, title: string) =>
+      putDoc(db, {
+        readAt: Date.now(),
+        generation,
+        owner: owner.login,
+        name: repo,
+        kind: "issue",
+        number: n,
+        title,
+        body: `${word} and more words that make this a longer body ${n}`,
+        state: "open",
+        draft: false,
+        author: owner.login,
+        at: "2026-01-01T00:00:00.000Z",
+      });
+    // A full page of public hits, and private ones that rank below them.
+    for (let n = 1; n <= 30; n++)
+      await doc(open, openRepo!.generation, n, `${word} ${word} ${n}`);
+    for (let n = 1; n <= 3; n++)
+      await doc(secret, secretRepo!.generation, n, `private ${n}`);
+    const own = await search(word, owner.token);
+    expect(own.items).toHaveLength(30);
+    expect(own.next).not.toBeNull();
+    // A stranger sees the same full page, and no sign that more match.
+    const stranger = await createUser();
+    const theirs = await search(word, stranger.token);
+    expect(theirs.items).toHaveLength(30);
+    expect(theirs.items.every((hit) => hit.name === open)).toBe(true);
+    expect(theirs.next).toBeNull();
+    expect((await search(word)).next).toBeNull();
+  });
+
+  it("narrows to an owner's readable repositories without counting private ones", async () => {
+    const owner = await createUser();
+    const open = await createRepo(owner, undefined, { visibility: "public" });
+    await createRepo(owner, undefined, { visibility: "private" });
+    // More names than an owner search reads: their records stand for
+    // private repositories, which a stranger may not read either.
+    for (let n = 0; n < 125; n++)
+      await catalog.reserveRepoName(owner.login, unique("hidden"));
+    const word = unique("dhole");
+    await issue(owner, open, { title: word, body: "" });
+    await found(word, owner.token, 1);
+    const stranger = await createUser();
+    const response = await call(
+      "GET",
+      `/api/search?type=issues&q=${encodeURIComponent(`${word} owner:${owner.login}`)}`,
+      { token: stranger.token },
+    );
+    expect(response.status).toBe(200);
+    const narrowed = (await response.json()) as {
+      items: Hit[];
+      complete: boolean;
+    };
+    expect(narrowed.items.map((hit) => hit.name)).toEqual([open]);
+    expect(narrowed.complete).toBe(true);
   });
 });

@@ -715,4 +715,155 @@ describe("deployments, guarded", () => {
     const list = await deployments(writer, owner.login, name);
     expect(list.filter((entry) => entry.state === "waiting").length).toBe(10);
   });
+  it("are not approved by a reviewer whose role on a public repository was removed", async () => {
+    const { owner, writer, reviewer, name, path } = await setUp({});
+    expect(
+      (
+        await call("PATCH", path, {
+          token: owner.token,
+          body: { visibility: "public" },
+        })
+      ).status,
+    ).toBe(200);
+    const head = await DEPLOYING("removed reviewer");
+    await push(writer, owner.login, name, "refs/heads/main", head);
+    const deployment = await held(writer, owner.login, name);
+    await call("DELETE", `${path}/collaborators/${reviewer.login}`, {
+      token: owner.token,
+    });
+    const refused = await call(
+      "POST",
+      `${path}/deployments/${deployment.id}/approve`,
+      { token: reviewer.token },
+    );
+    expect(refused.status).toBe(403);
+    expect(await started(head.oid)).toEqual([]);
+  });
+
+  it("don't count an approval whose reviewer has since lost their role", async () => {
+    const { owner, writer, reviewer, name, path } = await setUp({});
+    const second = await createUser();
+    await call("PUT", `${path}/collaborators/${second.login}`, {
+      token: owner.token,
+      body: { role: "read" },
+    });
+    await call("PUT", `${path}/environments/staging`, {
+      token: owner.token,
+      body: { reviewers: [second.login] },
+    });
+    const head = await commitWith(
+      JSON.stringify({
+        steps: [
+          { name: "stage", run: "a", environment: "staging" },
+          { name: "deploy", run: "b", environment: "production" },
+        ],
+      }),
+      "two environments",
+    );
+    await push(writer, owner.login, name, "refs/heads/main", head);
+    const group = await waitFor(async () => {
+      const list = await deployments(writer, owner.login, name);
+      return list.length === 2 ? list : undefined;
+    });
+    const entry = (environment: string) =>
+      group.find((each) => each.environment === environment)!;
+    const first = await call(
+      "POST",
+      `${path}/deployments/${entry("production").id}/approve`,
+      { token: reviewer.token },
+    );
+    expect(first.status).toBe(200);
+    await call("DELETE", `${path}/collaborators/${reviewer.login}`, {
+      token: owner.token,
+    });
+    const last = await call(
+      "POST",
+      `${path}/deployments/${entry("staging").id}/approve`,
+      { token: second.token },
+    );
+    expect(last.status).toBe(200);
+    expect(await last.json()).not.toHaveProperty("run");
+    expect(await started(head.oid)).toEqual([]);
+  });
+
+  it("never start once whoever started them can no longer write", async () => {
+    const { owner, writer, reviewer, name, path } = await setUp({});
+    const head = await DEPLOYING("removed starter");
+    await push(writer, owner.login, name, "refs/heads/main", head);
+    const deployment = await held(writer, owner.login, name);
+    await call("DELETE", `${path}/collaborators/${writer.login}`, {
+      token: owner.token,
+    });
+    const approved = await call(
+      "POST",
+      `${path}/deployments/${deployment.id}/approve`,
+      { token: reviewer.token },
+    );
+    expect(approved.status).toBe(409);
+    const reason = `whoever started the run (${writer.login}) can no longer write to the repository`;
+    expect(await approved.json()).toMatchObject({ reason });
+    expect(await started(head.oid)).toEqual([]);
+    expect((await deployments(owner, owner.login, name))[0]).toMatchObject({
+      state: "error",
+      error: reason,
+    });
+    expect(
+      (await runs(owner.login, name)).find((entry) => entry.sha === head.oid),
+    ).toMatchObject({ id: null, error: reason });
+  });
+
+  it("start without an admin's say once their starter is no longer an admin", async () => {
+    const { owner, writer, reviewer, name, path } = await setUp({});
+    const admin = await createUser();
+    await call("PUT", `${path}/collaborators/${admin.login}`, {
+      token: owner.token,
+      body: { role: "admin" },
+    });
+    const head = await commitWith(
+      JSON.stringify({
+        inputs: { target: { options: ["staging", "production"] } },
+        steps: [
+          {
+            name: "deploy",
+            run: "make deploy",
+            environment: "production",
+            secrets: ["TOKEN"],
+          },
+        ],
+      }),
+      "admin inputs",
+    );
+    await push(writer, owner.login, name, "refs/heads/main", head);
+    await call("PUT", `${path}/environments/production/secrets/TOKEN`, {
+      token: owner.token,
+      body: { value: "t" },
+    });
+    // The admin's run with inputs set by hand is held for approval.
+    const asked = await call("POST", `${path}/ci/runs`, {
+      token: admin.token,
+      body: { ref: "main", inputs: { target: "production" } },
+    });
+    expect(asked.status).toBe(202);
+    const deployment = (await deployments(owner, owner.login, name)).find(
+      (entry) => entry.by === admin.login,
+    )!;
+    expect(deployment.state).toBe("waiting");
+    // Demoted to writer before the approval: the inputs need an admin.
+    await call("PUT", `${path}/collaborators/${admin.login}`, {
+      token: owner.token,
+      body: { role: "write" },
+    });
+    const approved = await call(
+      "POST",
+      `${path}/deployments/${deployment.id}/approve`,
+      { token: reviewer.token },
+    );
+    expect(approved.status).toBe(409);
+    expect(((await approved.json()) as { reason: string }).reason).toMatch(
+      /only an admin may set them/,
+    );
+    expect(
+      (await started(head.oid)).filter((request) => request.by === admin.login),
+    ).toEqual([]);
+  });
 });

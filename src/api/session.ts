@@ -52,8 +52,13 @@ export function safeNext(value: string | null): string {
   return value;
 }
 
-export function redirect(location: string, cookie?: string): Response {
+export function redirect(
+  location: string,
+  cookie?: string,
+  extra: Record<string, string> = {},
+): Response {
   const headers: Record<string, string> = {
+    ...extra,
     location,
     "cache-control": "no-store",
   };
@@ -136,7 +141,12 @@ export const logout: ApiHandler = async (context) => {
     throw new HttpError("forbidden", "sign out from ore's own page");
   const session = await currentSession(context);
   if (session !== null) await context.catalog.deleteSession(session);
-  return redirect("/", clearedCookie(context.url));
+  // The browser forgets what ore's pages kept in its storage too: the
+  // editors' unsaved drafts (sessionStorage), which the next person at
+  // the tab could otherwise read. ore keeps nothing else there.
+  return redirect("/", clearedCookie(context.url), {
+    "clear-site-data": '"storage"',
+  });
 };
 
 // GET /api/session: the signed-in browser's CSRF token, which every form

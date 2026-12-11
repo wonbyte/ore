@@ -8,7 +8,7 @@
 import { artifactsErrorCode, httpErrorForArtifacts } from "../artifacts/errors";
 import type { RepoRecord } from "../catalog/model";
 import { HttpError } from "../errors";
-import { pushEventsFor } from "../events/push";
+import { pushedBranches, pushEventsFor } from "../events/push";
 import { refusedCommands, type Role } from "../git/policy";
 import type { RefCommand } from "../git/receive";
 import {
@@ -264,7 +264,9 @@ const BAD_TARGET = "target must be a commit id or the name of a branch or tag";
 // send updates that are fast-forwards, so the force-push check a push to
 // a protected branch gets after it applies is not needed here. `credit`
 // names whose commits these are when not the caller's (a merged pull
-// request's author).
+// request's author). `ownCode` false says the update brings in no code of
+// the caller's (updating a head with its base, a merge), so it does not
+// make them a pusher of the pull requests the branch heads.
 export async function applyAsPush(
   context: ApiContext,
   repo: RepoRecord,
@@ -273,6 +275,7 @@ export async function applyAsPush(
   command: RefCommand,
   pack?: Uint8Array,
   credit?: string,
+  ownCode = true,
 ): Promise<void> {
   const rules = await context.catalog.getBranchRules(repo);
   const reason = refusedCommands([command], {
@@ -329,6 +332,12 @@ export async function applyAsPush(
     kind: command.kind,
   });
   try {
+    if (ownCode)
+      await context.catalog.notePullPushers(
+        repo,
+        pushedBranches([command]),
+        by,
+      );
     await object.enqueuePushEvents(
       pushEventsFor([command], repo, by, context.logger.requestId, credit),
     );

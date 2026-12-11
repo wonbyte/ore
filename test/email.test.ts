@@ -7,7 +7,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Catalog } from "../src/catalog/catalog";
 import { StrataClient } from "../src/catalog/stratadb";
 import type { IssueEvent } from "../src/events/issue";
-import { notifyThreads } from "../src/events/notify";
+import {
+  MAX_PROMPTED_MAILS_PER_HOUR,
+  notifyThreads,
+} from "../src/events/notify";
 import type { Mail } from "../src/mail";
 import {
   call,
@@ -340,6 +343,51 @@ describe("email notifications", () => {
     expect(mails.slice(1).map((one) => one.to)).toEqual([
       `${watcher.login}@example.com`,
     ]);
+  });
+
+  it("limit the mentions one actor emails a user in an hour", async () => {
+    const { owner, author, event } = await setup();
+    const target = await createUser();
+    await catalog.updateEmailSettings(target.login, () => ({
+      address: `${target.login}@example.com`,
+      verifiedAt: new Date().toISOString(),
+      notify: "participating",
+    }));
+    const mails: Mail[] = [];
+    const mail = {
+      mailer: async (one: Mail) => {
+        mails.push(one);
+      },
+      base: "https://ore.test",
+    };
+    const later = Date.now() + 3_600_000;
+    const mentioning = (by: string, at: number): IssueEvent => ({
+      ...event,
+      by,
+      mentions: [target.login],
+      at: new Date(later + at * 1000).toISOString(),
+    });
+    const toTarget = () =>
+      mails.filter((one) => one.to === `${target.login}@example.com`);
+    for (let at = 1; at <= MAX_PROMPTED_MAILS_PER_HOUR + 2; at++)
+      await notifyThreads(
+        catalog,
+        [{ event: mentioning(owner.login, at), message: message() }],
+        mail,
+      );
+    expect(toTarget()).toHaveLength(MAX_PROMPTED_MAILS_PER_HOUR);
+    // Each mention still reached the inbox, and another actor's mention
+    // is still emailed.
+    const inbox = await catalog.getNotifications(target.login);
+    expect(inbox.find((entry) => entry.number === event.number)?.at).toBe(
+      mentioning(owner.login, MAX_PROMPTED_MAILS_PER_HOUR + 2).at,
+    );
+    await notifyThreads(
+      catalog,
+      [{ event: mentioning(author.login, 100), message: message() }],
+      mail,
+    );
+    expect(toTarget()).toHaveLength(MAX_PROMPTED_MAILS_PER_HOUR + 1);
   });
 
   it("never fail the batch when sending fails", async () => {

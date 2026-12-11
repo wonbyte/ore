@@ -5,12 +5,14 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Catalog } from "../src/catalog/catalog";
+import { MAX_DEPENDENCY_SCANNED_REPOS_PER_OWNER } from "../src/catalog/model";
 import { StrataClient } from "../src/catalog/stratadb";
 import { requestLogger } from "../src/log";
 import {
   compareVersions,
   fixedIn,
   lockedPackages,
+  MAX_LOCKED_PACKAGES,
   recordDependencyScans,
   RESCAN_AFTER_MS,
   rescanDependencies,
@@ -22,6 +24,7 @@ import {
   createRepo,
   createUser,
   type TestUser,
+  unique,
 } from "./helpers/api";
 import { simpleCommit } from "./helpers/git-objects";
 import { pushBody, ZERO } from "./helpers/push";
@@ -424,6 +427,25 @@ describe("dependency alerts", () => {
     expect(view.alerts.map((alert) => alert.id)).toEqual(["OSV-2026-1"]);
   });
 
+  it("refuse to look up a lockfile pinning too many packages", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const api = `/api/repos/${owner.login}/${name}/dependency-alerts`;
+    const packages = Object.fromEntries(
+      Array.from({ length: MAX_LOCKED_PACKAGES + 1 }, (_, i) => [
+        `node_modules/p${i}`,
+        { version: "1.0.0" },
+      ]),
+    );
+    await push(owner, name, "package-lock.json", lockfile(packages));
+    const response = await call("POST", `${api}/scan`, { token: owner.token });
+    const view = (await response.json()) as AlertsView;
+    expect(view.scan?.error).toBe(
+      `package-lock.json pins over ${MAX_LOCKED_PACKAGES} packages and was not looked up`,
+    );
+    expect(osv.queries).toBe(0);
+  });
+
   it("record an answer from OSV that is not JSON as a failed scan", async () => {
     const owner = await createUser();
     const name = await createRepo(owner);
@@ -483,6 +505,78 @@ describe("dependency alerts", () => {
     // leaves the list.
     await rescanUntil(owner.login, name);
     expect(await entry()).toBeUndefined();
+  });
+
+  it("take turns between pushes and daily rescans", async () => {
+    const owner = await createUser();
+    const [pushed, daily] = await Promise.all([
+      createRepo(owner),
+      createRepo(owner),
+    ]);
+    const text = lockfile({ "node_modules/a": { version: "1.0.0" } });
+    await push(owner, pushed, "package-lock.json", text);
+    await push(owner, daily, "package-lock.json", text);
+    const [a, b] = await Promise.all([
+      catalog.getRepo(owner.login, pushed),
+      catalog.getRepo(owner.login, daily),
+    ]);
+    if (a === null || b === null) throw new Error("no repository");
+    for (const entry of await catalog.listDependencyScans())
+      await catalog.indexDependencyScan(entry, null);
+    await catalog.indexDependencyScan(b, new Date(0).toISOString());
+    // Two minutes in a row, a push that changed the lockfile is waiting
+    // (the digest is made stale so it is looked up again).
+    const minute = Math.floor(Date.now() / 60_000) * 60_000;
+    for (const at of [1, 2]) {
+      const last = await catalog.getDependencyScan(a);
+      if (last !== null)
+        await catalog.putDependencyScan(a, { ...last, digest: "changed" });
+      await catalog.markDependencyScanDue(a);
+      await rescanDependencies(
+        env,
+        catalog,
+        logger,
+        new Date(minute + RESCAN_AFTER_MS + at * 60_000),
+      );
+    }
+    // The daily rescan had its turn.
+    expect((await catalog.getDependencyScan(b))?.packages).toBe(1);
+    await catalog.indexDependencyScan(a, null);
+    await catalog.indexDependencyScan(b, null);
+  });
+
+  it("keep one owner to a share of the rescan list", async () => {
+    const listed = async (ref: { generation: string }) =>
+      (await catalog.listDependencyScans()).some(
+        (entry) => entry.generation === ref.generation,
+      );
+    const owner = unique("many");
+    const refs = Array.from(
+      { length: MAX_DEPENDENCY_SCANNED_REPOS_PER_OWNER + 1 },
+      (_, i) => ({ owner, name: `r${i}`, generation: unique("g") }),
+    );
+    const other = {
+      owner: unique("other"),
+      name: "r",
+      generation: unique("g"),
+    };
+    try {
+      for (const ref of refs.slice(0, -1)) {
+        await catalog.markDependencyScanDue(ref);
+        expect(await listed(ref)).toBe(true);
+      }
+      // The owner's next repository is left off, by a push or a scan;
+      // another owner's still goes on.
+      const last = refs.at(-1)!;
+      await catalog.markDependencyScanDue(last);
+      await catalog.indexDependencyScan(last, new Date().toISOString());
+      expect(await listed(last)).toBe(false);
+      await catalog.markDependencyScanDue(other);
+      expect(await listed(other)).toBe(true);
+    } finally {
+      for (const ref of [...refs, other])
+        await catalog.indexDependencyScan(ref, null);
+    }
   });
 
   it("say so when there is no lockfile", async () => {

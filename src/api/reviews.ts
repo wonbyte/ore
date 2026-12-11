@@ -44,7 +44,14 @@ import { roleAtLeast } from "../git/policy";
 import { json, readJson } from "../http";
 import type { Principal } from "../auth/principal";
 import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
-import { compare, emit, loadPull, pullTips, withArtifacts } from "./pulls";
+import {
+  compare,
+  emit,
+  loadPull,
+  pullTips,
+  pusherParties,
+  withArtifacts,
+} from "./pulls";
 
 const VERDICTS: ReadonlySet<ReviewVerdict> = new Set([
   "approve",
@@ -373,6 +380,16 @@ export const createReview: ApiHandler = async (context) => {
       throw new HttpError(
         "forbidden",
         "an agent and its owner, or two agents of one owner, cannot review each other's pull requests; ask another reviewer",
+      );
+    // Nor does one who pushed commits to it, or their party: the code is
+    // then theirs too, and the review would not be another person's.
+    if (
+      verdict === "approve" &&
+      (await pusherParties(context.catalog, pull)).has(partyOf(principal.user))
+    )
+      throw new HttpError(
+        "forbidden",
+        "you or your party pushed commits to this pull request, so you cannot approve it; ask another reviewer",
       );
   }
   const reviewBody = text(body["body"], "body", MAX_REVIEW_BODY_BYTES, false);

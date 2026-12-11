@@ -1,7 +1,11 @@
 // A repository's forks list: forks are added when made, shown as named
 // now, hidden from callers who cannot read them, and dropped once gone.
 
+import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { Catalog } from "../src/catalog/catalog";
+import { forkOrder } from "../src/catalog/model";
+import { StrataClient } from "../src/catalog/stratadb";
 import {
   basic,
   call,
@@ -15,7 +19,7 @@ import { pushBody, ZERO } from "./helpers/push";
 
 interface ForksView {
   forks: { fullName: string; visibility: string }[];
-  next: number | null;
+  next: string | null;
 }
 
 async function ready(full: string, user: TestUser): Promise<void> {
@@ -29,10 +33,12 @@ async function ready(full: string, user: TestUser): Promise<void> {
   throw new Error("fork did not finish");
 }
 
-const list = async (repo: string, user: TestUser) => {
-  const response = await call("GET", `/api/repos/${repo}/forks`, {
-    token: user.token,
-  });
+const list = async (repo: string, user: TestUser, before?: string) => {
+  const response = await call(
+    "GET",
+    `/api/repos/${repo}/forks${before === undefined ? "" : `?before=${before}`}`,
+    { token: user.token },
+  );
   expect(response.status).toBe(200);
   return (await response.json()) as ForksView;
 };
@@ -117,4 +123,55 @@ describe("a repository's forks", () => {
     const home = await (await call("GET", `/${repo}`)).text();
     expect(home).toContain(`href="/${repo}/forks"`);
   });
+
+  it("pages by the forks the caller can read, telling nothing of the others", async () => {
+    const [owner, a, b, stranger] = await Promise.all([
+      createUser(),
+      createUser(),
+      createUser(),
+      createUser(),
+    ]);
+    const catalog = new Catalog(
+      new StrataClient(env.STRATADB, env.STRATADB_TOKEN),
+    );
+    const name = await createRepo(owner, unique("r"), { visibility: "public" });
+    const parent = (await catalog.getRepo(owner.login, name))!;
+    // Listed newest first: 29 public forks, a private one, 2 public, and
+    // a private one last (recorded directly, as forking would).
+    const kinds = [
+      ...Array<"public">(29).fill("public"),
+      "private",
+      "public",
+      "public",
+      "private",
+    ] as const;
+    const privateKeys: string[] = [];
+    for (const [i, visibility] of kinds.entries()) {
+      const user = visibility === "public" ? a : b;
+      const forkName = await createRepo(user, unique("f"), { visibility });
+      const fork = (await catalog.getRepo(user.login, forkName))!;
+      const at = new Date(Date.UTC(2026, 0, 1) - i * 1000).toISOString();
+      await catalog.addFork(parent, fork, at);
+      if (visibility === "private")
+        privateKeys.push(forkOrder(at, fork.generation));
+    }
+    const repo = `${owner.login}/${name}`;
+    // A full first page of forks the stranger can read, and a cursor
+    // that is the place of the last one shown, not of a private fork.
+    const first = await list(repo, stranger);
+    expect(first.forks).toHaveLength(30);
+    expect(first.forks.every((f) => f.visibility === "public")).toBe(true);
+    expect(first.next).not.toBeNull();
+    expect(privateKeys).not.toContain(first.next);
+    // The last page ends the list, though a private fork follows.
+    const second = await list(repo, stranger, first.next!);
+    expect(second.forks).toHaveLength(1);
+    expect(second.next).toBeNull();
+    // b, who can read the private ones, sees all of them.
+    const own = await list(repo, b);
+    expect(own.forks).toHaveLength(30);
+    const rest = await list(repo, b, own.next!);
+    expect(rest.forks).toHaveLength(3);
+    expect(rest.next).toBeNull();
+  }, 60_000);
 });

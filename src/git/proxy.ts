@@ -20,7 +20,7 @@ import { reconcileImport } from "../catalog/imports";
 import type { Catalog } from "../catalog/catalog";
 import type { RepoRecord } from "../catalog/model";
 import { archivedError, HttpError, unauthorized } from "../errors";
-import { pushEventsFor } from "../events/push";
+import { pushedBranches, pushEventsFor } from "../events/push";
 import {
   concatBytes,
   encodePkt,
@@ -115,7 +115,20 @@ export async function authorizeRepo(
     ? await gatewayPrincipal(request, deps.env, deps.catalog)
     : await authenticate(request, deps.catalog, deps.env.PAT_PEPPER);
   let found = await deps.catalog.getRepo(owner, name);
-  if (found?.state === "importing") {
+  // Bringing an import up to date asks Artifacts, which takes time: only
+  // for a caller with a role on it, so that a private repository being
+  // imported or forked answers an outsider as fast as a missing one.
+  if (
+    found?.state === "importing" &&
+    (principal?.repo === undefined || principal.repo === found.generation) &&
+    effectiveRole(
+      principal,
+      await deps.catalog.resolveRole(
+        { ...found, state: "active" },
+        principal?.user ?? null,
+      ),
+    ) !== "none"
+  ) {
     found = await reconcileImport(deps.env, deps.catalog, found, deps.logger);
   }
   // A repository that is not active is invisible, like a missing one, with
@@ -983,10 +996,16 @@ async function recordPush(
     accepted: events.length,
     rejected: parsed.results.length - events.length,
   });
+  // Who put code in the open pull requests these branches head, before
+  // anyone can approve the new head (src/api/reviews.ts).
+  const noted = deps.catalog
+    .notePullPushers(repo, pushedBranches(events), principal.user.login)
+    .catch((error: unknown) => logRecordFailure(error, repo, deps));
   if (events.length > 0)
     await deps.env.REPO_OBJECT.getByName(repo.artifactsName).enqueuePushEvents(
       events,
     );
+  await noted;
 }
 
 function logRecordFailure(

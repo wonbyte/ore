@@ -66,6 +66,31 @@ describe("mentions", () => {
     );
   });
 
+  it("finds links in one pass over a paragraph", () => {
+    // A link's text, destination and reference each end on their line.
+    expect(mentions("[x](y\n) @c [a\n](@b) [d][@e] @f")).toEqual([
+      "c",
+      "b",
+      "f",
+    ]);
+    expect(mentions("[@x](y\n@z) ![@i]")).toEqual(["z"]);
+    // Many "[" with no "]" on their line: each line is scanned once.
+    const text = `${"[".repeat(400_000)}\n] @al`;
+    const started = Date.now();
+    expect(linkMentions(text, null)).toBe(
+      `${"[".repeat(400_000)}\n] [@al](/al)`,
+    );
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
+  it("trims a login's trailing dots in linear time", () => {
+    expect(mentions(` @a${".".repeat(70)} @b..c.`)).toEqual(["a", "b..c"]);
+    expect(mentions(`@${"a".repeat(64)}`)).toEqual([]);
+    const started = Date.now();
+    expect(mentions(` @a${".".repeat(200_000)}b`)).toEqual([]);
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
   it("finds mentions in emphasis and quotes, and whole logins", () => {
     expect(mentions('**@bob** *@al* "@cy" >@di ~@ed')).toEqual([
       "bob",

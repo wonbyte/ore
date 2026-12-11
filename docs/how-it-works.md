@@ -188,7 +188,8 @@ could not be checked.
 against the [OSV](https://osv.dev) advisory database. A scan reads
 `package-lock.json` at the head of the default branch (lockfile versions 1
 to 3, up to 16 MiB), lists each package and version it pins once (linked
-workspace packages, git URLs and tarballs are skipped), and asks OSV's
+workspace packages, git URLs and tarballs are skipped; a lockfile pinning
+over 20,000 is a failed scan, as each thousand is one request), and asks OSV's
 batch query which advisories affect them, then each advisory's record for
 its summary, severity, first fixed version and aliases (up to 100 records a
 scan). Severity is the word GitHub's advisories give (critical, high,
@@ -202,12 +203,14 @@ A scan runs when a push moves the default branch, when a writer presses
 "Scan now" (at most once a minute), and daily for every repository with a
 lockfile, as advisories are published every day. The queue's settled step
 only marks a pushed repository due; the scheduled handler takes the marked
-ones first, then those whose last scan is a day old, claiming each before it
+ones and those whose last scan is a day old, the marked ones first on even
+minutes and last on odd ones (so a stream of pushes cannot hold the daily
+scans back), claiming each before it
 scans so a slow or failed scan is not picked again at once. Each minute at
 most one scan looks advisories up; a push that left the lockfile's SHA-256
 unchanged since a good scan that day costs only a read. The rescan list
-holds up to 250 repositories (and one catalog value); past it, a repository
-is scanned when a writer asks. A scan that fails (OSV unreachable, a lockfile that is
+holds up to 250 repositories (and one catalog value), at most 25 of one
+owner's; past either, a repository is scanned when a writer asks. A scan that fails (OSV unreachable, a lockfile that is
 not JSON) is recorded with its error and keeps the previous alerts.
 
 Alerts are shown to writers on the Security page. A writer dismisses one
@@ -299,7 +302,9 @@ an organisation's audit log.
   unrevoked; it then runs the API's own handler as that session's user,
   under the token's scope. So another site cannot make a signed-in
   browser change anything. A stale cookie reads
-  as signed out. `POST /logout` ends the session; signing in over a live
+  as signed out. `POST /logout` ends the session and, with
+  `Clear-Site-Data: "storage"`, has the browser forget the editors'
+  unsaved drafts kept in its session storage; signing in over a live
   session ends that one; a user keeps at most 20 sessions (the oldest
   ends) and expired ones are pruned at each sign-in.
 - The web UI can also sign in with GitHub, when the server has a GitHub
@@ -410,6 +415,9 @@ repositories they watch) or `off`. The queue consumer emails an entry
 once its inbox write has taken it as new, so a retried message, whose
 entries are already there, sends nothing again; a failed send is logged
 (`email.send_failed`) and not retried, since the inbox holds it anyway.
+Mentions and review requests from one user are emailed to another at most
+20 times an hour (anyone can mention anyone in a public repository); past
+that they reach the inbox only.
 An issue comment's text is quoted, up to 4,000 characters; each email
 carries `In-Reply-To` and `References` for its thread, so mail clients
 group a thread's emails. Email Service allows the account 200 emails a
@@ -429,7 +437,9 @@ From there an administrator makes or unmakes other site administrators
 (never themself, and never an agent), suspends an account and restores
 one. Suspending sets the account's `tokensValidFrom` to now, which ends
 every token, session, passkey sign-in, SSH key and GitHub link at once,
-deletes the dead tokens and keys, and marks it suspended. While marked,
+deletes the dead tokens and keys, clears the email address (it may be
+one an intruder set; the user verifies one again once restored), and
+marks it suspended. While marked,
 nothing signs in as the account, even a credential made since (the
 operator's token route refuses it too). Restoring makes a new
 admin-scoped token, good for seven days, then clears the mark, and shows
@@ -578,7 +588,9 @@ Artifacts may still be copying when the call returns. The repository is
 then in state `importing`: only its admins can see it (the API shows the
 state and the source), and git answers 503 with `Retry-After` until it is
 ready, so a clone started early simply retries. The next read after the
-copy finishes moves it to `active`. If the copy never completes, for
+copy finishes, by a caller with a role on the repository, moves it to
+`active` (others are answered as for a missing repository without
+asking storage, so the time taken does not tell them it exists). If the copy never completes, for
 example because the source exceeds the repository limits, the state
 becomes `import_failed` with the reason, and a `DELETE` removes it so the
 name can be reused. Two timers guard the transitions: storage that is not
@@ -678,9 +690,12 @@ page; it shares nothing with the source afterwards. The source lists
 every one of its forks at `/:owner/:name/forks` and `GET
 /api/repos/:owner/:name/forks`, newest first, each as it is named now
 and only to callers who can read it. Each fork is one key under the
-source, ordered newest first, and a page is one stratadb prefix listing,
-so there is no cap and a page costs the same however many forks there
-are. (Forks used to share one list value, capped at 250; such a list is
+source, ordered newest first, and a page reads stratadb prefix listings
+until it holds 30 forks the caller can read and knows whether another
+follows, so there is no cap. Forks the caller cannot read do not count
+toward the page or set its cursor (`next` is the place of the last fork
+shown), so paging tells nothing of them; a page reads at most 300 keys,
+and past them ends short. (Forks used to share one list value, capped at 250; such a list is
 moved to per-fork keys the first time it is read.)
 
 ## Creating, moving and deleting
@@ -834,7 +849,10 @@ fork branch's tip again, so pushes to the fork show up, as long as the
 pull request's author can still push to the fork and the fork is not
 private while the base is public (a private fork's later commits are
 not copied into a public repository). Once it is closed or merged, or
-the fork or its branch is gone, it keeps the last copied commit. A copy
+the fork or its branch is gone, it keeps the last copied commit. The
+pull request names the fork as it is called now (after a rename or a
+move) only to a caller who can read the fork; others see the name it
+was opened under. A copy
 that fails (too large, storage trouble) leaves the last one in place and
 is not retried for that tip for 10 minutes. CI does not start on its
 own for the fork's code: a writer starts it with `POST
@@ -861,7 +879,12 @@ the merge base's) or on the pull request as a whole, with a `severity`
 (`info`, `warning`, `error`), a `category` slug and, optionally, a
 `suggestion` replacing the line. A finding must name a file and a line
 that exist on its side. Approving or requesting changes needs write
-access, and the author cannot review their own pull request; anyone who
+access, and the author cannot review their own pull request. Nor can
+anyone who pushed commits to its head branch while it was open (with
+git, the refs API or an edit in the browser; updating the branch with
+its base does not count), or their agent or owner: the code is then
+theirs too. Their approval is refused, and one they gave before their
+push stops counting. Anyone who
 can read the repository may comment, open threads and reply. Threads are
 resolved by the pull request's author, the thread's author or a writer.
 Comments are edited by their author and never deleted. An admin may
@@ -1008,7 +1031,10 @@ Auto-merge ends when the pull request closes or merges (reopening does
 not bring it back), when its base changes, when new commits reach its
 head (whoever pushed them; ask again for the new head), when a writer
 turns it off (`DELETE`, or "Turn off"), when the writer who asked can no
-longer write or has revoked all their tokens since, and when a merge
+longer write or has revoked all their tokens since, when the token that
+asked is deleted or expires (for a passkey or GitHub session: when the
+session ends, or loses its write scope because the passkey is removed,
+GitHub is unlinked or the token behind it is gone), and when a merge
 fails for a reason waiting will not fix (a first attempt that ends it
 answers with that reason).
 Turning it on or off is an `auto_merge_enabled` or `auto_merge_disabled`
@@ -1134,7 +1160,10 @@ never be posted. A check has a `status` (`queued`, `in_progress`,
 summary and https details link, and up to 100 annotations on file lines
 (`notice`, `warning`, `failure`), which replace the earlier ones when
 sent. Listing a commit's checks, and reading an open pull request,
-include `ore/ci` beside the posted ones. Creating a check, or changing
+include `ore/ci` beside the posted ones. A commit holds at most 50
+checks, from all posters together, and 20 more for checks a branch rule
+requires, so a poster who fills a commit cannot keep a required check
+off it. Creating a check, or changing
 its status or conclusion, is a `check` event in the repository's outbox.
 
 ## Suggestions
@@ -1189,8 +1218,14 @@ the same way, and a review by any of them takes the team off. A locked
 conversation is asked writers by name, not teams. A team needs a
 member besides the author who can read the repository, the author is
 never asked through one, and `?reviewer=<login>` includes the pull
-requests asking a team they are in; Your work lists only those asked by
-name. A team deleted after being asked is no longer shown.
+requests asking a team they are in (when the caller is that user, or
+may see the organisation's teams: a member or a site admin); Your work
+lists only those asked by name. Asking a team that is not already asked
+takes write access or membership of the organisation (403 otherwise),
+and a writer from outside it gets one answer for a team that does not
+exist and one none of whose members can read the repository, since
+teams are visible only to members. A team deleted after being asked is
+no longer shown.
 
 ## Mentions
 
@@ -1373,7 +1408,8 @@ served as plain text that a browser never runs.
 
 Every save is a new version and names the version it was made from: a
 save from an older one is refused (409), and the editor comes back with
-the files that were typed (kept in the tab until the gist is shown saved).
+the files that were typed (kept in the tab, for the account that typed
+them, until the gist is shown saved or the account signs out).
 The files of the last 10 versions are kept and can be read back from the
 gist's revisions. A gist holds at most 10 files and 40 KiB of text (less
 when it is mostly quotes, backslashes or control characters), and a user
@@ -1570,10 +1606,13 @@ digits (punctuation alone, such as `->`, is left to the scan):
   now (40 repositories a page), so a private repository's issues show
   only to its readers; a deleted repository's documents are removed when
   a search meets them.
-- `owner:` narrows to that owner's repositories (the first 120).
-- `offset` pages on (the `next` a page answers), up to 10,000; `before`
-  is refused with words, since it is the scan's cursor. `next` is null
-  when no more rows match.
+- `owner:` narrows to that owner's repositories the caller may read
+  (the first 120 of them).
+- `offset` pages on (the `next` a page answers, an opaque cursor sealed
+  to the query and the caller, since the rows it counts include ones the
+  caller may not read), up to 10,000 rows; `before` is refused with
+  words, since it is the scan's cursor. `next` is null when no more rows
+  the caller may read match.
 - If the index fails, the search is answered by the scan below.
 - Records written before the index existed are added by the operator:
   `POST /admin/search/reindex { owner, name, before? }` indexes 50
@@ -1593,6 +1632,8 @@ what it covered:
   issues and pull requests, those under a topic named by a word, and
   recently active public ones (signed out, only these last two). At
   most 120 records are read; `complete` is false when there were more.
+  With `owner:`, only the owner's repositories the caller may read
+  count toward the 120 (the rest are passed over).
 - Issues and pull requests within one repository match by title and
   text, 100 numbers per page, newest first, with `next` the cursor for
   older ones. Without `repo:`, a search covers the caller's Your work
@@ -1895,8 +1936,15 @@ reports"), and
    that a branch or tag rule restricts to admins (`requiredRole: "admin"`).
    A pipeline runs whatever code the commit holds, so anyone who can push
    to a ref could make a step reveal its secrets; on an admin-only ref,
-   those people are the admins who manage the secrets anyway. A run for
-   another ref whose steps name secrets is not started, and says why.
+   those people are the admins who manage the secrets anyway. A commit
+   already on a branch or tag when a rule first restricts it to admins
+   may be any writer's, so it is held back: its runs at that ref get no
+   secrets until an admin puts another commit there (not when the last
+   recorded push of it was by someone who is an admin when the rule is
+   saved). At most 2,000 commits are held; rules that would hold more are
+   refused until some of those refs are deleted or pushed by an admin. A
+   run for another ref whose steps name secrets is not started, and says
+   why.
    Secrets are sealed with AES-256-GCM at rest in the catalog and again in
    the run's parameters, and opened by ore-ci only when the steps run; the
    values ore-ci reports in step logs are redacted.
@@ -2008,7 +2056,14 @@ ten per repository:
   environment approves it; it then starts as the person who started it,
   with the same inputs, in the waiting entry's place. One rejection
   rejects the whole run. With **preventSelfReview**, whoever started the
-  run may not approve it.
+  run may not approve it. A reviewer approves only while the repository
+  grants them a role (reader at least; reading a public repository is
+  not enough), and an approval counts only while its reviewer keeps that
+  role, is not suspended or held back by two-factor, and has revoked no
+  tokens since. The run starts only while whoever started it still can
+  write (and has not been suspended or revoked their tokens since), and
+  with an admin's say over its inputs only while they are still an
+  admin; otherwise it is not started, and its entries say why.
 - **secrets**: values its steps receive in place of repository secrets of
   the same name (up to 20, sealed like repository secrets, under a key
   bound to the environment). A repository secret goes only to runs for
@@ -2234,7 +2289,9 @@ moves the bad end down, and the next middle commit runs, so 500 commits
 take at most ten runs. When one
 commit is left it is the culprit, shown with the runs that were tried. A
 run that is cancelled or cannot start stops the bisect with the reason,
-and a writer can stop it at any time. Each run's result advances the
+as does the writer who started it being removed, suspended, no longer
+able to write, or having revoked their tokens since (its runs start in
+their name), and a writer can stop it at any time. Each run's result advances the
 bisect as it finishes, and opening the bisect page advances it too, so a
 lost callback only waits until the next look (an archived repository's
 bisect does not move). One bisect runs per repository at a time, and the

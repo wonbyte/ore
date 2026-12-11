@@ -81,6 +81,8 @@ describe("sessions", () => {
     });
     expect(out.status).toBe(303);
     expect(out.headers.get("set-cookie")).toContain("Max-Age=0");
+    // The browser drops what the pages kept, such as unsaved drafts.
+    expect(out.headers.get("clear-site-data")).toBe('"storage"');
     expect(
       (await call("GET", "/api/user", { headers: { cookie } })).status,
     ).toBe(401);

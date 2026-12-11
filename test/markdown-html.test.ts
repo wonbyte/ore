@@ -116,6 +116,40 @@ describe("htmlToMarkdown", () => {
       htmlToMarkdown('<a href="docs/a b(1).md?x=1&amp;y=2">A</a> text'),
     ).toBe("[A](docs/a%20b%281%29.md?x=1&y=2) text");
   });
+
+  it("reads a tag left open before a long run of spaces in linear time", () => {
+    const text = `x <a${" ".repeat(5_000)}`;
+    const started = Date.now();
+    expect(htmlToMarkdown(text)).toBe(text);
+    expect(htmlToMarkdown(`x <a b${" ".repeat(5_000)}y`)).toBe(
+      `x <a b${" ".repeat(5_000)}y`,
+    );
+    expect(Date.now() - started).toBeLessThan(1000);
+    // Self-closing tags, with or without a space before the "/".
+    expect(
+      htmlToMarkdown('a<br/>b <img src="x.png"/> <img alt="y" src=y.png />'),
+    ).toBe("a\\\nb ![](x.png) ![y](y.png)");
+  });
+
+  it("reads a long run of spaces in prose in linear time", () => {
+    const line = `x${" ".repeat(100_000)}y`;
+    const started = Date.now();
+    expect(htmlToMarkdown(`<b>bold</b>\n${line}`)).toBe(`**bold**\n${line}`);
+    expect(Date.now() - started).toBeLessThan(1000);
+    // The space before an item still folds into its line break.
+    expect(htmlToMarkdown("<ul><li>one</li>  \n  <li>two</li></ul>")).toBe(
+      "- one\n- two",
+    );
+  });
+
+  it("reads a <pre> of many blank lines in linear time", () => {
+    const started = Date.now();
+    expect(htmlToMarkdown(`<pre>x${"\n".repeat(190_000)}y</pre>`)).toBe(
+      `\`\`\`\nx${"\n".repeat(190_000)}y\n\`\`\``,
+    );
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(htmlToMarkdown("<pre>\n\na\n\n</pre>")).toBe("```\na\n```");
+  });
 });
 
 describe("repoPath", () => {
