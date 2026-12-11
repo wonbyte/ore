@@ -32,6 +32,32 @@ import { TotpSetup } from "./TotpSetup";
 const MAX_LABEL = 100;
 const MAX_TOKEN_DAYS = 365;
 
+// A token's restrictions (src/auth/pat.ts PAT_ACTIONS), as the form
+// offers them.
+const TOKEN_ACTIONS = [
+  "contents:write",
+  "pulls:write",
+  "issues:write",
+  "ci:read",
+  "ci:write",
+] as const;
+
+// A token's restrictions in words, or null for an unrestricted one.
+function restrictionText(token: {
+  readonly repositories?: readonly string[] | null | undefined;
+  readonly actions?: readonly string[] | null | undefined;
+}): string | null {
+  const parts = [
+    token.repositories === null || token.repositories === undefined
+      ? null
+      : `only ${token.repositories.join(", ")}`,
+    token.actions === null || token.actions === undefined
+      ? null
+      : `actions ${token.actions.join(", ")}`,
+  ].filter((part) => part !== null);
+  return parts.length === 0 ? null : parts.join(" · ");
+}
+
 // Fixed codes only, as on the sign-in page.
 const ERRORS: Record<string, string> = {
   "github-taken": "That GitHub account is linked to another ore account.",
@@ -377,6 +403,9 @@ export const SettingsPage = Html.component({
                         .children(
                           `created ${date(token.createdAt)} · ${token.expiresAt === null ? "does not expire" : `expires ${date(token.expiresAt)}`}`,
                         ),
+                      restrictionText(token) === null
+                        ? null
+                        : h.p.class("muted").children(restrictionText(token)),
                       // Revoking the session's own token signs out:
                       // that is what signing out is for.
                       admin === null || token.current === true
@@ -425,6 +454,38 @@ export const SettingsPage = Html.component({
                   "aria-label":
                     "Days to live (empty: as long as this session's token)",
                 }),
+                h.input.attrs({
+                  type: "number",
+                  name: "expiresInHours",
+                  min: "1",
+                  max: String(MAX_TOKEN_DAYS * 24),
+                  placeholder: "or hours to live",
+                  "aria-label": "Hours to live, in place of days",
+                }),
+                h.label
+                  .attr("for", "token-repositories")
+                  .children(
+                    "Only these repositories (owner/name, separated by spaces or commas; empty: all you can reach)",
+                  ),
+                h.input.attrs({
+                  id: "token-repositories",
+                  name: "repositories",
+                }),
+                h.fieldset.children(
+                  h.legend(
+                    "Only these actions (none ticked: all the scope allows; any ticked: scope read or write)",
+                  ),
+                  ...TOKEN_ACTIONS.map((action) =>
+                    h.label.children(
+                      h.input.attrs({
+                        type: "checkbox",
+                        name: "actions",
+                        value: action,
+                      }),
+                      ` ${action}`,
+                    ),
+                  ),
+                ),
                 h.button
                   .class("primary")
                   .attr("type", "submit")

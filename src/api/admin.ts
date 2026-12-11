@@ -26,6 +26,7 @@ import { mailFrom } from "../mail";
 import {
   newPat,
   param,
+  parseTokenMaxHours,
   requireAdminScope,
   requirePrincipal,
   type ApiContext,
@@ -66,6 +67,7 @@ export function userView(user: UserRecord) {
     siteAdmin: user.siteAdmin,
     createdAt: user.createdAt,
     suspended: user.suspended ?? null,
+    tokenMaxHours: user.tokenMaxHours ?? null,
   };
 }
 
@@ -139,23 +141,50 @@ async function target(
 export const updateAdminUser: ApiHandler = async (context) => {
   const actor = await requireSiteAdmin(context);
   const login = await target(context, actor);
-  const body = await readJson<{ siteAdmin?: unknown }>(context.request);
-  if (typeof body.siteAdmin !== "boolean")
+  const body = await readJson<{ siteAdmin?: unknown; tokenMaxHours?: unknown }>(
+    context.request,
+  );
+  if (body.siteAdmin === undefined && body.tokenMaxHours === undefined)
+    throw new HttpError(
+      "unprocessable",
+      "give siteAdmin (a boolean) or tokenMaxHours",
+    );
+  if (body.siteAdmin !== undefined && typeof body.siteAdmin !== "boolean")
     throw new HttpError("unprocessable", "siteAdmin must be a boolean");
   const siteAdmin = body.siteAdmin;
+  const maxHours =
+    body.tokenMaxHours === undefined
+      ? undefined
+      : parseTokenMaxHours(body.tokenMaxHours);
   const user = await context.catalog.updateUser(login, (current) => {
-    if (current.kind === "agent" && siteAdmin)
+    if (current.kind === "agent" && siteAdmin === true)
       throw new HttpError(
         "unprocessable",
         "an agent cannot be a site administrator",
       );
-    return { ...current, siteAdmin };
+    if (maxHours !== undefined && current.kind !== "agent")
+      throw new HttpError("unprocessable", "tokenMaxHours is for agent users");
+    const { tokenMaxHours: _old, ...rest } = current;
+    return {
+      ...(maxHours === undefined ? current : rest),
+      ...(siteAdmin !== undefined ? { siteAdmin } : {}),
+      ...(maxHours !== undefined && maxHours !== null
+        ? { tokenMaxHours: maxHours }
+        : {}),
+    };
   });
-  context.logger.info("admin.site_admin", {
-    by: actor ?? "operator",
-    login,
-    siteAdmin,
-  });
+  if (siteAdmin !== undefined)
+    context.logger.info("admin.site_admin", {
+      by: actor ?? "operator",
+      login,
+      siteAdmin,
+    });
+  if (maxHours !== undefined)
+    context.logger.info("admin.token_max_hours", {
+      by: actor ?? "operator",
+      login,
+      tokenMaxHours: maxHours,
+    });
   return json(userView(user));
 };
 

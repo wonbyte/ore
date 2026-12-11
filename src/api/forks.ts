@@ -68,6 +68,7 @@ export const listForks: ApiHandler = async (context) => {
     const role = effectiveRole(
       principal,
       await context.catalog.resolveRole(fork, principal?.user ?? null),
+      fork,
     );
     return roleAtLeast(role, "read")
       ? { entry, stale: false, fork }

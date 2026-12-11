@@ -31,6 +31,7 @@ import {
   sidebandFrames,
 } from "../pktline";
 import { authenticate, effectiveRole, type Principal } from "../auth/principal";
+import { hasAction } from "../auth/pat";
 import { gatewayPrincipal, isGatewayRequest } from "../ssh/gateway";
 import type { RequestLogger } from "../log";
 import { isAncestor, MAX_ANCESTRY_COMMITS, type Ancestry } from "./ancestry";
@@ -127,6 +128,7 @@ export async function authorizeRepo(
         { ...found, state: "active" },
         principal?.user ?? null,
       ),
+      found,
     ) !== "none"
   ) {
     found = await reconcileImport(deps.env, deps.catalog, found, deps.logger);
@@ -144,6 +146,7 @@ export async function authorizeRepo(
     const adminRole = effectiveRole(
       principal,
       await deps.catalog.resolveRole(asActive, principal.user),
+      asActive,
     );
     if (roleAtLeast(adminRole, "admin")) {
       throw new HttpError(
@@ -169,6 +172,7 @@ export async function authorizeRepo(
   const role = effectiveRole(
     principal,
     await deps.catalog.resolveRole(repo, principal?.user ?? null),
+    repo,
   );
   if (!roleAtLeast(role, required)) {
     if (principal === null) throw unauthorized();
@@ -176,6 +180,16 @@ export async function authorizeRepo(
       throw new HttpError("not_found", "repository not found");
     throw new HttpError("forbidden", `${required} access required`);
   }
+  // A token restricted to actions writes only with contents:write.
+  if (
+    roleAtLeast(required, "write") &&
+    principal !== null &&
+    !hasAction(principal.pat, "contents:write")
+  )
+    throw new HttpError(
+      "forbidden",
+      "this token's actions do not include contents:write",
+    );
   // An archived repository takes no pushes and no LFS uploads.
   if (repo.archived !== undefined && roleAtLeast(required, "write"))
     throw archivedError();
@@ -369,6 +383,7 @@ async function receivePack(
     role,
     defaultBranch: repo.defaultBranch,
     rules,
+    unprotectedOnly: principal.pat.actions !== undefined,
   });
   if (refused.size > 0) {
     deps.logger.info("git.push_refused", {

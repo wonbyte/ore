@@ -3,7 +3,7 @@
 // come from ore's origin, so another site cannot sign a browser in to an
 // account of its choosing or sign it out.
 
-import { parsePat } from "../auth/pat";
+import { isRestricted, parsePat } from "../auth/pat";
 import { authenticate } from "../auth/principal";
 import { sessionAndOwner } from "../auth/principal";
 import {
@@ -115,6 +115,10 @@ export const login: ApiHandler = async (context) => {
     throw error;
   }
   if (principal === null) return failed();
+  // A restricted token is for an agent's API calls and git: a browser
+  // session would carry it into forms its restrictions were not made for.
+  if (isRestricted(principal.pat))
+    return redirect(`/login?error=restricted&next=${encodeURIComponent(next)}`);
   // Signing in over a live session ends that one.
   const previous = await currentSession(context);
   if (previous !== null) await context.catalog.deleteSession(previous);

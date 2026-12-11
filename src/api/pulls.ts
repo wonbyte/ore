@@ -403,6 +403,7 @@ async function headRepoName(
       effectiveRole(
         principal,
         await context.catalog.resolveRole(fork, principal?.user ?? null),
+        fork,
       ),
       "read",
     );
@@ -1104,6 +1105,7 @@ async function proposingFork(
       : effectiveRole(
           principal,
           await context.catalog.resolveRole(fork, principal.user),
+          fork,
         );
   if (fork === null || role === "none")
     throw new HttpError("unprocessable", `no repository ${owner}/${name}`);
