@@ -548,9 +548,14 @@ a token cannot read or write anything else; a transfer may instead carry
 the repository's own credentials (git-lfs sends `http.extraHeader`
 there). Uploads stream through the Worker into R2, which checks the body
 against its SHA-256 oid and the token's size, so a stored object is
-always what its name says. Objects are keyed by the repository's
-generation; deleting a repository removes them after the response, and
-any left behind are unreachable. File locking is not served: git-lfs
+always what its name says. A repository keeps at most 50 GB of LFS
+objects (`MAX_LFS_REPO_BYTES`), counted in its Durable Object as uploads
+land (objects stored before the count began are not in it); a batch or
+upload past that is answered 507, as the batch API specifies for a full
+server. Objects are kept until the repository is deleted, also once no
+commit points to them, so the room they take is not given back.
+Objects are keyed by the repository's generation; deleting a repository
+removes them after the response, and any left behind are unreachable. File locking is not served: git-lfs
 reports that and pushes anyway (`git config lfs.<url>.locksverify false`
 silences it).
 
