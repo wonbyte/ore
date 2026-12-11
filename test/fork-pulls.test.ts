@@ -272,4 +272,74 @@ describe("pull requests from forks", () => {
       headRepo: fork,
     });
   });
+
+  it("name a renamed fork as it is now only to its readers", async () => {
+    const [owner, contributor] = await Promise.all([
+      createUser(),
+      createUser(),
+    ]);
+    const name = await createRepo(owner, unique("r"), { visibility: "public" });
+    const repo = `${owner.login}/${name}`;
+    const first = await push(owner, repo, "refs/heads/main", ZERO, "one");
+    const forked = await call("POST", `/api/repos/${repo}/forks`, {
+      token: contributor.token,
+      body: {},
+    });
+    expect([201, 202]).toContain(forked.status);
+    const fork = `${contributor.login}/${name}`;
+    await ready(fork, contributor);
+    await push(contributor, fork, "refs/heads/feature", ZERO, "two", first);
+    const opened = await call("POST", `/api/repos/${repo}/pulls`, {
+      token: contributor.token,
+      body: { title: "Add two", head: "feature", headRepo: fork },
+    });
+    expect(opened.status).toBe(201);
+    const { number } = (await opened.json()) as PullView;
+    const headRepo = async (user?: TestUser) =>
+      (
+        (await (
+          await call(
+            "GET",
+            `/api/repos/${repo}/pulls/${number}`,
+            user === undefined ? {} : { token: user.token },
+          )
+        ).json()) as PullView
+      ).headRepo;
+
+    // Renamed while public: every reader follows it.
+    expect(
+      (
+        await call("POST", `/api/repos/${fork}/rename`, {
+          token: contributor.token,
+          body: { name: `${name}-public` },
+        })
+      ).status,
+    ).toBe(200);
+    const publicName = `${contributor.login}/${name}-public`;
+    expect(await headRepo()).toBe(publicName);
+
+    // Made private and renamed again: readers of the base keep the name
+    // it was opened under, and learn nothing of where it went.
+    expect(
+      (
+        await call("PATCH", `/api/repos/${publicName}`, {
+          token: contributor.token,
+          body: { visibility: "private" },
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await call("POST", `/api/repos/${publicName}/rename`, {
+          token: contributor.token,
+          body: { name: `${name}-hidden` },
+        })
+      ).status,
+    ).toBe(200);
+    expect(await headRepo()).toBe(fork);
+    expect(await headRepo(owner)).toBe(fork);
+    expect(await headRepo(contributor)).toBe(
+      `${contributor.login}/${name}-hidden`,
+    );
+  });
 });

@@ -77,7 +77,13 @@ import {
   headRepoOf,
   pullHeadRef,
 } from "./forkhead";
-import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
+import {
+  callerOf,
+  loadRepo,
+  param,
+  type ApiContext,
+  type ApiHandler,
+} from "./handlers";
 import { refuseIfLocked } from "./locks";
 import {
   applyAsPush,
@@ -380,18 +386,29 @@ async function reconcile(
 }
 
 // A pull request from a fork names the fork as it is called now
-// ("owner/name"), or as it was when the fork is gone.
+// ("owner/name") to a caller who can read it, or as it was when the
+// pull request was opened: when the fork is gone, or private to them
+// (its name now would tell where a renamed or moved fork went).
 async function headRepoName(
   context: ApiContext,
   pull: PullRequestRecord,
 ): Promise<{ readonly headRepo?: string }> {
   if (pull.headRepo === undefined) return {};
   const fork = await headRepoOf(context, pull);
+  const principal = fork === null ? null : await callerOf(context);
+  const readable =
+    fork !== null &&
+    roleAtLeast(
+      effectiveRole(
+        principal,
+        await context.catalog.resolveRole(fork, principal?.user ?? null),
+      ),
+      "read",
+    );
   return {
-    headRepo:
-      fork === null
-        ? `${pull.headRepo.owner}/${pull.headRepo.name}`
-        : `${fork.owner}/${fork.name}`,
+    headRepo: readable
+      ? `${fork.owner}/${fork.name}`
+      : `${pull.headRepo.owner}/${pull.headRepo.name}`,
   };
 }
 

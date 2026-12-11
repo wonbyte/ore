@@ -842,7 +842,10 @@ fork branch's tip again, so pushes to the fork show up, as long as the
 pull request's author can still push to the fork and the fork is not
 private while the base is public (a private fork's later commits are
 not copied into a public repository). Once it is closed or merged, or
-the fork or its branch is gone, it keeps the last copied commit. A copy
+the fork or its branch is gone, it keeps the last copied commit. The
+pull request names the fork as it is called now (after a rename or a
+move) only to a caller who can read the fork; others see the name it
+was opened under. A copy
 that fails (too large, storage trouble) leaves the last one in place and
 is not retried for that tip for 10 minutes. CI does not start on its
 own for the fork's code: a writer starts it with `POST
