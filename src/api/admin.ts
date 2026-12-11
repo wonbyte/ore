@@ -176,6 +176,13 @@ export const suspendUser: ApiHandler = async (context) => {
     .pruneAllPats(login)
     .catch(() => ({ removed: [], failed: ["(list)"] }));
   const keys = await pruneDeadKeys(context.catalog, login, at);
+  // The address mail goes to may be one an intruder set before the
+  // suspension cut them off: as for an operator's revoke-all, it goes, and
+  // once restored the user verifies one again.
+  await context.catalog.updateEmailSettings(login, (current) => {
+    const { pending: _pending, ...rest } = current;
+    return { ...rest, address: null, verifiedAt: null };
+  });
   context.logger.info("admin.suspended", {
     by: actor ?? "operator",
     login,

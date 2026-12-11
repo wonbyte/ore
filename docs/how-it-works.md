@@ -435,7 +435,9 @@ From there an administrator makes or unmakes other site administrators
 (never themself, and never an agent), suspends an account and restores
 one. Suspending sets the account's `tokensValidFrom` to now, which ends
 every token, session, passkey sign-in, SSH key and GitHub link at once,
-deletes the dead tokens and keys, and marks it suspended. While marked,
+deletes the dead tokens and keys, clears the email address (it may be
+one an intruder set; the user verifies one again once restored), and
+marks it suspended. While marked,
 nothing signs in as the account, even a credential made since (the
 operator's token route refuses it too). Restoring makes a new
 admin-scoped token, good for seven days, then clears the mark, and shows
