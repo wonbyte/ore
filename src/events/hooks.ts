@@ -12,6 +12,10 @@
 // - An issue's or pull request's title, state and author are read when
 //   delivering, so they are the current ones, not those at the event.
 // - Each hook keeps its latest deliveries (catalog.recordHookDeliveries).
+// - A hook delivers only while the admin who last set it could set it
+//   again (adminStandingProblem): once they are removed, suspended, or
+//   have revoked their tokens since, its deliveries are recorded as not
+//   sent until a current admin saves it again.
 
 import type { Catalog } from "../catalog/catalog";
 import type {
@@ -20,6 +24,7 @@ import type {
   HookRecord,
   RepoRecord,
 } from "../catalog/model";
+import { adminStandingProblem } from "../auth/principal";
 import { open } from "../ci/sealed";
 import { log } from "../log";
 import type { CheckEvent } from "./check";
@@ -257,8 +262,12 @@ export async function deliver(
   }
 }
 
-// A delivery the batch had no time left for.
-function skipped(kind: string, action: string | undefined): HookDelivery {
+// A delivery the batch had no time left for, or that was withheld.
+function skipped(
+  kind: string,
+  action: string | undefined,
+  error = "not sent: slow deliveries used up the batch's time",
+): HookDelivery {
   return {
     id: crypto.randomUUID(),
     event: kind,
@@ -266,7 +275,7 @@ function skipped(kind: string, action: string | undefined): HookDelivery {
     at: new Date().toISOString(),
     status: 0,
     ok: false,
-    error: "not sent: slow deliveries used up the batch's time",
+    error,
     ms: 0,
   };
 }
@@ -305,6 +314,21 @@ export async function deliverEvents(
         continue;
       const hooks = (await catalog.getHooks(repo)).filter((h) => h.active);
       if (hooks.length === 0) continue;
+      // Why each hook's setter may no longer have it deliver, if so.
+      const withheld = new Map<string, string>();
+      for (const hook of hooks) {
+        const problem = await adminStandingProblem(
+          catalog,
+          repo,
+          hook.updatedBy ?? hook.createdBy,
+          hook.lineageAt ?? hook.updatedAt,
+        );
+        if (problem !== null)
+          withheld.set(
+            hook.id,
+            `not sent: ${problem}; an admin saves the hook again`,
+          );
+      }
       for (const e of group) {
         const wanted = hooks.filter((h) => h.events.includes(event(e)));
         if (wanted.length === 0) continue;
@@ -312,9 +336,13 @@ export async function deliverEvents(
         const action = "action" in e ? e.action : undefined;
         for (const hook of wanted)
           jobs.push(async (late) => {
-            const delivery = late
-              ? skipped(event(e), action)
-              : await deliver(env, repo, hook, event(e), action, body);
+            const reason = withheld.get(hook.id);
+            const delivery =
+              reason !== undefined
+                ? skipped(event(e), action, reason)
+                : late
+                  ? skipped(event(e), action)
+                  : await deliver(env, repo, hook, event(e), action, body);
             const key = `${repo.owner}/${repo.name}/${hook.id}`;
             const known = results.get(key) ?? { repo, deliveries: [] };
             known.deliveries.push(delivery);

@@ -1,6 +1,7 @@
 // A repository's pull mirror (src/ci/pullmirror.ts): read, set, remove,
 // and run now. Repository admins only.
 
+import { lineageOf } from "../auth/pat";
 import { isValidSecretName } from "../ci/contract";
 import { mirrorUrlProblem, PULL_MIRROR_TOKEN } from "../ci/mirror-command";
 import { pullMirrorMinute, startPullMirror } from "../ci/pullmirror";
@@ -84,6 +85,7 @@ export const putPullMirror: ApiHandler = async (context) => {
     minute: pullMirrorMinute(repo.generation),
     by: principal.user.login,
     updatedAt: new Date().toISOString(),
+    lineageAt: lineageOf(principal.pat),
   };
   await context.catalog.setPullMirror(repo, entry);
   context.logger.info("ci.pull_mirror_set", {
@@ -105,9 +107,13 @@ export const deletePullMirror: ApiHandler = async (context) => {
   return noContent();
 };
 
-// Runs the pull mirror now, outside its hour.
+// Runs the pull mirror now, outside its hour, as the admin who asks: the
+// run's token is minted in their account, under their token's lineage,
+// not in the account of the admin who set the mirror.
 export const syncPullMirror: ApiHandler = async (context) => {
-  const { repo } = await loadRepo(context, "admin");
+  const { repo, principal } = await loadRepo(context, "admin");
+  if (principal === null)
+    throw new HttpError("unauthorized", "sign in to run a pull mirror");
   const entry = await context.catalog.getPullMirror(repo);
   if (entry === null) throw new HttpError("not_found", "no pull mirror is set");
   const started = await startPullMirror(
@@ -115,7 +121,11 @@ export const syncPullMirror: ApiHandler = async (context) => {
     context.catalog,
     context.logger,
     repo,
-    entry,
+    {
+      ...entry,
+      by: principal.user.login,
+      lineageAt: lineageOf(principal.pat),
+    },
     `pull-mirror:${repo.generation}:sync:${crypto.randomUUID()}`,
   );
   if (!started.ok) throw new HttpError("unprocessable", started.error);

@@ -7,8 +7,10 @@
 import {
   MAX_CI_SECRET_BYTES,
   type CiRunRecord,
+  type MirrorConfig,
   type RepoRecord,
 } from "../catalog/model";
+import { lineageOf } from "../auth/pat";
 import { httpErrorForArtifacts } from "../artifacts/errors";
 import { CiClient } from "../ci/client";
 import {
@@ -575,19 +577,28 @@ export const putMirror: ApiHandler = async (context) => {
       "unprocessable",
       `set the secret ${body.tokenSecret} before the mirror that uses it`,
     );
-  // The same mirror again changes nothing; answered as it is stored.
+  // Its runs act for the admin who sets it, while they could set it
+  // again under the token's lineage (startMirror). The same mirror set
+  // again by the same admin and token lineage changes nothing; answered
+  // as it is stored. Set by another admin, or after a revoke-all, it is
+  // theirs from now on.
+  const updatedBy = principal?.user.login ?? "";
+  const lineageAt = principal === null ? undefined : lineageOf(principal.pat);
   const existing = await context.catalog.getMirror(repo);
   if (
     existing !== null &&
     existing.url === body.url &&
-    existing.tokenSecret === body.tokenSecret
+    existing.tokenSecret === body.tokenSecret &&
+    existing.updatedBy === updatedBy &&
+    existing.lineageAt === lineageAt
   )
     return json(existing);
-  const mirror = {
+  const mirror: MirrorConfig = {
     url: body.url,
     tokenSecret: body.tokenSecret,
     updatedAt: new Date().toISOString(),
-    updatedBy: principal?.user.login ?? "",
+    updatedBy,
+    ...(lineageAt !== undefined ? { lineageAt } : {}),
   };
   await context.catalog.setMirror(repo, mirror);
   context.logger.info("ci.mirror_set", {

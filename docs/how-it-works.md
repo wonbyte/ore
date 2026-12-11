@@ -2230,6 +2230,13 @@ Because no repository code runs, the mirror token reaches mirror runs for
 any branch, unlike CI secrets. Pushing to GitHub's `main` this way also
 starts GitHub's own workflows there.
 
+The mirror copies with the authority of the admin who set it, so it runs
+only while they could set it again: they still exist, are not suspended,
+are still an admin of the repository, and have not revoked their tokens
+(a revoke-all, or a suspension) since they set it. Otherwise each push
+records a mirror run that did not start, saying why, until a current
+admin sets the mirror again (the same `PUT`), which makes it theirs.
+
 ## Pull mirrors
 
 The other way round: a repository can follow another git remote, for a
@@ -2253,8 +2260,15 @@ naming it, rather than ore's commits being overwritten; refs that exist
 only on ore are left alone. The run pushes with a token minted for it:
 the token of the admin who set the pull mirror, at most admin scope,
 for one hour (listed in their tokens as "pull mirror (CI run)", and
-removed once expired when the next run mints its own). Removing that
-admin's access makes the runs fail at the push.
+removed once expired when the next run mints its own). The runs go on
+only while that admin could set the pull mirror again: they still exist,
+are not suspended, are still an admin of the repository, and have not
+revoked their tokens since they set it. Otherwise each hour records a run
+that did not start, saying why, and nothing is fetched, until a current
+admin sets the pull mirror again. The run's token is of the lineage of
+the token that set the mirror, so a revoke-all ends it at once too. A
+sync by hand runs as the admin who asks, with a token minted in their
+own account.
 
 ## Releases
 
@@ -2401,7 +2415,11 @@ to start as not sent, so a slow endpoint cannot hold up pushes, CI and
 notifications. An issue's or pull request's title, state and author are
 read at delivery, so they are the current ones. Each webhook keeps its
 latest 20 deliveries, and a Ping delivers a `ping` event at once to test
-the endpoint. URLs must name a host by its DNS name: IP addresses,
+the endpoint. A webhook delivers for the admin who last saved it (created
+or changed it): once they are no longer an admin of the repository, are
+suspended, or have revoked their tokens since, its deliveries are
+recorded as not sent, saying why, until a current admin saves it again
+(a `PATCH` with no changes will do). URLs must name a host by its DNS name: IP addresses,
 single-label names, local suffixes and ore's own host are refused. The
 check is on the name; reaching private addresses is left to the Workers
 runtime, which sends requests to the public internet only.

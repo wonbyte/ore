@@ -234,6 +234,112 @@ describe("pull mirror runs", () => {
     expect(tokens).toHaveLength(1);
   });
 
+  it("run by hand as the admin who asks, not the one who set it", async () => {
+    const { owner, name } = await withCommit();
+    const admin = await createUser();
+    await call(
+      "PUT",
+      `/api/repos/${owner.login}/${name}/collaborators/${admin.login}`,
+      { token: owner.token, body: { role: "admin" } },
+    );
+    await call("PUT", `/api/repos/${owner.login}/${name}/pull-mirror`, {
+      token: owner.token,
+      body: { url: REMOTE },
+    });
+    const sync = await call(
+      "POST",
+      `/api/repos/${owner.login}/${name}/pull-mirror/sync`,
+      { token: admin.token },
+    );
+    expect(sync.status).toBe(202);
+    const [request] = await startedFor(artifactsRepoName(owner.login, name));
+    expect(request?.by).toBe(admin.login);
+    const minted = (login: string) =>
+      catalog
+        .listPats(login)
+        .then((pats) =>
+          pats.filter((pat) => pat.label === PULL_MIRROR_TOKEN_LABEL),
+        );
+    expect(await minted(owner.login)).toHaveLength(0);
+    expect(await minted(admin.login)).toHaveLength(1);
+  });
+
+  it("stop once the admin who set it is removed", async () => {
+    const { owner, name } = await withCommit();
+    const admin = await createUser();
+    const base = `/api/repos/${owner.login}/${name}`;
+    await call("PUT", `${base}/collaborators/${admin.login}`, {
+      token: owner.token,
+      body: { role: "admin" },
+    });
+    await call("PUT", `${base}/ci/secrets/UPSTREAM_TOKEN`, {
+      token: owner.token,
+      body: { value: "ghp_upstream" },
+    });
+    await call("PUT", `${base}/pull-mirror`, {
+      token: admin.token,
+      body: { url: REMOTE, tokenSecret: "UPSTREAM_TOKEN" },
+    });
+    await call("DELETE", `${base}/collaborators/${admin.login}`, {
+      token: owner.token,
+    });
+    const repo = await catalog.getRepo(owner.login, name);
+    const minute = pullMirrorMinute(repo?.generation ?? "");
+    await runPullMirrors(
+      env,
+      catalog,
+      logger,
+      new Date(Date.UTC(2026, 11, 8, 6, minute, 0)),
+    );
+    expect(await startedFor(artifactsRepoName(owner.login, name))).toEqual([]);
+    const { runs } = (await (
+      await call("GET", `${base}/ci/runs`, { token: owner.token })
+    ).json()) as { runs: { trigger: string; error?: string }[] };
+    expect(runs[0]?.trigger).toBe("pull-mirror");
+    expect(runs[0]?.error).toMatch(/no longer an admin/);
+    expect(await catalog.listPats(admin.login)).toHaveLength(1);
+  });
+
+  it("stop, and their tokens with them, once the setter revokes all tokens", async () => {
+    const { owner, name } = await withCommit();
+    const artifactsName = artifactsRepoName(owner.login, name);
+    const base = `/api/repos/${owner.login}/${name}`;
+    await call("PUT", `${base}/pull-mirror`, {
+      token: owner.token,
+      body: { url: REMOTE },
+    });
+    await call("POST", `${base}/pull-mirror/sync`, { token: owner.token });
+    const [request] = await startedFor(artifactsName);
+    const opened = JSON.parse(
+      await open(
+        env.CI_SECRETS_KEY,
+        "run",
+        request?.secrets as { iv: string; data: string },
+        runSecretsContext(
+          artifactsName,
+          request?.sha ?? "",
+          request?.ref ?? "",
+        ),
+      ),
+    ) as Record<string, string>;
+    const runToken = opened[PULL_MIRROR_TOKEN] ?? "";
+
+    await catalog.revokeAllPats(owner.login);
+    // The run's token goes with the token that set the mirror.
+    expect((await call("GET", "/api/user", { token: runToken })).status).toBe(
+      401,
+    );
+    const repo = await catalog.getRepo(owner.login, name);
+    const minute = pullMirrorMinute(repo?.generation ?? "");
+    await runPullMirrors(
+      env,
+      catalog,
+      logger,
+      new Date(Date.UTC(2026, 11, 8, 7, minute, 0)),
+    );
+    expect(await startedFor(artifactsName)).toHaveLength(1);
+  });
+
   it("drop the mirror of a repository that is gone", async () => {
     const { owner, name } = await withCommit();
     await call("PUT", `/api/repos/${owner.login}/${name}/pull-mirror`, {

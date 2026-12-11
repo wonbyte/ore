@@ -16,6 +16,7 @@ import type { CiRunRecord, RepoRecord } from "../catalog/model";
 import type { PushEvent } from "../events/push";
 import { ZERO_OID } from "../git/refs";
 import type { RequestLogger } from "../log";
+import { adminStandingProblem } from "../auth/principal";
 import { CiClient } from "./client";
 import type { CiStepSpec } from "./contract";
 import { mirrorCommand } from "./mirror-command";
@@ -70,6 +71,24 @@ export async function startMirror(
     sha,
     trigger: "mirror" as const,
   };
+  const refuse = async (error: string): Promise<void> => {
+    const record: CiRunRecord = {
+      ...base,
+      id: null,
+      error: `mirror: ${error}`,
+    };
+    await catalog.recordCiRun(repo, record);
+  };
+  // It copies the repository with its setter's authority: once they could
+  // not set it again (removed, suspended, or a revoke-all since), it stops
+  // until a current admin sets it again.
+  const problem = await adminStandingProblem(
+    catalog,
+    repo,
+    mirror.updatedBy,
+    mirror.lineageAt ?? mirror.updatedAt,
+  );
+  if (problem !== null) return refuse(`${problem}; an admin sets it again`);
   const steps: CiStepSpec[] = [
     {
       name: "mirror",
@@ -87,15 +106,7 @@ export async function startMirror(
     ref,
     sha,
   );
-  if (!secrets.ok) {
-    const record: CiRunRecord = {
-      ...base,
-      id: null,
-      error: `mirror: ${secrets.error}`,
-    };
-    await catalog.recordCiRun(repo, record);
-    return;
-  }
+  if (!secrets.ok) return refuse(secrets.error);
   try {
     const started = await new CiClient(env.CI).start({
       artifactsName: repo.artifactsName,
@@ -125,10 +136,6 @@ export async function startMirror(
       repo: repo.name,
       message: error instanceof Error ? error.message : String(error),
     });
-    await catalog.recordCiRun(repo, {
-      ...base,
-      id: null,
-      error: "mirror: CI could not be reached",
-    });
+    await refuse("CI could not be reached");
   }
 }

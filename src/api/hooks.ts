@@ -9,6 +9,8 @@ import {
   type HookRecord,
   type RepoRecord,
 } from "../catalog/model";
+import { lineageOf } from "../auth/pat";
+import type { Principal } from "../auth/principal";
 import { seal } from "../ci/sealed";
 import { HttpError } from "../errors";
 import { deliver, hookSecretContext, hookUrlProblem } from "../events/hooks";
@@ -27,7 +29,19 @@ function hookView(hook: HookRecord) {
     createdAt: hook.createdAt,
     updatedAt: hook.updatedAt,
     createdBy: hook.createdBy,
+    updatedBy: hook.updatedBy ?? hook.createdBy,
   };
+}
+
+// Who a hook delivers for from now on: the admin saving it, under their
+// token's lineage (src/events/hooks.ts checks both before delivering).
+function setBy(principal: Principal | null) {
+  return principal === null
+    ? {}
+    : {
+        updatedBy: principal.user.login,
+        lineageAt: lineageOf(principal.pat),
+      };
 }
 
 function hookParam(context: ApiContext): string {
@@ -137,6 +151,7 @@ export const createHook: ApiHandler = async (context) => {
     createdAt: now,
     updatedAt: now,
     createdBy: principal?.user.login ?? "",
+    ...setBy(principal),
   };
   await context.catalog.updateHooks(repo, (current) => {
     if (current.length >= MAX_HOOKS_PER_REPO)
@@ -155,9 +170,10 @@ export const createHook: ApiHandler = async (context) => {
 };
 
 // PATCH /api/repos/:owner/:name/hooks/:hook: any of `{ url, events,
-// secret, active }`; a null or empty secret removes it.
+// secret, active }`; a null or empty secret removes it. The hook delivers
+// for the admin who saves it from now on, even with nothing changed.
 export const updateHook: ApiHandler = async (context) => {
-  const { repo } = await loadRepo(context, "admin");
+  const { repo, principal } = await loadRepo(context, "admin");
   const id = hookParam(context);
   const body = await readObject(context);
   const url =
@@ -180,6 +196,7 @@ export const updateHook: ApiHandler = async (context) => {
       ...(events !== undefined ? { events } : {}),
       ...(active !== undefined ? { active } : {}),
       ...(secret !== undefined ? { secret } : {}),
+      ...setBy(principal),
       updatedAt: new Date().toISOString(),
     };
     return current.map((h) => (h.id === id ? updated! : h));

@@ -546,7 +546,13 @@ export interface MirrorConfig {
   readonly url: string;
   readonly tokenSecret: string;
   readonly updatedAt: string;
+  // The admin who set it: its runs go on only while they could set it
+  // again (adminStandingProblem, src/auth/principal.ts).
   readonly updatedBy: string;
+  // The lineage (PatRecord.lineageAt) of the token that set it: a
+  // revoke-all since ends it. Absent on mirrors set before the field
+  // existed; updatedAt stands in for it.
+  readonly lineageAt?: string;
 }
 
 // A pull mirror: ore keeps the repository's branches and tags in step with
@@ -565,9 +571,15 @@ export interface PullMirrorEntry {
   readonly issues?: boolean;
   // The minute of the hour it runs at, from the repository's generation.
   readonly minute: number;
-  // The admin who set it: the runs' `by`, and whose token pushes.
+  // The admin who set it: the runs' `by`, and whose token pushes. Its
+  // runs go on only while they could set it again (adminStandingProblem,
+  // src/auth/principal.ts).
   readonly by: string;
   readonly updatedAt: string;
+  // The lineage (PatRecord.lineageAt) of the token that set it, which
+  // the runs' tokens inherit: a revoke-all since ends both. Absent on
+  // entries set before the field existed; updatedAt stands in for it.
+  readonly lineageAt?: string;
 }
 
 // The most pull mirrors site-wide, and per owner: each takes one CI run an
@@ -1934,6 +1946,12 @@ export interface HookRecord {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly createdBy: string;
+  // The admin who last set it (created or changed it), and the lineage (PatRecord.lineageAt) of the token they
+  // set it with: it delivers only while that admin could set it again
+  // (adminStandingProblem, src/auth/principal.ts). Absent on hooks set
+  // before the fields existed; createdBy and updatedAt stand in.
+  readonly updatedBy?: string;
+  readonly lineageAt?: string;
 }
 
 export interface HookDelivery {

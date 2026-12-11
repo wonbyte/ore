@@ -5,7 +5,9 @@
 
 import { env, runDurableObjectAlarm } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { Catalog } from "../src/catalog/catalog";
 import { artifactsRepoName } from "../src/catalog/model";
+import { StrataClient } from "../src/catalog/stratadb";
 import type { CiStartRequest } from "../src/ci/contract";
 import { open, runSecretsContext } from "../src/ci/sealed";
 import {
@@ -26,6 +28,7 @@ import {
 import { pushBody, ZERO, type PushCommand } from "./helpers/push";
 
 const MIRROR = "https://github.com/example/mirror.git";
+const catalog = new Catalog(new StrataClient(env.STRATADB, env.STRATADB_TOKEN));
 
 async function push(
   user: TestUser,
@@ -259,6 +262,114 @@ describe("mirror runs", () => {
       ).json()) as { pushes: unknown[] };
       return body.pushes.length > 0 ? true : undefined;
     });
+    expect(await startedFor(artifactsRepoName(owner.login, name))).toEqual([]);
+  });
+});
+
+interface RunView {
+  id: string | null;
+  trigger: string;
+  status: string;
+  sealed?: boolean;
+  error?: string;
+}
+
+async function runsOf(
+  user: TestUser,
+  owner: string,
+  name: string,
+  count: number,
+): Promise<RunView[]> {
+  return waitFor(async () => {
+    const body = (await (
+      await call("GET", `/api/repos/${owner}/${name}/ci/runs`, {
+        token: user.token,
+      })
+    ).json()) as { runs: RunView[] };
+    return body.runs.length >= count ? body.runs : undefined;
+  });
+}
+
+// A repository whose mirror a second admin set, and a writer who pushes.
+async function mirrorSetByAdmin() {
+  const owner = await createUser();
+  const admin = await createUser();
+  const writer = await createUser();
+  const name = await createRepo(owner);
+  for (const [user, role] of [
+    [admin, "admin"],
+    [writer, "write"],
+  ] as const)
+    await call(
+      "PUT",
+      `/api/repos/${owner.login}/${name}/collaborators/${user.login}`,
+      { token: owner.token, body: { role } },
+    );
+  await call(
+    "PUT",
+    `/api/repos/${owner.login}/${name}/ci/secrets/GITHUB_MIRROR_TOKEN`,
+    { token: admin.token, body: { value: "ghp_mirror_token" } },
+  );
+  const set = await call("PUT", `/api/repos/${owner.login}/${name}/mirror`, {
+    token: admin.token,
+    body: { url: MIRROR, tokenSecret: "GITHUB_MIRROR_TOKEN" },
+  });
+  expect(set.status).toBe(200);
+  return { owner, admin, writer, name };
+}
+
+async function pushOne(user: TestUser, owner: string, name: string) {
+  const head = await simpleCommit("f", "1", "first");
+  await push(
+    user,
+    owner,
+    name,
+    [{ ref: "refs/heads/main", oldOid: ZERO, newOid: head.commitOid }],
+    head.objects,
+  );
+  await deliver(owner, name);
+}
+
+describe("a mirror's setter", () => {
+  it("must still be an admin of the repository for it to copy", async () => {
+    const { owner, admin, writer, name } = await mirrorSetByAdmin();
+    await call(
+      "DELETE",
+      `/api/repos/${owner.login}/${name}/collaborators/${admin.login}`,
+      { token: owner.token },
+    );
+    await pushOne(writer, owner.login, name);
+    const [run] = await runsOf(owner, owner.login, name, 1);
+    expect(run).toMatchObject({ trigger: "mirror", id: null });
+    expect(run?.error).toMatch(/no longer an admin/);
+    expect(await startedFor(artifactsRepoName(owner.login, name))).toEqual([]);
+
+    // Set again by a current admin, it copies again, for them.
+    await call("PUT", `/api/repos/${owner.login}/${name}/mirror`, {
+      token: owner.token,
+      body: { url: MIRROR, tokenSecret: "GITHUB_MIRROR_TOKEN" },
+    });
+    const next = await simpleCommit("f", "2", "second");
+    await push(
+      writer,
+      owner.login,
+      name,
+      [{ ref: "refs/heads/topic", oldOid: ZERO, newOid: next.commitOid }],
+      next.objects,
+    );
+    await deliver(owner.login, name);
+    const runs = await runsOf(owner, owner.login, name, 2);
+    expect(runs[0]).toMatchObject({ trigger: "mirror" });
+    expect(runs[0]?.id).not.toBeNull();
+  });
+
+  it("must not have revoked their tokens since setting it", async () => {
+    const { owner, admin, writer, name } = await mirrorSetByAdmin();
+    await catalog.revokeAllPats(admin.login);
+    await pushOne(writer, owner.login, name);
+    const [run] = await runsOf(owner, owner.login, name, 1);
+    expect(run).toMatchObject({ trigger: "mirror", id: null });
+    expect(run?.error).toMatch(/revoked their tokens/);
     expect(await startedFor(artifactsRepoName(owner.login, name))).toEqual([]);
   });
 });
