@@ -23,11 +23,11 @@
     },
     {
       "name": "test",
-      "run": "npm test -- --shard=$MATRIX_SHARD/2",
+      "run": "npm test -- --shard=$MATRIX_SHARD/3",
       "matrix": {
-        "shard": ["1", "2"]
+        "shard": ["1", "2", "3"]
       },
-      "timeoutMinutes": 30,
+      "timeoutMinutes": 20,
       "needs": ["e2e", "check"]
     },
     {

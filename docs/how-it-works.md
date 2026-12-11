@@ -1848,7 +1848,7 @@ need nothing an earlier step built. `needs` lists earlier steps a step
 waits for, and it starts from the first one's workspace; steps whose needs
 are done run at the same time (at most three per run). Without `needs`, a
 step waits for the step before it. ore's own pipeline runs `check` and
-`e2e` side by side after `install`, then the test suite's two halves,
+`e2e` side by side after `install`, then the test suite in three shards,
 then `deploy` (docs/development.md, "ore on ore"). `outputs`
 names files a step keeps once it passes (see "CI outputs" below),
 `reports` JUnit XML files it keeps whatever its outcome ("CI test

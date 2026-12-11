@@ -18,7 +18,7 @@ describe("ore's own .ore/ci.json", () => {
     expect(config.branches).toEqual(["*"]);
     expect(
       stepsFor(config, "refs/heads/topic").map((step) => step.name),
-    ).toEqual(["install", "check", "e2e", "test-1", "test-2"]);
+    ).toEqual(["install", "check", "e2e", "test-1", "test-2", "test-3"]);
     expect(
       stepsFor(config, "refs/heads/main").map((step) => step.name),
     ).toEqual([
@@ -27,13 +27,14 @@ describe("ore's own .ore/ci.json", () => {
       "e2e",
       "test-1",
       "test-2",
+      "test-3",
       "images",
       "deploy",
       "smoke",
     ]);
   });
 
-  it("runs check beside e2e, then the tests in two halves, and deploys after all", () => {
+  it("runs check beside e2e, then the tests in three shards, and deploys after all", () => {
     const byName = new Map(config.steps.map((step) => [step.name, step]));
     expect(byName.get("check")?.needs).toEqual(["install"]);
     expect(byName.get("check")?.run).toContain("npm run check:static");
@@ -46,15 +47,15 @@ describe("ore's own .ore/ci.json", () => {
     );
     // Each shard of the suite is its own step, so no one step runs as long
     // as the whole suite did.
-    for (const shard of ["1", "2"]) {
+    for (const shard of ["1", "2", "3"]) {
       const test = main.get(`test-${shard}`);
       // From e2e's workspace: it built the web UI, which the shards'
       // `npm test` then finds up to date (scripts/build-ui.mjs).
       expect(test?.needs).toEqual(["e2e", "check"]);
       expect(test?.env).toEqual({ MATRIX_SHARD: shard });
-      expect(test?.run).toBe("npm test -- --shard=$MATRIX_SHARD/2");
+      expect(test?.run).toBe("npm test -- --shard=$MATRIX_SHARD/3");
     }
-    expect(main.get("images")?.needs).toEqual(["test-1", "test-2"]);
+    expect(main.get("images")?.needs).toEqual(["test-1", "test-2", "test-3"]);
     expect(main.get("deploy")?.needs).toEqual(["images"]);
     // On a topic branch, deploy and smoke are left out and the rest fits.
     const topic = stepsFor(config, "refs/heads/topic");
@@ -64,6 +65,7 @@ describe("ore's own .ore/ci.json", () => {
       "e2e",
       "test-1",
       "test-2",
+      "test-3",
     ]);
   });
 

@@ -295,11 +295,12 @@ read for the ore-ci deploy.
 
 ore's own pipeline is `.ore/ci.json` in this repository. Every branch runs
 install (cached on both lockfiles), then `npm run check:static` beside
-`scripts/e2e.sh`, then the test suite in two halves side by side (a matrix
-over `--shard=1/2` and `--shard=2/2`), each with 30 minutes. Splitting
-the suite keeps each step shorter: the whole suite as one step ran over
-twenty minutes, and a half reached its then 20-minute timeout on
-2026-12-11 once the suite grew. Short steps also lose less when
+`scripts/e2e.sh`, then the test suite in three shards side by side (a
+matrix over `--shard=1/3` to `--shard=3/3`; a run holds at most three
+steps at once), each near ten minutes. Splitting the suite keeps each
+step short: the whole suite as one step ran over twenty minutes, and
+so did a half of it in two shards once the suite grew (one reached its
+20-minute timeout on 2026-12-11). Short steps also lose less when
 Workflows resets an attempt; a retry then replays a command an attempt
 ran to the end rather than running it again (ci/src/attempts.ts).
 `main` then builds the container images (`images`), deploys
@@ -335,13 +336,13 @@ scripts/deps-update.mjs wonbyte/ore --dry-run` prints what it would
 change and pushes nothing. Dependency alerts (OSV advisories against
 package-lock.json) are ore's own and need no step.
 
-The halves are split by time, not by file count (`test/sequencer.ts`,
+The shards are split by time, not by file count (`test/sequencer.ts`,
 used for `--shard` runs only): `test/durations.json` records how long
 each test file takes, setup included, and each file goes, longest first,
-to the half with less time so far. A new test file counts as the median
+to the shard with less time so far. A new test file counts as the median
 until the record is refreshed with `npm run test:durations`, which runs
 the whole suite and rewrites it when the suite passes; do that when a
-half runs noticeably longer than the other.
+shard runs noticeably longer than the others.
 
 The web UI bundle is built once per run. `npm run build:ui:cached`
 (`scripts/build-ui.mjs`) skips Vite when `public/ui/client.js` was built
