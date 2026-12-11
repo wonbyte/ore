@@ -188,7 +188,8 @@ could not be checked.
 against the [OSV](https://osv.dev) advisory database. A scan reads
 `package-lock.json` at the head of the default branch (lockfile versions 1
 to 3, up to 16 MiB), lists each package and version it pins once (linked
-workspace packages, git URLs and tarballs are skipped), and asks OSV's
+workspace packages, git URLs and tarballs are skipped; a lockfile pinning
+over 20,000 is a failed scan, as each thousand is one request), and asks OSV's
 batch query which advisories affect them, then each advisory's record for
 its summary, severity, first fixed version and aliases (up to 100 records a
 scan). Severity is the word GitHub's advisories give (critical, high,

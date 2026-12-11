@@ -39,6 +39,10 @@ export const LOCKFILE_PATH = "package-lock.json";
 export const MAX_LOCKFILE_BYTES = 16 * 1024 * 1024;
 const OSV = "https://api.osv.dev/v1";
 const BATCH = 1000;
+// A lockfile pinning more packages than this is not looked up: each
+// thousand is one OSV request inside the scheduled handler's minute,
+// which other jobs share. Large monorepos pin a few thousand.
+export const MAX_LOCKED_PACKAGES = 20_000;
 // Advisories whose records are fetched in one scan, so many at a time;
 // past it an alert has its id but no summary or severity, and is ranked
 // below high but above moderate, so no lack of detail hides it.
@@ -458,6 +462,11 @@ export async function scanDependencies(
   } catch {
     return failedWith(`${LOCKFILE_PATH} is not valid JSON`, digest);
   }
+  if (packages.length > MAX_LOCKED_PACKAGES)
+    return failedWith(
+      `${LOCKFILE_PATH} pins over ${MAX_LOCKED_PACKAGES} packages and was not looked up`,
+      digest,
+    );
   let found: { alerts: DependencyAlert[]; omitted: number };
   try {
     found = await advisoriesFor(packages);

@@ -11,6 +11,7 @@ import {
   compareVersions,
   fixedIn,
   lockedPackages,
+  MAX_LOCKED_PACKAGES,
   recordDependencyScans,
   RESCAN_AFTER_MS,
   rescanDependencies,
@@ -422,6 +423,25 @@ describe("dependency alerts", () => {
     const view = (await response.json()) as AlertsView;
     expect(view.scan?.error).toBe("osv.dev answered 503");
     expect(view.alerts.map((alert) => alert.id)).toEqual(["OSV-2026-1"]);
+  });
+
+  it("refuse to look up a lockfile pinning too many packages", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const api = `/api/repos/${owner.login}/${name}/dependency-alerts`;
+    const packages = Object.fromEntries(
+      Array.from({ length: MAX_LOCKED_PACKAGES + 1 }, (_, i) => [
+        `node_modules/p${i}`,
+        { version: "1.0.0" },
+      ]),
+    );
+    await push(owner, name, "package-lock.json", lockfile(packages));
+    const response = await call("POST", `${api}/scan`, { token: owner.token });
+    const view = (await response.json()) as AlertsView;
+    expect(view.scan?.error).toBe(
+      `package-lock.json pins over ${MAX_LOCKED_PACKAGES} packages and was not looked up`,
+    );
+    expect(osv.queries).toBe(0);
   });
 
   it("record an answer from OSV that is not JSON as a failed scan", async () => {
