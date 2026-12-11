@@ -296,10 +296,12 @@ read for the ore-ci deploy.
 ore's own pipeline is `.ore/ci.json` in this repository. Every branch runs
 install (cached on both lockfiles), then `npm run check:static` beside
 `scripts/e2e.sh`, then the test suite in two halves side by side (a matrix
-over `--shard=1/2` and `--shard=2/2`). A run holds at most two steps at
-once, and splitting the suite keeps each step near ten minutes: the whole
-suite as one step ran over twenty, long enough that a Workflow reset
-while it ran (ore-ci logs `ci.run_failed`) failed the run as it ended.
+over `--shard=1/2` and `--shard=2/2`), each with 30 minutes. Splitting
+the suite keeps each step shorter: the whole suite as one step ran over
+twenty minutes, and a half reached its then 20-minute timeout on
+2026-12-11 once the suite grew. Short steps also lose less when
+Workflows resets an attempt; a retry then replays a command an attempt
+ran to the end rather than running it again (ci/src/attempts.ts).
 `main` then builds the container images (`images`), deploys
 (`scripts/deploy.sh production --ci-if-changed`) and runs the smoke
 test. The smoke test is read-only; with `ADMIN_TOKEN` it also asks

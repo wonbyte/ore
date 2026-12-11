@@ -1059,7 +1059,7 @@ next in line then starts at once.
 A pull request's page shows its place in line; the open pull request list
 filtered by that base (`?base=main`; the default branch unfiltered) shows
 the queue in order, as does `GET /api/repos/:owner/:name/merge-queue`.
-One test runs at a time, which keeps within CI's two parallel steps.
+One test runs at a time, which keeps within CI's three parallel steps.
 
 ### Batches
 
@@ -1846,7 +1846,7 @@ step receives as environment variables. `"fresh": true` starts a step from
 a clean checkout instead of the previous step's workspace, for steps that
 need nothing an earlier step built. `needs` lists earlier steps a step
 waits for, and it starts from the first one's workspace; steps whose needs
-are done run at the same time (at most two per run). Without `needs`, a
+are done run at the same time (at most three per run). Without `needs`, a
 step waits for the step before it. ore's own pipeline runs `check` and
 `e2e` side by side after `install`, then the test suite's two halves,
 then `deploy` (docs/development.md, "ore on ore"). `outputs`
@@ -1869,8 +1869,8 @@ reports"), and
    does `main` when its steps differ: a commit tested on a topic branch
    still runs its main-only deploy step once `main` points at it.
    At most two runs execute at once (the Workflow's concurrency limit),
-   each with at most two steps running together, so they fit the four
-   containers; more runs wait in the Workflows queue. A push that moves a
+   each with at most three steps running together, so they hold at most
+   six containers; more runs wait in the Workflows queue. A push that moves a
    branch other than the default branch cancels that branch's runs still
    queued or running for the commits it replaced, unless another branch
    still points at the commit, so a rebased pull request's old runs do
@@ -1880,9 +1880,16 @@ reports"), and
    Workflow step whose command runs in a Sandbox container, starting from
    the workspace the previous step left. A step with `cache` inputs reuses
    an earlier snapshot when those files are unchanged and skips its
-   command. A step is retried once, since the container layer
-   occasionally hangs on its own; a step that fails twice fails the run,
-   so steps must be safe to repeat.
+   command. A step is retried twice, since the container layer
+   occasionally hangs on its own and Workflows sometimes loses an
+   attempt (its connection to the Worker resets). A retry repeats only
+   what was lost: ore-ci records how each attempt's command ended (exit
+   code, output tail and, for a pass, its workspace snapshot), and a
+   later attempt of the same step replays that record in seconds instead
+   of running the command again, so a command runs once whether it
+   passes or fails. Steps with outputs, test reports, secrets or
+   source-control credentials keep no records and may run up to three
+   times, so steps must be safe to repeat.
 4. Containers clone the commit with a one-hour, read-only Artifacts token.
    A step receives only the secrets it names, and only in a run for a ref
    that a branch or tag rule restricts to admins (`requiredRole: "admin"`).
@@ -1927,10 +1934,11 @@ steps. Each is named for its values (`test-20`, `test-22`; a character a
 step name cannot hold becomes `_`, so `3.12` names `test-3_12`) and gets
 each value as `MATRIX_<KEY>` in its environment (`MATRIX_NODE=20`).
 Variants start from the same workspace (the step's `needs`, the step
-before it, or a clean checkout when there is neither) and run two at a
-time, the run's limit: from the third on, each also waits for the
-variant two before it. So a matrix takes both of a run's parallel steps,
-and a step that would run beside it is refused, saying so. The matrix is
+before it, or a clean checkout when there is neither) and run three at a
+time, the run's limit: from the fourth on, each also waits for the
+variant three before it. So a matrix of three or more takes all of a
+run's parallel steps, and a step that would run beside it is refused,
+saying so. The matrix is
 expanded for each run after the ref's `on` filters chose its steps. The
 values are exported at the start of the command rather than set as the
 runner's environment, whose values are redacted from logs.

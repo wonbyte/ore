@@ -66,7 +66,7 @@ import {
 } from "./matrix";
 import { CronError, MAX_CI_SCHEDULES, parseCron } from "./cron";
 import { InputError, parseInputs, type CiInput } from "./inputs";
-import { planSteps } from "./plan";
+import { MAX_CI_PARALLEL, planSteps } from "./plan";
 
 export {
   MAX_CI_CACHE_PATHS,
@@ -172,7 +172,7 @@ export function parseCiConfig(text: string): CiConfigResult {
       if (!plan.ok)
         throw new Invalid(
           run.some((step) => step.matrix !== undefined)
-            ? `${plan.error} (a matrix runs two variants at once, which is all the run's parallel steps)`
+            ? `${plan.error} (a matrix runs ${MAX_CI_PARALLEL} variants at once, which is all the run's parallel steps)`
             : plan.error,
         );
     }

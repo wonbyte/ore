@@ -14,7 +14,7 @@ import type { CiStepSpec } from "./contract";
 // How many steps of one run may run at once. Each running step holds a
 // container, and ore-ci's Workflow concurrency limit times this must not
 // exceed the containers' max_instances (ci/wrangler.jsonc).
-export const MAX_CI_PARALLEL = 2;
+export const MAX_CI_PARALLEL = 3;
 
 export interface StepPlan {
   // Indexes of the steps this one waits for.

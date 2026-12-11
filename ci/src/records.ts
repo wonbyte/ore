@@ -136,7 +136,7 @@ export async function markRestart(
   await bucket.put(restartedKey(runId), at.toISOString());
 }
 
-async function restartedAt(
+export async function restartedAt(
   bucket: RecordBucket,
   runId: string,
 ): Promise<string> {

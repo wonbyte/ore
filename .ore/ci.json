@@ -27,7 +27,7 @@
       "matrix": {
         "shard": ["1", "2"]
       },
-      "timeoutMinutes": 20,
+      "timeoutMinutes": 30,
       "needs": ["e2e", "check"]
     },
     {

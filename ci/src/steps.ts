@@ -9,6 +9,7 @@ import {
   type CiStepSpec,
 } from "../../src/ci/contract";
 import { open, runSecretsContext } from "../../src/ci/sealed";
+import { ATTEMPT_KEY_ENV } from "./attempts";
 import {
   OUTPUTS_ALLOWANCE_MS,
   outputsCommand,
@@ -169,6 +170,7 @@ export function runnerOptions(
   outputsUrl?: string,
   liveUrl?: string,
   reportsUrl?: string,
+  attemptKey?: string,
 ): RunnerOptions {
   const outputs = spec.outputs ?? [];
   const reports = spec.reports ?? [];
@@ -193,6 +195,16 @@ export function runnerOptions(
     (spec.secrets ?? []).length === 0 &&
     spec.sourceControl !== true;
   if (live) env["ORE_LIVE_URL"] = liveUrl;
+  // Records of how its attempts ended (attempts.ts), only for a step
+  // without outputs, reports, secrets or source-control credentials.
+  if (
+    attemptKey !== undefined &&
+    outputs.length === 0 &&
+    reports.length === 0 &&
+    (spec.secrets ?? []).length === 0 &&
+    spec.sourceControl !== true
+  )
+    env[ATTEMPT_KEY_ENV] = attemptKey;
   for (const name of spec.secrets ?? []) {
     const value = secrets[secretKey(spec.environment, name)];
     if (value === undefined)
@@ -214,12 +226,15 @@ export function runnerOptions(
     env,
     ...(spec.cache !== undefined ? { cache: { inputs: [...spec.cache] } } : {}),
     config: {
-      // One retry: the Sandbox layer occasionally hangs on its own (a
+      // Two retries: the Sandbox layer occasionally hangs on its own (a
       // workspace restore that never returns, a process stream cut off),
-      // and a single hang should not fail a run. A command that really
-      // fails runs twice before the run fails. Steps must be safe to
+      // and Workflows loses attempts (attempts.ts), twice in one step on
+      // 2026-12-11; neither should fail a run. A step that keeps records
+      // replays a command that ran to the end instead of running it
+      // again, so its command runs once however it ended; any other
+      // step's command may run three times. Steps must be safe to
       // repeat; ore's own are.
-      retries: { limit: 1, delay: 15_000, backoff: "constant" },
+      retries: { limit: 2, delay: 15_000, backoff: "constant" },
       timeout: timeoutMs + STEP_MARGIN_MS,
       commandTimeoutMs: timeoutMs,
       snapshotRetentionSeconds: SNAPSHOT_RETENTION_SECONDS,

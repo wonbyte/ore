@@ -44,11 +44,11 @@ describe("ore's own .ore/ci.json", () => {
     const main = new Map(
       stepsFor(config, "refs/heads/main").map((step) => [step.name, step]),
     );
-    // Each half of the suite is its own step, so no one step runs as long
+    // Each shard of the suite is its own step, so no one step runs as long
     // as the whole suite did.
     for (const shard of ["1", "2"]) {
       const test = main.get(`test-${shard}`);
-      // From e2e's workspace: it built the web UI, which the halves'
+      // From e2e's workspace: it built the web UI, which the shards'
       // `npm test` then finds up to date (scripts/build-ui.mjs).
       expect(test?.needs).toEqual(["e2e", "check"]);
       expect(test?.env).toEqual({ MATRIX_SHARD: shard });

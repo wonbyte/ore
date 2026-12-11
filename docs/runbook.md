@@ -176,8 +176,20 @@ last ore-ci log line is `sandbox.exec success test -c /dev/fuse` and no
 `backup.restore` follows. (2) The command runs, but the wait for its exit
 is cut off minutes later; the Workers runtime cancels the Workflow
 invocation as hung and the step's error is "WritableStream RPC stub was
-disposed without calling close()". Each step is retried once, which has
-absorbed every hang so far; a hang costs the step's timeout. Keep
+disposed without calling close()". Each step is retried twice, which has
+absorbed every hang so far; a hang costs the step's timeout.
+
+**A step that failed with "internal workflows error".** Workflows lost
+the attempt: ore-ci's log shows the Workflow invocation cancelled,
+often with "Durable Object reset because its code was updated" though
+nothing was deployed, and in-flight attempts of the run fail together.
+The container may have finished the command anyway; when it did,
+ore-ci recorded the result under `runs/<run id>/attempts/<step>` in the
+backup bucket and the retry replays it (`ci.attempt_replayed`, a
+warning, and the step's log ends with a line saying so). A replay
+reuses a recorded failure too: re-run the run (or restart it, which
+ignores earlier records) to run the command again. A snapshot upload R2
+refused once is retried in place (`ci.backup_retried`). Keep
 `timeoutMinutes` close to what a step needs, and give steps that need
 nothing a previous step built `"fresh": true` (no restore). The cause is
 in @cloudflare/ci or the Sandbox SDK and is not yet known.

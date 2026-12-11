@@ -54,19 +54,20 @@ describe("step plans", () => {
   });
 
   it("count steps running together through joins, not just the ends", () => {
-    // a, b and c all start after root; d waits for all three. One step has
-    // nothing waiting for it, yet three run at once.
+    // a, b, c and d all start after root; e waits for all four. One step
+    // has nothing waiting for it, yet four run at once.
     const fan = [
       step("root"),
       step("a", { needs: ["root"] }),
       step("b", { needs: ["root"] }),
       step("c", { needs: ["root"] }),
-      step("d", { needs: ["a", "b", "c"] }),
+      step("d", { needs: ["root"] }),
+      step("e", { needs: ["a", "b", "c", "d"] }),
     ];
     const result = planSteps(fan);
     expect(result).toEqual({
       ok: false,
-      error: "at most 2 steps may run at once; these needs let 3 run together",
+      error: "at most 3 steps may run at once; these needs let 4 run together",
     });
   });
 

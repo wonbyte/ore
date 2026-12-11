@@ -1,4 +1,4 @@
-// Matrix steps: expanded when .ore/ci.json is read, two variants at a
+// Matrix steps: expanded when .ore/ci.json is read, three variants at a
 // time, each with its values as MATRIX_<KEY>.
 
 import { describe, expect, it } from "vitest";
@@ -39,11 +39,11 @@ describe("matrix steps", () => {
       "deploy",
     ]);
     expect(out[3]?.env).toEqual({ MATRIX_NODE: "22", MATRIX_DB: "sqlite" });
-    // All start from install; from the third on, two at a time.
+    // All start from install; from the fourth on, three at a time.
     expect(out[1]?.needs).toEqual(["install"]);
     expect(out[2]?.needs).toEqual(["install"]);
-    expect(out[3]?.needs).toEqual(["install", "test-20-sqlite"]);
-    expect(out[4]?.needs).toEqual(["install", "test-20-pg"]);
+    expect(out[3]?.needs).toEqual(["install"]);
+    expect(out[4]?.needs).toEqual(["install", "test-20-sqlite"]);
     // The next step waits for every variant.
     expect(out[5]?.needs).toEqual([
       "test-20-sqlite",
@@ -55,25 +55,27 @@ describe("matrix steps", () => {
     expect(plan.ok).toBe(true);
   });
 
-  it("runs a leading matrix two at a time, each from a clean checkout", () => {
+  it("runs a leading matrix three at a time, each from a clean checkout", () => {
     const out = steps({
       steps: [
-        { name: "lint", run: "x", matrix: { v: ["a", "b", "c"] } },
+        { name: "lint", run: "x", matrix: { v: ["a", "b", "c", "d"] } },
         { name: "pack", run: "y", needs: ["lint"] },
       ],
     });
     expect(out.map((step) => [step.name, step.needs, step.fresh])).toEqual([
       ["lint-a", [], true],
       ["lint-b", [], true],
-      ["lint-c", ["lint-a"], true],
-      ["pack", ["lint-a", "lint-b", "lint-c"], undefined],
+      ["lint-c", [], true],
+      ["lint-d", ["lint-a"], true],
+      ["pack", ["lint-a", "lint-b", "lint-c", "lint-d"], undefined],
     ]);
     const plan = planSteps(out);
     expect(plan.ok && plan.plans).toEqual([
       { waitFor: [], workspaceFrom: null },
       { waitFor: [], workspaceFrom: null },
+      { waitFor: [], workspaceFrom: null },
       { waitFor: [0], workspaceFrom: null },
-      { waitFor: [0, 1, 2], workspaceFrom: 0 },
+      { waitFor: [0, 1, 2, 3], workspaceFrom: 0 },
     ]);
   });
 
@@ -82,7 +84,7 @@ describe("matrix steps", () => {
       JSON.stringify({
         steps: [
           { name: "a", run: "x", on: { branches: ["main"] } },
-          { name: "t", run: "y", matrix: { v: ["1", "2", "3"] } },
+          { name: "t", run: "y", matrix: { v: ["1", "2", "3", "4"] } },
         ],
       }),
     );
@@ -91,11 +93,12 @@ describe("matrix steps", () => {
     expect(
       planSteps(stepsFor(result.config, "refs/heads/main")).ok &&
         stepsFor(result.config, "refs/heads/main").map((s) => s.needs),
-    ).toEqual([undefined, ["a"], ["a"], ["a", "t-1"]]);
-    // Elsewhere a is left out: clean checkouts, still two at a time.
+    ).toEqual([undefined, ["a"], ["a"], ["a"], ["a", "t-1"]]);
+    // Elsewhere a is left out: clean checkouts, still three at a time.
     const topic = stepsFor(result.config, "refs/heads/topic");
     const plan = planSteps(topic);
     expect(plan.ok && plan.plans.map((each) => each.workspaceFrom)).toEqual([
+      null,
       null,
       null,
       null,
@@ -111,12 +114,12 @@ describe("matrix steps", () => {
             name: "test",
             run: "t",
             needs: ["install"],
-            matrix: { node: ["20", "22"] },
+            matrix: { node: ["20", "22", "24"] },
           },
           { name: "lint", run: "l", needs: ["install"] },
         ],
       }),
-    ).toContain("a matrix runs two variants at once");
+    ).toContain("a matrix runs 3 variants at once");
   });
 
   it("names values as step names allow", () => {

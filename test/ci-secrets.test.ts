@@ -191,8 +191,9 @@ describe("the pipeline file's step filters and secrets", () => {
           { name: "a", run: "x", needs: ["r"] },
           { name: "b", run: "x", needs: ["r"] },
           { name: "c", run: "x", needs: ["r"] },
+          { name: "d", run: "x", needs: ["r"] },
         ],
-        "at most 2 steps may run at once",
+        "at most 3 steps may run at once",
       ],
     ] as const) {
       const result = parseCiConfig(JSON.stringify({ steps }));

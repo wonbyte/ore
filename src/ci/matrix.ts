@@ -8,13 +8,14 @@
 // ore-ci sees ordinary steps.
 //
 // Variants start from the same workspace (the step's needs, or the step
-// before it) and run two at a time: each variant after the second also
-// waits for the variant two before it, so a matrix never asks for more
-// than the run's two parallel steps. A matrix with nothing before it
+// before it) and run MAX_CI_PARALLEL (3) at a time: each variant after
+// the third also waits for the variant three before it, so a matrix never
+// asks for more than the run's parallel steps. A matrix with nothing before it
 // starts each variant from a clean checkout. A step that needs the matrix step
 // needs every variant, and starts from the first variant's workspace; so
 // does a step right after it without needs.
 
+import { MAX_CI_PARALLEL } from "./plan";
 import {
   CI_MATRIX_VALUE,
   CI_STEP_NAME,
@@ -126,9 +127,13 @@ export function expandMatrices(
       matrix.forEach(([key], position) => {
         env[`MATRIX_${key.toUpperCase()}`] = values[position]!;
       });
-      // Two at a time: from the third on, also wait for the one two back,
-      // after the base so the base stays the workspace.
-      const pace = names.length >= 2 ? [names[names.length - 2]!] : [];
+      // MAX_CI_PARALLEL at a time: from the one after that on, also wait
+      // for the one that many back, after the base so the base stays the
+      // workspace.
+      const pace =
+        names.length >= MAX_CI_PARALLEL
+          ? [names[names.length - MAX_CI_PARALLEL]!]
+          : [];
       out.push({
         ...step,
         name,

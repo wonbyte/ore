@@ -8,6 +8,7 @@ import {
   STEP_OUTPUT_BYTES,
   STEP_PATH,
 } from "../src/steps";
+import { ATTEMPT_KEY_ENV } from "../src/attempts";
 import { outputsUrl, presign } from "../src/outputs";
 
 const KEY = "test-ci-secrets-key-0123456789abcdef";
@@ -121,6 +122,33 @@ describe("a run's secrets", () => {
     ).toBeUndefined();
   });
 
+  it("name a step's attempts only when it has no outputs, reports or credentials", () => {
+    const step = { name: "test-1", run: "x", timeoutMinutes: 5 };
+    const key = "ci-ore-abc/test-1";
+    expect(
+      runnerOptions(step, {}, undefined, undefined, undefined, key).env ?? {},
+    ).toMatchObject({ [ATTEMPT_KEY_ENV]: key });
+    expect(runnerOptions(step).env?.[ATTEMPT_KEY_ENV]).toBeUndefined();
+    for (const [extra, args] of [
+      [{ secrets: ["TOKEN"] }, [{ TOKEN: "t" }]],
+      [{ sourceControl: true }, [{}]],
+      [{ outputs: ["dist"] }, [{}, "https://o.example/u"]],
+      [
+        { reports: ["junit.xml"] },
+        [{}, undefined, undefined, "https://o.example/r"],
+      ],
+    ] as const) {
+      const padded = [...args, ...Array(4 - args.length).fill(undefined)];
+      expect(
+        runnerOptions(
+          { ...step, ...extra } as typeof step,
+          ...(padded as [Record<string, string>, string?, string?, string?]),
+          key,
+        ).env?.[ATTEMPT_KEY_ENV],
+      ).toBeUndefined();
+    }
+  });
+
   it("keep the step's timeout and cache settings", () => {
     const options = runnerOptions({
       name: "install",
@@ -133,7 +161,7 @@ describe("a run's secrets", () => {
       command: boundedCommand("npm ci"),
       cache: { inputs: ["package-lock.json"] },
       config: {
-        retries: { limit: 1 },
+        retries: { limit: 2 },
         commandTimeoutMs: 600_000,
         timeout: 600_000 + STEP_MARGIN_MS,
       },

@@ -4,9 +4,12 @@
 // every later step) unless its cache inputs hit, in which case
 // @cloudflare/ci reuses an earlier snapshot and skips the command.
 //
-// A step is retried once (runnerOptions in steps.ts): the Sandbox layer
-// occasionally hangs on its own, and one hang should not fail a run. A run
-// can also be restarted whole through ore's API.
+// A step is retried twice (runnerOptions in steps.ts): the Sandbox layer
+// occasionally hangs on its own and Workflows loses attempts, and neither
+// should fail a run. A retry replays a command an earlier attempt ran to
+// the end (attempts.ts) rather than running it again. A run can also be
+// restarted whole through ore's API.
+
 import { CIWorkflow, cloudflareArtifacts } from "@cloudflare/ci";
 import type {
   CiContext,
@@ -15,6 +18,7 @@ import type {
   CloudflareArtifacts,
 } from "@cloudflare/ci";
 import type { CiBindings } from "@cloudflare/ci/worker";
+import { attemptKey } from "./attempts";
 import type { SourceControlAdapter } from "@cloudflare/ci/worker/source-control";
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
 import type {
@@ -189,7 +193,14 @@ export class OreCI extends CIWorkflow<CloudflareArtifacts, Bindings> {
           spec.reports === undefined
             ? undefined
             : await reportsUrl(this.env, event.instanceId, spec.name, expires);
-        const options = runnerOptions(spec, secrets, url, live, reports);
+        const options = runnerOptions(
+          spec,
+          secrets,
+          url,
+          live,
+          reports,
+          attemptKey(event.instanceId, spec.name) ?? undefined,
+        );
         if (stepPlan.workspaceFrom === null) return ci.runner(options);
         const parent = waited[stepPlan.waitFor.indexOf(stepPlan.workspaceFrom)];
         return (parent as CiRunnerResult).runner(options);

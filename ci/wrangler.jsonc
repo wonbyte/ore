@@ -23,8 +23,8 @@
       "name": "ore-ci",
       "binding": "CI_WORKFLOW",
       "class_name": "OreCI",
-      // A run holds at most MAX_CI_PARALLEL (2) containers at once (its
-      // steps run by src/ci/plan.ts), so 2 runs x 2 steps is 4 busy
+      // A run holds at most MAX_CI_PARALLEL (3) containers at once (its
+      // steps run by src/ci/plan.ts), so 2 runs x 3 steps is 6 busy
       // containers; runs beyond that queue in Workflows. max_instances
       // (20) leaves room above that for containers a finished step has not
       // released yet and for orphans until src/sandbox.ts destroys them: at
