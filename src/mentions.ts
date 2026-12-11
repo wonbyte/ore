@@ -197,12 +197,14 @@ function scan(text: string): Found[] {
     i += match[0].length - 1;
     const team = match[2];
     // A login's trailing dots are punctuation; a team's organisation is
-    // followed by its "/".
-    const login =
-      team === undefined
-        ? (match[1] as string).replace(/\.+$/, "")
-        : (match[1] as string);
-    if (login.length > MAX_LOGIN) continue;
+    // followed by its "/". Trimmed by hand: `/\.+$/` rescanned a long run
+    // of dots from each of them.
+    const captured = match[1] as string;
+    let length = captured.length;
+    if (team === undefined)
+      while (length > 0 && captured[length - 1] === ".") length--;
+    if (length > MAX_LOGIN) continue;
+    const login = captured.slice(0, length);
     const name = team === undefined ? login : `${login}/${team}`;
     out.push({
       at: start,

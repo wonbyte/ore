@@ -83,6 +83,14 @@ describe("mentions", () => {
     expect(Date.now() - started).toBeLessThan(500);
   });
 
+  it("trims a login's trailing dots in linear time", () => {
+    expect(mentions(` @a${".".repeat(70)} @b..c.`)).toEqual(["a", "b..c"]);
+    expect(mentions(`@${"a".repeat(64)}`)).toEqual([]);
+    const started = Date.now();
+    expect(mentions(` @a${".".repeat(200_000)}b`)).toEqual([]);
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
   it("finds mentions in emphasis and quotes, and whole logins", () => {
     expect(mentions('**@bob** *@al* "@cy" >@di ~@ed')).toEqual([
       "bob",
