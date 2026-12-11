@@ -2099,7 +2099,12 @@ bucket, through a presigned URL (`ORE_OUTPUTS_URL`) that can write that
 one object, for the step's life and its retry, and nothing else: no R2
 credential reaches the container. When the step's pass is recorded,
 ore-ci pins the object it uploaded by its etag, so anything written to
-the key later is never served. Packing and uploading get ten minutes of
+the key later is never served. R2 cannot bound the size of a presigned
+upload, so when the step ends ore-ci deletes an output or report object
+over its limit, and the step's live tail, rather than keep them until
+the lifecycle rule. The URL stays valid until the step and its retry
+could have ended; anything written through it after the step ended
+stays until the lifecycle rule removes the run. Packing and uploading get ten minutes of
 their own beyond `timeoutMinutes`. A path that matches nothing, an
 archive over 250 MB packed or a failed upload fails the step, saying why
 at the end of its log.
