@@ -1348,6 +1348,46 @@ describe("pull request reviews", () => {
 });
 
 describe("checks", () => {
+  it("keep room for a required check on a commit others filled", async () => {
+    const repo = await fixture();
+    const head = await commitOn(repo, "topic", { "b.txt": "b\n" }, "add b");
+    await api("PUT", repo, "/branch-rules", repo.owner, {
+      rules: [
+        { pattern: "main", requiredChecks: [`${repo.owner.login}/build`] },
+      ],
+    });
+    // One writer fills the commit with throwaway checks.
+    for (let i = 0; i < 50; i++)
+      expect(
+        (
+          await api(
+            "PUT",
+            repo,
+            `/commits/${head}/checks/junk-${i}`,
+            repo.writer,
+            { status: "queued" },
+          )
+        ).status,
+      ).toBe(201);
+    const more = await api(
+      "PUT",
+      repo,
+      `/commits/${head}/checks/junk-50`,
+      repo.writer,
+      { status: "queued" },
+    );
+    expect(more.status).toBe(422);
+    // The required one still gets on.
+    const required = await api(
+      "PUT",
+      repo,
+      `/commits/${head}/checks/build`,
+      repo.owner,
+      { conclusion: "success" },
+    );
+    expect(required.status).toBe(201);
+  });
+
   it("are posted by their author and gate a merge when required", async () => {
     const repo = await fixture();
     const head = await commitOn(repo, "topic", { "b.txt": "b\n" }, "add b");

@@ -85,6 +85,7 @@ import {
   type CheckRecord,
   type CheckSummary,
   MAX_CHECKS_PER_COMMIT,
+  REQUIRED_CHECK_ROOM,
   type ReviewIndex,
   type ReviewRecord,
   type ReviewSummary,
@@ -6471,6 +6472,8 @@ export class Catalog {
     sha: string,
     id: string,
     change: (current: CheckRecord | null) => CheckRecord,
+    // A check a branch rule requires: it may use REQUIRED_CHECK_ROOM.
+    required = false,
   ): Promise<{ check: CheckRecord; previous: CheckRecord | null }> {
     return withRetry(RETRIES, async () => {
       const indexKey = keys.commitChecks(repo, sha);
@@ -6482,7 +6485,11 @@ export class Catalog {
       const index = parse<CheckSummary[]>(rawIndex);
       const current = parse<CheckRecord>(rawRecord);
       const entries = index?.value ?? [];
-      if (current === null && entries.length >= MAX_CHECKS_PER_COMMIT)
+      if (
+        current === null &&
+        entries.length >=
+          MAX_CHECKS_PER_COMMIT + (required ? REQUIRED_CHECK_ROOM : 0)
+      )
         throw new HttpError(
           "unprocessable",
           `a commit holds at most ${MAX_CHECKS_PER_COMMIT} checks`,

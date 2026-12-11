@@ -1150,7 +1150,10 @@ never be posted. A check has a `status` (`queued`, `in_progress`,
 summary and https details link, and up to 100 annotations on file lines
 (`notice`, `warning`, `failure`), which replace the earlier ones when
 sent. Listing a commit's checks, and reading an open pull request,
-include `ore/ci` beside the posted ones. Creating a check, or changing
+include `ore/ci` beside the posted ones. A commit holds at most 50
+checks, from all posters together, and 20 more for checks a branch rule
+requires, so a poster who fills a commit cannot keep a required check
+off it. Creating a check, or changing
 its status or conclusion, is a `check` event in the repository's outbox.
 
 ## Suggestions

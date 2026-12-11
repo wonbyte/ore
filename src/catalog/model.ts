@@ -1739,6 +1739,11 @@ export interface CheckRecord extends CheckSummary {
 }
 
 export const MAX_CHECKS_PER_COMMIT = 50;
+// Room kept past MAX_CHECKS_PER_COMMIT for checks a branch rule requires
+// (requiredChecks), so that one poster filling a commit with throwaway
+// checks cannot keep a required one off it: as many as one rule may
+// require (MAX_REQUIRED_CHECKS), which keeps the index small.
+export const REQUIRED_CHECK_ROOM = 20;
 export const MAX_ANNOTATIONS_PER_CHECK = 100;
 // A check record stays well under stratadb's 64 KiB value cap.
 export const MAX_CHECK_RECORD_BYTES = 56 * 1024;

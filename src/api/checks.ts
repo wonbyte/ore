@@ -316,6 +316,11 @@ export const putCheck: ApiHandler = async (context) => {
     );
 
   const now = new Date().toISOString();
+  // A check some branch rule requires is not kept off a commit that
+  // others filled.
+  const required = (await context.catalog.getBranchRules(repo)).rules.some(
+    (rule) => rule.requiredChecks?.includes(id) === true,
+  );
   const { check, previous } = await context.catalog.putCheck(
     repo,
     sha,
@@ -360,6 +365,7 @@ export const putCheck: ApiHandler = async (context) => {
         );
       return clean;
     },
+    required,
   );
   if (
     previous === null ||
