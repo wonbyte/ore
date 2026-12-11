@@ -544,17 +544,23 @@ export async function recordDependencyScans(
   }
 }
 
-// The scheduled handler's minute: repositories pushed to first, then
-// those whose last scan is a day old, oldest first. Each is claimed (its
-// time set to now) before it is scanned, so one that fails or outlasts
-// the minute is not picked again at once. At most one scan a minute looks
-// advisories up; pushes that left the lockfile alone cost a read each.
+// The scheduled handler's minute: repositories pushed to and those whose
+// last scan is a day old, oldest first, the pushed ones ahead on even
+// minutes and behind on odd ones. Each is claimed (its time set to now)
+// before it is scanned, so one that fails or outlasts the minute is not
+// picked again at once. At most one scan a minute looks advisories up;
+// pushes that left the lockfile alone cost a read each. Taking turns
+// keeps a stream of pushes that change a lockfile, each a lookup, from
+// holding every other repository's daily rescan back; each side still
+// gets a lookup every two minutes, 720 a day, more than the 250
+// repositories the list holds need.
 export async function rescanDependencies(
   env: Env,
   catalog: Catalog,
   logger: RequestLogger,
   now = new Date(),
 ): Promise<void> {
+  const pushedFirst = now.getUTCMinutes() % 2 === 0 ? 1 : -1;
   const due = (await catalog.listDependencyScans())
     .filter(
       (entry) =>
@@ -563,7 +569,7 @@ export async function rescanDependencies(
     )
     .sort(
       (a, b) =>
-        Number(b.pushed === true) - Number(a.pushed === true) ||
+        pushedFirst * (Number(b.pushed === true) - Number(a.pushed === true)) ||
         (a.scannedAt < b.scannedAt ? -1 : 1),
     )
     .slice(0, MAX_RESCANS_PER_MINUTE);

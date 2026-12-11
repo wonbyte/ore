@@ -203,7 +203,9 @@ A scan runs when a push moves the default branch, when a writer presses
 "Scan now" (at most once a minute), and daily for every repository with a
 lockfile, as advisories are published every day. The queue's settled step
 only marks a pushed repository due; the scheduled handler takes the marked
-ones first, then those whose last scan is a day old, claiming each before it
+ones and those whose last scan is a day old, the marked ones first on even
+minutes and last on odd ones (so a stream of pushes cannot hold the daily
+scans back), claiming each before it
 scans so a slow or failed scan is not picked again at once. Each minute at
 most one scan looks advisories up; a push that left the lockfile's SHA-256
 unchanged since a good scan that day costs only a read. The rescan list

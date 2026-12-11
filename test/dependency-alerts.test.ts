@@ -507,6 +507,44 @@ describe("dependency alerts", () => {
     expect(await entry()).toBeUndefined();
   });
 
+  it("take turns between pushes and daily rescans", async () => {
+    const owner = await createUser();
+    const [pushed, daily] = await Promise.all([
+      createRepo(owner),
+      createRepo(owner),
+    ]);
+    const text = lockfile({ "node_modules/a": { version: "1.0.0" } });
+    await push(owner, pushed, "package-lock.json", text);
+    await push(owner, daily, "package-lock.json", text);
+    const [a, b] = await Promise.all([
+      catalog.getRepo(owner.login, pushed),
+      catalog.getRepo(owner.login, daily),
+    ]);
+    if (a === null || b === null) throw new Error("no repository");
+    for (const entry of await catalog.listDependencyScans())
+      await catalog.indexDependencyScan(entry, null);
+    await catalog.indexDependencyScan(b, new Date(0).toISOString());
+    // Two minutes in a row, a push that changed the lockfile is waiting
+    // (the digest is made stale so it is looked up again).
+    const minute = Math.floor(Date.now() / 60_000) * 60_000;
+    for (const at of [1, 2]) {
+      const last = await catalog.getDependencyScan(a);
+      if (last !== null)
+        await catalog.putDependencyScan(a, { ...last, digest: "changed" });
+      await catalog.markDependencyScanDue(a);
+      await rescanDependencies(
+        env,
+        catalog,
+        logger,
+        new Date(minute + RESCAN_AFTER_MS + at * 60_000),
+      );
+    }
+    // The daily rescan had its turn.
+    expect((await catalog.getDependencyScan(b))?.packages).toBe(1);
+    await catalog.indexDependencyScan(a, null);
+    await catalog.indexDependencyScan(b, null);
+  });
+
   it("keep one owner to a share of the rescan list", async () => {
     const listed = async (ref: { generation: string }) =>
       (await catalog.listDependencyScans()).some(
