@@ -156,6 +156,7 @@ export async function reportRunFinished(
     check: ORE_CI,
     status: "completed",
     conclusion: run.status === "passed" ? "success" : "failure",
+    run: run.id,
     by: "ore-ci",
     at: new Date().toISOString(),
     requestId: logger.requestId,
