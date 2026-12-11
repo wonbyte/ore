@@ -155,6 +155,11 @@ binding, LFS in R2, search in D1. One internet-facing deployment (`git.wonbyte.d
     again, before a stream writes its events; one named but unreadable answers 404 as a missing
     one. A user holds at most 10 streams. Enforced: `src/api/eventstream.ts` `readableRepo`,
     `Follower.next`, `openStream`.
+  - I32 An `Idempotency-Key` replays an answer only to the account and token that made the request,
+    for the same method, path, query and body, within a day; one commit claims a key, so racing
+    duplicates make one thing; the record keeps the key's digest, never the key, the body or a
+    secret (token creation takes no key). Enforced: `src/api/idempotency.ts` `idempotent`,
+    `src/catalog/catalog.ts` `claimIdempotencyKey`, `specs/idempotency.spock`.
 - sinks: catalog writes in stratadb, Artifacts writes, notifications and email.
 
 ### S3 Git smart HTTP, LFS and push policy

@@ -144,12 +144,13 @@ export class StrataClient {
   }
 
   // Writes a value. `ifMatch` makes the write conditional on the current
-  // version; `create: true` makes it conditional on the key being absent.
+  // version; `create: true` makes it conditional on the key being absent;
+  // `ttlSeconds` has stratadb delete it that long after.
   // Both answer with StrataConflict when the condition fails.
   async put(
     key: string,
     value: string,
-    options: { ifMatch?: number; create?: boolean } = {},
+    options: { ifMatch?: number; create?: boolean; ttlSeconds?: number } = {},
   ): Promise<number> {
     StrataClient.#checkKey(key);
     StrataClient.#checkValue(value);
@@ -161,6 +162,9 @@ export class StrataClient {
             ? {}
             : { ifVersion: options.ifMatch }),
           ...(options.create === true ? { ifAbsent: true } : {}),
+          ...(options.ttlSeconds === undefined
+            ? {}
+            : { ttlSeconds: options.ttlSeconds }),
         }),
       key,
     );
@@ -351,5 +355,6 @@ export async function withRetry<T>(
     "the record changed concurrently; retry",
     {},
     lastError instanceof Error ? lastError.message : undefined,
+    "concurrent_change",
   );
 }

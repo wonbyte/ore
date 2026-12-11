@@ -1734,6 +1734,45 @@ export interface SessionEntry {
 // The most sessions a user keeps; signing in past it ends the oldest.
 export const MAX_SESSIONS_PER_USER = 20;
 
+// An Idempotency-Key a caller sent with a POST that creates something
+// (src/api/idempotency.ts), kept under its digest in the caller's slot.
+// Pending while the request runs; once it answered 2xx, its answer.
+export interface IdempotencyRecord {
+  // SHA-256 (base64url) of the token, method, path, query and body.
+  readonly fingerprint: string;
+  // Which request holds a pending claim (a random id), so only it
+  // finishes or releases it.
+  readonly claim: string;
+  readonly at: string;
+  readonly expiresAt: string;
+  readonly response?: {
+    readonly status: number;
+    readonly contentType: string;
+    readonly location?: string;
+    // The body as sent, or, past MAX_IDEMPOTENT_BODY_BYTES, a reference
+    // to what was made: its id, number, name and the like.
+    readonly body: string;
+    readonly reference?: true;
+  };
+}
+
+// One entry of a caller's idempotency index: the key's digest and when
+// it expires (seconds since the epoch), enough to count and prune.
+export interface IdempotencyEntry {
+  readonly d: string;
+  readonly e: number;
+}
+
+// How long a key is kept once claimed, how many a caller may hold at
+// once (an entry is about 45 bytes: live and expired ones together stay
+// within one value), how long a pending claim stands before another
+// request may take it over (a request that died), and the largest
+// answer kept whole.
+export const IDEMPOTENCY_TTL_MS = 24 * 3_600_000;
+export const MAX_IDEMPOTENCY_KEYS = 500;
+export const IDEMPOTENCY_STALE_MS = 10 * 60_000;
+export const MAX_IDEMPOTENT_BODY_BYTES = 24 * 1024;
+
 export type UserKind = "human" | "agent";
 
 export type ReviewVerdict = "approve" | "request_changes" | "comment";
@@ -2296,6 +2335,11 @@ export const keys = {
   passkey: (digest: string) => `{ore:passkey:${digest}}`,
   session: (id: string) => `{ore:session:${id}}`,
   userSessions: (login: string) => `{ore:user:${login}}:sessions`,
+  // A user's Idempotency-Keys (IdempotencyEntry[]) and each one's record
+  // by its digest, in the user's slot so a claim commits both.
+  userIdempotency: (login: string) => `{ore:user:${login}}:idempotency`,
+  idempotencyKey: (login: string, digest: string) =>
+    `{ore:user:${login}}:idempotency:${digest}`,
   owner: (name: string) => `{ore:owner:${name}}`,
   // The handles of renamed users, login -> handle (src/catalog/handles.ts).
   handles: () => "{ore:handles}",

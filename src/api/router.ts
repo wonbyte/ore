@@ -24,6 +24,11 @@ interface Route<H> {
 export class Router<H> {
   readonly #routes: Route<H>[] = [];
 
+  // A router with `from`'s routes first, for a table built in parts.
+  constructor(from?: Router<H>) {
+    if (from !== undefined) this.#routes.push(...from.#routes);
+  }
+
   add(method: string, pattern: string, handler: H): this {
     this.#routes.push({
       method,
@@ -31,6 +36,31 @@ export class Router<H> {
       segments: pattern.split("/").filter((segment) => segment.length > 0),
       handler,
     });
+    return this;
+  }
+
+  // Every route, in the order added: what the API description
+  // (src/api/openapi.ts) is made from.
+  routes(): readonly { method: string; pattern: string; handler: H }[] {
+    return this.#routes.map(({ method, pattern, handler }) => ({
+      method,
+      pattern,
+      handler,
+    }));
+  }
+
+  // Replaces the handler of each "METHOD pattern" in `keys` with
+  // `wrap(handler)`. Every key must name a route: a list of routes kept
+  // beside the table cannot name one it no longer has.
+  wrap(keys: Iterable<string>, wrap: (handler: H) => H): this {
+    for (const key of keys) {
+      const at = this.#routes.findIndex(
+        (route) => `${route.method} ${route.pattern}` === key,
+      );
+      const route = this.#routes[at];
+      if (route === undefined) throw new Error(`no route ${key} to wrap`);
+      this.#routes[at] = { ...route, handler: wrap(route.handler) };
+    }
     return this;
   }
 
