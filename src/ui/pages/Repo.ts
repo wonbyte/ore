@@ -29,6 +29,35 @@ import {
 
 const README = /^readme(\.(md|markdown|txt))?$/i;
 
+// The instructions a repository leaves for coding agents, at the root
+// (docs/how-it-works.md, "AGENTS.md"): a link beside the README, only
+// when the listed root holds one.
+function agentsLink<Msg>(
+  h: Html.H<Msg>,
+  owner: string,
+  name: string,
+  ref: string | undefined,
+  tree: Tree,
+) {
+  return tree.path === "" &&
+    tree.entries.some(
+      (entry) => entry.type === "blob" && entry.name === "AGENTS.md",
+    )
+    ? h.p.class("muted").children(
+        "Instructions for coding agents: ",
+        h.a
+          .attr(
+            "href",
+            AppRoute.Blob.href({
+              params: { owner, name },
+              search: { ref, path: "AGENTS.md" },
+            }),
+          )
+          .children("AGENTS.md"),
+      )
+    : null;
+}
+
 function parent(path: string): string {
   const at = path.lastIndexOf("/");
   return at === -1 ? "" : path.slice(0, at);
@@ -641,6 +670,7 @@ export const TreePage = Html.component({
                               ),
                           ),
                         ),
+                    agentsLink(h, owner, name, ref, tree),
                   ),
               }),
         AsyncResult.match(h.queries.readme, {

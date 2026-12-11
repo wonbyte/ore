@@ -62,6 +62,8 @@ export function isPagePath(method: string, pathname: string): boolean {
     // owners' pages.
     pathname === "/favicon.ico" ||
     pathname === "/robots.txt" ||
+    // A map of ore for language models (src/api/llms.ts).
+    pathname === "/llms.txt" ||
     // A "#n" link, redirected to the issue or pull request.
     /^\/[^/]+\/[^/]+\/number\/[^/]+$/.test(pathname)
   );

@@ -1666,6 +1666,8 @@ export const RESERVED_OWNER_NAMES: ReadonlySet<string> = new Set([
   "gists",
   "health",
   "join",
+  // A map of ore for language models (src/api/llms.ts).
+  "llms.txt",
   "login",
   "logout",
   // ore's MCP server (src/mcp/endpoint.ts).

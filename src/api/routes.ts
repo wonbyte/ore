@@ -63,12 +63,14 @@ import * as invites from "./invites";
 import * as email from "./email";
 import * as admin from "./admin";
 import * as backups from "./backups";
+import * as llms from "./llms";
 import { Router } from "./router";
 
 export function buildRouter(): Router<h.ApiHandler> {
   return (
     new Router<h.ApiHandler>()
       .add("GET", "/health", h.health)
+      .add("GET", "/llms.txt", llms.llmsTxt)
       .add("POST", "/login", session.login)
       .add("POST", "/logout", session.logout)
       .add("GET", "/login/oauth/github", oauth.startGithubLogin)
@@ -848,6 +850,7 @@ export function buildRouter(): Router<h.ApiHandler> {
       .add("GET", "/api/repos/:owner/:name/symbols", symbols.symbols)
       .add("GET", "/api/repos/:owner/:name/commits", h.listCommits)
       .add("GET", "/api/repos/:owner/:name/contents/*path", h.getContents)
+      .add("GET", "/api/repos/:owner/:name/agents-md", h.getAgentsMd)
       .add("GET", "/api/repos/:owner/:name/blobs/:oid", h.getBlob)
       .add(
         "PUT",
