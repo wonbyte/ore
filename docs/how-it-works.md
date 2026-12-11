@@ -2237,6 +2237,10 @@ are still an admin of the repository, and have not revoked their tokens
 records a mirror run that did not start, saying why, until a current
 admin sets the mirror again (the same `PUT`), which makes it theirs.
 
+Mirror and pull-mirror runs count toward the owner's limit of 8 CI runs
+queued or running at once, like any other run: one past it is recorded
+as not started, saying so.
+
 ## Pull mirrors
 
 The other way round: a repository can follow another git remote, for a

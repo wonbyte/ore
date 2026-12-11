@@ -6,7 +6,10 @@
 import { env, runDurableObjectAlarm } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { Catalog } from "../src/catalog/catalog";
-import { artifactsRepoName } from "../src/catalog/model";
+import {
+  artifactsRepoName,
+  MAX_ACTIVE_CI_RUNS_PER_OWNER,
+} from "../src/catalog/model";
 import { StrataClient } from "../src/catalog/stratadb";
 import type { CiStartRequest } from "../src/ci/contract";
 import { open, runSecretsContext } from "../src/ci/sealed";
@@ -370,6 +373,35 @@ describe("a mirror's setter", () => {
     const [run] = await runsOf(owner, owner.login, name, 1);
     expect(run).toMatchObject({ trigger: "mirror", id: null });
     expect(run?.error).toMatch(/revoked their tokens/);
+    expect(await startedFor(artifactsRepoName(owner.login, name))).toEqual([]);
+  });
+});
+
+describe("a mirror run", () => {
+  it("counts against its owner's share of ore-ci's pool", async () => {
+    const { owner, name } = await withMirror();
+    for (let index = 0; index < MAX_ACTIVE_CI_RUNS_PER_OWNER; index++) {
+      const response = await env.CI.fetch("http://ci/runs", {
+        method: "POST",
+        body: JSON.stringify({
+          artifactsName: artifactsRepoName(owner.login, `${name}-other`),
+          owner: owner.login,
+          name: `${name}-other`,
+          sha: index.toString(16).padStart(40, "0"),
+          ref: "refs/heads/other",
+          by: owner.login,
+          steps: [{ name: "test", run: "true", timeoutMinutes: 1 }],
+        }),
+      });
+      const { id } = (await response.json()) as { id: string };
+      await catalog.updateCiActive(owner.login, Date.now(), {
+        added: { id, at: Date.now() },
+      });
+    }
+    await pushOne(owner, owner.login, name);
+    const [run] = await runsOf(owner, owner.login, name, 1);
+    expect(run).toMatchObject({ trigger: "mirror", id: null });
+    expect(run?.error).toMatch(/CI runs queued or running/);
     expect(await startedFor(artifactsRepoName(owner.login, name))).toEqual([]);
   });
 });

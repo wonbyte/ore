@@ -6,7 +6,10 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { Catalog } from "../src/catalog/catalog";
-import { artifactsRepoName } from "../src/catalog/model";
+import {
+  artifactsRepoName,
+  MAX_ACTIVE_CI_RUNS_PER_OWNER,
+} from "../src/catalog/model";
 import { StrataClient } from "../src/catalog/stratadb";
 import { type CiStartRequest, isValidSecretName } from "../src/ci/contract";
 import { PULL_MIRROR_TOKEN } from "../src/ci/mirror-command";
@@ -338,6 +341,44 @@ describe("pull mirror runs", () => {
       new Date(Date.UTC(2026, 11, 8, 7, minute, 0)),
     );
     expect(await startedFor(artifactsName)).toHaveLength(1);
+  });
+
+  it("count against their owner's share of ore-ci's pool", async () => {
+    const { owner, name } = await withCommit();
+    const base = `/api/repos/${owner.login}/${name}`;
+    await call("PUT", `${base}/pull-mirror`, {
+      token: owner.token,
+      body: { url: REMOTE },
+    });
+    for (let index = 0; index < MAX_ACTIVE_CI_RUNS_PER_OWNER; index++) {
+      const response = await env.CI.fetch("http://ci/runs", {
+        method: "POST",
+        body: JSON.stringify({
+          artifactsName: artifactsRepoName(owner.login, `${name}-other`),
+          owner: owner.login,
+          name: `${name}-other`,
+          sha: index.toString(16).padStart(40, "0"),
+          ref: "refs/heads/other",
+          by: owner.login,
+          steps: [{ name: "test", run: "true", timeoutMinutes: 1 }],
+        }),
+      });
+      const { id } = (await response.json()) as { id: string };
+      await catalog.updateCiActive(owner.login, Date.now(), {
+        added: { id, at: Date.now() },
+      });
+    }
+    const sync = await call("POST", `${base}/pull-mirror/sync`, {
+      token: owner.token,
+    });
+    expect(sync.status).toBe(422);
+    expect(await startedFor(artifactsRepoName(owner.login, name))).toEqual([]);
+    // Refused before a token was minted for it.
+    expect(
+      (await catalog.listPats(owner.login)).filter(
+        (pat) => pat.label === PULL_MIRROR_TOKEN_LABEL,
+      ),
+    ).toHaveLength(0);
   });
 
   it("drop the mirror of a repository that is gone", async () => {

@@ -17,6 +17,7 @@ import type { PushEvent } from "../events/push";
 import { ZERO_OID } from "../git/refs";
 import type { RequestLogger } from "../log";
 import { adminStandingProblem } from "../auth/principal";
+import { ownerBusy, ownerBusyError, recordActive } from "./active";
 import { CiClient } from "./client";
 import type { CiStepSpec } from "./contract";
 import { mirrorCommand } from "./mirror-command";
@@ -107,6 +108,8 @@ export async function startMirror(
     sha,
   );
   if (!secrets.ok) return refuse(secrets.error);
+  if (await ownerBusy(env, catalog, logger, repo.owner))
+    return refuse(ownerBusyError(repo.owner));
   try {
     const started = await new CiClient(env.CI).start({
       artifactsName: repo.artifactsName,
@@ -123,6 +126,8 @@ export async function startMirror(
         .replace(/[^A-Za-z0-9._:-]/g, "-")
         .slice(0, 100),
     });
+    if (started.created)
+      await recordActive(catalog, logger, repo.owner, started.id);
     await catalog.recordCiRun(repo, { ...base, id: started.id });
     logger.info("ci.mirror_started", {
       owner: repo.owner,

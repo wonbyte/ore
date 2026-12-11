@@ -32,6 +32,7 @@ import {
   probeGithub,
   startGithubImport,
 } from "../imports/github";
+import { ownerBusy, ownerBusyError, recordActive } from "./active";
 import { CiClient } from "./client";
 import type { CiStepSpec } from "./contract";
 import { PULL_MIRROR_TOKEN, pullMirrorCommand } from "./mirror-command";
@@ -160,6 +161,8 @@ export async function startPullMirror(
   // the admin chose.
   const problem = await pullMirrorStanding(catalog, repo, entry);
   if (problem !== null) return fail(`${problem}; an admin sets it again`);
+  if (await ownerBusy(env, catalog, logger, repo.owner))
+    return fail(ownerBusyError(repo.owner));
   const values: Record<string, string> = {};
   if (entry.tokenSecret !== undefined) {
     const value = await openSecret(
@@ -215,6 +218,8 @@ export async function startPullMirror(
       secrets,
       key: key.replace(/[^A-Za-z0-9._:-]/g, "-").slice(0, 100),
     });
+    if (started.created)
+      await recordActive(catalog, logger, repo.owner, started.id);
     await catalog.recordCiRun(repo, { ...base, id: started.id });
     logger.info("ci.pull_mirror_started", {
       owner: repo.owner,
