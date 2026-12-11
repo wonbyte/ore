@@ -414,6 +414,69 @@ days. An administrator can give an agent a longest token lifetime
 asked for, expires within that many hours. Tokens it already holds keep
 their expiry.
 
+### MCP server
+
+ore is also a remote [MCP](https://modelcontextprotocol.io) server, at
+`/mcp` in the same Worker, so an MCP client (Claude Code, the Claude
+apps, other agents) can use it directly. It speaks the Streamable HTTP
+transport through the official TypeScript SDK
+(`@modelcontextprotocol/server`), both the 2025 revisions (`initialize`,
+then `tools/list` and `tools/call`) and the 2026-07-28 one (a
+per-request envelope, `server/discover`).
+
+It keeps no state. Each POST carries one JSON-RPC message and is
+answered by a server made for that request alone, with one JSON body:
+there is no `Mcp-Session-Id`, no Durable Object and no stream held open,
+and GET and DELETE (a stream of server messages, ending a session) are
+answered 405, as the transport allows. Nothing the tools do needs a
+session: each is a request and its answer, and a client that follows
+changes reads the event feed (`list_events`). A JSON-RPC batch is
+refused (400), so one request is at most one tool call.
+
+The token is a personal access token as a Bearer token, fine-grained ones
+included; a request without one, or with a bad one, a cookie or git's
+Basic form, is answered 401 with `WWW-Authenticate: Bearer realm="ore"`
+before any MCP is read. OAuth for MCP (a client that signs the user in
+and gets its own token) is not supported yet: make a token on
+`/settings`, as narrow as the agent needs, and give it to the client.
+
+Each tool is a client of the JSON API: it builds the request a person
+would send to the route that does the same thing (`read_file` is
+`GET .../blob`, `create_pull_request` is `POST .../pulls`,
+`queue_pull_request` is `PUT .../pulls/:number/auto-merge`, and so on),
+with the MCP request's own `Authorization` header and nothing else, and
+runs it through the Worker's router and handlers in process
+(`src/mcp/api.ts`). So every check of the API applies as it is: the
+caller is authenticated and a restricted token held to its routes
+(`callerOf` and the table in `src/api/tokenroutes.ts`), the role comes
+from `effectiveRole` (the token's repository list included, so another
+repository answers 404, not found), and branch rules, `queueRole`,
+review rules and archived repositories decide writes as they do over
+HTTP. A tool reaches nothing its token could not reach over the API, and
+reports the API's refusal as a tool error with ore's message, such as
+`ore refused this (403 forbidden): this token's actions do not include
+pulls:write`. A path segment a tool builds from its arguments is
+refused if it is `.` or `..`, so a name cannot move the request to
+another route.
+
+The rate limit is the API's: an MCP request carries a token, so it counts
+in the token tier, once, and a refused token counts as a sign-in attempt
+as for any 401; the API requests a tool makes in process do not count
+again, like a page's. A request whose `Origin` is not ore's is refused
+(403). The access line logs the route `mcp`, and each tool call one line
+with the tool's name and outcome, never its arguments, which name
+repositories, paths and branches.
+
+Results are bounded. A file or a CI step's log comes a page of lines at
+a time (400 by default, at most 2,000, and under about 58,000
+characters): the first text block says which lines are shown, how many
+there are and where the next page starts; the second is the text. A log
+pages from its end unless asked for a line, as failures are there. Any
+other answer is cut at 60,000 characters with a note saying so, and a
+test report's failure messages are cut too. File contents, logs and
+comments are the repository's text, which the server's instructions ask
+a client to read as data, not instructions.
+
 ## Joining
 
 ore is invitation only by default. A site administrator (or the

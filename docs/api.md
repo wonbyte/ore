@@ -171,6 +171,7 @@ route means an admin-scoped token is required.
 | `GET /api/user/github`                                                                               | PAT                    | `{ available, account: { id, login, linkedAt } \|null }`: the caller's linked GitHub account                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `DELETE /api/user/github`                                                                            | PAT (admin)            | unlink it; ends sessions it started                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `GET /api/user`                                                                                      | PAT                    | the caller and the token in use                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `POST /mcp`                                                                                          | PAT                    | ore's MCP server: Streamable HTTP, stateless; tools that call this API with the same token (see [MCP](#mcp))                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `GET /api/user/starred?before=`                                                                      | PAT                    | the caller's starred repositories they can still read, newest first, 20 a page; `next` is an opaque cursor to send as `before`, and there is no cap on how many                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `GET /api/user/notifications`                                                                        | PAT                    | `{ unread, notifications }`: the latest activity on each issue and pull request the caller watches or takes part in, newest first (up to 50), from repositories they can read now                                                                                                                                                                                                                                                                                                                                                                                          |
 | `PUT /api/user/notifications`                                                                        | PAT(write)             | `{ ids? }`: mark those threads read, or all; 204                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -438,6 +439,66 @@ serves anything a browser would run on ore's domain: it sends
 `Content-Security-Policy`, text of any kind as `text/plain`, raster images
 with their own type, and everything else (SVG included) as
 `application/octet-stream`.
+
+## MCP
+
+`POST /mcp` is ore's remote MCP server: the Streamable HTTP transport,
+stateless (no `Mcp-Session-Id`; GET and DELETE answer 405; one JSON-RPC
+message per request, batches answer 400). It serves the 2025 revisions
+(`initialize`, `tools/list`, `tools/call`) and 2026-07-28. It takes a
+personal access token as a Bearer token, fine-grained ones included;
+without one the answer is 401 with `WWW-Authenticate: Bearer
+realm="ore"`. OAuth for MCP is not supported yet. A request with an
+`Origin` other than ore's answers 403.
+
+Each tool calls the API route it names below, in process, with the same
+token, so the route's auth, the token's repository list and actions, and
+the role it needs apply unchanged; a refusal comes back as a tool error,
+`ore refused this (<status> <code>): <reason>`. Results over 60,000
+characters are cut with a note; files and logs come a page of lines at a
+time (`startLine`, `maxLines`, at most 2,000) with a first block saying
+which lines are shown and where the next page starts. See
+[How it works](how-it-works.md#mcp-server).
+
+| Tool                      | Calls                                                                  | Inputs                                                                         |
+| ------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `list_repositories`       | `GET /api/owners/:owner/repos` (the token's user by default)           | `owner?`                                                                       |
+| `get_repository`          | `GET /api/repos/:owner/:name`                                          | `owner`, `name`                                                                |
+| `list_directory`          | `GET .../tree`                                                         | `path?`, `ref?`                                                                |
+| `read_file`               | `GET .../blob`, paged by lines                                         | `path`, `ref?`, `startLine?`, `maxLines?`                                      |
+| `search_code`             | `GET .../search`                                                       | `query`, `ref?`, `path?`, `caseSensitive?`                                     |
+| `list_branches`           | `GET .../branches`                                                     |                                                                                |
+| `get_commit`              | `GET .../commits/:sha`                                                 | `sha`, `patch?`                                                                |
+| `compare`                 | `GET .../compare`                                                      | `base`, `head`, `patch?`                                                       |
+| `list_pull_requests`      | `GET .../pulls`                                                        | `state?`, `author?`, `base?`, `before?`, `limit?`                              |
+| `get_pull_request`        | `GET .../pulls/:number`, `.../files`, `.../reviews`, the head's checks | `number`, `includePatch?`                                                      |
+| `create_pull_request`     | `POST .../pulls` (`pulls:write`)                                       | `title`, `head`, `base?`, `body?`, `draft?`, `headRepo?`                       |
+| `comment_on_pull_request` | `POST .../pulls/:number/threads` (`pulls:write`)                       | `number`, `body`, `path?`, `line?`, `side?`, `commit?`                         |
+| `submit_review`           | `POST .../pulls/:number/reviews` (`pulls:write`)                       | `number`, `verdict?`, `body?`, `commit?`, `findings?` (as the route's)         |
+| `queue_pull_request`      | `PUT .../pulls/:number/auto-merge` (`pulls:write`)                     | `number`, `method?`, `sha?`, `deleteHeadBranch?`                               |
+| `list_issues`             | `GET .../issues`                                                       | `state?`, `labels?`, `assignee?`, `author?`, `milestone?`, `before?`, `limit?` |
+| `get_issue`               | `GET .../issues/:number` and its comments                              | `number`, `commentsAfter?`                                                     |
+| `create_issue`            | `POST .../issues` (`issues:write`)                                     | `title`, `body?`, `labels?`, `assignees?`, `milestone?`                        |
+| `comment_on_issue`        | `POST .../issues/:number/comments` (`issues:write`)                    | `number`, `body`                                                               |
+| `list_ci_runs`            | `GET .../ci/runs` (`ci:read`)                                          |                                                                                |
+| `get_ci_run`              | `GET .../ci/runs/:run` (`ci:read`)                                     | `run`                                                                          |
+| `get_ci_logs`             | `GET .../ci/runs/:run/steps/:step/log` (`ci:read`), paged from the end | `run`, `step`, `startLine?`, `maxLines?`                                       |
+| `get_test_failures`       | `GET .../ci/runs/:run/steps/:step/report` (`ci:read`)                  | `run`, `step?` (every step with reports, up to 5)                              |
+| `rerun_ci`                | `POST .../ci/runs/:run/rerun` (`ci:write`)                             | `run`                                                                          |
+| `list_events`             | `GET .../events`                                                       | `after?`, `limit?`, `types?`                                                   |
+
+Every tool but `list_repositories` also takes `owner` and `name`; `...`
+is `/api/repos/:owner/:name`. The action in brackets is what a
+fine-grained token with actions needs, as for the route. Reads are
+annotated `readOnlyHint`; writes are not, and `queue_pull_request`,
+which can merge at once, is annotated `destructiveHint`.
+
+From Claude Code:
+
+```sh
+claude mcp add --transport http ore https://git.wonbyte.dev/mcp \
+  --header "Authorization: Bearer <your ore token>"
+```
 
 ## Limits
 

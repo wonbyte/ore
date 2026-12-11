@@ -51,9 +51,9 @@ binding, LFS in R2, search in D1. One internet-facing deployment (`git.wonbyte.d
 
 - W1 A caller without a role reads a private repository or learns that it exists, by any route
   (API, git, LFS, registries, blobs, search, code index, forks, notifications, events, webhook
-  payloads, CI logs). Where: S2, S3, S5, S6, S7, S8.
+  payloads, CI logs, MCP tools). Where: S2, S3, S5, S6, S7, S8, S10.
 - W2 A write without the needed role, or past branch and tag rules or merge requirements (push, refs
-  API, web edits, suggestions, merge, auto-merge, merge queue). Where: S2, S3, S4.
+  API, web edits, suggestions, merge, auto-merge, merge queue, MCP tools). Where: S2, S3, S4, S10.
 - W3 Authentication or scope escalation: a cookie-only write, a form without CSRF, a revoked,
   expired or suspended credential that works, a scope cap bypassed, a non-admin on `/admin` or
   `/api/admin`, OAuth, passkey, TOTP or invitation flaws, a forged gateway signature, a deploy key
@@ -78,6 +78,9 @@ binding, LFS in R2, search in D1. One internet-facing deployment (`git.wonbyte.d
   who has it on. Reason: design. Source: docs/how-it-works.md "Authentication and authorisation".
 - N4 Static sites sharing ore's registrable domain. Reason: sites are off. Source: runbook "Static sites".
 - N5 Anything that needs the Cloudflare account or `ADMIN_TOKEN`. Reason: trusted.
+- N6 Repository text in MCP tool results (files, logs, comments) that an agent obeys as
+  instructions. Reason: the client's to handle; results are the API's data, and the server's
+  instructions say so. Source: docs/how-it-works.md "MCP server".
 
 ## Validation
 
@@ -260,6 +263,26 @@ binding, LFS in R2, search in D1. One internet-facing deployment (`git.wonbyte.d
     checked 2026-12-11). Enforced:
     `.ore/ci.json` `on`, `src/ci/secrets.ts` `secretsAllowedFor`.
 - sinks: Cloudflare deploys of ore and ore-ci, container images.
+
+### S10 MCP server
+
+- paths: `src/mcp/**`, `src/index.ts` (`mcpApi`)
+- reached by: P1, P2, P3, P7
+- input: `/mcp` requests: `Authorization`, `Origin`, one JSON-RPC message (tool names and arguments:
+  owners, names, paths, refs, bodies, review findings)
+- invariants:
+  - I35 `/mcp` takes only a Bearer PAT, checked by `authenticate` before any MCP is read; anything
+    else is a 401 with a Bearer challenge, and the request counts against the token tier like any
+    other (I1). Enforced: `src/mcp/endpoint.ts` `requireToken`, `test/mcp.test.ts`.
+  - I36 A tool reads and writes only through an in-process API request carrying the MCP request's
+    own `Authorization` and no principal, so `callerOf`, `tokenRouteProblem`, `loadRepo` and
+    `effectiveRole` decide it as for that route: a tool reaches nothing its token could not reach
+    over the API. No tool reads the catalog or storage. Enforced: `src/mcp/api.ts` `Api.fetch`,
+    `src/mcp/tools.ts`, `test/mcp.test.ts`.
+  - I37 A path segment built from a tool's arguments is never empty, `.` or `..`, and the built path
+    is the path dispatched, so arguments cannot reach another route. Enforced: `src/mcp/api.ts`
+    `segment`, `Api.fetch`.
+- sinks: the JSON API's handlers (S2) as the token's user.
 
 ## Global invariants
 

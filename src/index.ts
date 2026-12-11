@@ -60,6 +60,7 @@ import { handleConnect } from "./ssh/container";
 import { siteOwner } from "./sites/host";
 import { serveSite } from "./sites/serve";
 import { handleOci, matchOciRoute } from "./oci/registry";
+import { handleMcp, MCP_PATH } from "./mcp/endpoint";
 import { mailerFor } from "./mail";
 import type { MailSetup } from "./events/notify";
 
@@ -134,6 +135,18 @@ function inProcessApi(page: Request, url: URL, services: Services) {
   };
 }
 
+// The API as an MCP tool reaches it (src/mcp/api.ts): the request the
+// tool built, through the same router and handlers as any API request.
+function mcpApi(services: Services) {
+  return async (request: Request): Promise<Response> => {
+    try {
+      return (await dispatch(request, new URL(request.url), services)).response;
+    } catch (error) {
+      return errorResponse(error, services.logger);
+    }
+  };
+}
+
 // Email for notifications, when sending is set up (src/mail.ts).
 function mailSetup(env: Env): MailSetup | null {
   const mailer = mailerFor(env);
@@ -196,6 +209,11 @@ export default {
       } else if (git !== null) {
         route = `git:${git.endpoint}`;
         response = await handleGit(request, git, { env, ctx, catalog, logger });
+      } else if (url.pathname === MCP_PATH) {
+        // ore as a remote MCP server (src/mcp/endpoint.ts).
+        route = "mcp";
+        const services = { env, ctx, catalog, logger };
+        response = await handleMcp(request, url, services, mcpApi(services));
       } else if (isPagePath(request.method, url.pathname)) {
         route = "ui";
         const services = { env, ctx, catalog, logger };
