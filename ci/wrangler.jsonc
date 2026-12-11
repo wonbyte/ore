@@ -109,7 +109,7 @@
           // deploying needs no Docker. A change to ci/Dockerfile or
           // ci/ore-docker.sh sets the new tag here: `node
           // scripts/image-tag.mjs ci`, checked by ci/test/images.test.ts.
-          "image": "registry.cloudflare.com/ore-ci:57e82af534a4",
+          "image": "registry.cloudflare.com/ore-ci:85cfbe04b7cc",
           "max_instances": 20,
           "rollout_active_grace_period": 4500,
           "instance_type": "standard-3",

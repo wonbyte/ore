@@ -1,8 +1,10 @@
 # The image every CI step runs in: Cloudflare's Sandbox base image at the
-# version @cloudflare/ci 0.2.0 pins (@cloudflare/sandbox 0.12.1), by digest
+# @cloudflare/sandbox version ci/package.json's overrides pin (0.12.14;
+# @cloudflare/ci 0.2.0 itself pins 0.12.1, whose RPC transport dropped
+# sessions and hung steps), by digest
 # so a re-pushed tag cannot change what runs. It carries git 2.34, curl,
 # Python and Node.js 22; the step's own commands install anything else.
-FROM docker.io/cloudflare/sandbox:0.12.1@sha256:ea9b35e61c800eddbc4450fad333e5dd26033a06f7d36624388b0711bef9f8c5
+FROM docker.io/cloudflare/sandbox:0.12.14@sha256:b8175e89ae5efd83987ffd5056f57c28c390fd5706d42ef70fb669e275248e7b
 
 # Node.js 26, the LTS line ore itself targets (.nvmrc). It goes to its own
 # directory and the container's PATH is left alone: the Sandbox's own
