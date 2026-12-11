@@ -5,6 +5,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Catalog } from "../src/catalog/catalog";
+import { MAX_DEPENDENCY_SCANNED_REPOS_PER_OWNER } from "../src/catalog/model";
 import { StrataClient } from "../src/catalog/stratadb";
 import { requestLogger } from "../src/log";
 import {
@@ -23,6 +24,7 @@ import {
   createRepo,
   createUser,
   type TestUser,
+  unique,
 } from "./helpers/api";
 import { simpleCommit } from "./helpers/git-objects";
 import { pushBody, ZERO } from "./helpers/push";
@@ -503,6 +505,40 @@ describe("dependency alerts", () => {
     // leaves the list.
     await rescanUntil(owner.login, name);
     expect(await entry()).toBeUndefined();
+  });
+
+  it("keep one owner to a share of the rescan list", async () => {
+    const listed = async (ref: { generation: string }) =>
+      (await catalog.listDependencyScans()).some(
+        (entry) => entry.generation === ref.generation,
+      );
+    const owner = unique("many");
+    const refs = Array.from(
+      { length: MAX_DEPENDENCY_SCANNED_REPOS_PER_OWNER + 1 },
+      (_, i) => ({ owner, name: `r${i}`, generation: unique("g") }),
+    );
+    const other = {
+      owner: unique("other"),
+      name: "r",
+      generation: unique("g"),
+    };
+    try {
+      for (const ref of refs.slice(0, -1)) {
+        await catalog.markDependencyScanDue(ref);
+        expect(await listed(ref)).toBe(true);
+      }
+      // The owner's next repository is left off, by a push or a scan;
+      // another owner's still goes on.
+      const last = refs.at(-1)!;
+      await catalog.markDependencyScanDue(last);
+      await catalog.indexDependencyScan(last, new Date().toISOString());
+      expect(await listed(last)).toBe(false);
+      await catalog.markDependencyScanDue(other);
+      expect(await listed(other)).toBe(true);
+    } finally {
+      for (const ref of [...refs, other])
+        await catalog.indexDependencyScan(ref, null);
+    }
   });
 
   it("say so when there is no lockfile", async () => {

@@ -117,6 +117,7 @@ import {
   type DependencyScanEntry,
   MAX_DEPENDENCY_DISMISSALS,
   MAX_DEPENDENCY_SCANNED_REPOS,
+  MAX_DEPENDENCY_SCANNED_REPOS_PER_OWNER,
   type GithubImportJob,
   MAX_GITHUB_IMPORTS,
   MAX_GITHUB_IMPORTS_PER_OWNER,
@@ -4247,8 +4248,8 @@ export class Catalog {
 
   // Keeps a repository on the daily rescan list with its last scan time
   // (`scannedAt` null takes it off), clearing a push's mark. Past the
-  // limit, in entries or bytes, a new one is left off: it is scanned when
-  // a writer asks.
+  // limit, in entries, bytes or its owner's share, a new one is left off:
+  // it is scanned when a writer asks.
   async indexDependencyScan(
     repo: RepoRef,
     scannedAt: string | null,
@@ -4294,7 +4295,9 @@ export class Catalog {
       if (
         changed !== null &&
         entry === undefined &&
-        others.length >= MAX_DEPENDENCY_SCANNED_REPOS
+        (others.length >= MAX_DEPENDENCY_SCANNED_REPOS ||
+          others.filter((each) => each.owner === repo.owner).length >=
+            MAX_DEPENDENCY_SCANNED_REPOS_PER_OWNER)
       )
         return;
       const next = changed === null ? others : [...others, changed];

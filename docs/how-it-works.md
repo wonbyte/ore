@@ -207,8 +207,8 @@ ones first, then those whose last scan is a day old, claiming each before it
 scans so a slow or failed scan is not picked again at once. Each minute at
 most one scan looks advisories up; a push that left the lockfile's SHA-256
 unchanged since a good scan that day costs only a read. The rescan list
-holds up to 250 repositories (and one catalog value); past it, a repository
-is scanned when a writer asks. A scan that fails (OSV unreachable, a lockfile that is
+holds up to 250 repositories (and one catalog value), at most 25 of one
+owner's; past either, a repository is scanned when a writer asks. A scan that fails (OSV unreachable, a lockfile that is
 not JSON) is recorded with its error and keeps the previous alerts.
 
 Alerts are shown to writers on the Security page. A writer dismisses one

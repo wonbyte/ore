@@ -965,6 +965,9 @@ export const MAX_DEPENDENCY_DISMISSALS = 100;
 // About 230 bytes an entry at worst (two 63-character names), so the
 // list stays one catalog value; it is also checked in bytes when written.
 export const MAX_DEPENDENCY_SCANNED_REPOS = 250;
+// One owner's share of that list, so that one account cannot fill it
+// and leave everyone else's repositories without daily scans.
+export const MAX_DEPENDENCY_SCANNED_REPOS_PER_OWNER = 25;
 export type IssueCloseReason = "completed" | "not_planned";
 
 // An issue: a bug, a task or a question, with labels and assignees.
