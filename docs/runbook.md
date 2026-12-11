@@ -91,7 +91,7 @@ secrets are never logged. Events worth alerting on:
 | `email.code_sent`, `email.verified`                                                                        | A user asked for a code to an address; a user confirmed one                                                                                                                                                 | None                                                                                                                                                                               |
 | `email.send_failed`, `email.settings_failed`                                                               | An email could not be sent (`kind` is `verification` or `notification`), or a user's settings could not be read; notifications stay in the inbox                                                            | Frequent: check Email Service in the dashboard (the domain's DNS, the daily quota, suppressions)                                                                                   |
 | `github.linked`, `github.unlinked`                                                                         | A user linked or unlinked the GitHub account they sign in with                                                                                                                                              | None                                                                                                                                                                               |
-| `github.exchange_failed`                                                                                   | Signing in with GitHub failed at GitHub: `kind` is `refused` (a bad, used or expired code; `reason` is GitHub's error code) or `unavailable` (GitHub unreachable or odd)                                    | Frequent `refused` with `incorrect_client_credentials`: rotate `OAUTH_CLIENT_SECRET` (a CI secret of `greg/ore`) and redeploy; frequent `unavailable`: check githubstatus.com      |
+| `github.exchange_failed`                                                                                   | Signing in with GitHub failed at GitHub: `kind` is `refused` (a bad, used or expired code; `reason` is GitHub's error code) or `unavailable` (GitHub unreachable or odd)                                    | Frequent `refused` with `incorrect_client_credentials`: rotate `OAUTH_CLIENT_SECRET` (a CI secret of `wonbyte/ore`) and redeploy; frequent `unavailable`: check githubstatus.com   |
 | `lfs.batch`, `lfs.uploaded`                                                                                | A Git LFS batch was answered (operation and object count); an object was stored (its size)                                                                                                                  | None                                                                                                                                                                               |
 | `lfs.upload_refused`                                                                                       | R2 refused an LFS upload, normally because the body did not match its oid                                                                                                                                   | None unless frequent: a client sending corrupt objects                                                                                                                             |
 | `lfs.purged`, `lfs.purge_failed`                                                                           | A deleted repository's LFS objects were removed, or removing them failed                                                                                                                                    | None: leftover objects are unreachable; remove them by prefix if storage matters                                                                                                   |
@@ -243,7 +243,7 @@ which is safe to do. Each use is logged as `audit.token_issued_by_operator`
 with the cutoff and the token ids removed.
 
 **A lost or leaked ADMIN_TOKEN.** Generate a new value, set it as the
-`ADMIN_TOKEN` CI secret of `greg/ore` (docs/development.md, "ore on ore"),
+`ADMIN_TOKEN` CI secret of `wonbyte/ore` (docs/development.md, "ore on ore"),
 and let ore's next deploy upload it, or deploy from a machine: a deploy
 uploads secrets together with the code, so the new value takes effect
 only then. Nothing else depends on it.
@@ -255,7 +255,7 @@ same value as ore's `STRATADB_TOKEN` CI secret and redeploy ore. Until
 both run with the same value, every catalog call fails and the log shows
 `request.failed` with detail `catalog rejected the Worker's credentials (401)`.
 
-**A leaked PAT_PEPPER.** Rotate it (set the CI secret of `greg/ore` again
+**A leaked PAT_PEPPER.** Rotate it (set the CI secret of `wonbyte/ore` again
 and redeploy). Every existing token stops working, because stored
 hashes no longer verify; users need new tokens from an operator.
 

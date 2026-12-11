@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Lands the current branch on ore: pushes it to greg/ore, opens a pull
+// Lands the current branch on ore: pushes it to wonbyte/ore, opens a pull
 // request into main (or finds the open one), and turns on auto-merge, which
 // puts it in main's merge queue. ore is where main lives; GitHub's main is
 // ore's mirror.
@@ -13,7 +13,7 @@
 //
 // Environment:
 //   ORE_URL    ore's address (default https://git.wonbyte.dev)
-//   ORE_REPO   owner/name (default greg/ore)
+//   ORE_REPO   owner/name (default wonbyte/ore)
 //   ORE_TOKEN  a personal access token with write on the repository. Left
 //              unset where a proxy adds the credential (Claude Code cloud
 //              sessions): then no Authorization header is sent and git
@@ -27,7 +27,7 @@ const ORE_URL = (process.env.ORE_URL ?? "https://git.wonbyte.dev").replace(
   /\/+$/,
   "",
 );
-const ORE_REPO = process.env.ORE_REPO ?? "greg/ore";
+const ORE_REPO = process.env.ORE_REPO ?? "wonbyte/ore";
 const TOKEN = process.env.ORE_TOKEN ?? "";
 const BASE = "main";
 const WAIT_MINUTES = 90;
