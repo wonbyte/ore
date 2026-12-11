@@ -476,6 +476,13 @@ other answer is cut at 60,000 characters with a note saying so, and a
 test report's failure messages are cut too. File contents, logs and
 comments are the repository's text, which the server's instructions ask
 a client to read as data, not instructions.
+The JSON routes for what were only settings forms (one branch rule at a
+time, release files posted as the upload form posts them) are left out
+of that table on purpose, with every other repository setting
+(collaborators, teams, branch rules, webhooks, mirrors, CI and
+environment secrets, deploy keys, the static site) and releases: a token
+limited to actions changes none of them. A token limited only to
+repositories reaches them with its user's role.
 
 ### Idempotency keys
 

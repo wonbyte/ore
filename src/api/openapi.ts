@@ -51,6 +51,10 @@ const RAW_BODIES: Readonly<Record<string, readonly string[]>> = {
   "PUT /api/repos/:owner/:name/releases/:release/assets/:asset": [
     "application/octet-stream",
   ],
+  "POST /api/repos/:owner/:name/releases/:release/assets": [
+    "multipart/form-data",
+    "application/octet-stream",
+  ],
 };
 
 function words(name: string): string {

@@ -142,7 +142,7 @@ narrow token and a human approval instead of an admin's.
 | ---- | ------------------------------------------------------------------------------------------------------------ | ------- |
 | 7a   | Agents queue their own pull requests: a branch rule lets writers queue, and a human approval is the gate     | planned |
 | 7b   | Fine-grained tokens: chosen repositories, chosen actions, a short expiry; agents get only those              | planned |
-| 7c   | An API for every setting: webhooks, branch rules, release files and mirrors writable as JSON, not only forms | planned |
+| 7c   | An API for every setting: webhooks, branch rules, release files and mirrors writable as JSON, not only forms | done    |
 | 7d   | One machine-readable API description (OpenAPI), JSON errors with stable codes, idempotency keys on POSTs     | done    |
 | 7e   | Waiting without polling: a live stream (SSE) or long poll on the event feed                                  | planned |
 | 7f   | ore as a remote MCP server: browse and search code, open pull requests, read CI, post review findings        | done    |

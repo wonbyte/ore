@@ -138,8 +138,8 @@ binding, LFS in R2, search in D1. One internet-facing deployment (`git.wonbyte.d
     `src/catalog/catalog.ts` `resolveRole`, `.semguard/rules/repo-access-checked.dl`.
   - I8 A form writes only with a same-origin post, a live session and a matching CSRF field, then
     runs the API handler as the session's principal; multipart handlers make the same checks and
-    check `content-length` first. Enforced: `src/api/forms.ts` `formRoute`,
-    `.semguard/rules/multipart-form-checks.dl`.
+    check `content-length` first (the API's multipart route takes a token instead: I40). Enforced:
+    `src/api/forms.ts` `formRoute`, `.semguard/rules/multipart-form-checks.dl`.
   - I9 An invalid login cannot name a user (it would change a catalog key's hash tag). Enforced:
     `src/api/handlers.ts` `loginParam`, `src/catalog/model.ts` `isValidLogin`, `isValidName`.
   - I10 A fork of, or repository generated from, a private source stays private. Enforced:
@@ -155,11 +155,14 @@ binding, LFS in R2, search in D1. One internet-facing deployment (`git.wonbyte.d
     again, before a stream writes its events; one named but unreadable answers 404 as a missing
     one. A user holds at most 10 streams. Enforced: `src/api/eventstream.ts` `readableRepo`,
     `Follower.next`, `openStream`.
-  - I32 An `Idempotency-Key` replays an answer only to the account and token that made the request,
+  - I39 An `Idempotency-Key` replays an answer only to the account and token that made the request,
     for the same method, path, query and body, within a day; one commit claims a key, so racing
     duplicates make one thing; the record keeps the key's digest, never the key, the body or a
     secret (token creation takes no key). Enforced: `src/api/idempotency.ts` `idempotent`,
     `src/catalog/catalog.ts` `claimIdempotencyKey`, `specs/idempotency.spock`.
+  - I40 `POST .../releases/:id/assets` reads a multipart body without a session or CSRF check: API
+    writes never accept a session cookie, and it checks `content-length` (25 MiB) before reading.
+    Enforced: `src/api/releases.ts` `postAsset`, `src/auth/principal.ts` `anySessionPrincipal`.
 - sinks: catalog writes in stratadb, Artifacts writes, notifications and email.
 
 ### S3 Git smart HTTP, LFS and push policy

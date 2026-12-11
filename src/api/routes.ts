@@ -63,6 +63,7 @@ import * as invites from "./invites";
 import * as email from "./email";
 import * as admin from "./admin";
 import * as backups from "./backups";
+import * as branchRules from "./branchrules";
 import * as llms from "./llms";
 import { idempotent, IDEMPOTENT_ROUTES } from "./idempotency";
 import * as openapi from "./openapi";
@@ -893,6 +894,21 @@ function laterRoutes(router: Router<h.ApiHandler>): Router<h.ApiHandler> {
         "GET",
         "/api/repos/:owner/:name/ci/runs/:run/failures",
         ci.getRunFailures,
+      )
+      .add(
+        "POST",
+        "/api/repos/:owner/:name/releases/:release/assets",
+        releases.postAsset,
+      )
+      .add(
+        "PUT",
+        "/api/repos/:owner/:name/branch-rules/*pattern",
+        branchRules.putBranchRule,
+      )
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/branch-rules/*pattern",
+        branchRules.deleteBranchRule,
       )
       // Last: the routes that take an Idempotency-Key (src/api/idempotency.ts).
       .wrap(IDEMPOTENT_ROUTES, idempotent)
