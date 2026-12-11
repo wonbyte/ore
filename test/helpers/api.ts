@@ -108,3 +108,23 @@ export async function waitFor<T>(
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
 }
+
+// Ends in the fake ore-ci, as passed, every run of `repo` that reached it
+// (of one trigger when given), so the owner's places in CI are free for
+// the next run (src/ci/active.ts). No callback: the next admission asks
+// ore-ci, finds them finished and frees their places.
+export async function finishRuns(
+  token: string,
+  repo: string,
+  trigger?: string,
+): Promise<void> {
+  const { runs } = (await (
+    await call("GET", `/api/repos/${repo}/ci/runs`, { token })
+  ).json()) as { runs: { id: string | null; trigger: string }[] };
+  for (const run of runs)
+    if (run.id !== null && (trigger === undefined || run.trigger === trigger))
+      await env.CI.fetch(`http://ci/__test/runs/${run.id}`, {
+        method: "POST",
+        body: JSON.stringify({ status: "passed" }),
+      });
+}

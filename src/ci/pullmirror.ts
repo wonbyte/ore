@@ -19,6 +19,7 @@
 
 import type { Catalog } from "../catalog/catalog";
 import type {
+  CiQueuedStart,
   CiRunRecord,
   PullMirrorEntry,
   RepoRecord,
@@ -32,11 +33,18 @@ import {
   probeGithub,
   startGithubImport,
 } from "../imports/github";
-import { ownerBusy, ownerBusyError, recordActive } from "./active";
+import {
+  admit,
+  queuedNotStarted,
+  readyQueued,
+  settle,
+  type Slot,
+} from "./active";
 import { CiClient } from "./client";
 import type { CiStepSpec } from "./contract";
 import { PULL_MIRROR_TOKEN, pullMirrorCommand } from "./mirror-command";
 import { open, runSecretsContext, seal } from "./sealed";
+import { drainCiQueue } from "./queue";
 import { catalogContext } from "./secrets";
 
 // The label of the tokens runs push with; expired ones are removed when
@@ -120,11 +128,59 @@ async function mintRunToken(
 
 export type PullMirrorStart =
   | { readonly ok: true; readonly id: string }
+  // Waiting in its user's CI queue (src/ci/queue.ts).
+  | { readonly ok: true; readonly queued: string }
   | { readonly ok: false; readonly error: string };
+
+// Starts a pull mirror's run from its user's CI queue, holding the place a
+// drain claimed. The mirror is read again: one removed while it waited
+// runs no more, and one set again runs with its settings now, as whoever
+// it was queued for, while they still could set it.
+export async function startQueuedPullMirror(
+  env: Env,
+  catalog: Catalog,
+  logger: RequestLogger,
+  repo: RepoRecord,
+  job: Extract<CiQueuedStart, { kind: "pull-mirror" }>,
+  slot: Slot,
+): Promise<void> {
+  try {
+    const entry = await catalog.getPullMirror(repo);
+    if (entry === null) {
+      await queuedNotStarted(
+        catalog,
+        repo,
+        slot.token,
+        "pull mirror: removed while the run waited",
+      );
+      return;
+    }
+    const { lineageAt: _lineageAt, ...current } = entry;
+    await startPullMirror(
+      env,
+      catalog,
+      logger,
+      repo,
+      {
+        ...current,
+        by: job.by,
+        ...(job.lineageAt !== undefined ? { lineageAt: job.lineageAt } : {}),
+      },
+      job.key,
+      new Date(),
+      slot,
+    );
+  } finally {
+    // Settled already when ore-ci was asked; otherwise the place goes.
+    await settle(catalog, logger, slot);
+  }
+}
 
 // Starts one run of a repository's pull mirror. `key` makes it once per
 // hour for the cron, or once per request for a sync by hand. Failures are
-// recorded on the run and returned, never thrown.
+// recorded on the run and returned, never thrown. With no place free in
+// its user's share of ore-ci's pool it is queued, once per repository: a
+// pull mirror's next hour finds the run already waiting.
 export async function startPullMirror(
   env: Env,
   catalog: Catalog,
@@ -133,12 +189,24 @@ export async function startPullMirror(
   entry: PullMirrorEntry,
   key: string,
   now: Date = new Date(),
+  // From the queue (startQueuedPullMirror): the place it holds.
+  queued?: Slot,
 ): Promise<PullMirrorStart> {
   using artifacts = await env.ARTIFACTS.get(repo.artifactsName);
   const sha = (await artifacts.log({ ref: repo.defaultBranch, limit: 1 }))[0]
     ?.hash;
-  if (sha === undefined)
-    return { ok: false, error: "the repository has no commits to run on" };
+  if (sha === undefined) {
+    const error = "the repository has no commits to run on";
+    if (queued !== undefined)
+      await queuedNotStarted(
+        catalog,
+        repo,
+        queued.token,
+        `pull mirror: ${error}`,
+      );
+    return { ok: false, error };
+  }
+  const head: string = sha;
   const ref = `refs/heads/${repo.defaultBranch}`;
   const base = {
     at: now.toISOString(),
@@ -147,13 +215,18 @@ export async function startPullMirror(
     sha,
     trigger: "pull-mirror" as const,
   };
+  // From the queue, its record replaces the queued one.
+  const save = (record: CiRunRecord) =>
+    queued !== undefined
+      ? catalog.replaceQueuedCiRun(repo, queued.token, record)
+      : catalog.recordCiRun(repo, record).then(() => undefined);
   const fail = async (error: string): Promise<PullMirrorStart> => {
     const record: CiRunRecord = {
       ...base,
       id: null,
       error: `pull mirror: ${error}`,
     };
-    await catalog.recordCiRun(repo, record);
+    await save(record);
     return { ok: false, error };
   };
 
@@ -161,84 +234,133 @@ export async function startPullMirror(
   // the admin chose.
   const problem = await pullMirrorStanding(catalog, repo, entry);
   if (problem !== null) return fail(`${problem}; an admin sets it again`);
-  if (await ownerBusy(env, catalog, logger, repo.owner))
-    return fail(ownerBusyError(repo.owner));
-  const values: Record<string, string> = {};
-  if (entry.tokenSecret !== undefined) {
-    const value = await openSecret(
-      catalog,
-      env.CI_SECRETS_KEY,
-      repo,
-      entry.tokenSecret,
-    );
-    if (value === null)
-      return fail(`secret ${entry.tokenSecret} is not set or cannot be read`);
-    values[entry.tokenSecret] = value;
-  }
-  try {
-    values[PULL_MIRROR_TOKEN] = await mintRunToken(
+  let slot: Slot | null = queued ?? null;
+  if (queued === undefined) {
+    const admission = await admit(
       env,
       catalog,
-      entry.by,
-      entry.lineageAt ?? entry.updatedAt,
-      now,
+      logger,
+      repo,
+      {
+        kind: "pull-mirror",
+        key,
+        by: entry.by,
+        ...(entry.lineageAt !== undefined
+          ? { lineageAt: entry.lineageAt }
+          : {}),
+      },
+      `pull-mirror:${repo.generation}`,
     );
-  } catch (error) {
-    return fail(
-      `no token could be made for ${entry.by}: ${errorMessage(error)}`,
-    );
+    if (admission.kind === "full") return fail(admission.error);
+    if (admission.kind === "queued") {
+      if (admission.fresh) {
+        await save({ ...base, id: null, queued: admission.id });
+        await readyQueued(catalog, logger, admission.user, admission.id);
+        logger.info("ci.pull_mirror_queued", {
+          owner: repo.owner,
+          repo: repo.name,
+          queued: admission.id,
+        });
+        await drainCiQueue(env, catalog, logger, admission.user);
+      }
+      return { ok: true, queued: admission.id };
+    }
+    if (admission.kind === "slot") slot = admission.slot;
   }
-  const steps: CiStepSpec[] = [
-    {
-      name: "pull-mirror",
-      run: pullMirrorCommand(
-        entry.url,
-        `${env.PUBLIC_URL}/${repo.owner}/${repo.name}.git`,
-        entry.tokenSecret,
-      ),
-      timeoutMinutes: 30,
-      secrets: Object.keys(values).sort(),
-    },
-  ];
-  const secrets = await seal(
-    env.CI_SECRETS_KEY,
-    "run",
-    JSON.stringify(values),
-    runSecretsContext(repo.artifactsName, sha, ref),
-  );
+  // Gives the place up when no run started; one given up from a start of
+  // its own lets the queue go on.
+  const settled = async (created?: string) => {
+    if (
+      (await settle(catalog, logger, slot, created)) &&
+      queued === undefined &&
+      slot !== null
+    )
+      await drainCiQueue(env, catalog, logger, slot.user);
+    slot = null;
+  };
   try {
-    const started = await new CiClient(env.CI).start({
-      artifactsName: repo.artifactsName,
-      owner: repo.owner,
-      name: repo.name,
-      sha,
-      ref,
-      by: entry.by,
-      steps,
-      secrets,
-      key: key.replace(/[^A-Za-z0-9._:-]/g, "-").slice(0, 100),
-    });
-    if (started.created)
-      await recordActive(catalog, logger, repo.owner, started.id);
-    // Sealed: a rerun would replay the tokens as they were (src/api/ci.ts).
-    await catalog.recordCiRun(repo, {
-      ...base,
-      id: started.id,
-      sealed: true,
-    });
-    logger.info("ci.pull_mirror_started", {
-      owner: repo.owner,
-      repo: repo.name,
-      run: started.id,
-    });
-    return { ok: true, id: started.id };
-  } catch (error) {
-    logger.error("ci.pull_mirror_failed", {
-      owner: repo.owner,
-      repo: repo.name,
-      message: errorMessage(error),
-    });
-    return fail("CI could not be reached");
+    return await launch();
+  } finally {
+    await settled();
+  }
+
+  async function launch(): Promise<PullMirrorStart> {
+    const values: Record<string, string> = {};
+    if (entry.tokenSecret !== undefined) {
+      const value = await openSecret(
+        catalog,
+        env.CI_SECRETS_KEY,
+        repo,
+        entry.tokenSecret,
+      );
+      if (value === null)
+        return fail(`secret ${entry.tokenSecret} is not set or cannot be read`);
+      values[entry.tokenSecret] = value;
+    }
+    try {
+      values[PULL_MIRROR_TOKEN] = await mintRunToken(
+        env,
+        catalog,
+        entry.by,
+        entry.lineageAt ?? entry.updatedAt,
+        now,
+      );
+    } catch (error) {
+      return fail(
+        `no token could be made for ${entry.by}: ${errorMessage(error)}`,
+      );
+    }
+    const steps: CiStepSpec[] = [
+      {
+        name: "pull-mirror",
+        run: pullMirrorCommand(
+          entry.url,
+          `${env.PUBLIC_URL}/${repo.owner}/${repo.name}.git`,
+          entry.tokenSecret,
+        ),
+        timeoutMinutes: 30,
+        secrets: Object.keys(values).sort(),
+      },
+    ];
+    const secrets = await seal(
+      env.CI_SECRETS_KEY,
+      "run",
+      JSON.stringify(values),
+      runSecretsContext(repo.artifactsName, head, ref),
+    );
+    try {
+      const started = await new CiClient(env.CI).start({
+        artifactsName: repo.artifactsName,
+        owner: repo.owner,
+        name: repo.name,
+        sha: head,
+        ref,
+        by: entry.by,
+        steps,
+        secrets,
+        key: key.replace(/[^A-Za-z0-9._:-]/g, "-").slice(0, 100),
+      });
+      await settled(started.created ? started.id : undefined);
+      // Sealed: a rerun would replay the tokens as they were (src/api/ci.ts).
+      await save({
+        ...base,
+        id: started.id,
+        sealed: true,
+      });
+      logger.info("ci.pull_mirror_started", {
+        owner: repo.owner,
+        repo: repo.name,
+        run: started.id,
+      });
+      return { ok: true, id: started.id };
+    } catch (error) {
+      logger.error("ci.pull_mirror_failed", {
+        owner: repo.owner,
+        repo: repo.name,
+        message: errorMessage(error),
+      });
+      return fail("CI could not be reached");
+    }
   }
 }
 

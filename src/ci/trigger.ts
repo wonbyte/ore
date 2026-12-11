@@ -16,10 +16,19 @@ import {
 import type { PushEvent } from "../events/push";
 import { HttpError } from "../errors";
 import type { RequestLogger } from "../log";
-import { ownerBusy, ownerBusyError, recordActive } from "./active";
+import {
+  admit,
+  chargedUser,
+  queuedNotStarted,
+  readyQueued,
+  settle,
+  type Slot,
+} from "./active";
 import { CiClient } from "./client";
+import type { CiStepSpec } from "./contract";
 import {
   CI_CONFIG_PATH,
+  type CiConfig,
   ciRunsOn,
   MAX_CI_CONFIG_BYTES,
   parseCiConfig,
@@ -43,6 +52,7 @@ import {
   waitingRun,
 } from "./environments";
 import { startMirror } from "./mirror";
+import { drainCiQueue } from "./queue";
 import { cancelSuperseded } from "./supersede";
 import { releaseFromRun } from "./release";
 import { planSteps } from "./plan";
@@ -67,6 +77,10 @@ export interface RunRequest {
   // A run held for deployment approval, now approved: its deployments'
   // group (src/ci/environments.ts). It starts without asking again.
   readonly approved?: string;
+  // A run from its user's CI queue, which a drain claimed (src/ci/queue.ts):
+  // the place it holds, its token the queued run's id. It takes no other
+  // place, and its record replaces the queued one.
+  readonly queued?: Slot;
 }
 
 // Keeps the site-wide list of scheduled repositories in step with a push
@@ -107,6 +121,9 @@ async function recordSchedules(
 
 export type RunOutcome =
   | { readonly kind: "started" | "existing"; readonly record: CiRunRecord }
+  // Waiting in its user's CI queue for a place (src/ci/active.ts): it
+  // starts on its own once one comes free.
+  | { readonly kind: "queued"; readonly record: CiRunRecord }
   | { readonly kind: "invalid" | "failed"; readonly record: CiRunRecord }
   // Held until a reviewer approves its deployments.
   | { readonly kind: "waiting"; readonly record: CiRunRecord }
@@ -116,8 +133,65 @@ export type RunOutcome =
 
 // Reads the pipeline at `run.sha` and starts it. With `respectFilters`, a
 // ref the pipeline's "on" does not name is skipped (pushes); without it
-// the run starts anyway (an explicit request through the API).
+// the run starts anyway (an explicit request through the API). A run
+// that finds no place in its user's share of ore-ci's pool is queued.
 export async function startRun(
+  env: Env,
+  catalog: Catalog,
+  logger: RequestLogger,
+  repo: RepoRecord,
+  run: RunRequest,
+  respectFilters: boolean,
+): Promise<RunOutcome> {
+  const slot = run.queued;
+  if (slot === undefined)
+    return startRunNow(env, catalog, logger, repo, run, respectFilters);
+  // From the queue: whatever happens, its place is settled and its
+  // queued record replaced. Asking ore-ci settles it with the run; any
+  // other end gives the place up.
+  try {
+    const outcome = await startRunNow(
+      env,
+      catalog,
+      logger,
+      repo,
+      run,
+      respectFilters,
+    );
+    if (
+      outcome.kind === "no_config" ||
+      outcome.kind === "filtered" ||
+      outcome.kind === "no_steps" ||
+      outcome.kind === "bad_inputs"
+    )
+      await queuedNotStarted(
+        catalog,
+        repo,
+        slot.token,
+        outcome.kind === "bad_inputs"
+          ? outcome.error
+          : `nothing of ${CI_CONFIG_PATH} runs on ${run.ref} at ${run.sha.slice(0, 7)} now`,
+      );
+    if (
+      outcome.kind !== "started" &&
+      outcome.kind !== "existing" &&
+      outcome.kind !== "failed"
+    )
+      await settle(catalog, logger, slot);
+    return outcome;
+  } catch (error) {
+    await queuedNotStarted(
+      catalog,
+      repo,
+      slot.token,
+      "the run could not start when its turn came; start it again",
+    ).catch(() => undefined);
+    await settle(catalog, logger, slot);
+    throw error;
+  }
+}
+
+async function startRunNow(
   env: Env,
   catalog: Catalog,
   logger: RequestLogger,
@@ -151,12 +225,15 @@ export async function startRun(
     return { kind: "no_config" };
   }
 
-  // A run approved for deployment takes the place of the entry that held
-  // it; any other run is a new entry.
+  // A run from the queue takes the place of its queued entry, and one
+  // approved for deployment that of the entry that held it; any other
+  // run is a new entry.
   const save = (record: CiRunRecord) =>
-    run.approved !== undefined
-      ? catalog.replaceWaitingCiRun(repo, run.approved, record)
-      : catalog.recordCiRun(repo, record);
+    run.queued !== undefined
+      ? catalog.replaceQueuedCiRun(repo, run.queued.token, record)
+      : run.approved !== undefined
+        ? catalog.replaceWaitingCiRun(repo, run.approved, record)
+        : catalog.recordCiRun(repo, record);
   const base = {
     at: new Date().toISOString(),
     by: run.by,
@@ -304,7 +381,7 @@ export async function startRun(
         `${MAX_WAITING_DEPLOYMENTS} runs already wait for a deployment's approval: approve or reject some first`,
       );
     const record = waitingRun(recordBase, held[0]!.group);
-    await catalog.recordCiRun(repo, record);
+    await save(record);
     logger.info("ci.run_waiting", {
       owner: repo.owner,
       repo: repo.name,
@@ -324,8 +401,67 @@ export async function startRun(
     verdict.environments,
   );
   if (!secrets.ok) return refuse(secrets.error);
-  if (await ownerBusy(env, catalog, logger, repo.owner))
-    return refuse(ownerBusyError(repo.owner));
+  let slot: Slot | null = run.queued ?? null;
+  // The same run as one recorded (a commit pushed to a second branch that
+  // runs the same steps): ore-ci answers with that run, which takes no
+  // other place, so it is not queued behind itself.
+  const same =
+    run.queued === undefined && key === undefined
+      ? await recordedRun(catalog, repo, parsed.config, run, runSteps, resolved)
+      : null;
+  if (run.queued === undefined && same === null) {
+    const { queued: _queued, ...request } = run;
+    const admission = await admit(
+      env,
+      catalog,
+      logger,
+      repo,
+      { kind: "run", request },
+      // The same start twice (a redelivered push) waits once.
+      JSON.stringify([
+        "run",
+        repo.generation,
+        run.ref,
+        run.sha,
+        run.trigger,
+        run.schedule ?? null,
+        key ?? null,
+        run.approved ?? null,
+      ]),
+    );
+    if (admission.kind === "full") return refuse(admission.error);
+    if (admission.kind === "queued") {
+      const record: CiRunRecord = {
+        ...recordBase,
+        id: null,
+        queued: admission.id,
+      };
+      if (!admission.fresh) return { kind: "queued", record };
+      await save(record);
+      await readyQueued(catalog, logger, admission.user, admission.id);
+      logger.info("ci.run_queued", {
+        owner: repo.owner,
+        repo: repo.name,
+        ref: run.ref,
+        queued: admission.id,
+      });
+      // A place may be free: the queue was not empty when this run
+      // came, and its oldest run goes first.
+      await drainCiQueue(env, catalog, logger, admission.user);
+      return { kind: "queued", record };
+    }
+    if (admission.kind === "slot") slot = admission.slot;
+  }
+  // Settles the place with the run ore-ci created, or gives it up; one
+  // given up from a start of its own lets the queue go on.
+  const settled = async (created?: string) => {
+    if (
+      (await settle(catalog, logger, slot, created)) &&
+      run.queued === undefined &&
+      slot !== null
+    )
+      await drainCiQueue(env, catalog, logger, slot.user);
+  };
 
   try {
     const started = await new CiClient(env.CI).start({
@@ -344,8 +480,15 @@ export async function startRun(
       id: started.id,
       ...(secrets.sealed !== undefined ? { sealed: true as const } : {}),
     };
-    if (started.created)
-      await recordActive(catalog, logger, repo.owner, started.id);
+    await settled(started.created ? started.id : undefined);
+    // Gone from ore-ci after all (its records kept for a while only): a
+    // new run, which counts.
+    if (same !== null && started.created)
+      await catalog
+        .updateCiActive(same, Date.now(), {
+          added: { id: started.id, at: Date.now() },
+        })
+        .catch(() => undefined);
     await save(record);
     await deployed({ run: started.id });
     logger.info("ci.run_started", {
@@ -383,6 +526,7 @@ export async function startRun(
     }
     return { kind: "existing", record: existing ?? record };
   } catch (error) {
+    await settled();
     logger.error("ci.start_failed", {
       owner: repo.owner,
       repo: repo.name,
@@ -400,6 +544,37 @@ export async function startRun(
     await deployed({ error: record.error ?? "" });
     return { kind: "failed", record };
   }
+}
+
+// Whether a run like `run` (a push's or one asked for, with no key) is
+// one the repository already recorded: one of the same commit, of the
+// same ref kind, whose ref runs the same steps with the default inputs
+// (ore-ci's run id, ci/src/run-id.ts, is of these). Answers the user its
+// place is charged to, or null.
+async function recordedRun(
+  catalog: Catalog,
+  repo: RepoRecord,
+  config: CiConfig,
+  run: RunRequest,
+  steps: readonly CiStepSpec[],
+  resolved: Readonly<Record<string, string>>,
+): Promise<string | null> {
+  const plain = (trigger: CiRunRecord["trigger"]) =>
+    trigger === "push" || trigger === "api";
+  if (!plain(run.trigger)) return null;
+  const tag = (ref: string) => ref.startsWith("refs/tags/");
+  const shape = JSON.stringify(steps);
+  const found = (await catalog.listCiRuns(repo)).some(
+    (entry) =>
+      entry.id !== null &&
+      entry.sha === run.sha &&
+      plain(entry.trigger) &&
+      entry.inputs === undefined &&
+      tag(entry.ref) === tag(run.ref) &&
+      JSON.stringify(withInputs(stepsFor(config, entry.ref), resolved)) ===
+        shape,
+  );
+  return found ? chargedUser(catalog, repo.owner) : null;
 }
 
 // The runs a batch of pushes to one repository asks for: one per ref a
@@ -470,7 +645,14 @@ export async function startRunsForPushes(
     const heads = new Map<string, string>();
     for (const [ref, event] of newest)
       if (ref.startsWith("refs/heads/")) heads.set(ref, event.after);
-    await cancelSuperseded(env, catalog, logger, repo, heads, before);
+    // The places cancelled runs held come free.
+    if ((await cancelSuperseded(env, catalog, logger, repo, heads, before)) > 0)
+      await drainCiQueue(
+        env,
+        catalog,
+        logger,
+        await chargedUser(catalog, repo.owner),
+      );
     try {
       await startMirror(env, catalog, logger, repo, events);
     } catch (error) {

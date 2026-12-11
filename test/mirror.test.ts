@@ -18,6 +18,7 @@ import {
   call,
   createRepo,
   createUser,
+  finishRuns,
   waitFor,
   type TestUser,
 } from "./helpers/api";
@@ -226,6 +227,8 @@ describe("mirror runs", () => {
     await waitFor(async () =>
       (await startedFor(artifactsName)).length >= 1 ? true : undefined,
     );
+    // It ends, so the next has a place in the owner's share of CI.
+    await finishRuns(owner.token, `${owner.login}/${name}`);
     await push(
       owner,
       owner.login,
@@ -423,8 +426,13 @@ describe("a mirror run", () => {
     }
     await pushOne(owner, owner.login, name);
     const [run] = await runsOf(owner, owner.login, name, 1);
-    expect(run).toMatchObject({ trigger: "mirror", id: null });
-    expect(run?.error).toMatch(/CI runs queued or running/);
+    // It waits in the owner's CI queue rather than failing.
+    expect(run).toMatchObject({
+      trigger: "mirror",
+      id: null,
+      status: "queued",
+    });
+    expect(run?.error).toBeUndefined();
     expect(await startedFor(artifactsRepoName(owner.login, name))).toEqual([]);
   });
 });

@@ -2,13 +2,15 @@
 //   fetch     git smart HTTP and Git LFS (matched first), the web UI's
 //             pages and the JSON API
 //   queue     push events recorded into the catalog
-//   scheduled every minute: pull requests waiting to auto-merge
+//   scheduled every minute: pull requests waiting to auto-merge, CI
+//             schedules and queues, pull mirrors
 //   connect   raw TCP for the SSH gateway, off unless configured
 // plus the RepoObject and SshGateway Durable Object classes, exported for
 // the runtime.
 
 import { autoMergeAfterEvents, sweepAutoMerges } from "./api/automerge";
 import { runPullMirrors } from "./ci/pullmirror";
+import { sweepCiQueues } from "./ci/queue";
 import { runCiSchedules } from "./ci/schedule";
 import { runGithubImports } from "./imports/github";
 import {
@@ -329,7 +331,8 @@ export default {
   },
 
   // Every minute (wrangler.jsonc): pull requests waiting to auto-merge,
-  // and once a day the backup maintenance (src/backup/drill.ts).
+  // CI schedules and queues, pull mirrors and imports, and once a day the
+  // backup maintenance (src/backup/drill.ts).
   async scheduled(controller, env, ctx): Promise<void> {
     const catalog = catalogFor(env, "cron");
     await refreshHandles(() => catalog.loadHandles());
@@ -349,6 +352,14 @@ export default {
       );
     } catch (error) {
       logger.error("ci.schedules_failed", { message: errorMessage(error) });
+    }
+    // Each user's CI queue, for a place a lost callback or a stopped
+    // Worker left free (src/ci/queue.ts). After the schedules, so a run
+    // they queued may start in the same minute.
+    try {
+      await sweepCiQueues(env, catalog, logger);
+    } catch (error) {
+      logger.error("ci.queue_failed", { message: errorMessage(error) });
     }
     // Pull mirrors, each at its minute of the hour (src/ci/pullmirror.ts).
     try {

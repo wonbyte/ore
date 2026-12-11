@@ -5,6 +5,7 @@
 // only ever looked up under the repository that owns it.
 
 import {
+  CI_QUEUED_ID,
   MAX_CI_SECRET_BYTES,
   type CiRunRecord,
   type MirrorConfig,
@@ -32,6 +33,8 @@ import { mirrorUrlProblem } from "../ci/mirror";
 import { open, seal, type Sealed } from "../ci/sealed";
 import { catalogContext, secretsAllowedFor } from "../ci/secrets";
 import { startRun } from "../ci/trigger";
+import { admit, readyQueued, settle } from "../ci/active";
+import { cancelQueued, drainCiQueue, runEnded } from "../ci/queue";
 import { HttpError } from "../errors";
 import { json, noContent, readJson } from "../http";
 import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
@@ -78,6 +81,11 @@ export const listRuns: ApiHandler = async (context) => {
   return json({
     runs: records.map((record) => {
       if (record.waiting !== undefined) return { ...record, status: "waiting" };
+      // Waiting in its user's CI queue for a place (src/ci/queue.ts).
+      if (record.queued !== undefined && record.id === null)
+        return { ...record, status: "queued" };
+      if (record.cancelled !== undefined)
+        return { ...record, status: "cancelled" };
       if (record.id === null) return { ...record, status: "not_started" };
       const summary = statuses.get(record.id);
       return {
@@ -232,8 +240,10 @@ export const startRunForRef: ApiHandler = async (context) => {
   );
   switch (outcome.kind) {
     case "started":
-    // Held for a deployment's approval: accepted, not yet running.
+    // Held for a deployment's approval, or waiting in its user's CI
+    // queue: accepted, not yet running.
     case "waiting":
+    case "queued":
       return json(outcome.record, 202);
     case "existing":
       return json(outcome.record, 200);
@@ -381,7 +391,8 @@ export const rerun: ApiHandler = async (context) => {
     if (
       outcome.kind === "started" ||
       outcome.kind === "existing" ||
-      outcome.kind === "waiting"
+      outcome.kind === "waiting" ||
+      outcome.kind === "queued"
     )
       return json(outcome.record, 202);
     throw new HttpError(
@@ -391,7 +402,68 @@ export const rerun: ApiHandler = async (context) => {
         : "the run could not start again; start a new run for its ref",
     );
   }
-  await client(context).restart(record.id);
+  // Not while it goes: ore-ci would refuse it, and it already holds its
+  // place.
+  const status = (await client(context).statuses([record.id])).get(
+    record.id,
+  )?.status;
+  if (status === "queued" || status === "running")
+    throw new HttpError(
+      "conflict",
+      "the run has not finished; re-run it once it has",
+    );
+  // It takes a place in its user's share of CI like any run, and waits
+  // in their queue for one (src/ci/queue.ts).
+  const admission = await admit(
+    context.env,
+    context.catalog,
+    context.logger,
+    repo,
+    { kind: "restart", id: record.id },
+    `restart:${record.id}`,
+  );
+  if (admission.kind === "full")
+    throw new HttpError("unprocessable", admission.error);
+  if (admission.kind === "queued") {
+    const { sealed: _sealed, ...rest } = record;
+    const queued: CiRunRecord = {
+      ...rest,
+      id: null,
+      at: new Date().toISOString(),
+      by: principal?.user.login ?? "",
+      queued: admission.id,
+    };
+    if (admission.fresh) {
+      await context.catalog.recordCiRun(repo, queued);
+      await readyQueued(
+        context.catalog,
+        context.logger,
+        admission.user,
+        admission.id,
+      );
+      await drainCiQueue(
+        context.env,
+        context.catalog,
+        context.logger,
+        admission.user,
+      );
+    }
+    return json({ ...queued, status: "queued" }, 202);
+  }
+  const slot = admission.kind === "slot" ? admission.slot : null;
+  try {
+    await client(context).restart(record.id);
+  } catch (error) {
+    if (await settle(context.catalog, context.logger, slot))
+      await drainCiQueue(
+        context.env,
+        context.catalog,
+        context.logger,
+        slot!.user,
+      );
+    throw error;
+  }
+  await settle(context.catalog, context.logger, slot, record.id);
   context.logger.info("ci.run_restarted", {
     owner: repo.owner,
     repo: repo.name,
@@ -401,9 +473,34 @@ export const rerun: ApiHandler = async (context) => {
 };
 
 // POST /api/repos/:owner/:name/ci/runs/:run/cancel (writers): stop a
-// queued or running run. 409 once it has finished.
+// queued or running run. 409 once it has finished. `:run` may also be a
+// run waiting in its user's CI queue (its `queued` id): it leaves the
+// queue without starting.
 export const cancelRun: ApiHandler = async (context) => {
   const { repo, principal } = await loadRepo(context, "write");
+  const by = principal?.user.login ?? "";
+  const queued = param(context, "run");
+  if (CI_QUEUED_ID.test(queued)) {
+    const record = (await context.catalog.listCiRuns(repo)).find(
+      (entry) => entry.queued === queued && entry.id === null,
+    );
+    if (record === undefined) throw new HttpError("not_found", "run not found");
+    const cancelled = await cancelQueued(
+      context.catalog,
+      repo,
+      { ...record, queued },
+      by,
+    );
+    if (cancelled === null)
+      throw new HttpError("conflict", "the run is no longer queued");
+    context.logger.info("ci.run_cancelled", {
+      owner: repo.owner,
+      repo: repo.name,
+      queued,
+      by,
+    });
+    return json({ ...cancelled, status: "cancelled" }, 202);
+  }
   const record = await ownedRun(context, repo);
   if (!(await client(context).cancel(record.id)))
     throw new HttpError("conflict", "the run has already finished");
@@ -411,8 +508,16 @@ export const cancelRun: ApiHandler = async (context) => {
     owner: repo.owner,
     repo: repo.name,
     run: record.id,
-    by: principal?.user.login ?? "",
+    by,
   });
+  // Its place in its user's share of CI comes free: the queue goes on.
+  await runEnded(
+    context.env,
+    context.catalog,
+    context.logger,
+    repo.owner,
+    record.id,
+  );
   return json({ ...record, status: "cancelled" }, 202);
 };
 

@@ -1,0 +1,296 @@
+// Each user's share of ore-ci's pool and their CI queue (src/ci/active.ts,
+// src/ci/queue.ts, the catalog's CiPool).
+//
+// A start of a run marks the user ({ore:ci-queue}), then asks for a place
+// under the pool's version (admitCiRun): with one free and nothing
+// queued it holds it, else the run is queued. A drain claims the oldest
+// queued run under the same version (claimCiQueued) while a place is
+// free. A place comes free when ore-ci's callback says the run ended, or
+// when a drain asks ore-ci and finds it finished; a callback may be lost.
+// What drains: a callback, and the minute's sweep of every marked user,
+// which removes a mark only when the user's queue is empty, the mark is
+// older than any start can take (CI_START_CLAIM_MS), and only under the
+// version it read.
+//
+// What must hold:
+// - the cap: no more runs of the user's are in ore-ci, or being started,
+//   than its places;
+// - no lost wakeup: a user with queued runs always has a mark, so the
+//   sweep comes back to them whatever was lost;
+// - and so every queued run starts, even when callbacks are lost.
+
+type Run;
+
+const CAP: Int;
+// Whether a place is taken under the pool's version, whether the sweep
+// leaves a fresh mark and removes one only under the version it read,
+// and whether a drain asks ore-ci which runs have finished.
+const ATOMIC: Bool;
+const FRESH: Bool;
+const VERSIONED: Bool;
+const ASKS: Bool;
+
+// Mark writes: one per start.
+const WRITES: Int;
+type Version = 0..=WRITES;
+
+// Where a run is: not asked for yet; its user marked; (not atomic) seen a
+// place free; queued; holding a place while ore-ci is asked; in ore-ci;
+// finished there; or its start stopped before it asked for a place.
+type Pc = | New | Marked | Seen | Queued | Holding | InCi | Finished | Gone
+
+type Sweep = | Idle | Read(Version) | Empty(Version)
+
+struct State {
+    pc: Map<Run, Pc>,
+    queue: Seq<Run>,
+    // The places the pool value holds: slots, claims and runs in ore-ci,
+    // finished or not, until freed.
+    held: Set<Run>,
+    // Callbacks on their way.
+    calls: Set<Run>,
+    mark: Bool,
+    version: Version,
+    // Written within CI_START_CLAIM_MS.
+    fresh: Bool,
+    sweep: Sweep,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            pc: { r -> New for r: Run },
+            queue: [],
+            held: {},
+            calls: {},
+            mark: false,
+            version: 0,
+            fresh: false,
+            sweep: Idle,
+        }
+    }
+
+    fn at(self, r: Run, pc: Pc) -> State {
+        Self { ..self, pc: self.pc.update(r, pc) }
+    }
+
+    fn free(self) -> Bool { self.held.len() < CAP }
+
+    // admit: the user is marked first, always.
+    action mark_user(self, r: Run) -> State {
+        require self.pc[r] == New;
+        require self.version < WRITES;
+        Self { ..self, mark: true, version: self.version + 1, fresh: true }.at(r, Marked)
+    }
+
+    // admitCiRun: a place while one is free and nothing waits, else the
+    // back of the queue.
+    action admit(self, r: Run) -> State {
+        require self.pc[r] == Marked;
+        if self.queue.len() == 0 && self.free() {
+            if ATOMIC {
+                Self { ..self, held: self.held | {r} }.at(r, Holding)
+            } else {
+                self.at(r, Seen)
+            }
+        } else {
+            Self { ..self, queue: self.queue.push(r) }.at(r, Queued)
+        }
+    }
+
+    // Not atomic: the place is taken on what was seen before.
+    action take(self, r: Run) -> State {
+        require self.pc[r] == Seen;
+        Self { ..self, held: self.held | {r} }.at(r, Holding)
+    }
+
+    // A start stops before it asks for a place.
+    action stop(self, r: Run) -> State {
+        require self.pc[r] == Marked;
+        self.at(r, Gone)
+    }
+
+    // ore-ci is asked and creates the run (settleCiStart keeps its place).
+    action start(self, r: Run) -> State {
+        require self.pc[r] == Holding;
+        self.at(r, InCi)
+    }
+
+    action finish(self, r: Run) -> State {
+        require self.pc[r] == InCi;
+        Self { ..self, calls: self.calls | {r} }.at(r, Finished)
+    }
+
+    // claimCiQueued: the oldest queued run takes a free place.
+    fn claim(self) -> State {
+        if self.queue.len() > 0 && self.free() {
+            let r = self.queue.head();
+            Self { ..self, queue: self.queue.tail(), held: self.held | {r} }.at(r, Holding)
+        } else {
+            self
+        }
+    }
+
+    // ore-ci's callback: the place comes free, and the queue goes on.
+    action callback(self, r: Run) -> State {
+        require r in self.calls;
+        Self { ..self, calls: self.calls - {r}, held: self.held - {r} }.claim()
+    }
+
+    action lose(self, r: Run) -> State {
+        require r in self.calls;
+        Self { ..self, calls: self.calls - {r} }
+    }
+
+    // Time passes: no mark is fresh once every start has asked for its
+    // place, as a start asks within CI_START_CLAIM_MS of marking.
+    action age(self) -> State {
+        require self.fresh;
+        require all r: Run { self.pc[r] != Marked && self.pc[r] != Seen };
+        Self { ..self, fresh: false }
+    }
+
+    // The sweep reads a mark (and its version); a fresh one it leaves.
+    action sweep_read(self) -> State {
+        require self.sweep == Idle;
+        require self.mark;
+        require !FRESH || !self.fresh;
+        Self { ..self, sweep: Read(self.version) }
+    }
+
+    // It drains: asking ore-ci frees the places of finished runs, and the
+    // oldest queued run takes one. Then it reads the queue.
+    action sweep_drain(self) -> State {
+        require let Read(v) = self.sweep;
+        let done = if ASKS { { r for r in self.held if self.pc[r] == Finished } } else { {} };
+        let s = Self { ..self, held: self.held - done }.claim();
+        if s.queue.len() == 0 {
+            Self { ..s, sweep: Empty(v) }
+        } else {
+            Self { ..s, sweep: Idle }
+        }
+    }
+
+    // unmarkCiQueue: under the version read, the mark goes.
+    action sweep_unmark(self) -> State {
+        require let Empty(v) = self.sweep;
+        let gone = !VERSIONED || self.version == v;
+        Self { ..self, mark: self.mark && !gone, sweep: Idle }
+    }
+
+    action next(self) -> State {
+        any {
+            self.age(),
+            self.sweep_read(),
+            self.sweep_drain(),
+            self.sweep_unmark(),
+            any r: Run {
+                any {
+                    self.mark_user(r),
+                    self.admit(r),
+                    self.take(r),
+                    self.stop(r),
+                    self.start(r),
+                    self.finish(r),
+                    self.callback(r),
+                    self.lose(r),
+                }
+            },
+        }
+    }
+
+    // No more runs in ore-ci, or being started, than the user's places.
+    fn capped(self) -> Bool {
+        { r for r: Run if self.pc[r] == Holding || self.pc[r] == InCi }.len() <= CAP
+    }
+
+    // A user with queued runs has a mark: the sweep comes back to them.
+    fn marked_while_queued(self) -> Bool {
+        self.queue.len() > 0 ==> self.mark
+    }
+
+    // Every queued run starts.
+    fn queued_runs_start() -> Temporal {
+        all r: Run {
+            leads_to(|s: State| s.pc[r] == Queued, |s: State| s.pc[r] == InCi || s.pc[r] == Finished)
+        }
+    }
+
+    // What fairness asks of the system: a start asks for its place (or
+    // stops) within CI_START_CLAIM_MS, ore-ci starts and ends what it
+    // holds, time passes, and the sweep runs every minute. Callbacks may
+    // be lost.
+    action sweeps(self) -> State {
+        any { self.age(), self.sweep_read(), self.sweep_drain(), self.sweep_unmark() }
+    }
+
+    action proceeds(self, r: Run) -> State {
+        any { self.admit(r), self.take(r), self.stop(r) }
+    }
+}
+
+// ore's cap (MAX_ACTIVE_CI_RUNS_PER_OWNER), with one run more than it
+// has places: that one queues, and two starts can race for the last
+// place.
+model fixed {
+    type Run = {r1, r2, r3};
+    const CAP = 2;
+    const WRITES = 3;
+    const ATOMIC = true;
+    const FRESH = true;
+    const VERSIONED = true;
+    const ASKS = true;
+    init = State::init;
+    next = State::next;
+    invariants = [State::capped, State::marked_while_queued];
+    symmetry = [Run];
+    deadlock = false;
+}
+
+// Every queued run starts, though callbacks are lost: the sweep asks
+// ore-ci. (No symmetry: spock checks liveness without it.)
+model drains {
+    ..fixed;
+    symmetry = [];
+    properties = [State::queued_runs_start];
+    fairness = [
+        weakly_fair(|s: State| s.sweeps()),
+        all r: Run { weakly_fair(|s: State| s.proceeds(r)) },
+        all r: Run { weakly_fair(|s: State| s.start(r)) },
+        all r: Run { weakly_fair(|s: State| s.finish(r)) },
+    ];
+}
+
+// Two starts both see the last place free and both take it.
+model unversioned_place {
+    ..fixed;
+    const ATOMIC = false;
+    invariants = [State::capped];
+    expect = invariant(State::capped);
+}
+
+// The sweep removes a mark without its version: a run queued between its
+// read of the queue and the removal is left with no mark.
+model unversioned_unmark {
+    ..fixed;
+    const VERSIONED = false;
+    invariants = [State::marked_while_queued];
+    expect = invariant(State::marked_while_queued);
+}
+
+// The sweep removes a fresh mark: it read the queue before a start that
+// marked first queued its run.
+model fresh_unmark {
+    ..fixed;
+    const FRESH = false;
+    invariants = [State::marked_while_queued];
+    expect = invariant(State::marked_while_queued);
+}
+
+// A drain that frees places only on callbacks: a lost one leaves its
+// place held, and the queue never moves.
+model callbacks_only {
+    ..drains;
+    const ASKS = false;
+    expect = property(State::queued_runs_start);
+}

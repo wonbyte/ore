@@ -183,7 +183,10 @@ export const startPreview: ApiHandler = async (context) => {
     at,
     by,
     commit: plan.newOid,
-    ci: run.kind === "started" || run.kind === "existing",
+    ci:
+      run.kind === "started" ||
+      run.kind === "existing" ||
+      run.kind === "queued",
     ...(run.kind === "invalid"
       ? { error: run.record.error ?? "the pipeline is invalid" }
       : run.kind === "no_config"

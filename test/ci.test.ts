@@ -14,6 +14,8 @@ import { base64, gzip, tar } from "./helpers/tar";
 import { ciRunsOn, parseCiConfig } from "../src/ci/config";
 import type { CiStartRequest } from "../src/ci/contract";
 import { supersededCandidates } from "../src/ci/supersede";
+import { drainCiQueue } from "../src/ci/queue";
+import { requestLogger } from "../src/log";
 import type { CiRunRecord } from "../src/catalog/model";
 import {
   basic,
@@ -103,6 +105,7 @@ interface RunView {
   status: string;
   error?: string;
   failure?: string;
+  queued?: string;
 }
 
 async function runs(user: TestUser, owner: string, name: string) {
@@ -448,7 +451,7 @@ describe("runs started by pushes", () => {
     });
   });
 
-  it("holds one owner to a share of ore-ci's pool", async () => {
+  it("holds one owner to a share of ore-ci's pool; the rest wait", async () => {
     const catalog = new Catalog(
       new StrataClient(env.STRATADB, env.STRATADB_TOKEN),
     );
@@ -487,18 +490,16 @@ describe("runs started by pushes", () => {
       first.objects,
     );
     await deliver(owner.login, name);
-    const [refused] = await runsEventually(owner, owner.login, name, 1);
-    expect(refused).toMatchObject({ id: null, status: "not_started" });
-    expect(refused?.error).toMatch(/CI runs queued or running/);
-    // Once one finishes, a run starts again.
+    // The push's run waits in the owner's CI queue instead of failing.
+    const [waiting] = await runsEventually(owner, owner.login, name, 1);
+    expect(waiting).toMatchObject({ id: null, status: "queued" });
+    expect(waiting?.queued).toMatch(/^q-[0-9a-f]{32}$/);
+    // Once one finishes, the waiting run starts.
     await control(`runs/${ids[0]}`, { status: "passed" });
-    const again = await call(
-      "POST",
-      `/api/repos/${owner.login}/${name}/ci/runs`,
-      { token: owner.token, body: { ref: "main" } },
-    );
-    expect(again.status).toBeLessThan(300);
-    expect(await again.json()).toMatchObject({ sha: first.oid });
+    await drainCiQueue(env, catalog, requestLogger("test"), owner.login);
+    const [started] = await runs(owner, owner.login, name);
+    expect(started).toMatchObject({ sha: first.oid, status: "queued" });
+    expect(started?.id).toMatch(/./);
     expect(
       (await catalog.getCiActive(owner.login, Date.now())).map((e) => e.id),
     ).not.toContain(ids[0]);

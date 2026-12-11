@@ -197,7 +197,17 @@ export async function tipRuns(
     { id: string | null; status: string; error?: string }
   >();
   for (const [name, run] of chosen) {
-    if (run.id === null) {
+    // Waiting in its user's CI queue: it starts on its own.
+    if (run.id === null && run.queued !== undefined && run.error === undefined)
+      out.set(name, { id: null, status: "queued" });
+    // Cancelled while it waited there.
+    else if (run.cancelled !== undefined)
+      out.set(name, {
+        id: null,
+        status: "cancelled",
+        ...(run.error !== undefined ? { error: run.error } : {}),
+      });
+    else if (run.id === null) {
       out.set(name, {
         id: null,
         status: "not_started",

@@ -265,7 +265,7 @@ export const CiRunsPage = Html.component({
                   )
               : h.ul.class("list").children(
                   ...value.runs.map((run, i) =>
-                    h.li.key(run.id ?? `unstarted-${i}`).children(
+                    h.li.key(run.id ?? run.queued ?? `unstarted-${i}`).children(
                       statusBadge(h, run.status),
                       " ",
                       // Held for a deployment's approval: its reviewers
@@ -298,11 +298,30 @@ export const CiRunsPage = Html.component({
                             .children(
                               "Waiting for a reviewer to approve its deployment.",
                             )
-                        : run.error === undefined && run.failure === undefined
-                          ? null
-                          : h.p
+                        : run.status === "queued" && run.queued !== undefined
+                          ? h.p
                               .class("muted")
-                              .children(run.error ?? run.failure ?? ""),
+                              .children(
+                                "Waiting for earlier runs of the same account to finish; it starts on its own.",
+                              )
+                          : run.error === undefined && run.failure === undefined
+                            ? null
+                            : h.p
+                                .class("muted")
+                                .children(run.error ?? run.failure ?? ""),
+                      // A run still in its user's CI queue has no page:
+                      // writers cancel it here.
+                      run.status === "queued" &&
+                        run.queued !== undefined &&
+                        session !== null &&
+                        canWrite(h.queries.session, h.queries.repo)
+                        ? writeForm(
+                            h,
+                            `${base}/ci/${encodeURIComponent(run.queued)}/cancel`,
+                            session.csrf,
+                            h.button.attr("type", "submit").children("Cancel"),
+                          )
+                        : null,
                     ),
                   ),
                 ),

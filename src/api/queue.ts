@@ -368,6 +368,7 @@ export async function queueStep(
     ci:
       run.kind === "started" ||
       run.kind === "existing" ||
+      run.kind === "queued" ||
       run.kind === "invalid",
     ...(batch.length > 1 ? { batch, size: batch.length } : {}),
   };
@@ -536,7 +537,10 @@ async function bisect(
       commit: target.commit,
       size,
       at: new Date().toISOString(),
-      ci: run.kind === "started" || run.kind === "existing",
+      ci:
+        run.kind === "started" ||
+        run.kind === "existing" ||
+        run.kind === "queued",
     };
     const recorded = await context.catalog.updatePull(
       repo,

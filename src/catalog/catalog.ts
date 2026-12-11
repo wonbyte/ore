@@ -136,8 +136,14 @@ import {
   MAX_PASSKEYS_PER_USER,
   MAX_AUTO_MERGES,
   CI_ACTIVE_TTL_MS,
+  CI_SLOT_PREFIX,
+  CI_START_CLAIM_MS,
   type CiActiveEntry,
+  type CiPool,
+  type CiQueuedEntry,
+  type CiQueuedStart,
   MAX_ACTIVE_CI_RUNS_PER_OWNER,
+  MAX_QUEUED_CI_RUNS_PER_USER,
   MAX_CI_SCHEDULED_REPOS,
   MAX_CI_SCHEDULED_REPOS_PER_OWNER,
   MAX_NOTIFICATIONS,
@@ -2829,6 +2835,28 @@ export class Catalog {
     group: string,
     run: CiRunRecord,
   ): Promise<void> {
+    await this.#replaceCiRun(repo, (entry) => entry.waiting === group, run);
+  }
+
+  // Puts `run` in place of the run waiting in its user's CI queue as
+  // `queued`, or at the top when that entry has gone.
+  async replaceQueuedCiRun(
+    repo: RepoRef,
+    queued: string,
+    run: CiRunRecord,
+  ): Promise<void> {
+    await this.#replaceCiRun(
+      repo,
+      (entry) => entry.queued === queued && entry.id === null,
+      run,
+    );
+  }
+
+  async #replaceCiRun(
+    repo: RepoRef,
+    held: (entry: CiRunRecord) => boolean,
+    run: CiRunRecord,
+  ): Promise<void> {
     await withRetry(RETRIES, async () => {
       const metaKey = keys.repoHomeMeta(repo);
       const runsKey = keys.repoCiRuns(repo);
@@ -2845,9 +2873,9 @@ export class Catalog {
       )
         return;
       const existing = runs?.value ?? [];
-      const at = existing.findIndex((entry) => entry.waiting === group);
+      const at = existing.findIndex(held);
       // A run ore-ci already had (recorded by another start of the same
-      // commit) is not listed twice: the waiting entry just goes.
+      // commit) is not listed twice: the held entry just goes.
       const duplicate =
         run.id !== null && existing.some((entry) => entry.id === run.id);
       const next = duplicate
@@ -4165,51 +4193,295 @@ export class Catalog {
     );
   }
 
-  // Sets a repository's schedules (`schedule` null or with no crons
-  // removes it). Adding past the limit, or past what the one value holds,
-  // is refused (HttpError "unprocessable"); startRun records it in the
-  // repository's run history.
-  // The runs `owner`'s repositories started that may still be going,
-  // without those past CI_ACTIVE_TTL_MS.
-  async getCiActive(owner: string, now: number): Promise<CiActiveEntry[]> {
-    const current = parse<CiActiveEntry[]>(
-      await this.#db.get(keys.userCiActive(owner)),
-    );
-    return (current?.value ?? []).filter(
-      (entry) => entry.at > now - CI_ACTIVE_TTL_MS,
+  // ---- CI pool and queue ----------------------------------------------------
+  //
+  // One value per user (CiPool) holds both the runs charged to them in
+  // ore-ci and their queue, so a place is taken, and a queued run
+  // claimed, under its version: two starts at once cannot both take the
+  // last place, nor two drains start the same queued run. See
+  // src/ci/active.ts and src/ci/queue.ts.
+
+  // The runs charged to `login` that may still be going, without those
+  // past CI_ACTIVE_TTL_MS and the starts past CI_START_CLAIM_MS.
+  async getCiActive(login: string, now: number): Promise<CiActiveEntry[]> {
+    return [...(await this.getCiPool(login, now)).active];
+  }
+
+  // `login`'s share of the pool as it stands at `now` (livePool).
+  async getCiPool(login: string, now: number): Promise<CiPool> {
+    return livePool(
+      poolOf(await this.#db.get(keys.userCiActive(login))),
+      now,
+      new Set(),
     );
   }
 
-  // Adds `added` to the owner's list and takes out the runs in `done`
-  // (finished) and those past CI_ACTIVE_TTL_MS.
+  // Adds `added` to the user's runs in ore-ci and takes out the runs in
+  // `done` (finished), with those past CI_ACTIVE_TTL_MS.
   async updateCiActive(
-    owner: string,
+    login: string,
     now: number,
     change: {
       readonly added?: CiActiveEntry;
       readonly done?: readonly string[];
     },
   ): Promise<void> {
-    await withRetry(RETRIES, async () => {
-      const key = keys.userCiActive(owner);
-      const current = parse<CiActiveEntry[]>(await this.#db.get(key));
-      const done = new Set(change.done ?? []);
-      const kept = (current?.value ?? []).filter(
-        (entry) =>
-          entry.at > now - CI_ACTIVE_TTL_MS &&
-          !done.has(entry.id) &&
-          entry.id !== change.added?.id,
+    await this.#changePool(login, now, change.done ?? [], (pool) => ({
+      pool:
+        change.added === undefined
+          ? pool
+          : {
+              ...pool,
+              active: [
+                ...pool.active.filter((entry) => entry.id !== change.added?.id),
+                change.added,
+              ],
+            },
+      result: undefined,
+    }));
+  }
+
+  // Asks for a place in ore-ci for a run about to start. Answers "slot"
+  // when it has one (held as CI_SLOT_PREFIX + `token` until
+  // settleCiStart), which it does only while nothing waits in the queue,
+  // so a run never passes one queued before it. Otherwise the run is
+  // queued, `entry` with `start` under its own key ("queued", with the
+  // id of the queued run, which is an earlier one when `entry.dedupe`
+  // matches), or refused once MAX_QUEUED_CI_RUNS_PER_USER wait ("full").
+  // `done` are runs found finished, taken out first.
+  async admitCiRun(
+    login: string,
+    now: number,
+    done: readonly string[],
+    token: string,
+    entry: CiQueuedEntry,
+    start: CiQueuedStart,
+  ): Promise<CiAdmission> {
+    return this.#changePool<CiAdmission>(login, now, done, (pool) => {
+      const waiting = pool.queued.filter(
+        (other) => other.claimed === undefined,
       );
-      const next = change.added === undefined ? kept : [...kept, change.added];
-      // A bound on the value, whatever the races: the oldest go first.
-      await this.#db.put(
-        key,
-        JSON.stringify(next.slice(-4 * MAX_ACTIVE_CI_RUNS_PER_OWNER)),
-        writeOptions(current),
-      );
+      if (
+        waiting.length === 0 &&
+        heldPlaces(pool) < MAX_ACTIVE_CI_RUNS_PER_OWNER
+      )
+        return {
+          pool: {
+            ...pool,
+            active: [...pool.active, { id: CI_SLOT_PREFIX + token, at: now }],
+          },
+          result: { kind: "slot" as const },
+        };
+      const same =
+        entry.dedupe === undefined
+          ? undefined
+          : waiting.find((other) => other.dedupe === entry.dedupe);
+      if (same !== undefined)
+        return { pool, result: { kind: "queued" as const, id: same.id } };
+      if (pool.queued.length >= MAX_QUEUED_CI_RUNS_PER_USER)
+        return { pool, result: { kind: "full" as const } };
+      return {
+        pool: { ...pool, queued: [...pool.queued, entry] },
+        writes: [
+          {
+            key: keys.userCiQueued(login, entry.id),
+            value: JSON.stringify(start),
+          },
+        ],
+        result: { kind: "queued" as const, id: entry.id },
+      };
     });
   }
 
+  // Takes the oldest queued run that no start holds, while the user has
+  // a place free: it is marked claimed, holding that place, and answered
+  // with its start (null when that key is lost: the caller records it as
+  // not started and settles it). Null when nothing can start now.
+  async claimCiQueued(
+    login: string,
+    now: number,
+    done: readonly string[],
+  ): Promise<{
+    readonly entry: CiQueuedEntry;
+    readonly start: CiQueuedStart | null;
+  } | null> {
+    return this.#changePool(login, now, done, async (pool) => {
+      const head = pool.queued.find((other) => other.claimed === undefined);
+      if (
+        head === undefined ||
+        head.pending === true ||
+        heldPlaces(pool) >= MAX_ACTIVE_CI_RUNS_PER_OWNER
+      )
+        return { pool, result: null };
+      const start =
+        parse<CiQueuedStart>(
+          await this.#db.get(keys.userCiQueued(login, head.id)),
+        )?.value ?? null;
+      const entry = { ...head, claimed: now };
+      return {
+        pool: {
+          ...pool,
+          queued: pool.queued.map((other) =>
+            other.id === head.id ? entry : other,
+          ),
+        },
+        result: { entry, start },
+      };
+    });
+  }
+
+  // Lets drains take queued run `id`, now in its repository's run history.
+  async readyCiQueued(login: string, now: number, id: string): Promise<void> {
+    await this.#changePool(login, now, [], (pool) => ({
+      pool: {
+        ...pool,
+        queued: pool.queued.map((entry) => {
+          if (entry.id !== id || entry.pending !== true) return entry;
+          const { pending: _pending, ...rest } = entry;
+          return rest;
+        }),
+      },
+      result: undefined,
+    }));
+  }
+
+  // Ends a start: the place held by `token` (a slot, or a claimed queued
+  // run, which leaves the queue with its start) goes, and `run`, when
+  // ore-ci created one, is counted in its stead.
+  async settleCiStart(
+    login: string,
+    now: number,
+    token: string,
+    run?: string,
+  ): Promise<void> {
+    await this.#changePool(login, now, [], (pool) => {
+      const queued = pool.queued.some((other) => other.id === token);
+      const active = pool.active.filter(
+        (entry) => entry.id !== CI_SLOT_PREFIX + token && entry.id !== run,
+      );
+      return {
+        pool: {
+          active:
+            run === undefined ? active : [...active, { id: run, at: now }],
+          queued: pool.queued.filter((other) => other.id !== token),
+        },
+        writes: queued
+          ? [{ key: keys.userCiQueued(login, token), delete: true as const }]
+          : [],
+        result: undefined,
+      };
+    });
+  }
+
+  // Takes a queued run out of the queue: "starting" while a drain holds
+  // it (it is cancelled in ore-ci once started), "absent" when it is no
+  // longer queued.
+  async cancelCiQueued(
+    login: string,
+    now: number,
+    id: string,
+  ): Promise<"cancelled" | "starting" | "absent"> {
+    return this.#changePool(login, now, [], (pool) => {
+      const entry = pool.queued.find((other) => other.id === id);
+      if (entry === undefined) return { pool, result: "absent" as const };
+      if (entry.claimed !== undefined)
+        return { pool, result: "starting" as const };
+      return {
+        pool: {
+          ...pool,
+          queued: pool.queued.filter((other) => other.id !== id),
+        },
+        writes: [{ key: keys.userCiQueued(login, id), delete: true as const }],
+        result: "cancelled" as const,
+      };
+    });
+  }
+
+  // Reads the user's pool as it stands at `now`, without `done`, and
+  // applies `change`; written (with its extra writes, in the same slot)
+  // only when it differs from what is stored.
+  async #changePool<T>(
+    login: string,
+    now: number,
+    done: readonly string[],
+    change: (pool: CiPool) => PoolChange<T> | Promise<PoolChange<T>>,
+  ): Promise<T> {
+    return withRetry(RETRIES, async () => {
+      const key = keys.userCiActive(login);
+      const raw = await this.#db.get(key);
+      const stored = poolOf(raw);
+      const {
+        pool,
+        writes = [],
+        result,
+      } = await change(livePool(stored, now, new Set(done)));
+      // A bound on the value, whatever the races: the oldest go first.
+      const next: CiPool = {
+        active: pool.active.slice(-MAX_CI_POOL_ENTRIES),
+        queued: pool.queued,
+      };
+      const value = JSON.stringify(next);
+      if (writes.length === 0 && value === JSON.stringify(stored))
+        return result;
+      await this.#db.commit(
+        [{ key, version: raw?.version ?? null }],
+        [{ key, value }, ...writes],
+      );
+      return result;
+    });
+  }
+
+  // Notes that `login`'s CI queue may hold runs, for the minute's sweep:
+  // written before every start asks for a place. Always a write, so a
+  // sweep that read the mark before cannot remove it (unmarkCiQueue).
+  async markCiQueue(login: string, now: number): Promise<void> {
+    await this.#db.put(keys.ciQueueMark(login), JSON.stringify({ at: now }));
+  }
+
+  // The users whose CI queues may hold runs, with when and at what
+  // version each mark was last written.
+  async listCiQueueMarks(): Promise<
+    { login: string; at: number; version: number }[]
+  > {
+    const prefix = keys.ciQueueMarkPrefix();
+    const marks: { login: string; at: number; version: number }[] = [];
+    let after: string | undefined;
+    for (;;) {
+      const page = await this.#db.list(prefix, {
+        ...(after === undefined ? {} : { after }),
+      });
+      for (const item of page.items)
+        marks.push({
+          login: item.key.slice(prefix.length),
+          at:
+            item.value === null
+              ? 0
+              : (JSON.parse(item.value) as { at: number }).at,
+          version: item.version,
+        });
+      if (page.next === null) return marks;
+      after = page.next;
+    }
+  }
+
+  // Removes a mark the sweep found an empty queue under, unless it was
+  // written again since (a run queued meanwhile). Answers whether it went.
+  async unmarkCiQueue(login: string, version: number): Promise<boolean> {
+    try {
+      await this.#db.delete(keys.ciQueueMark(login), { ifMatch: version });
+      return true;
+    } catch (error) {
+      if (error instanceof StrataConflict) return false;
+      throw error;
+    }
+  }
+
+  // ---- CI schedules (continued) ----------------------------------------------
+
+  // Sets a repository's schedules (`schedule` null or with no crons
+  // removes it). Adding past the limit, or past what the one value holds,
+  // is refused (HttpError "unprocessable"); startRun records it in the
+  // repository's run history.
   async indexCiSchedule(
     repo: RepoRef,
     schedule: { readonly crons: readonly string[]; readonly by: string } | null,
@@ -6916,6 +7188,71 @@ function refuseDuplicate(
       "conflict",
       `pull request #${duplicate.number} already proposes ${head} into ${base}`,
     );
+}
+
+// The most entries a user's runs in ore-ci keep, whatever the races.
+const MAX_CI_POOL_ENTRIES = 4 * MAX_ACTIVE_CI_RUNS_PER_OWNER + 4;
+
+type CiAdmission =
+  | { readonly kind: "slot" }
+  | { readonly kind: "queued"; readonly id: string }
+  | { readonly kind: "full" };
+
+interface PoolChange<T> {
+  readonly pool: CiPool;
+  readonly writes?: readonly CommitWrite[];
+  readonly result: T;
+}
+
+// A user's pool as stored: a list from before the queue (one owner's
+// CiActiveEntry[]) reads as its runs in ore-ci.
+function poolOf(raw: Versioned<string> | null): CiPool {
+  const value = parse<CiPool | CiActiveEntry[]>(raw)?.value;
+  if (value === undefined) return { active: [], queued: [] };
+  if (Array.isArray(value)) return { active: value, queued: [] };
+  return value;
+}
+
+// The pool as it stands at `now`: without the runs in `done`, those past
+// CI_ACTIVE_TTL_MS and the slots past CI_START_CLAIM_MS. A claim past it
+// is lifted, so that the queued run is started again, and so is a queued
+// run's wait for its record (its Worker stopped before readying it).
+function livePool(pool: CiPool, now: number, done: Set<string>): CiPool {
+  return {
+    active: pool.active.filter(
+      (entry) =>
+        !done.has(entry.id) &&
+        entry.at >
+          now -
+            (entry.id.startsWith(CI_SLOT_PREFIX)
+              ? CI_START_CLAIM_MS
+              : CI_ACTIVE_TTL_MS),
+    ),
+    queued: pool.queued.map((entry) => {
+      let live = entry;
+      if (
+        live.claimed !== undefined &&
+        live.claimed <= now - CI_START_CLAIM_MS
+      ) {
+        const { claimed: _claimed, ...rest } = live;
+        live = rest;
+      }
+      if (live.pending === true && live.at <= now - CI_START_CLAIM_MS) {
+        const { pending: _pending, ...rest } = live;
+        live = rest;
+      }
+      return live;
+    }),
+  };
+}
+
+// The places a live pool holds: its runs in ore-ci, the slots of starts
+// under way, and the queued runs a drain is starting.
+export function heldPlaces(pool: CiPool): number {
+  return (
+    pool.active.length +
+    pool.queued.filter((entry) => entry.claimed !== undefined).length
+  );
 }
 
 function trimRuns(records: readonly CiRunRecord[]): CiRunRecord[] {
