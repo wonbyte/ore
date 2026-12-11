@@ -413,6 +413,9 @@ repositories they watch) or `off`. The queue consumer emails an entry
 once its inbox write has taken it as new, so a retried message, whose
 entries are already there, sends nothing again; a failed send is logged
 (`email.send_failed`) and not retried, since the inbox holds it anyway.
+Mentions and review requests from one user are emailed to another at most
+20 times an hour (anyone can mention anyone in a public repository); past
+that they reach the inbox only.
 An issue comment's text is quoted, up to 4,000 characters; each email
 carries `In-Reply-To` and `References` for its thread, so mail clients
 group a thread's emails. Email Service allows the account 200 emails a

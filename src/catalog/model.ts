@@ -1573,6 +1573,13 @@ export interface EmailSettings {
     readonly count: number;
     readonly lastAt: string;
   };
+  // Mention and review-request emails sent in `hour` (UTC,
+  // YYYY-MM-DDTHH), per actor's login, so that one user cannot make ore
+  // email another without end (src/events/notify.ts).
+  readonly prompted?: {
+    readonly hour: string;
+    readonly by: readonly (readonly [login: string, sent: number])[];
+  };
 }
 
 // One entry of a user's session index: enough to prune without reading

@@ -19,7 +19,9 @@
 //   to it is emailed to the user's verified address, as their settings
 //   ask ("participating" skips what only watching brought). A retried
 //   message finds its entries already there and sends nothing again; a
-//   failed send is logged and not retried.
+//   failed send is logged and not retried. Mentions and review requests
+//   are emailed at most MAX_PROMPTED_MAILS_PER_HOUR an hour from one
+//   actor to one user.
 
 import type { Catalog } from "../catalog/catalog";
 import {
@@ -124,6 +126,17 @@ export interface MailSetup {
 
 // Emails sent at once.
 const MAIL_SENDERS = 4;
+
+// Mention and review-request emails one actor's events send one user in
+// an hour; past it the entries still reach the inbox, unemailed. Anyone
+// can mention anyone in a public repository, and each comment would
+// otherwise be one more email. A person working with someone stays far
+// below it.
+export const MAX_PROMPTED_MAILS_PER_HOUR = 20;
+// Actors counted per user and hour, so the count stays a small part of
+// the settings value; a new actor past it sends no such email that hour.
+const MAX_PROMPTING_ACTORS = 100;
+const PROMPTED: ReadonlySet<string> = new Set(["mention", "review_requested"]);
 
 interface Source {
   readonly entry: NotificationEntry;
@@ -432,6 +445,40 @@ export function fresh(
   return out;
 }
 
+// The sources to email: all but the mentions and review requests past
+// their actor's MAX_PROMPTED_MAILS_PER_HOUR for this user, those within
+// it counted in the user's settings.
+async function withinPromptedLimit(
+  catalog: Catalog,
+  login: string,
+  sources: readonly Source[],
+): Promise<Set<Source>> {
+  const allowed = new Set(
+    sources.filter((source) => !PROMPTED.has(source.entry.reason)),
+  );
+  if (allowed.size === sources.length) return allowed;
+  const hour = new Date().toISOString().slice(0, 13);
+  let counted = new Set<Source>();
+  await catalog.updateEmailSettings(login, (current) => {
+    counted = new Set();
+    const sent = new Map(
+      current.prompted?.hour === hour ? current.prompted.by : [],
+    );
+    for (const source of sources) {
+      if (!PROMPTED.has(source.entry.reason)) continue;
+      const { by } = source.entry;
+      const count = sent.get(by);
+      if (count === undefined && sent.size >= MAX_PROMPTING_ACTORS) continue;
+      if ((count ?? 0) >= MAX_PROMPTED_MAILS_PER_HOUR) continue;
+      sent.set(by, (count ?? 0) + 1);
+      counted.add(source);
+    }
+    return { ...current, prompted: { hour, by: [...sent] } };
+  });
+  for (const source of counted) allowed.add(source);
+  return allowed;
+}
+
 // Emails the new entries to those who asked for them. Never throws: a
 // failure is logged, and the inboxes already hold everything.
 async function sendMail(
@@ -451,9 +498,13 @@ async function sendMail(
         if (settings.address === null || settings.notify === "off") return;
         // A suspended account gets no mail: it would carry private text.
         if (user === null || user.suspended !== undefined) return;
-        for (const source of sources)
-          if (settings.notify === "all" || source.entry.reason !== "watching")
-            jobs.push({ to: settings.address, source });
+        const wanted = sources.filter(
+          (source) =>
+            settings.notify === "all" || source.entry.reason !== "watching",
+        );
+        const allowed = await withinPromptedLimit(catalog, login, wanted);
+        for (const source of wanted)
+          if (allowed.has(source)) jobs.push({ to: settings.address, source });
       } catch (error) {
         log("error", "email.settings_failed", {
           login,
