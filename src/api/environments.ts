@@ -21,9 +21,12 @@ import { CI_ENVIRONMENT_NAME } from "../ci/contract";
 import {
   environmentRules,
   logReview,
+  recordStarted,
   review,
+  reviewerGrant,
   type Review,
 } from "../ci/environments";
+import { standingProblem } from "../auth/principal";
 import { seal } from "../ci/sealed";
 import { environmentContext } from "../ci/secrets";
 import { startRun, type RunOutcome } from "../ci/trigger";
@@ -285,6 +288,34 @@ export const approveDeployment: ApiHandler = (context) => decide(context, true);
 // went, or whose reviewers left).
 export const rejectDeployment: ApiHandler = (context) => decide(context, false);
 
+// A held run that will not start: its deployments and its entry in the
+// run list say why.
+async function notStarted(
+  context: ApiContext,
+  repo: RepoRecord,
+  deployment: DeploymentRecord,
+  error: string,
+): Promise<void> {
+  await recordStarted(
+    context.catalog,
+    repo,
+    deployment.group,
+    deployment.request.environments,
+    deployment,
+    deployment.request,
+    { error },
+  );
+  await context.catalog.replaceWaitingCiRun(repo, deployment.group, {
+    id: null,
+    at: deployment.at,
+    by: deployment.by,
+    ref: deployment.ref,
+    sha: deployment.sha,
+    trigger: deployment.request.trigger,
+    error,
+  });
+}
+
 async function decide(
   context: ApiContext,
   approve: boolean,
@@ -303,6 +334,22 @@ async function decide(
   // nothing, even where reading is public.
   if (await context.catalog.twoFactorBlocks(repo.owner, principal.user))
     throw new HttpError("forbidden", TWO_FACTOR_REFUSAL);
+  // An approval releases the environment's secrets to the run: only from
+  // a reviewer the repository still grants access to, a reader at least.
+  // Reading a public repository is anyone's, so that is not asked of it
+  // (reviewerGrant); a reviewer whose role was removed approves nothing.
+  // Rejecting stops a run, which any reviewer may.
+  if (
+    approve &&
+    !roleAtLeast(
+      await context.catalog.resolveRole(reviewerGrant(repo), principal.user),
+      "read",
+    )
+  )
+    throw new HttpError(
+      "forbidden",
+      "approving a deployment needs a role on the repository; reading a public one is not enough",
+    );
   const reviewer = principal.user.login;
   const outcome: Review = await review(
     context.catalog,
@@ -337,6 +384,31 @@ async function decide(
   if (outcome.kind === "approved")
     return json({ deployment: outcome.deployment });
   const { request } = deployment;
+  // The run starts as whoever started it, with what they could set then:
+  // only while they still exist, are not suspended, have revoked no
+  // tokens since and can still write; as an admin only while they still
+  // are one. Otherwise it never starts.
+  const starter = await standingProblem(
+    context.catalog,
+    repo,
+    deployment.by,
+    deployment.at,
+    "write",
+    { who: "whoever started the run" },
+  );
+  if (starter !== null) {
+    await notStarted(context, repo, deployment, starter);
+    return json({ deployment: outcome.deployment, reason: starter }, 409);
+  }
+  const byAdmin =
+    request.byAdmin === true &&
+    roleAtLeast(
+      await context.catalog.resolveRole(
+        repo,
+        await context.catalog.getUser(deployment.by),
+      ),
+      "admin",
+    );
   const run: RunOutcome = await startRun(
     context.env,
     context.catalog,
@@ -349,11 +421,17 @@ async function decide(
       trigger: request.trigger,
       ...(request.inputs !== undefined ? { inputs: request.inputs } : {}),
       ...(request.key !== undefined ? { key: request.key } : {}),
-      ...(request.byAdmin === true ? { byAdmin: true } : {}),
+      ...(byAdmin ? { byAdmin: true } : {}),
       approved: deployment.group,
     },
     false,
   );
+  // Inputs set by hand that only an admin may set, from one who is no
+  // longer an admin.
+  if (run.kind === "bad_inputs") {
+    await notStarted(context, repo, deployment, run.error);
+    return json({ deployment: outcome.deployment, reason: run.error }, 409);
+  }
   return json({
     deployment: outcome.deployment,
     ...("record" in run ? { run: run.record } : {}),

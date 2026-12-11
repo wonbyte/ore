@@ -2031,7 +2031,14 @@ ten per repository:
   environment approves it; it then starts as the person who started it,
   with the same inputs, in the waiting entry's place. One rejection
   rejects the whole run. With **preventSelfReview**, whoever started the
-  run may not approve it.
+  run may not approve it. A reviewer approves only while the repository
+  grants them a role (reader at least; reading a public repository is
+  not enough), and an approval counts only while its reviewer keeps that
+  role, is not suspended or held back by two-factor, and has revoked no
+  tokens since. The run starts only while whoever started it still can
+  write (and has not been suspended or revoked their tokens since), and
+  with an admin's say over its inputs only while they are still an
+  admin; otherwise it is not started, and its entries say why.
 - **secrets**: values its steps receive in place of repository secrets of
   the same name (up to 20, sealed like repository secrets, under a key
   bound to the environment). A repository secret goes only to runs for
