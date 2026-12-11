@@ -35,9 +35,12 @@ import {
   type OrgRecord,
   type OrgRole,
   type RepoRecord,
+  type SecretHold,
   type UserRecord,
   type Visibility,
 } from "../catalog/model";
+import { secretsAllowedFor } from "../ci/secrets";
+import { listRefs, upstreamToken } from "../git/upstream";
 import { archivedError, HttpError, isHttpError, unauthorized } from "../errors";
 import type { BranchRule, BranchRules, Role, TagRule } from "../git/policy";
 import { MAX_QUEUE_BATCH, roleAtLeast } from "../git/policy";
@@ -2225,6 +2228,10 @@ export const setBranchRules: ApiHandler = async (context) => {
   const value: BranchRules =
     tagRules.length > 0 ? { rules, tagRules } : { rules };
   const shown = body.shown;
+  const before = await context.catalog.getBranchRules(access.repo);
+  // Before the rules take effect, and again after for a push that raced
+  // them (once they hold, only admins push there).
+  await holdInheritedRefs(context, access.repo, before, value);
   await context.catalog.setBranchRules(
     access.repo,
     value,
@@ -2232,8 +2239,71 @@ export const setBranchRules: ApiHandler = async (context) => {
       ? undefined
       : (current) => rulesDigest(current) === shown,
   );
+  await holdInheritedRefs(context, access.repo, before, value);
   return json(value);
 };
+
+// Rules that newly restrict existing branches or tags to admins make
+// their runs receive secrets (secretsAllowedFor), but the commits already
+// there may be any writer's: each is held back from secrets (SecretHold)
+// until an admin puts another commit there. Not one whose last recorded
+// push was by someone who is an admin now: they vouched for it.
+async function holdInheritedRefs(
+  context: ApiContext,
+  repo: RepoRecord,
+  before: BranchRules,
+  after: BranchRules,
+): Promise<void> {
+  const adminPatterns = (rules: BranchRules) =>
+    new Set(
+      [
+        ...rules.rules.map((rule) => [rule, "heads"] as const),
+        ...(rules.tagRules ?? []).map((rule) => [rule, "tags"] as const),
+      ]
+        .filter(([rule]) => rule.requiredRole === "admin")
+        .map(([rule, kind]) => `${kind}:${rule.pattern}`),
+    );
+  const had = adminPatterns(before);
+  if ([...adminPatterns(after)].every((pattern) => had.has(pattern))) return;
+  const token = await upstreamToken(repo, "read", context);
+  const refs = await listRefs(
+    repo,
+    token,
+    ["refs/heads/", "refs/tags/"],
+    context,
+  );
+  const covered = refs.filter(
+    (ref) =>
+      secretsAllowedFor(after, ref.name) &&
+      !secretsAllowedFor(before, ref.name),
+  );
+  if (covered.length === 0) return;
+  const pushes = await context.catalog.listPushes(repo);
+  const admins = new Map<string, boolean>();
+  const isAdmin = async (login: string): Promise<boolean> => {
+    const known = admins.get(login);
+    if (known !== undefined) return known;
+    const user = await context.catalog.getUser(login);
+    const admin =
+      user !== null &&
+      user.suspended === undefined &&
+      roleAtLeast(await context.catalog.resolveRole(repo, user), "admin");
+    admins.set(login, admin);
+    return admin;
+  };
+  const holds: SecretHold[] = [];
+  for (const ref of covered) {
+    const last = pushes.find((push) => push.ref === ref.name);
+    if (
+      last !== undefined &&
+      last.after === ref.oid &&
+      (await isAdmin(last.by))
+    )
+      continue;
+    holds.push({ ref: ref.name, sha: ref.peeled ?? ref.oid });
+  }
+  await context.catalog.addSecretHolds(repo, holds);
+}
 
 export const listCollaborators: ApiHandler = async (context) => {
   const access = await loadRepo(context, "admin");

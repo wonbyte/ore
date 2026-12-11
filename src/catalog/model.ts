@@ -30,6 +30,7 @@
 //   {ore:repo:<owner>/<name>}:<generation>:collaborators  Collaborators (login -> role)
 //   {ore:repo:<owner>/<name>}:<generation>:teams          RepoTeams (its owner's team ids -> role)
 //   {ore:repo:<owner>/<name>}:<generation>:pushes         PushRecord[] (newest first, bounded)
+//   {ore:repo:<owner>/<name>}:<generation>:secret-holds   SecretHold[] (bounded)
 //   {ore:repo:<owner>/<name>}:<generation>:ci-runs        CiRunRecord[] (newest first, bounded)
 //   {ore:repo:<owner>/<name>}:<generation>:ci-secrets     CiSecretIndex (name -> metadata)
 //   {ore:repo:<owner>/<name>}:<generation>:ci-secret:<n>  Sealed (AES-GCM, src/ci/sealed.ts)
@@ -404,6 +405,21 @@ export function teamSlug(name: string): string {
     .slice(0, 40)
     .replace(/-+$/, "");
 }
+
+// A commit that was on a branch or tag before a rule restricted that ref
+// to admins: whoever could push then (any writer) may have put it there,
+// so runs of it at that ref get no repository secrets (src/ci/secrets.ts)
+// until an admin puts another commit there.
+export interface SecretHold {
+  readonly ref: string;
+  readonly sha: string;
+}
+
+// Secret holds a repository keeps: room for every branch and tag of far
+// more than a usual repository when a rule over all of them turns
+// admin-only. A rule that would hold more is refused (delete or re-push
+// some refs first), so nothing held is ever forgotten.
+export const MAX_SECRET_HOLDS = 2000;
 
 export interface PushRecord {
   readonly at: string;
@@ -2193,6 +2209,8 @@ export const keys = {
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:collaborators`,
   repoPushes: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:pushes`,
+  repoSecretHolds: (repo: RepoRef) =>
+    `{ore:repo:${repoHome(repo)}}:${repo.generation}:secret-holds`,
   repoCiRuns: (repo: RepoRef) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:ci-runs`,
   repoCiSecrets: (repo: RepoRef) =>

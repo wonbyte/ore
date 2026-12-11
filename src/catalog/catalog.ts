@@ -35,6 +35,7 @@ import {
   MAX_CI_RUN_HISTORY_BYTES,
   MAX_CI_RUN_RECORDS,
   MAX_PULL_PUSHERS,
+  MAX_SECRET_HOLDS,
   MAX_PUSH_HISTORY_BYTES,
   MAX_PUSH_RECORDS,
   MAX_REPOS_PER_OWNER,
@@ -101,6 +102,7 @@ import {
   type LabelRecord,
   MAX_COMMENTS_PER_ISSUE,
   type PushRecord,
+  type SecretHold,
   type RepoRecord,
   type RepoRef,
   type IssueTransfer,
@@ -2125,6 +2127,7 @@ export class Catalog {
       this.#db.delete(keys.repoCollaborators(repo)),
       this.#db.delete(keys.repoTeams(repo)),
       this.#db.delete(keys.repoPushes(repo)),
+      this.#db.delete(keys.repoSecretHolds(repo)),
       this.#deleteForks(repo),
       this.#deleteStars(repo),
       this.#db.delete(keys.repoWatchers(repo)),
@@ -2147,6 +2150,44 @@ export class Catalog {
         rules: [],
       }
     );
+  }
+
+  // Commits held back from repository secrets (SecretHold).
+  async getSecretHolds(repo: RepoRef): Promise<SecretHold[]> {
+    return (
+      parse<SecretHold[]>(await this.#db.get(keys.repoSecretHolds(repo)))
+        ?.value ?? []
+    );
+  }
+
+  // Adds holds, keeping those already there; refused (422) past
+  // MAX_SECRET_HOLDS.
+  async addSecretHolds(
+    repo: RepoRef,
+    holds: readonly SecretHold[],
+  ): Promise<void> {
+    if (holds.length === 0) return;
+    await withRetry(RETRIES, async () => {
+      const key = keys.repoSecretHolds(repo);
+      const current = parse<SecretHold[]>(await this.#db.get(key));
+      const seen = new Set(
+        (current?.value ?? []).map((hold) => `${hold.ref}\n${hold.sha}`),
+      );
+      const added = holds.filter((hold) => {
+        const id = `${hold.ref}\n${hold.sha}`;
+        if (seen.has(id)) return false;
+        seen.add(id);
+        return true;
+      });
+      if (added.length === 0) return;
+      const next = [...(current?.value ?? []), ...added];
+      if (next.length > MAX_SECRET_HOLDS)
+        throw new HttpError(
+          "unprocessable",
+          `the rules would hold back more than ${MAX_SECRET_HOLDS} commits that writers may have put on refs now restricted to admins; delete some of those refs, or have an admin push to them, first`,
+        );
+      await this.#db.put(key, JSON.stringify(next), writeOptions(current));
+    });
   }
 
   // Replaces the rules; with `expected`, only while it accepts the rules

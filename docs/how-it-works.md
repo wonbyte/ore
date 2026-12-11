@@ -1911,8 +1911,15 @@ reports"), and
    that a branch or tag rule restricts to admins (`requiredRole: "admin"`).
    A pipeline runs whatever code the commit holds, so anyone who can push
    to a ref could make a step reveal its secrets; on an admin-only ref,
-   those people are the admins who manage the secrets anyway. A run for
-   another ref whose steps name secrets is not started, and says why.
+   those people are the admins who manage the secrets anyway. A commit
+   already on a branch or tag when a rule first restricts it to admins
+   may be any writer's, so it is held back: its runs at that ref get no
+   secrets until an admin puts another commit there (not when the last
+   recorded push of it was by someone who is an admin when the rule is
+   saved). At most 2,000 commits are held; rules that would hold more are
+   refused until some of those refs are deleted or pushed by an admin. A
+   run for another ref whose steps name secrets is not started, and says
+   why.
    Secrets are sealed with AES-256-GCM at rest in the catalog and again in
    the run's parameters, and opened by ore-ci only when the steps run; the
    values ore-ci reports in step logs are redacted.

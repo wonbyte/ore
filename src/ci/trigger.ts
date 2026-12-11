@@ -294,6 +294,7 @@ export async function startRun(
       repo,
       runSteps,
       run.ref,
+      run.sha,
       verdict.environments,
     );
     if (!plan.ok) return refuse(plan.error);

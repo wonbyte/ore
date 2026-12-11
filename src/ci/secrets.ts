@@ -7,7 +7,9 @@
 // print or send away the secrets it receives. Secrets therefore go only to
 // runs for a branch or tag that a rule restricts to admins (requiredRole
 // "admin"): the people who can change that code are the people who can
-// read and change the secrets anyway. A run for any other ref that has a
+// read and change the secrets anyway. A commit that was already on the
+// ref when a rule first restricted it to admins is held back
+// (SecretHold): a writer may have put it there. A run for any other ref that has a
 // step naming a secret is not started, and says why. A deployment
 // environment that requires approval is the one other way: see
 // sealRunSecrets.
@@ -93,7 +95,14 @@ export async function sealRunSecrets(
   sha: string,
   environments: EnvironmentIndex = {},
 ): Promise<RunSecrets> {
-  const plan = await planRunSecrets(catalog, repo, steps, ref, environments);
+  const plan = await planRunSecrets(
+    catalog,
+    repo,
+    steps,
+    ref,
+    sha,
+    environments,
+  );
   if (!plan.ok) return plan;
   if (plan.wanted.length === 0) return { ok: true };
   return openAndSeal(catalog, master, repo, plan.wanted, ref, sha);
@@ -107,6 +116,7 @@ export async function planRunSecrets(
   repo: RepoRef,
   steps: readonly CiStepSpec[],
   ref: string,
+  sha: string,
   environments: EnvironmentIndex,
 ): Promise<
   | { readonly ok: true; readonly wanted: readonly Wanted[] }
@@ -130,6 +140,7 @@ export async function planRunSecrets(
       );
     }
   let rules: BranchRules | null = null;
+  let held: boolean | null = null;
   const refused: string[] = [];
   for (const entry of wanted.values()) {
     if (
@@ -139,7 +150,19 @@ export async function planRunSecrets(
     )
       continue;
     rules ??= await catalog.getBranchRules(repo);
-    if (!secretsAllowedFor(rules, ref)) refused.push(entry.name);
+    if (!secretsAllowedFor(rules, ref)) {
+      refused.push(entry.name);
+      continue;
+    }
+    // A commit a writer may have put there before the rule did.
+    held ??= (await catalog.getSecretHolds(repo)).some(
+      (hold) => hold.ref === ref && hold.sha === sha,
+    );
+    if (held)
+      return {
+        ok: false,
+        error: `steps use secrets, but ${sha.slice(0, 12)} was at ${ref} before a rule restricted it to admins, so a writer may have put it there: its runs receive secrets once an admin puts another commit there`,
+      };
   }
   if (refused.length > 0)
     return {

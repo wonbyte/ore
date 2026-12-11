@@ -262,6 +262,7 @@ describe("opening stored secrets for a run", () => {
         rules: [{ pattern: "main", requiredRole: "admin" as const }],
       }),
       readCiSecrets: async () => new Map([["DEPLOY_TOKEN", sealed]]),
+      getSecretHolds: async () => [],
     } as unknown as Catalog;
     const steps = [
       {
@@ -623,6 +624,77 @@ describe("secrets in runs", () => {
     expect(
       requests.map((request) => request.steps.map((step) => step.name)),
     ).toEqual([["test"], ["test", "deploy"]]);
+  });
+
+  it("holds back a commit a writer put on a ref before a rule restricted it to admins", async () => {
+    const owner = await createUser();
+    const writer = await createUser();
+    const name = await createRepo(owner);
+    await call(
+      "PUT",
+      `/api/repos/${owner.login}/${name}/collaborators/${writer.login}`,
+      { token: owner.token, body: { role: "write" } },
+    );
+    await call("PUT", secretsApi(owner.login, name, "DEPLOY_TOKEN"), {
+      token: owner.token,
+      body: { value: "v" },
+    });
+    // The writer makes a release tag while no rule covers it, and the
+    // owner pushes main.
+    const theirs = await commitWith(PIPELINE, "writer's release");
+    await push(
+      writer,
+      owner.login,
+      name,
+      [{ ref: "refs/tags/release/1", oldOid: ZERO, newOid: theirs.oid }],
+      theirs.objects,
+    );
+    const mine = await commitWith(PIPELINE, "owner's main");
+    await push(
+      owner,
+      owner.login,
+      name,
+      [{ ref: "refs/heads/main", oldOid: ZERO, newOid: mine.oid }],
+      mine.objects,
+    );
+    await deliver(owner.login, name);
+    await runsEventually(owner, owner.login, name, 2);
+    // Then both become admin-only.
+    expect(
+      (
+        await call("PUT", `/api/repos/${owner.login}/${name}/branch-rules`, {
+          token: owner.token,
+          body: {
+            rules: [{ pattern: "main", requiredRole: "admin" }],
+            tagRules: [{ pattern: "release/*", requiredRole: "admin" }],
+          },
+        })
+      ).status,
+    ).toBe(200);
+    // The writer's tag gets no secrets.
+    const held = await call(
+      "POST",
+      `/api/repos/${owner.login}/${name}/ci/runs`,
+      { token: writer.token, body: { ref: "release/1" } },
+    );
+    expect(held.status).toBe(422);
+    expect(((await held.json()) as { reason: string }).reason).toMatch(
+      /before a rule restricted it to admins/,
+    );
+    expect(
+      (await started(theirs.oid)).filter((request) =>
+        request.steps.some((step) => step.name === "deploy"),
+      ),
+    ).toEqual([]);
+    // The owner's main, pushed by an admin, does.
+    const deployed = await call(
+      "POST",
+      `/api/repos/${owner.login}/${name}/ci/runs`,
+      { token: owner.token, body: { ref: "main" } },
+    );
+    expect(deployed.status).toBe(202);
+    const requests = await started(mine.oid);
+    expect(requests[requests.length - 1]?.secrets).toBeDefined();
   });
 
   it("answers 422 when no step runs on the requested ref", async () => {
