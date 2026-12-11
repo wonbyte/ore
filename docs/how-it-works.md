@@ -87,8 +87,8 @@ flowchart LR
    report, which it writes only when asked (git always asks). A ref the
    report still leaves out is treated as possibly applied: it is
    verified, scanned and reverted like an accepted one.
-4. The commands are validated (ref names per `git check-ref-format`, 40 hex
-   ids) and checked against the repository's branch rules: writers need
+4. The commands are validated (ref names per `git check-ref-format` and
+   valid UTF-8, 40 hex ids) and checked against the repository's branch rules: writers need
    write access, protected patterns may demand admin, deletes are refused
    unless a rule allows them, the default branch can never be deleted, and
    only `refs/heads`, `refs/tags` and `refs/notes` may be written.

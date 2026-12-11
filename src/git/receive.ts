@@ -116,6 +116,26 @@ function pktText(pkt: Pkt & { kind: "data" }): string {
   return text.endsWith("\n") ? text.slice(0, -1) : text;
 }
 
+// Command-list lines are decoded strictly. Storage applies the ref name
+// as the client's bytes, while policy, reverts and rewritten command
+// sections use the decoded string re-encoded as UTF-8; a lossy decode
+// would turn bytes that are not UTF-8 into U+FFFD, and a revert would then
+// name a different ref than the one storage updated.
+const strictDecoder = new TextDecoder("utf-8", {
+  fatal: true,
+  ignoreBOM: true,
+});
+
+function commandLineText(pkt: Pkt & { kind: "data" }): string {
+  let text: string;
+  try {
+    text = strictDecoder.decode(pkt.payload);
+  } catch {
+    throw new HttpError("bad_request", "push command line is not valid UTF-8");
+  }
+  return text.endsWith("\n") ? text.slice(0, -1) : text;
+}
+
 // Reads the head of a receive-pack request body. The reader is left
 // positioned at the packfile; the caller normally cancels it.
 export async function parseReceivePackBody(
@@ -140,7 +160,7 @@ export async function parseReceivePackBody(
         "bad_request",
         `unexpected ${pkt.kind} packet in the command list`,
       );
-    const line = pktText(pkt);
+    const line = commandLineText(pkt);
 
     // A client with a shallow clone announces its shallow boundaries before
     // the commands. They matter to the server's connectivity check, not to
