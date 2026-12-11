@@ -16,6 +16,7 @@ import {
   Admissions,
   perSourceLimit,
   sourceOf,
+  sourceTag,
   gatewayName,
   gatewayPool,
   handleConnect,
@@ -305,6 +306,20 @@ describe("the gateway pool", () => {
     expect(room.idle(ADMIT_TTL_MS * 3)).toBe(true);
     room.closed();
     expect(room.open).toBe(0);
+  });
+
+  it("tags a connection's source without logging its address", async () => {
+    const day = "2026-12-11";
+    const a = await sourceTag("pepper", "203.0.113.5", day);
+    expect(a).toMatch(/^v4:[0-9a-f]{12}$/);
+    expect(a).not.toContain("203.0.113");
+    expect(await sourceTag("pepper", "203.0.113.5", day)).toBe(a);
+    expect(await sourceTag("pepper", "198.51.100.7", day)).not.toBe(a);
+    expect(await sourceTag("pepper", "203.0.113.5", "2026-12-12")).not.toBe(a);
+    expect(await sourceTag("pepper", "2001:db8:0::/48", day)).toMatch(
+      /^v6:[0-9a-f]{12}$/,
+    );
+    expect(await sourceTag("pepper", "", day)).toBe("none");
   });
 
   it("holds one client address to its share of a gateway", () => {

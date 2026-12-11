@@ -15,6 +15,7 @@
 // IDLE_MS. When every gateway is full the connection is closed.
 
 import { DurableObject } from "cloudflare:workers";
+import { hashPatSecret } from "../auth/pat";
 import { sshGatewayConfig } from "./gateway";
 
 // The port ore's SSH server listens on inside the container.
@@ -96,6 +97,25 @@ export function sourceOf(address: string | undefined): string {
   const v4 = /^([0-9.]+):\d+$/.exec(address);
   if (v4 !== null) return v4[1] as string;
   return address.includes(":") ? ipv6Prefix(address) : address;
+}
+
+// A pseudonymous tag for a connection's source, for the connection log:
+// "none" when the runtime gave no address, else its kind and the first 12
+// hex digits of an HMAC under PAT_PEPPER of the day and the source. The
+// same source gives the same tag all day and a new one the next, and the
+// address itself is never logged (.semguard/rules/no-logged-secrets.dl).
+// It shows whether the gateway sees clients' real addresses: behind a
+// proxy that hides them (Spectrum without Proxy Protocol), every
+// connection carries the same few tags.
+export async function sourceTag(
+  pepper: string,
+  source: string,
+  day: string,
+): Promise<string> {
+  if (source === "") return "none";
+  const kind = source.includes(":") ? "v6" : "v4";
+  const digest = await hashPatSecret(pepper, `ssh-source:${day}:${source}`);
+  return `${kind}:${digest.slice(0, 12)}`;
 }
 
 // How many leading 16-bit groups of an IPv6 address name its source: 3,
@@ -225,6 +245,16 @@ export async function handleConnect(socket: Socket, env: Env): Promise<void> {
       (info) => info?.remoteAddress,
       () => undefined,
     ),
+  );
+  console.log(
+    JSON.stringify({
+      msg: "ssh gateway: connection",
+      source: await sourceTag(
+        env.PAT_PEPPER,
+        source,
+        new Date().toISOString().slice(0, 10),
+      ),
+    }),
   );
   for (let index = 0; index < pool.instances; index++) {
     const stub = binding.getByName(gatewayName(index));

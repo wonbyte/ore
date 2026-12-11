@@ -2780,7 +2780,14 @@ back after 30 seconds. One client address holds at most a tenth of a
 gateway's connections (at least 2), counted before it authenticates; an
 IPv6 address counts as its /48, so a network with many /64s gets one
 share. With every gateway full the connection is closed and
-`ssh gateway: full` is logged.
+`ssh gateway: full` is logged. Each connection logs
+`ssh gateway: connection` with a tag for its source, never the address:
+`none` when the runtime gave none, else `v4:` or `v6:` and 12 hex digits
+of an HMAC under `PAT_PEPPER` of the day and the source (`sourceTag`).
+Different clients give different tags; if every connection shows the
+same few, the gateway is not seeing clients' real addresses (Spectrum
+without Proxy Protocol), and the per-address limit counts everyone as
+one client.
 
 Clone with `git clone ssh://git@<host>:<port>/<owner>/<name>.git`.
 `scripts/e2e.sh` runs `ore-ssh` beside `wrangler dev` and clones, pushes

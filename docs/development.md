@@ -106,6 +106,9 @@ node scripts/ui-compare.mjs <base dir> <head dir> --out=report  # two screenshot
 
 ### Security rules
 
+THREAT-MODEL.md lists who can attack ore, what they want, and the
+invariants that stop them, with the code that enforces each.
+
 The last step of `npm run check` is `npm run semguard`
 (`scripts/semguard.sh check`): [semguard](https://semguard.leostera.dev)
 checks the code against rules over its syntax and call graph, and a rule
