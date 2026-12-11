@@ -688,6 +688,7 @@ async function land(
       },
       undefined,
       pull.author,
+      false,
     );
   } catch (error) {
     if (isHttpError(error) && error.status === 409) return waiting;

@@ -21,6 +21,7 @@
 import { verifyCommit, withVerifications } from "./signatures";
 import { editMentions, mentionField, mentions } from "../mentions";
 import type { Principal } from "../auth/principal";
+import type { Catalog } from "../catalog/catalog";
 import { artifactsErrorCode, httpErrorForArtifacts } from "../artifacts/errors";
 import {
   MAX_BASE_MERGES,
@@ -578,7 +579,11 @@ async function decide(
       )
       .map((check) => [check.id, check.state]),
   );
-  const counted = await withoutLostAccess(context, repo, reviews);
+  const counted = await withoutPushers(
+    context.catalog,
+    pull,
+    await withoutLostAccess(context, repo, reviews),
+  );
   const sameAs = baseMergedFrom(pull, head);
   const state = reviewState(counted, head, requirements.dismissStale, sameAs);
   const codeOwners = requirements.codeOwners
@@ -695,6 +700,61 @@ async function withoutLostAccess(
   if (lost.size === 0) return reviews;
   return reviews.map((review) =>
     review.verdict === "approve" && lost.has(review.author)
+      ? { ...review, dismissed: true as const }
+      : review,
+  );
+}
+
+// The parties (an agent stands for its owner) of everyone who pushed
+// commits to the pull request's head while it was open.
+export async function pusherParties(
+  catalog: Catalog,
+  pull: PullRequestRecord,
+): Promise<Set<string>> {
+  const pushers = pull.pushers ?? [];
+  const users = await Promise.all(
+    pushers.map((login) => catalog.getUser(login)),
+  );
+  return new Set(
+    pushers.map((login, index) => {
+      const user = users[index];
+      return user === null || user === undefined ? login : partyOf(user);
+    }),
+  );
+}
+
+// An approval does not count from someone whose code is in the pull
+// request: one who pushed to its head, or their party (src/api/reviews.ts
+// refuses such an approval; this covers one given before the push was
+// recorded). Treated as dismissed, like a lost reviewer's.
+async function withoutPushers(
+  catalog: Catalog,
+  pull: PullRequestRecord,
+  reviews: ReviewIndex,
+): Promise<ReviewIndex> {
+  if ((pull.pushers ?? []).length === 0) return reviews;
+  const parties = await pusherParties(catalog, pull);
+  const approvers = [
+    ...new Set(
+      reviews
+        .filter((r) => r.verdict === "approve" && r.dismissed !== true)
+        .map((r) => r.author),
+    ),
+  ];
+  const users = await Promise.all(
+    approvers.map((login) => catalog.getUser(login)),
+  );
+  const pushed = new Set(
+    approvers.filter((login, index) => {
+      const user = users[index];
+      return parties.has(
+        user === null || user === undefined ? login : partyOf(user),
+      );
+    }),
+  );
+  if (pushed.size === 0) return reviews;
+  return reviews.map((review) =>
+    review.verdict === "approve" && pushed.has(review.author)
       ? { ...review, dismissed: true as const }
       : review,
   );
@@ -1943,6 +2003,8 @@ export const updateBranch: ApiHandler = async (context) => {
     by,
     { ref: headRef, oldOid: headOid, newOid: planned.newOid, kind: "update" },
     planned.pack,
+    undefined,
+    false,
   );
   // Only the base came in: approvals of the old head, and an auto-merge
   // agreed to it, carry over to the merge commit.
@@ -2279,6 +2341,7 @@ export async function landMerge(
     { ref: baseRef, oldOid: baseOid, newOid: plan.newOid, kind: "update" },
     plan.pack,
     pull.author,
+    false,
   );
   return finishMerge(context, repo, role, by, pull, plan, options);
 }

@@ -869,7 +869,12 @@ the merge base's) or on the pull request as a whole, with a `severity`
 (`info`, `warning`, `error`), a `category` slug and, optionally, a
 `suggestion` replacing the line. A finding must name a file and a line
 that exist on its side. Approving or requesting changes needs write
-access, and the author cannot review their own pull request; anyone who
+access, and the author cannot review their own pull request. Nor can
+anyone who pushed commits to its head branch while it was open (with
+git, the refs API or an edit in the browser; updating the branch with
+its base does not count), or their agent or owner: the code is then
+theirs too. Their approval is refused, and one they gave before their
+push stops counting. Anyone who
 can read the repository may comment, open threads and reply. Threads are
 resolved by the pull request's author, the thread's author or a writer.
 Comments are edited by their author and never deleted. An admin may

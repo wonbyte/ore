@@ -769,6 +769,12 @@ export interface PullRequestRecord {
   // head it merged the base into (the last MAX_BASE_MERGES): an approval
   // of that head still counts for them, as only the base came in.
   readonly baseMerges?: readonly BaseMerge[];
+  // Everyone who pushed commits to the head branch while the pull request
+  // was open (the last MAX_PULL_PUSHERS): their code is in it, so neither
+  // they nor their party may approve it, as its author may not
+  // (src/api/reviews.ts, and the merge decision in src/api/pulls.ts).
+  // Updating the branch with its base and merging do not count.
+  readonly pushers?: readonly string[];
   // Users asked to review it who have not reviewed since (at most
   // MAX_REVIEWERS); a review by one takes them off.
   readonly reviewers?: readonly string[];
@@ -1263,6 +1269,10 @@ export interface DiscussionCommentRecord {
   readonly deleted?: { readonly at: string; readonly by: string };
 }
 export const MAX_BASE_MERGES = 20;
+// Pushers a pull request remembers (PullRequestRecord.pushers): far more
+// distinct writers than ever push to one pull request's head; past it the
+// earliest are forgotten.
+export const MAX_PULL_PUSHERS = 50;
 export const MAX_REVIEWERS = 15;
 export const MAX_TEAM_REVIEWERS = 5;
 

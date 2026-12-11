@@ -48,6 +48,20 @@ export function isPushEvent(value: unknown): value is PushEvent {
   );
 }
 
+// The branches commits were pushed to (created or moved, not deleted), by
+// name: whoever pushed them put code in the open pull requests they head
+// (Catalog.notePullPushers).
+export function pushedBranches(
+  commands: readonly { readonly ref: string; readonly kind: string }[],
+): string[] {
+  return commands
+    .filter(
+      (command) =>
+        command.kind !== "delete" && command.ref.startsWith("refs/heads/"),
+    )
+    .map((command) => command.ref.slice("refs/heads/".length));
+}
+
 // The events for ref commands that took effect, as one push by `by`. The
 // proxy and the refs API both build events this way, so a consumer cannot
 // tell where a change came from beyond the request id.

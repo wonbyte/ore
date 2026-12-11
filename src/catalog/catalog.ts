@@ -34,6 +34,7 @@ import {
   MAX_PATS_PER_USER,
   MAX_CI_RUN_HISTORY_BYTES,
   MAX_CI_RUN_RECORDS,
+  MAX_PULL_PUSHERS,
   MAX_PUSH_HISTORY_BYTES,
   MAX_PUSH_RECORDS,
   MAX_REPOS_PER_OWNER,
@@ -3144,6 +3145,45 @@ export class Catalog {
     return (
       parse<OpenPull[]>(await this.#db.get(keys.repoOpenPulls(repo)))?.value ??
       []
+    );
+  }
+
+  // Records `login` as a pusher (PullRequestRecord.pushers) of every open
+  // pull request of this repository whose head branch is one of
+  // `branches` (names without refs/heads/).
+  async notePullPushers(
+    repo: RepoRef,
+    branches: readonly string[],
+    login: string,
+  ): Promise<void> {
+    if (login === "" || branches.length === 0) return;
+    const hit = (await this.openPullIndex(repo)).filter(
+      (entry) => entry.headRepo === undefined && branches.includes(entry.head),
+    );
+    await Promise.all(
+      hit.map(async (entry) => {
+        try {
+          await this.updatePull(
+            repo,
+            entry.number,
+            (current) =>
+              current.state !== "open" ||
+              current.headRepo !== undefined ||
+              current.head !== entry.head ||
+              current.pushers?.includes(login) === true
+                ? current
+                : {
+                    ...current,
+                    pushers: [...(current.pushers ?? []), login].slice(
+                      -MAX_PULL_PUSHERS,
+                    ),
+                  },
+            { touch: false },
+          );
+        } catch (error) {
+          if (!isHttpError(error) || error.status !== 404) throw error;
+        }
+      }),
     );
   }
 
