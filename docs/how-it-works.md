@@ -686,9 +686,12 @@ page; it shares nothing with the source afterwards. The source lists
 every one of its forks at `/:owner/:name/forks` and `GET
 /api/repos/:owner/:name/forks`, newest first, each as it is named now
 and only to callers who can read it. Each fork is one key under the
-source, ordered newest first, and a page is one stratadb prefix listing,
-so there is no cap and a page costs the same however many forks there
-are. (Forks used to share one list value, capped at 250; such a list is
+source, ordered newest first, and a page reads stratadb prefix listings
+until it holds 30 forks the caller can read and knows whether another
+follows, so there is no cap. Forks the caller cannot read do not count
+toward the page or set its cursor (`next` is the place of the last fork
+shown), so paging tells nothing of them; a page reads at most 300 keys,
+and past them ends short. (Forks used to share one list value, capped at 250; such a list is
 moved to per-fork keys the first time it is read.)
 
 ## Creating, moving and deleting
