@@ -328,10 +328,13 @@ describe("the gateway pool", () => {
     expect(room2.admit(0, 40, "203.0.113.5", 1)).toBe(true);
     expect(perSourceLimit(5)).toBe(2);
     expect(sourceOf("203.0.113.5:51234")).toBe("203.0.113.5");
-    expect(sourceOf("[2001:db8::1]:51234")).toBe("2001:db8:0:0::/64");
-    // Addresses of one /64 count as one source.
-    expect(sourceOf("[2001:db8:0:0:abcd::9]:1")).toBe("2001:db8:0:0::/64");
-    expect(sourceOf("[2001:db8:0:1::9]:1")).toBe("2001:db8:0:1::/64");
+    expect(sourceOf("[2001:db8::1]:51234")).toBe("2001:db8:0::/48");
+    // Addresses of one /48 count as one source: a network that holds many
+    // /64s (or /56s) cannot take a share for each.
+    expect(sourceOf("[2001:db8:0:0:abcd::9]:1")).toBe("2001:db8:0::/48");
+    expect(sourceOf("[2001:db8:0:1::9]:1")).toBe("2001:db8:0::/48");
+    expect(sourceOf("[2001:db8:0:ff00::9]:1")).toBe("2001:db8:0::/48");
+    expect(sourceOf("[2001:db8:1::9]:1")).toBe("2001:db8:1::/48");
     expect(sourceOf("[::ffff:203.0.113.5]:22")).toBe("203.0.113.5");
     expect(sourceOf(undefined)).toBe("");
   });

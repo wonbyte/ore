@@ -149,6 +149,17 @@ describe("receive-pack body parsing", () => {
       FLUSH_PKT,
     ]);
     expect((await parsePush(shallow)).commands).toHaveLength(1);
+    // Non-ASCII names that are valid UTF-8 round-trip and are kept.
+    expect(
+      (
+        await parsePush(
+          concatBytes([
+            encodePkt(`${ZERO} ${B} refs/heads/café\0report-status\n`),
+            FLUSH_PKT,
+          ]),
+        )
+      ).commands[0]?.ref,
+    ).toBe("refs/heads/café");
 
     const cases: [Uint8Array, number, RegExp][] = [
       // git writes the certificate marker with the capability list after a NUL.
@@ -199,6 +210,21 @@ describe("receive-pack body parsing", () => {
         /changes nothing/,
       ],
       [new TextEncoder().encode("nope"), 400, /invalid pkt-line/],
+      // A ref name with a byte that is not UTF-8 would be decoded to a
+      // different name than the one storage applies.
+      [
+        concatBytes([
+          encodePkt(
+            concatBytes([
+              new TextEncoder().encode(`${A} ${B} refs/heads/feature`),
+              new Uint8Array([0xff, 0x0a]),
+            ]),
+          ),
+          FLUSH_PKT,
+        ]),
+        400,
+        /not valid UTF-8/,
+      ],
     ];
     for (const [bytes, status, pattern] of cases) {
       const error = await refusal(bytes);

@@ -520,6 +520,68 @@ describe("secrets in runs", () => {
     expect(JSON.parse(reopened)).toEqual({ DEPLOY_TOKEN: "n3w-s3cret" });
   });
 
+  it("lets only an admin re-run an older commit of an admin-only branch", async () => {
+    const owner = await createUser();
+    const writer = await createUser();
+    const name = await createRepo(owner);
+    await call(
+      "PUT",
+      `/api/repos/${owner.login}/${name}/collaborators/${writer.login}`,
+      { token: owner.token, body: { role: "write" } },
+    );
+    await call("PUT", `/api/repos/${owner.login}/${name}/branch-rules`, {
+      token: owner.token,
+      body: { rules: [{ pattern: "main", requiredRole: "admin" }] },
+    });
+    await call("PUT", secretsApi(owner.login, name, "DEPLOY_TOKEN"), {
+      token: owner.token,
+      body: { value: "t0p-s3cret" },
+    });
+    const old = await commitWith(PIPELINE, "old");
+    await push(
+      owner,
+      owner.login,
+      name,
+      [{ ref: "refs/heads/main", oldOid: ZERO, newOid: old.oid }],
+      old.objects,
+    );
+    await deliver(owner.login, name);
+    const [oldRun] = await runsEventually(owner, owner.login, name, 1);
+    const rerun = (id: string | null | undefined, token: string) =>
+      call("POST", `/api/repos/${owner.login}/${name}/ci/runs/${id}/rerun`, {
+        token,
+      });
+    // While it is the tip, a writer may run it again.
+    expect((await rerun(oldRun?.id, writer.token)).status).toBe(202);
+
+    const file = await blob(PIPELINE);
+    const dir = await tree([
+      { mode: "100644", name: "ci.json", oid: file.oid },
+    ]);
+    const root = await tree([{ mode: "40000", name: ".ore", oid: dir.oid }]);
+    const next = await commit({
+      tree: root.oid,
+      message: "new",
+      parents: [old.oid],
+    });
+    await push(
+      owner,
+      owner.login,
+      name,
+      [{ ref: "refs/heads/main", oldOid: old.oid, newOid: next.oid }],
+      [next],
+    );
+    await deliver(owner.login, name);
+    await runsEventually(owner, owner.login, name, 3);
+    const refused = await rerun(oldRun?.id, writer.token);
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({
+      error: "forbidden",
+      reason: expect.stringMatching(/no longer the tip/),
+    });
+    expect((await rerun(oldRun?.id, owner.token)).status).toBe(202);
+  });
+
   it("deploys from main a commit that already ran on a topic branch", async () => {
     const owner = await createUser();
     const name = await createRepo(owner);

@@ -24,6 +24,7 @@ interface Received {
 }
 
 const received: Received[] = [];
+const strata = new Catalog(new StrataClient(env.STRATADB, env.STRATADB_TOKEN));
 
 beforeAll(() => {
   const passThrough = globalThis.fetch.bind(globalThis);
@@ -275,6 +276,72 @@ describe("webhooks", () => {
     expect(
       listed.hooks.find((h) => h.id === failing.id)?.lastDelivery,
     ).toMatchObject({ ok: false });
+  });
+});
+
+describe("a hook's setter", () => {
+  it("must still be an admin who has revoked no tokens since, for it to deliver", async () => {
+    const { owner, writer, repo } = await setup();
+    const [gone, revoker] = await Promise.all([createUser(), createUser()]);
+    for (const admin of [gone, revoker])
+      await call("PUT", `/api/repos/${repo}/collaborators/${admin.login}`, {
+        token: owner.token,
+        body: { role: "admin" },
+      });
+    const hookBy = async (token: string, path: string) =>
+      (await (
+        await call("POST", `/api/repos/${repo}/hooks`, {
+          token,
+          body: { url: `https://hooks.example/${path}`, events: ["issues"] },
+        })
+      ).json()) as HookView;
+    const removed = await hookBy(gone.token, "removed");
+    const revoked = await hookBy(revoker.token, "revoked");
+    const kept = await hookBy(owner.token, "kept");
+    await call("DELETE", `/api/repos/${repo}/collaborators/${gone.login}`, {
+      token: owner.token,
+    });
+    await strata.revokeAllPats(revoker.login);
+    const deliveriesOf = (id: string) =>
+      waitFor(async () => {
+        const log = (await (
+          await call("GET", `/api/repos/${repo}/hooks/${id}/deliveries`, {
+            token: owner.token,
+          })
+        ).json()) as { deliveries: { ok: boolean; error?: string }[] };
+        return log.deliveries.length > 0 ? log.deliveries : undefined;
+      });
+    const sentTo = (path: string) =>
+      received.filter(
+        (r) =>
+          r.url.endsWith(`/${path}`) && r.body.includes(`"fullName":"${repo}"`),
+      );
+    await call("POST", `/api/repos/${repo}/issues`, {
+      token: writer.token,
+      body: { title: "One", body: "" },
+    });
+    expect(await deliveriesOf(kept.id)).toMatchObject([{ ok: true }]);
+    const [notRemoved] = await deliveriesOf(removed.id);
+    expect(notRemoved).toMatchObject({ ok: false });
+    expect(notRemoved?.error).toMatch(/no longer an admin/);
+    const [notRevoked] = await deliveriesOf(revoked.id);
+    expect(notRevoked).toMatchObject({ ok: false });
+    expect(notRevoked?.error).toMatch(/revoked their tokens/);
+    expect(sentTo("removed")).toHaveLength(0);
+    expect(sentTo("revoked")).toHaveLength(0);
+
+    // Saved again by a current admin, it delivers for them.
+    await call("PATCH", `/api/repos/${repo}/hooks/${removed.id}`, {
+      token: owner.token,
+      body: {},
+    });
+    await call("POST", `/api/repos/${repo}/issues`, {
+      token: writer.token,
+      body: { title: "Two", body: "" },
+    });
+    await waitFor(async () =>
+      sentTo("removed").length > 0 ? true : undefined,
+    );
   });
 });
 

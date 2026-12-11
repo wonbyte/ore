@@ -22,6 +22,14 @@ import { readBody } from "../http";
 // Workers accept request bodies up to 100 MB on ore's plan, and every
 // upload streams through the Worker.
 export const MAX_LFS_OBJECT_BYTES = 100_000_000;
+// The bytes of LFS objects one repository may keep: uploads past it are
+// refused with 507, as the batch API specifies for a server out of
+// storage. Objects stay until the repository is deleted (nothing removes
+// one no commit points to any more), so without a bound one writer could
+// store any amount in the operator's bucket. 50 GB is five times the
+// largest LFS allowance GitHub includes with a paid plan; a repository
+// that needs more is better split or given a dedicated store.
+export const MAX_LFS_REPO_BYTES = 50_000_000_000;
 // git-lfs sends at most 100 objects per batch by default.
 const MAX_BATCH_OBJECTS = 100;
 const MAX_BATCH_BODY_BYTES = 64 * 1024;
@@ -165,6 +173,16 @@ async function checkTransfer(
 
 interface LfsDeps extends ProxyDeps {
   readonly logger: RequestLogger;
+}
+
+function storageFull(deps: LfsDeps): Response {
+  return lfsJson(
+    {
+      message: `this repository's Git LFS storage is full (at most ${MAX_LFS_REPO_BYTES} bytes)`,
+      request_id: deps.logger.requestId,
+    },
+    507,
+  );
 }
 
 // Errors in the shape git-lfs shows: { message, request_id }.
@@ -350,6 +368,25 @@ async function batch(
       };
     }),
   );
+  if (operation === "upload") {
+    // Refused whole when the objects to send would not fit; each upload is
+    // counted, and checked again, as it lands.
+    const sending = answered
+      .filter((object) => "actions" in object)
+      .reduce((sum, object) => sum + object.size, 0);
+    if (
+      sending > 0 &&
+      (await deps.env.REPO_OBJECT.getByName(repo.artifactsName).storageUsed(
+        "lfs",
+        repo.generation,
+      )) +
+        sending >
+        MAX_LFS_REPO_BYTES
+    ) {
+      deps.logger.info("lfs.storage_full", { bytes: sending });
+      return storageFull(deps);
+    }
+  }
   deps.logger.info("lfs.batch", { operation, objects: objects.length });
   return lfsJson({ transfer: "basic", objects: answered, hash_algo: "sha256" });
 }
@@ -473,6 +510,25 @@ async function upload(
       "bad_request",
       `the body must be exactly ${size} bytes, with a matching Content-Length`,
     );
+  // The object's bytes count against the repository's storage before
+  // they are written, unless the object is stored already (the write
+  // then replaces it with the same content).
+  const object = deps.env.REPO_OBJECT.getByName(repo.artifactsName);
+  const key = objectKey(repo, oid);
+  const counted = (await deps.env.LFS.head(key)) === null;
+  if (
+    counted &&
+    !(await object.reserveStorage(
+      "lfs",
+      repo.generation,
+      size,
+      MAX_LFS_REPO_BYTES,
+    ))
+  ) {
+    await request.body?.cancel();
+    deps.logger.info("lfs.storage_full", { bytes: size });
+    return storageFull(deps);
+  }
   // The stream ends in an error if the body is longer or shorter than the
   // token's size; R2 refuses a body whose SHA-256 is not the oid.
   const body = (request.body ?? new Uint8Array(0)) as
@@ -482,11 +538,15 @@ async function upload(
       ? body.pipeThrough(new FixedLengthStream(size))
       : body;
   try {
-    await deps.env.LFS.put(objectKey(repo, oid), sized, {
+    await deps.env.LFS.put(key, sized, {
       sha256: oid,
       httpMetadata: { contentType: "application/octet-stream" },
     });
   } catch (error) {
+    if (counted)
+      await object
+        .releaseStorage("lfs", repo.generation, size)
+        .catch(() => undefined);
     // Only a body that is not the object is the client's fault (R2's
     // BadDigest, 10037, or a body of the wrong length); anything else is
     // a 5xx git-lfs retries.

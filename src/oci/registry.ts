@@ -67,6 +67,13 @@ export const OCI_PART_BYTES = 8 * 1024 * 1024;
 // R2 writes one object of at most 5 GiB in one put, which the end of an
 // upload is.
 const MAX_BLOB_BYTES = 5 * 1024 * 1024 * 1024 - 1024 * 1024;
+// The bytes of blobs and manifests one repository may keep. They stay
+// until the repository is deleted (deleting a manifest keeps its blobs,
+// which other images may share), so without a bound one writer could fill
+// the operator's bucket 5 GiB at a time. 100 GiB holds dozens of large
+// images with all their layers; past it, uploads are refused with the
+// Distribution spec's DENIED (403).
+export const MAX_OCI_REPO_BYTES = 100 * 1024 * 1024 * 1024;
 // An upload not finished within a day is forgotten.
 const UPLOAD_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -277,6 +284,47 @@ async function dispatch(
       return continueUpload(request, repo, route, deps);
     }
   }
+}
+
+// ---- stored bytes -------------------------------------------------------------
+
+function storageFull(): OciError {
+  return new OciError(
+    403,
+    "DENIED",
+    `this repository's registry storage is full (at most ${MAX_OCI_REPO_BYTES} bytes)`,
+  );
+}
+
+function storageObject(repo: RepoRecord, deps: OciDeps) {
+  return deps.env.REPO_OBJECT.getByName(repo.artifactsName);
+}
+
+// Counts `bytes` against the repository's registry storage, or refuses.
+async function reserve(
+  repo: RepoRecord,
+  bytes: number,
+  deps: OciDeps,
+): Promise<void> {
+  if (
+    !(await storageObject(repo, deps).reserveStorage(
+      "oci",
+      repo.generation,
+      bytes,
+      MAX_OCI_REPO_BYTES,
+    ))
+  )
+    throw storageFull();
+}
+
+async function unreserve(
+  repo: RepoRecord,
+  bytes: number,
+  deps: OciDeps,
+): Promise<void> {
+  await storageObject(repo, deps)
+    .releaseStorage("oci", repo.generation, bytes)
+    .catch(() => undefined);
 }
 
 // ---- keys -------------------------------------------------------------------
@@ -599,15 +647,25 @@ async function append(
       ? null
       : bucket.resumeMultipartUpload(key, upload.multipart.uploadId);
   let received = 0;
+  // A blob that could not fit in what the repository has left is cut off
+  // early; it is counted when it is written (finish).
+  const used = await storageObject(repo, deps).storageUsed(
+    "oci",
+    repo.generation,
+  );
   const reader = body.getReader();
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
     received += value.byteLength;
-    if (upload.offset + received > MAX_BLOB_BYTES) {
+    const total = upload.offset + received;
+    if (total > MAX_BLOB_BYTES || used + total > MAX_OCI_REPO_BYTES) {
       if (multipart !== null && upload.multipart === undefined)
         await multipart.abort().catch(() => undefined);
-      throw new OciError(413, "SIZE_INVALID", "the blob is too large");
+      await reader.cancel().catch(() => undefined);
+      throw total > MAX_BLOB_BYTES
+        ? new OciError(413, "SIZE_INVALID", "the blob is too large")
+        : storageFull();
     }
     let at = 0;
     while (at < value.byteLength) {
@@ -711,6 +769,18 @@ async function finish(
       "the blob does not match its digest",
     );
   };
+  // The blob's bytes count against the repository's storage before it is
+  // written, unless it is stored already (images share blobs).
+  let counted = 0;
+  if ((await bucket.head(key)) === null) {
+    try {
+      await reserve(repo, upload.offset, deps);
+    } catch (error) {
+      await end();
+      throw error;
+    }
+    counted = upload.offset;
+  }
   try {
     if (upload.multipart === undefined) {
       const kept =
@@ -771,6 +841,7 @@ async function finish(
       await Promise.all([written, copied]);
     }
   } catch (error) {
+    if (counted > 0) await unreserve(repo, counted, deps);
     if (!(error instanceof OciError && error.code === "DIGEST_INVALID"))
       await keep();
     throw error;
@@ -915,6 +986,9 @@ async function putManifest(
       "MANIFEST_INVALID",
       `unsupported media type ${mediaType || "(none)"}`,
     );
+  // A new manifest's bytes count against the repository's storage too.
+  if (existing?.manifests[digest] === undefined)
+    await reserve(repo, bytes.byteLength, deps);
   await deps.env.LFS.put(manifestKey(repo, route.image, digest), bytes, {
     httpMetadata: { contentType: mediaType },
   });

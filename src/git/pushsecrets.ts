@@ -24,12 +24,74 @@ export interface SecretScanDeps {
   allowed(): Promise<ReadonlySet<string>>;
   // The commit an annotated tag ref now names, or null.
   peel(ref: string): Promise<string | null>;
+  // The commits the repository's refs named before the push (tags
+  // peeled), so a push is scanned only for the commits it adds.
+  tipsBefore(): Promise<readonly string[]>;
 }
 
 // Refs scanned per push; the rest of a larger push is not (logged as
 // git.secret_scan_partial). The file and byte bounds hold for the push
 // as a whole.
 export const MAX_SCAN_REFS = 100;
+
+// Bounds on the walk that finds what a ref's new commit adds: commits
+// read along its first-parent line, and commits read back from the refs
+// that existed before the push. A ref branched recently from another
+// meets it within a few commits; past the bounds the scan falls back to
+// diffing against the ref's old commit (or the default branch), which
+// scans more, never less.
+export const MAX_ADDED_CHAIN = 1000;
+export const MAX_KNOWN_COMMITS = 5000;
+const PARALLEL_READS = 16;
+
+// What a ref's new commit `tip` adds to the repository, as
+// `git rev-list <tip> --not --all` would before the push: "none" when
+// `tip` was already reachable from a ref (nothing new to scan); else the
+// nearest commit on its first-parent line that was reachable, whose tree
+// the change is scanned against; or null when the walk could not tell.
+export async function addedSince(
+  repo: Pick<ArtifactsRepo, "readCommit">,
+  tip: string,
+  known: readonly string[],
+): Promise<"none" | string | null> {
+  const read = (hash: string) => repo.readCommit(hash).catch(() => null);
+  const chain = new Map<string, number>();
+  for (
+    let hash: string | undefined = tip;
+    hash !== undefined && chain.size < MAX_ADDED_CHAIN;
+  ) {
+    chain.set(hash, chain.size);
+    hash = (await read(hash))?.parents[0];
+  }
+  // Breadth first from the old tips; once a level meets the line, the
+  // level is finished (a nearer commit may sit in it) and the walk stops.
+  let best: number | null = null;
+  const seen = new Set<string>(known);
+  let frontier = [...seen];
+  while (frontier.length > 0 && best === null) {
+    for (const hash of frontier) {
+      const index = chain.get(hash);
+      if (index !== undefined && (best === null || index < best)) best = index;
+    }
+    if (best !== null || seen.size >= MAX_KNOWN_COMMITS) break;
+    const next: string[] = [];
+    for (let at = 0; at < frontier.length; at += PARALLEL_READS) {
+      const commits = await Promise.all(
+        frontier.slice(at, at + PARALLEL_READS).map(read),
+      );
+      for (const commit of commits)
+        for (const parent of commit?.parents ?? [])
+          if (!seen.has(parent)) {
+            seen.add(parent);
+            next.push(parent);
+          }
+    }
+    frontier = next;
+  }
+  if (best === null) return null;
+  if (best === 0) return "none";
+  return [...chain.keys()][best] as string;
+}
 
 export interface PushSecrets {
   // Each ref to revert, with the one-line reason git prints beside it.
@@ -90,24 +152,34 @@ export async function scanPushedSecrets(
       return defaultTree;
     };
     const budget = scanBudget();
+    // Without the old tips every change is scanned against its old base.
+    const known = await deps.tipsBefore().catch(() => []);
     let complete = pending.length <= MAX_SCAN_REFS;
     for (const command of pending.slice(0, MAX_SCAN_REFS)) {
       // An annotated tag is scanned as the commit it names. Storage reads
       // a tag object as a commit with an error rather than null; peeling
       // still has to find a commit, so a real failure is not hidden.
+      let tip: string | null = command.newOid;
       let newTree = await treeOf(command.newOid).catch(() => null);
       if (newTree === null) {
-        const peeled = await deps.peel(command.ref);
-        newTree = peeled === null ? null : await treeOf(peeled);
+        tip = await deps.peel(command.ref);
+        newTree = tip === null ? null : await treeOf(tip);
       }
-      if (newTree === null) {
+      if (newTree === null || tip === null) {
         complete = false;
         continue;
       }
+      // Only what the push adds is scanned: a ref moved or created at a
+      // commit some ref already reached brings nothing new, whatever its
+      // tree holds that the default branch no longer does.
+      const since = await addedSince(handle, tip, known);
+      if (since === "none") continue;
+      const sinceTree = since === null ? null : await treeOf(since);
       const oldTree =
-        command.kind === "update"
+        sinceTree ??
+        (command.kind === "update"
           ? ((await treeOf(command.oldOid)) ?? (await baseForCreate()))
-          : await baseForCreate();
+          : await baseForCreate());
       const result = await scanChange(
         handle,
         oldTree,

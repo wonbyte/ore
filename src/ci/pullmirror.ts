@@ -26,11 +26,13 @@ import type {
 import type { RequestLogger } from "../log";
 import { hashPatSecret, mintPat, type PatRecord } from "../auth/pat";
 import { errorMessage } from "../artifacts/errors";
+import { adminStandingProblem } from "../auth/principal";
 import {
   parseGithubSource,
   probeGithub,
   startGithubImport,
 } from "../imports/github";
+import { ownerBusy, ownerBusyError, recordActive } from "./active";
 import { CiClient } from "./client";
 import type { CiStepSpec } from "./contract";
 import { PULL_MIRROR_TOKEN, pullMirrorCommand } from "./mirror-command";
@@ -65,12 +67,29 @@ async function openSecret(
   }
 }
 
-// A token for the run to push with. The admin's expired run tokens go
-// first; a failure there is not the run's.
+// Why the mirror may no longer run as the admin who set it (removed,
+// suspended, or a revoke-all since they set it), or null while it may.
+export function pullMirrorStanding(
+  catalog: Catalog,
+  repo: RepoRecord,
+  entry: PullMirrorEntry,
+): Promise<string | null> {
+  return adminStandingProblem(
+    catalog,
+    repo,
+    entry.by,
+    entry.lineageAt ?? entry.updatedAt,
+  );
+}
+
+// A token for the run to push with, of the lineage of the token that set
+// the mirror, so a revoke-all ends it too. The admin's expired run tokens
+// go first; a failure there is not the run's.
 async function mintRunToken(
   env: Pick<Env, "PAT_PEPPER">,
   catalog: Catalog,
   login: string,
+  lineageAt: string,
   now: Date,
 ): Promise<string> {
   try {
@@ -93,6 +112,7 @@ async function mintRunToken(
     hash: await hashPatSecret(env.PAT_PEPPER, minted.secret),
     createdAt: now.toISOString(),
     expiresAt: new Date(now.getTime() + TOKEN_LIFETIME_MS).toISOString(),
+    lineageAt,
   };
   await catalog.createPat(record);
   return minted.token;
@@ -137,6 +157,12 @@ export async function startPullMirror(
     return { ok: false, error };
   };
 
+  // Checked before the remote's token is opened: it would go to a URL
+  // the admin chose.
+  const problem = await pullMirrorStanding(catalog, repo, entry);
+  if (problem !== null) return fail(`${problem}; an admin sets it again`);
+  if (await ownerBusy(env, catalog, logger, repo.owner))
+    return fail(ownerBusyError(repo.owner));
   const values: Record<string, string> = {};
   if (entry.tokenSecret !== undefined) {
     const value = await openSecret(
@@ -150,7 +176,13 @@ export async function startPullMirror(
     values[entry.tokenSecret] = value;
   }
   try {
-    values[PULL_MIRROR_TOKEN] = await mintRunToken(env, catalog, entry.by, now);
+    values[PULL_MIRROR_TOKEN] = await mintRunToken(
+      env,
+      catalog,
+      entry.by,
+      entry.lineageAt ?? entry.updatedAt,
+      now,
+    );
   } catch (error) {
     return fail(
       `no token could be made for ${entry.by}: ${errorMessage(error)}`,
@@ -186,7 +218,14 @@ export async function startPullMirror(
       secrets,
       key: key.replace(/[^A-Za-z0-9._:-]/g, "-").slice(0, 100),
     });
-    await catalog.recordCiRun(repo, { ...base, id: started.id });
+    if (started.created)
+      await recordActive(catalog, logger, repo.owner, started.id);
+    // Sealed: a rerun would replay the tokens as they were (src/api/ci.ts).
+    await catalog.recordCiRun(repo, {
+      ...base,
+      id: started.id,
+      sealed: true,
+    });
     logger.info("ci.pull_mirror_started", {
       owner: repo.owner,
       repo: repo.name,
@@ -283,7 +322,8 @@ export async function runPullMirrors(
         `pull-mirror:${entry.generation}:${hour.toISOString()}`,
         now,
       );
-      await updateIssues(env, catalog, logger, repo, entry);
+      if ((await pullMirrorStanding(catalog, repo, entry)) === null)
+        await updateIssues(env, catalog, logger, repo, entry);
     } catch (error) {
       logger.error("ci.pull_mirror_failed", {
         owner: entry.owner,

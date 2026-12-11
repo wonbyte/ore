@@ -108,9 +108,15 @@ type fakeOre struct {
 	mu      sync.Mutex
 	posts   map[string][]byte
 	refusal int
+	whoamis int
 }
 
 func (f *fakeOre) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/api/ssh-gateway/whoami" {
+		f.mu.Lock()
+		f.whoamis++
+		f.mu.Unlock()
+	}
 	auth := r.Header.Get("Authorization")
 	parts := strings.Split(strings.TrimPrefix(auth, "OreSSH "), ".")
 	if len(parts) != 3 || parts[0] != f.digest {
@@ -471,5 +477,85 @@ func TestAFailedLookupSendsABanner(t *testing.T) {
 	var banner *ssh.BannerError
 	if !errors.As(err, &banner) || !strings.Contains(banner.Message, "could not check") {
 		t.Fatalf("checkKey error = %v, want a banner saying the key could not be checked", err)
+	}
+}
+
+// cannotSign offers a public key whose private key it does not hold, as
+// an attacker who knows only someone's published public key would.
+type cannotSign struct{ ssh.AlgorithmSigner }
+
+func (cannotSign) Sign(io.Reader, []byte) (*ssh.Signature, error) {
+	return nil, errors.New("no private key")
+}
+
+func (cannotSign) SignWithAlgorithm(io.Reader, []byte, string) (*ssh.Signature, error) {
+	return nil, errors.New("no private key")
+}
+
+func TestOreIsNotAskedAboutAnOfferedKeyUntilItsSignatureVerifies(t *testing.T) {
+	h := newHarness(t)
+	// A key ore knows, offered without its private key: the offer gets
+	// as far as the signature and no further.
+	_, userPriv, _ := ed25519.GenerateKey(rand.Reader)
+	holder, _ := ssh.NewSignerFromKey(userPriv)
+	h.ore.digest = keyDigest(holder.PublicKey())
+	config := *h.client
+	config.Auth = []ssh.AuthMethod{ssh.PublicKeys(cannotSign{holder.(ssh.AlgorithmSigner)})}
+	if _, err := ssh.Dial("tcp", h.addr, &config); err == nil {
+		t.Fatal("a key offered without its private key was accepted")
+	}
+	h.ore.mu.Lock()
+	asked := h.ore.whoamis
+	h.ore.mu.Unlock()
+	if asked != 0 {
+		t.Fatalf("ore was asked %d times about a key whose holder never signed", asked)
+	}
+	// The holder of the key signs, and ore is asked once.
+	config.Auth = []ssh.AuthMethod{ssh.PublicKeys(holder)}
+	client, err := ssh.Dial("tcp", h.addr, &config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Close()
+	h.ore.mu.Lock()
+	asked = h.ore.whoamis
+	h.ore.mu.Unlock()
+	if asked != 1 {
+		t.Fatalf("ore was asked %d times after a verified signature, want 1", asked)
+	}
+}
+
+func TestSessionsPerConnectionAreBounded(t *testing.T) {
+	h := newHarness(t)
+	client, err := ssh.Dial("tcp", h.addr, h.client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	var sessions []*ssh.Session
+	for i := 0; i < maxSessionsPerConn; i++ {
+		session, err := client.NewSession()
+		if err != nil {
+			t.Fatalf("session %d: %v", i+1, err)
+		}
+		sessions = append(sessions, session)
+	}
+	var refused *ssh.OpenChannelError
+	if _, err := client.NewSession(); !errors.As(err, &refused) || refused.Reason != ssh.ResourceShortage {
+		t.Fatalf("session %d: err = %v, want a resource-shortage refusal", maxSessionsPerConn+1, err)
+	}
+	// A closed session frees its place.
+	_ = sessions[0].Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		session, err := client.NewSession()
+		if err == nil {
+			session.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no session after one closed: %v", err)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

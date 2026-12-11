@@ -83,9 +83,12 @@ export function perSourceLimit(limit: number): number {
 
 // The client's address without its port, as the connect handler's
 // socket reports it ("203.0.113.5:51234", "[2001:db8::1]:51234"); empty
-// when the runtime gives none. An IPv6 address counts as its /64 prefix,
-// since one client usually holds a whole /64. Used only to count, never
-// logged.
+// when the runtime gives none. An IPv6 address counts as its /48 prefix:
+// slots are taken before the client authenticates, and one customer
+// commonly holds a /56 or a whole /48 (free from tunnel brokers), so
+// counting /64s would let one network fill every gateway from 40 of its
+// prefixes. A /48 is the largest block normally assigned to one site.
+// Used only to count, never logged.
 export function sourceOf(address: string | undefined): string {
   if (address === undefined) return "";
   const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(address);
@@ -95,7 +98,11 @@ export function sourceOf(address: string | undefined): string {
   return address.includes(":") ? ipv6Prefix(address) : address;
 }
 
-// The first four groups of an IPv6 address ("2001:db8:0:1::/64"); an
+// How many leading 16-bit groups of an IPv6 address name its source: 3,
+// a /48 (see sourceOf).
+const SOURCE_PREFIX_GROUPS = 3;
+
+// The source prefix of an IPv6 address ("2001:db8:0::/48"); an
 // IPv4-mapped address gives its IPv4 form; anything unparsable is kept
 // as it is.
 function ipv6Prefix(address: string): string {
@@ -114,9 +121,9 @@ function ipv6Prefix(address: string): string {
   const groups = [...head, ...Array<string>(missing).fill("0"), ...tail];
   if (!groups.every((group) => /^[0-9a-f]{1,4}$/.test(group))) return bare;
   return `${groups
-    .slice(0, 4)
+    .slice(0, SOURCE_PREFIX_GROUPS)
     .map((group) => group.replace(/^0+(?=.)/, ""))
-    .join(":")}::/64`;
+    .join(":")}::/${SOURCE_PREFIX_GROUPS * 16}`;
 }
 
 // One gateway's connections: those admitted (on their way) and those

@@ -181,37 +181,46 @@ export async function recordStepEnd(
   // the key afterwards (the upload URL outlives the step) is not served.
   // Written before the record says "passed", so no reader sees a passed
   // step without its pin.
-  if (status === "passed") {
-    const head = await bucket.head(outputKey(runId, step));
-    // No larger than the step may pack: the upload URL takes any size.
-    if (
-      head !== null &&
-      head.uploaded.toISOString() >= record.startedAt &&
-      head.size <= MAX_CI_OUTPUT_BYTES
-    )
-      await bucket.put(
-        outputPinKey(runId, step),
-        JSON.stringify({ etag: head.etag, startedAt: record.startedAt }),
-      );
-  }
+  const [outputHead, reportHead] = await Promise.all([
+    bucket.head(outputKey(runId, step)),
+    bucket.head(reportKey(runId, step)),
+  ]);
+  // No larger than the step may pack: the upload URL takes any size.
+  if (
+    status === "passed" &&
+    outputHead !== null &&
+    outputHead.uploaded.toISOString() >= record.startedAt &&
+    outputHead.size <= MAX_CI_OUTPUT_BYTES
+  )
+    await bucket.put(
+      outputPinKey(runId, step),
+      JSON.stringify({ etag: outputHead.etag, startedAt: record.startedAt }),
+    );
   // Test reports, likewise pinned, whatever the outcome, if no larger
   // than the runner packs (the upload URL takes any size).
-  {
-    const head = await bucket.head(reportKey(runId, step));
-    if (
-      head !== null &&
-      head.uploaded.toISOString() >= record.startedAt &&
-      head.size <= MAX_CI_REPORT_BYTES
-    )
-      await bucket.put(
-        reportPinKey(runId, step),
-        JSON.stringify({ etag: head.etag, startedAt: record.startedAt }),
-      );
-  }
+  if (
+    reportHead !== null &&
+    reportHead.uploaded.toISOString() >= record.startedAt &&
+    reportHead.size <= MAX_CI_REPORT_BYTES
+  )
+    await bucket.put(
+      reportPinKey(runId, step),
+      JSON.stringify({ etag: reportHead.etag, startedAt: record.startedAt }),
+    );
   await Promise.all([
     bucket.put(logKey(runId, step), log),
     bucket.put(stepKey(runId, step), JSON.stringify(record)),
   ]);
+  // The upload URLs take any size (R2 cannot bound a presigned PUT), so
+  // what the step's job code wrote past the limits is removed now rather
+  // than kept, at the operator's cost, until the bucket's lifecycle rule.
+  // So is the live tail, which nothing serves once the step has ended.
+  const oversized = [liveKey(runId, step)];
+  if (outputHead !== null && outputHead.size > MAX_CI_OUTPUT_BYTES)
+    oversized.push(outputKey(runId, step));
+  if (reportHead !== null && reportHead.size > MAX_CI_REPORT_BYTES)
+    oversized.push(reportKey(runId, step));
+  await bucket.delete(oversized);
 }
 
 // The current attempt's step records, in the order the steps started.

@@ -5,8 +5,11 @@
 //
 // The copy is a run in ore-ci with one step whose command ore writes: it
 // clones the repository from Artifacts with a one-hour read-only token,
-// force-pushes every branch and tag to the mirror, and deletes there the
-// refs the pushes deleted. No code from the repository runs, so the token
+// pushes every branch and tag to the mirror, never forced, and deletes
+// there the refs the pushes deleted, only while they are where ore had
+// them. A branch or tag that differs on the mirror (commits made there,
+// as when the mirror is also pull-mirrored, pullmirror.ts) is left as it
+// is and named in the run's log, and the run fails. No code from the repository runs, so the token
 // may go to mirror runs for any branch, unlike CI secrets (secrets.ts).
 // Refs that exist only on the mirror (a bot's branches there) are never
 // touched. Each push gets its own run, keyed by the push's request id.
@@ -16,9 +19,11 @@ import type { CiRunRecord, RepoRecord } from "../catalog/model";
 import type { PushEvent } from "../events/push";
 import { ZERO_OID } from "../git/refs";
 import type { RequestLogger } from "../log";
+import { adminStandingProblem } from "../auth/principal";
+import { ownerBusy, ownerBusyError, recordActive } from "./active";
 import { CiClient } from "./client";
 import type { CiStepSpec } from "./contract";
-import { mirrorCommand } from "./mirror-command";
+import { mirrorCommand, type MirrorDelete } from "./mirror-command";
 import { sealSecrets } from "./secrets";
 
 export { mirrorCommand, mirrorUrlProblem } from "./mirror-command";
@@ -42,16 +47,15 @@ export async function startMirror(
 
   const mirrored = (event: PushEvent) =>
     event.ref.startsWith("refs/heads/") || event.ref.startsWith("refs/tags/");
-  const deleted = [
-    ...new Set(
-      events
-        .filter((event) => event.kind === "delete" && mirrored(event))
-        .map((event) => event.ref),
-    ),
-  ];
+  const sorted = [...events].sort(newestFirst);
+  // Each deleted ref once, with where it was on ore just before its
+  // newest delete: the mirror deletes it only while it is still there.
+  const deleted = new Map<string, MirrorDelete>();
+  for (const event of sorted)
+    if (event.kind === "delete" && mirrored(event) && !deleted.has(event.ref))
+      deleted.set(event.ref, { ref: event.ref, before: event.before });
   // The run needs a commit to start from (the runner checks one out): the
   // newest pushed commit, or the default branch's tip for deletes only.
-  const sorted = [...events].sort(newestFirst);
   const latest = sorted[0];
   const newest = sorted.find((event) => event.after !== ZERO_OID);
   let sha = newest?.after;
@@ -70,10 +74,28 @@ export async function startMirror(
     sha,
     trigger: "mirror" as const,
   };
+  const refuse = async (error: string): Promise<void> => {
+    const record: CiRunRecord = {
+      ...base,
+      id: null,
+      error: `mirror: ${error}`,
+    };
+    await catalog.recordCiRun(repo, record);
+  };
+  // It copies the repository with its setter's authority: once they could
+  // not set it again (removed, suspended, or a revoke-all since), it stops
+  // until a current admin sets it again.
+  const problem = await adminStandingProblem(
+    catalog,
+    repo,
+    mirror.updatedBy,
+    mirror.lineageAt ?? mirror.updatedAt,
+  );
+  if (problem !== null) return refuse(`${problem}; an admin sets it again`);
   const steps: CiStepSpec[] = [
     {
       name: "mirror",
-      run: mirrorCommand(mirror.url, mirror.tokenSecret, deleted),
+      run: mirrorCommand(mirror.url, mirror.tokenSecret, [...deleted.values()]),
       timeoutMinutes: 15,
       secrets: [mirror.tokenSecret],
       sourceControl: true,
@@ -87,15 +109,9 @@ export async function startMirror(
     ref,
     sha,
   );
-  if (!secrets.ok) {
-    const record: CiRunRecord = {
-      ...base,
-      id: null,
-      error: `mirror: ${secrets.error}`,
-    };
-    await catalog.recordCiRun(repo, record);
-    return;
-  }
+  if (!secrets.ok) return refuse(secrets.error);
+  if (await ownerBusy(env, catalog, logger, repo.owner))
+    return refuse(ownerBusyError(repo.owner));
   try {
     const started = await new CiClient(env.CI).start({
       artifactsName: repo.artifactsName,
@@ -112,12 +128,19 @@ export async function startMirror(
         .replace(/[^A-Za-z0-9._:-]/g, "-")
         .slice(0, 100),
     });
-    await catalog.recordCiRun(repo, { ...base, id: started.id });
+    if (started.created)
+      await recordActive(catalog, logger, repo.owner, started.id);
+    // Sealed: a rerun would replay the token as it was (src/api/ci.ts).
+    await catalog.recordCiRun(repo, {
+      ...base,
+      id: started.id,
+      ...(secrets.sealed !== undefined ? { sealed: true as const } : {}),
+    });
     logger.info("ci.mirror_started", {
       owner: repo.owner,
       repo: repo.name,
       run: started.id,
-      deleted: deleted.length,
+      deleted: deleted.size,
     });
   } catch (error) {
     logger.error("ci.mirror_failed", {
@@ -125,10 +148,6 @@ export async function startMirror(
       repo: repo.name,
       message: error instanceof Error ? error.message : String(error),
     });
-    await catalog.recordCiRun(repo, {
-      ...base,
-      id: null,
-      error: "mirror: CI could not be reached",
-    });
+    await refuse("CI could not be reached");
   }
 }

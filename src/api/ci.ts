@@ -7,8 +7,10 @@
 import {
   MAX_CI_SECRET_BYTES,
   type CiRunRecord,
+  type MirrorConfig,
   type RepoRecord,
 } from "../catalog/model";
+import { lineageOf } from "../auth/pat";
 import { httpErrorForArtifacts } from "../artifacts/errors";
 import { CiClient } from "../ci/client";
 import {
@@ -28,7 +30,7 @@ import {
 import { readTestReport, ReportError } from "../ci/junit";
 import { mirrorUrlProblem } from "../ci/mirror";
 import { open, seal, type Sealed } from "../ci/sealed";
-import { catalogContext } from "../ci/secrets";
+import { catalogContext, secretsAllowedFor } from "../ci/secrets";
 import { startRun } from "../ci/trigger";
 import { HttpError } from "../errors";
 import { json, noContent, readJson } from "../http";
@@ -314,6 +316,33 @@ export const pipelineInputs: ApiHandler = async (context) => {
 export const rerun: ApiHandler = async (context) => {
   const { repo, role, principal } = await loadRepo(context, "write");
   const record = await ownedRun(context, repo);
+  // A mirror's run would replay its remote and token as they were then,
+  // after an admin may have removed or changed them; the next push, or
+  // the next hour or sync of a pull mirror, starts a new one.
+  if (record.trigger === "mirror" || record.trigger === "pull-mirror")
+    throw new HttpError(
+      "unprocessable",
+      "a mirror's run is not re-run: the next push, or a pull mirror's next hour or sync, starts a new one",
+    );
+  // A run of a ref whose runs receive secrets (one a rule restricts to
+  // admins) runs again with today's secrets: only an admin picks a
+  // commit that is no longer the ref's tip, as only admins may push one.
+  if (record.sealed === true && role !== "admin") {
+    const rules = await context.catalog.getBranchRules(repo);
+    if (secretsAllowedFor(rules, record.ref)) {
+      const tip = (await exactRefs(context, repo, [record.ref])).get(
+        record.ref,
+      );
+      if (
+        tip === undefined ||
+        (tip.oid !== record.sha && tip.peeled !== record.sha)
+      )
+        throw new HttpError(
+          "forbidden",
+          `${record.sha.slice(0, 12)} is no longer the tip of ${record.ref}, whose runs receive secrets: only an admin runs it again; start a new run of the ref instead`,
+        );
+    }
+  }
   // ore-ci would replay what it was sent, sealed secrets included: a
   // deployment runs again only through a new run, which its environments'
   // rules and reviewers decide on and the history records.
@@ -575,19 +604,28 @@ export const putMirror: ApiHandler = async (context) => {
       "unprocessable",
       `set the secret ${body.tokenSecret} before the mirror that uses it`,
     );
-  // The same mirror again changes nothing; answered as it is stored.
+  // Its runs act for the admin who sets it, while they could set it
+  // again under the token's lineage (startMirror). The same mirror set
+  // again by the same admin and token lineage changes nothing; answered
+  // as it is stored. Set by another admin, or after a revoke-all, it is
+  // theirs from now on.
+  const updatedBy = principal?.user.login ?? "";
+  const lineageAt = principal === null ? undefined : lineageOf(principal.pat);
   const existing = await context.catalog.getMirror(repo);
   if (
     existing !== null &&
     existing.url === body.url &&
-    existing.tokenSecret === body.tokenSecret
+    existing.tokenSecret === body.tokenSecret &&
+    existing.updatedBy === updatedBy &&
+    existing.lineageAt === lineageAt
   )
     return json(existing);
-  const mirror = {
+  const mirror: MirrorConfig = {
     url: body.url,
     tokenSecret: body.tokenSecret,
     updatedAt: new Date().toISOString(),
-    updatedBy: principal?.user.login ?? "",
+    updatedBy,
+    ...(lineageAt !== undefined ? { lineageAt } : {}),
   };
   await context.catalog.setMirror(repo, mirror);
   context.logger.info("ci.mirror_set", {

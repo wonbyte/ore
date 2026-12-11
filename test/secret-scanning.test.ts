@@ -26,7 +26,12 @@ import {
   tree,
   type GitObject,
 } from "./helpers/git-objects";
-import { pushBody, ZERO, type PushCommand } from "./helpers/push";
+import {
+  pushBody,
+  withReportNamingNoRef,
+  ZERO,
+  type PushCommand,
+} from "./helpers/push";
 
 // A GitHub token's shape, with varied characters so it is no placeholder.
 const GITHUB = ["gh", "p_", "aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xY3zA5"].join("");
@@ -323,6 +328,172 @@ describe("secret scanning on push", () => {
         })
       ).status,
     ).toBe(204);
+  });
+
+  it("scans and reverts a ref the storage's report does not name", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const first = await simpleCommit("README.md", "hello\n", "first");
+    await push(
+      owner.login,
+      name,
+      owner.token,
+      [{ ref: "refs/heads/main", oldOid: ZERO, newOid: first.commitOid }],
+      first.objects,
+    );
+    const leak = await simpleCommit(
+      "README.md",
+      `hello\n${AWS}\n`,
+      "leak",
+      first.commitOid,
+    );
+    const result = await withReportNamingNoRef(() =>
+      push(
+        owner.login,
+        name,
+        owner.token,
+        [
+          {
+            ref: "refs/heads/main",
+            oldOid: first.commitOid,
+            newOid: leak.commitOid,
+          },
+        ],
+        leak.objects,
+      ),
+    );
+    expect(result.lines[1]).toMatch(
+      /^ng refs\/heads\/main secret found: AWS access key in README\.md:2;/,
+    );
+    expect(result.lines[1]).not.toContain("WARNING");
+    expect(await headOf(owner.login, name, "main")).toBe(first.commitOid);
+  });
+
+  it("scans only the commits a push adds, not history a ref already reached", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const path = `/api/repos/${owner.login}/${name}`;
+    // main's history once held a key-like fixture, since removed; it was
+    // pushed while scanning was off.
+    const scanning = async (enabled: boolean) =>
+      expect(
+        (
+          await call("PUT", `${path}/secret-scanning`, {
+            token: owner.token,
+            body: { enabled },
+          })
+        ).status,
+      ).toBeLessThan(300);
+    const first = await simpleCommit("README.md", "hello\n", "first");
+    const fixture = await simpleCommit(
+      "README.md",
+      `hello\n${AWS}\n`,
+      "add fixture",
+      first.commitOid,
+    );
+    const removed = await simpleCommit(
+      "README.md",
+      "hello\n",
+      "remove fixture",
+      fixture.commitOid,
+    );
+    await scanning(false);
+    expect(
+      (
+        await push(
+          owner.login,
+          name,
+          owner.token,
+          [{ ref: "refs/heads/main", oldOid: ZERO, newOid: removed.commitOid }],
+          [...first.objects, ...fixture.objects, ...removed.objects],
+        )
+      ).lines,
+    ).toEqual(["unpack ok", "ok refs/heads/main"]);
+    await scanning(true);
+
+    // A new branch at a commit main already reaches adds nothing.
+    expect(
+      (
+        await push(
+          owner.login,
+          name,
+          owner.token,
+          [
+            {
+              ref: "refs/heads/old-work",
+              oldOid: ZERO,
+              newOid: fixture.commitOid,
+            },
+          ],
+          [],
+        )
+      ).lines,
+    ).toEqual(["unpack ok", "ok refs/heads/old-work"]);
+    // Nor does moving a branch to such a commit.
+    expect(
+      (
+        await push(
+          owner.login,
+          name,
+          owner.token,
+          [{ ref: "refs/heads/topic", oldOid: ZERO, newOid: first.commitOid }],
+          [],
+        )
+      ).lines,
+    ).toEqual(["unpack ok", "ok refs/heads/topic"]);
+    expect(
+      (
+        await push(
+          owner.login,
+          name,
+          owner.token,
+          [
+            {
+              ref: "refs/heads/topic",
+              oldOid: first.commitOid,
+              newOid: fixture.commitOid,
+            },
+          ],
+          [],
+        )
+      ).lines,
+    ).toEqual(["unpack ok", "ok refs/heads/topic"]);
+
+    // A new branch whose new commit adds a key is still refused.
+    const leak = await simpleCommit(
+      "README.md",
+      `hello\ntoken = "${GITHUB}"\n`,
+      "leak",
+      removed.commitOid,
+    );
+    const refused = await push(
+      owner.login,
+      name,
+      owner.token,
+      [{ ref: "refs/heads/leak", oldOid: ZERO, newOid: leak.commitOid }],
+      leak.objects,
+    );
+    expect(refused.lines[1]).toMatch(
+      /^ng refs\/heads\/leak secret found: GitHub token in README\.md:2;/,
+    );
+    // And one on top of the old commit is scanned for its own change only.
+    const onOld = await simpleCommit(
+      "NOTES.md",
+      "notes\n",
+      "notes",
+      fixture.commitOid,
+    );
+    expect(
+      (
+        await push(
+          owner.login,
+          name,
+          owner.token,
+          [{ ref: "refs/heads/notes", oldOid: ZERO, newOid: onOld.commitOid }],
+          onOld.objects,
+        )
+      ).lines,
+    ).toEqual(["unpack ok", "ok refs/heads/notes"]);
   });
 
   it("scans an annotated tag as its commit", async () => {

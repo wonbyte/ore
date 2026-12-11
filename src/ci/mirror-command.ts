@@ -29,14 +29,27 @@ export function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
+// A ref a batch of pushes deleted, and the commit it pointed at on ore
+// before the delete.
+export interface MirrorDelete {
+  readonly ref: string;
+  readonly before: string;
+}
+
 // The mirror step's command. ARTIFACTS_REMOTE and ARTIFACTS_TOKEN come
 // from the runner (sourceControl); the token secret is an environment
 // variable named after the secret. Both tokens travel in extra headers,
 // never in a URL or on a command line that a log could show.
+//
+// Nothing is forced: a branch moves on the mirror only by a fast-forward,
+// a tag is only created, and a deleted ref is deleted only while it is
+// where ore had it. A branch or tag that differs on the mirror (commits
+// made there) is left as it is; the other refs are still copied, and the
+// step then fails saying so, so the run shows what was left.
 export function mirrorCommand(
   url: string,
   tokenSecret: string,
-  deletedRefs: readonly string[],
+  deleted: readonly MirrorDelete[],
 ): string {
   const header = (value: string) => `-c http.extraHeader="${value}"`;
   const lines = [
@@ -44,16 +57,22 @@ export function mirrorCommand(
     `git ${header("Authorization: Bearer $ARTIFACTS_TOKEN")} clone --quiet --mirror "$ARTIFACTS_REMOTE" /tmp/ore-mirror`,
     "cd /tmp/ore-mirror",
     `auth="Authorization: Basic $(printf 'x-access-token:%s' "$${tokenSecret}" | base64 | tr -d '\\n')"`,
-    `git ${header("$auth")} push --porcelain '${url}' '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*'`,
+    "left=0",
+    `git ${header("$auth")} push --porcelain '${url}' 'refs/heads/*:refs/heads/*' 'refs/tags/*:refs/tags/*' || left=1`,
   ];
-  for (const ref of deletedRefs) {
-    // A ref the mirror never had is not an error. The name comes from a
-    // pusher, so it is quoted for the shell, never interpolated raw.
+  for (const { ref, before } of deleted) {
+    // A ref the mirror never had, or one changed there since, is left as
+    // it is, and is not an error. The name comes from a pusher, so it is
+    // quoted for the shell, never interpolated raw.
     const quoted = shellQuote(ref);
+    const lease = shellQuote(`--force-with-lease=${ref}:${before}`);
     lines.push(
-      `git ${header("$auth")} push --porcelain '${url}' ${shellQuote(`:${ref}`)} || printf '%s was not on the mirror\\n' ${quoted}`,
+      `git ${header("$auth")} push --porcelain ${lease} '${url}' ${shellQuote(`:${ref}`)} || printf '%s was not deleted on the mirror: it is not there, or was changed there\\n' ${quoted}`,
     );
   }
+  lines.push(
+    `if [ "$left" = 1 ]; then echo "refs that differ on the mirror were left as they are (rejected above): bring them together and push again" >&2; exit 1; fi`,
+  );
   return lines.join("\n");
 }
 

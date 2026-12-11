@@ -1,5 +1,5 @@
 // One Durable Object per Artifacts repository (named by the Artifacts
-// repository name). It does two jobs that need per-repository state:
+// repository name). It does the jobs that need per-repository state:
 //
 // 1. Token cache. The proxy presents short-lived Artifacts tokens
 //    upstream. Without a cache every clone would mint one (an Artifacts
@@ -27,6 +27,10 @@
 //    sequence number (GET .../events). The newest FEED_RETAIN events are
 //    kept. A reader can wait for the next event instead of polling: the
 //    object holds the call until an event is appended or the wait ends.
+//
+// 4. Stored bytes. What the repository keeps in the LFS bucket, Git LFS
+//    objects and registry blobs counted apart, so an upload past the
+//    repository's limit is refused (src/git/lfs.ts, src/oci/registry.ts).
 
 import type { CheckEvent } from "../events/check";
 import type { IssueEvent } from "../events/issue";
@@ -110,6 +114,11 @@ export interface FeedPage {
   // True when events after `after` were pruned before this read.
   readonly gap: boolean;
 }
+
+// What a repository keeps in the LFS bucket, counted apart.
+export type StorageKind = "lfs" | "oci";
+const storageKey = (kind: StorageKind, generation: string) =>
+  `storage-bytes:${kind}:${generation}`;
 
 const feedKey = (seq: number) =>
   `${FEED_PREFIX}${seq.toString().padStart(15, "0")}`;
@@ -451,6 +460,46 @@ export class RepoObject extends DurableObject<Env> {
       if (page.size === 0) break;
       await this.ctx.storage.delete([...page.keys()]);
     }
+  }
+
+  // ---- stored bytes -----------------------------------------------------
+  //
+  // Counted per generation, as the bucket's keys are, so a repository
+  // deleted and made again under its name starts from nothing. Counted as
+  // uploads land: bytes stored before the count began are not in it.
+
+  async storageUsed(kind: StorageKind, generation: string): Promise<number> {
+    return (
+      (await this.ctx.storage.get<number>(storageKey(kind, generation))) ?? 0
+    );
+  }
+
+  // Adds `bytes` when the total stays within `limit`; false otherwise.
+  // Nothing but the storage calls awaits between the read and the write,
+  // and those hold the input gate (as in acquirePushLock), so two uploads
+  // cannot both take the last room.
+  async reserveStorage(
+    kind: StorageKind,
+    generation: string,
+    bytes: number,
+    limit: number,
+  ): Promise<boolean> {
+    const key = storageKey(kind, generation);
+    const used = (await this.ctx.storage.get<number>(key)) ?? 0;
+    if (used + bytes > limit) return false;
+    await this.ctx.storage.put(key, used + bytes);
+    return true;
+  }
+
+  // Gives back what reserveStorage took, for an upload that did not land.
+  async releaseStorage(
+    kind: StorageKind,
+    generation: string,
+    bytes: number,
+  ): Promise<void> {
+    const key = storageKey(kind, generation);
+    const used = (await this.ctx.storage.get<number>(key)) ?? 0;
+    await this.ctx.storage.put(key, Math.max(0, used - bytes));
   }
 
   // Number of events not yet accepted by the queue (for tests and ops).

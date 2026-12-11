@@ -42,6 +42,14 @@ var (
 const (
 	maxConnections  = 1024
 	minSecretLength = 32
+	// maxSessionsPerConn bounds the session channels one connection may
+	// have open at once. Each can buffer up to 16 MiB of pkt-lines
+	// (git.go) before anything reaches ore, so without a bound one
+	// authenticated client could fill the shared container's memory over
+	// a single connection. git opens one session per connection; four
+	// leaves room for multiplexed clients (ssh ControlMaster) running a
+	// few commands side by side.
+	maxSessionsPerConn = 4
 )
 
 // idleConn ends a connection after idleTimeout without traffic, once
@@ -117,9 +125,22 @@ func newServer(base, secret, hostKey string) (*server, error) {
 	}
 	s := &server{ore: ore, slots: make(chan struct{}, maxConnections)}
 	s.config = &ssh.ServerConfig{
-		ServerVersion:     "SSH-2.0-ore",
-		MaxAuthTries:      6,
-		PublicKeyCallback: s.checkKey,
+		ServerVersion: "SSH-2.0-ore",
+		MaxAuthTries:  6,
+		// x/crypto/ssh calls PublicKeyCallback for a key the client only
+		// offers, before it proves it holds the private key. Asking ore
+		// then would let anyone who knows a public key (they are often
+		// published) spend its owner's rate limit at ore. So every offer
+		// is let through to the signature, and ore is asked about the key
+		// only once the signature has verified. An unknown key is still
+		// refused, after the client signed, and the client moves on to
+		// its next key.
+		PublicKeyCallback: func(ssh.ConnMetadata, ssh.PublicKey) (*ssh.Permissions, error) {
+			return &ssh.Permissions{}, nil
+		},
+		VerifiedPublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey, _ *ssh.Permissions, _ string) (*ssh.Permissions, error) {
+			return s.checkKey(meta, key)
+		},
 	}
 	s.config.AddHostKey(signer)
 	return s, nil
@@ -131,6 +152,9 @@ func keyDigest(key ssh.PublicKey) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// checkKey asks ore whose key this is. It must only run for a key whose
+// signature has verified (see VerifiedPublicKeyCallback above): ore
+// charges the request to the key's owner.
 func (s *server) checkKey(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -191,18 +215,25 @@ func (s *server) handle(raw net.Conn) {
 	}()
 	go ssh.DiscardRequests(requests)
 	var wg sync.WaitGroup
+	var open atomic.Int32
 	for incoming := range channels {
 		if incoming.ChannelType() != "session" {
 			_ = incoming.Reject(ssh.UnknownChannelType, "only sessions are served")
+			continue
+		}
+		if open.Load() >= maxSessionsPerConn {
+			_ = incoming.Reject(ssh.ResourceShortage, fmt.Sprintf("at most %d sessions per connection", maxSessionsPerConn))
 			continue
 		}
 		channel, chanRequests, err := incoming.Accept()
 		if err != nil {
 			continue
 		}
+		open.Add(1)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer open.Add(-1)
 			s.session(ctx, sconn.Permissions, channel, chanRequests)
 		}()
 	}
