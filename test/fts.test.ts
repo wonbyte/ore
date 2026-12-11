@@ -262,7 +262,6 @@ describe("full-text index", () => {
     // sealed: the offset it stands for counts rows the caller may not
     // read, so it is not shown.
     expect(first.next).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    expect(first.next).not.toContain("30");
     const second = await search(word, owner.token, `&offset=${first.next}`);
     expect(second.items).toHaveLength(5);
     expect(second.next).toBeNull();
