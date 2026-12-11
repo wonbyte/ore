@@ -2378,7 +2378,11 @@ chunks. Manifests (image manifests and indexes, OCI or Docker, up to
 4 MiB) are kept per image: everything one names must have been pushed
 first. Up to 500 manifests and 500 tags per image; deleting a tag keeps
 its manifest, and deleting a manifest by digest takes its tags. Blobs
-and manifests' bytes stay until the repository is deleted. Names are at
+and manifests' bytes stay until the repository is deleted. A repository
+keeps at most 100 GiB of them (`MAX_OCI_REPO_BYTES`), counted in its
+Durable Object as they are written (bytes stored before the count began
+are not in it); past that, an upload is refused with `DENIED` (403), as
+soon as its bytes would not fit. Names are at
 most 255 characters, the path below the repository at most 128; a blob
 is at most 5 GiB less 1 MiB, what R2 writes in one put. The repository's Packages tab
 lists its images, their tags and the pull command.
