@@ -21,6 +21,7 @@ import * as issues from "./issues";
 import * as reviews from "./reviews";
 import * as checks from "./checks";
 import * as events from "./events";
+import * as eventstream from "./eventstream";
 import * as suggestions from "./suggestions";
 import * as refs from "./refs";
 import * as browse from "./browse";
@@ -112,6 +113,8 @@ export function buildRouter(): Router<h.ApiHandler> {
       .add("GET", "/api/user/starred", stars.listStarred)
       .add("GET", "/api/user/notifications", notifications.listNotifications)
       .add("GET", "/api/user/work", work.listWork)
+      .add("GET", "/api/events", eventstream.listAllEvents)
+      .add("GET", "/api/events/stream", eventstream.streamAllEvents)
       .add("GET", "/api/explore", exploreApi.explore)
       .add("GET", "/api/featured", exploreApi.featured)
       .add("GET", "/api/search", sitesearch.search)
@@ -760,6 +763,11 @@ export function buildRouter(): Router<h.ApiHandler> {
       )
       .add("GET", "/api/repos/:owner/:name/merge-queue", queue.getMergeQueue)
       .add("GET", "/api/repos/:owner/:name/events", events.listEvents)
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/events/stream",
+        eventstream.streamRepoEvents,
+      )
       .add("GET", "/api/repos/:owner/:name/commits/:sha", pulls.getCommit)
       .add("GET", "/api/repos/:owner/:name/compare", pulls.compareRefs)
       .add(

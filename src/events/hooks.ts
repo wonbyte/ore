@@ -149,6 +149,7 @@ async function payload(
           url: `${repository.url}/pulls/${e.number}`,
         },
         ...(e.reviewId !== undefined ? { reviewId: e.reviewId } : {}),
+        ...(e.review !== undefined ? { review: e.review } : {}),
         ...(e.threadId !== undefined ? { threadId: e.threadId } : {}),
       };
     }
@@ -160,6 +161,7 @@ async function payload(
         check: e.check,
         status: e.status,
         conclusion: e.conclusion ?? null,
+        ...(e.run !== undefined ? { run: e.run } : {}),
       };
   }
 }

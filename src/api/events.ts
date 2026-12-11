@@ -12,6 +12,9 @@
 // The feed keeps the newest 10,000 events of a repository. A reader that
 // falls further behind is told so with `gap: true` and should re-read the
 // state it cares about.
+//
+// The same events as a live stream, and one feed across repositories,
+// are in src/api/eventstream.ts.
 
 import { HttpError } from "../errors";
 import {
@@ -29,7 +32,7 @@ const TYPES: ReadonlySet<FeedEvent["type"]> = new Set([
   "issue",
 ]);
 
-function intParam(
+export function intParam(
   url: URL,
   name: string,
   min: number,
@@ -46,29 +49,32 @@ function intParam(
   return value;
 }
 
+// The `types` query parameter: null for every type.
+export function parseTypes(url: URL): ReadonlySet<string> | null {
+  const typesParam = url.searchParams.get("types");
+  if (typesParam === null) return null;
+  const types = new Set(typesParam.split(",").filter((type) => type !== ""));
+  if (types.size === 0)
+    throw new HttpError(
+      "unprocessable",
+      "types lists push, pull_request, check or issue",
+    );
+  for (const type of types)
+    if (!TYPES.has(type as FeedEvent["type"]))
+      throw new HttpError(
+        "unprocessable",
+        "types lists push, pull_request, check or issue",
+      );
+  return types;
+}
+
 export const listEvents: ApiHandler = async (context) => {
   const { repo } = await loadRepo(context, "read");
   const url = new URL(context.request.url);
   const after = intParam(url, "after", 0, Number.MAX_SAFE_INTEGER);
   const limit = intParam(url, "limit", 1, MAX_FEED_PAGE) ?? 50;
   const waitSeconds = intParam(url, "wait", 0, MAX_FEED_WAIT_MS / 1000) ?? 0;
-  const typesParam = url.searchParams.get("types");
-  const types =
-    typesParam === null
-      ? null
-      : new Set(typesParam.split(",").filter((type) => type !== ""));
-  if (types?.size === 0)
-    throw new HttpError(
-      "unprocessable",
-      "types lists push, pull_request, check or issue",
-    );
-  if (types !== null)
-    for (const type of types)
-      if (!TYPES.has(type as FeedEvent["type"]))
-        throw new HttpError(
-          "unprocessable",
-          "types lists push, pull_request, check or issue",
-        );
+  const types = parseTypes(url);
   if (waitSeconds > 0 && after === null)
     throw new HttpError("unprocessable", "wait needs an after cursor");
 

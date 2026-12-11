@@ -10,6 +10,8 @@
 // logs them and turns them into notifications. A merge also produces the push event of the
 // base branch moving, as any other write to a branch does.
 
+import type { ReviewVerdict } from "../catalog/model";
+
 export type PullRequestAction =
   | "opened"
   | "edited"
@@ -50,6 +52,9 @@ export interface PullRequestEvent {
   readonly requestId: string;
   // For review activity: the review or thread concerned.
   readonly reviewId?: string;
+  // For "reviewed": the review's verdict (approve, request_changes or
+  // comment).
+  readonly review?: ReviewVerdict;
   // Logins and teams ("org/team") the text this event wrote mentions (an
   // edit: those it added).
   readonly mentions?: readonly string[];

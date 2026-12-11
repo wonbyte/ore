@@ -1955,6 +1955,62 @@ repository made again under the same name shows only its own events, and
 its numbers carry on from the old feed's, so an old cursor never skips
 new events.
 
+Agents wait on CI and reviews, so both are in the feed with what they
+need: a CI run that starts is a `check` event for `ore/ci` (`created`,
+`in_progress`), and one that finishes another (`updated`, `completed`,
+with its conclusion), each naming the `run`; a review is a
+`pull_request` event `reviewed` whose `review` is its verdict
+(`approve`, `request_changes` or `comment`), and a dismissal is
+`review_dismissed`. Webhooks carry the same fields.
+
+### Waiting without polling
+
+`GET .../events/stream` sends the same events as Server-Sent Events,
+each with its cursor as the message `id`, so a client that reconnects
+with `Last-Event-ID` (as `EventSource` does on its own) resumes exactly
+after the last event it saw. It wakes as the long poll does: the stream
+asks the repository's Durable Object to hold a read until an event is
+appended (at most 25 seconds, the object's own limit), and the object
+wakes every held read in the same call that stores an event. No storage
+is polled. When a heartbeat is due before the read returns, the Worker
+writes `: heartbeat` and goes on waiting on the same read rather than
+making a new one.
+
+`GET /api/events` (and `/api/events/stream`) is one feed across
+repositories. It follows a bounded list, at most 20: the repositories
+`repos=` names, else a fine-grained token's own list, else the
+caller's own repositories (a caller with more names those it wants). A
+per-user index of every event would cost a write per event per reader;
+holding one read per followed repository costs nothing until something
+happens, and 20 held reads is still a small Worker. Its cursor is each
+repository's position, by generation, so a rename or transfer keeps it
+and a repository made again under the name starts afresh.
+
+Access is decided as for the JSON API: the caller is resolved once
+(`callerOf`, with the token's route table, which lets a restricted token
+read the cross-repository feed because its list already narrows it),
+and each repository is checked with `resolveRole` and `effectiveRole`,
+which hold the token's repository list. A stream checks again before it
+writes anything: it reads the caller's credentials again and resolves
+the repository's role again, so a deleted or revoked token, an ended
+session or a collaborator removed stops the events at once. A
+repository's own stream then ends with `event: close` (reason
+`access`); a cross-repository stream drops that repository and goes on
+with the rest. A repository named in `repos=` that the caller cannot
+read is refused as missing, so the feed tells nobody it exists.
+
+The bounds: a stream closes after 5 minutes with `event: close` (reason
+`lifetime`) and the client reconnects; a heartbeat goes out after 15
+seconds without a write, which also notices a client that went away
+(the write fails and the stream ends); a user holds at most 10 streams
+at once, across all their tokens and sessions. The cap is a lease per
+stream in the catalog, given back when the stream ends and expiring on
+its own a minute after the stream's lifetime if a Worker dies holding
+it; past the cap the answer is 429 with `Retry-After`. Streams need a
+signed-in caller, whose user the cap counts; anonymous readers of a
+public repository use the long poll. Requests stay under the rate
+limits as any other: a stream is one request however long it lasts.
+
 ## CI
 
 A repository opts in with `.ore/ci.json` at the root of a commit:
@@ -2600,8 +2656,9 @@ has settled an event (for a push, recorded it in the repository's
 history), it POSTs JSON to each active webhook that asked for that kind
 of event. The JSON holds `event`, `repository`, `by` and `at`, plus the
 event's own fields: the ref and commit ids for a push, the action and
-the issue or pull request (number, title, state, author, url), or the
-check. The headers are `X-Ore-Event`, a unique `X-Ore-Delivery`, and,
+the issue or pull request (number, title, state, author, url, and for a
+review its verdict, `review`), or the check (and for `ore/ci` its
+`run`). The headers are `X-Ore-Event`, a unique `X-Ore-Delivery`, and,
 for a webhook with a secret, `X-Ore-Signature-256`: `sha256=` and the
 hex HMAC-SHA-256 of the body under the secret. The secret is sealed at
 rest like a CI secret and never shown again.

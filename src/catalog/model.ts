@@ -2307,6 +2307,9 @@ export const keys = {
   threadSubscribers: (repo: RepoRef, kind: string, number: number) =>
     `{ore:repo:${repoHome(repo)}}:${repo.generation}:${kind}:${number}:subscribers`,
   userNotifications: (login: string) => `{ore:user:${login}}:notifications`,
+  // The event streams a user holds open (src/api/eventstream.ts): each
+  // stream's lease, until when.
+  userEventStreams: (login: string) => `{ore:user:${login}}:event-streams`,
   userWork: (login: string) => `{ore:user:${login}}:work`,
   userReplies: (login: string) => `{ore:user:${login}}:replies`,
   userGists: (login: string) => `{ore:user:${login}}:gists`,

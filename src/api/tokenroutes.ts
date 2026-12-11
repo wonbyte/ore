@@ -99,9 +99,12 @@ const CREATES: ReadonlySet<string> = new Set([
 ]);
 
 // The reads outside a repository a restricted token may make: who it is,
-// and lists that effectiveRole already narrows to what it may read.
+// and lists that effectiveRole already narrows to what it may read (the
+// cross-repository event feed follows only its repositories).
 const ACCOUNT_READS: ReadonlySet<string> = new Set([
   "/api/user",
+  "/api/events",
+  "/api/events/stream",
   "/api/user/notifications",
   "/api/user/work",
   "/api/user/starred",

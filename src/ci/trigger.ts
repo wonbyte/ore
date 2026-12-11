@@ -6,6 +6,7 @@
 // history, including runs that could not start and why.
 
 import { httpErrorForArtifacts } from "../artifacts/errors";
+import { ORE_CI } from "../api/checks";
 import type { Catalog } from "../catalog/catalog";
 import {
   MAX_WAITING_DEPLOYMENTS,
@@ -13,6 +14,7 @@ import {
   type DeploymentRequest,
   type RepoRecord,
 } from "../catalog/model";
+import type { CheckEvent } from "../events/check";
 import type { PushEvent } from "../events/push";
 import { HttpError } from "../errors";
 import type { RequestLogger } from "../log";
@@ -355,7 +357,10 @@ export async function startRun(
       ref: run.ref,
       created: started.created,
     });
-    if (started.created) return { kind: "started", record };
+    if (started.created) {
+      await announceStarted(env, logger, repo, run.sha, started.id);
+      return { kind: "started", record };
+    }
     // The commit ran before: answer with the run as it was recorded then.
     const existing = (await catalog.listCiRuns(repo)).find(
       (entry) => entry.id === started.id,
@@ -484,6 +489,45 @@ export async function startRunsForPushes(
     logger.error("ci.trigger_failed", {
       owner: first.owner,
       repo: first.repo,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+// A run that started is an ore/ci check event (created, in_progress), so
+// the event feed and webhooks hear of it as they hear of it finishing
+// (src/ci/callback.ts). The run has started either way: a lost event is
+// only logged.
+async function announceStarted(
+  env: Env,
+  logger: RequestLogger,
+  repo: RepoRecord,
+  sha: string,
+  run: string,
+): Promise<void> {
+  const event: CheckEvent = {
+    type: "check",
+    action: "created",
+    owner: repo.owner,
+    repo: repo.name,
+    generation: repo.generation,
+    sha,
+    check: ORE_CI,
+    status: "in_progress",
+    run,
+    by: "ore-ci",
+    at: new Date().toISOString(),
+    requestId: logger.requestId,
+  };
+  try {
+    await env.REPO_OBJECT.getByName(repo.artifactsName).enqueuePushEvents([
+      event,
+    ]);
+  } catch (error) {
+    logger.error("ci.event_failed", {
+      owner: repo.owner,
+      repo: repo.name,
+      run,
       message: error instanceof Error ? error.message : String(error),
     });
   }

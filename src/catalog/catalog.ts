@@ -196,6 +196,13 @@ import {
 
 const RETRIES = 5;
 
+// One open event stream of a user's (Catalog.takeStreamLease).
+interface StreamLease {
+  readonly id: string;
+  // Unix milliseconds.
+  readonly until: number;
+}
+
 // Room for a gist list entry's description and its file name, each as
 // stored: with the entry's other fields (about 150 bytes), 100 entries
 // stay under a value's 64 KiB.
@@ -5138,6 +5145,51 @@ export class Catalog {
       if (text === JSON.stringify(before)) return next;
       await this.#db.put(key, text, writeOptions(current));
       return next;
+    });
+  }
+
+  // ---- event streams -----------------------------------------------------------
+
+  // Takes a lease on one of a user's event streams (src/api/eventstream.ts)
+  // until `until` (Unix milliseconds), unless `max` unexpired leases are
+  // already held: the lease's id, or null. A lease a dead Worker never
+  // gave back ends on its own at `until`.
+  async takeStreamLease(
+    login: string,
+    max: number,
+    until: number,
+    now: number = Date.now(),
+  ): Promise<string | null> {
+    return withRetry(RETRIES, async () => {
+      const key = keys.userEventStreams(login);
+      const current = parse<StreamLease[]>(await this.#db.get(key));
+      const live = (current?.value ?? []).filter((lease) => lease.until > now);
+      if (live.length >= max) return null;
+      const id = crypto.randomUUID();
+      await this.#db.put(
+        key,
+        JSON.stringify([...live, { id, until }]),
+        writeOptions(current),
+      );
+      return id;
+    });
+  }
+
+  // Gives a lease back when its stream ends.
+  async dropStreamLease(
+    login: string,
+    id: string,
+    now: number = Date.now(),
+  ): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const key = keys.userEventStreams(login);
+      const current = parse<StreamLease[]>(await this.#db.get(key));
+      if (current === null) return;
+      const next = current.value.filter(
+        (lease) => lease.id !== id && lease.until > now,
+      );
+      if (next.length === current.value.length) return;
+      await this.#db.put(key, JSON.stringify(next), writeOptions(current));
     });
   }
 
