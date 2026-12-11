@@ -19,8 +19,13 @@
 // with the syntax of branch rules ("main", "release/*", "*"). Without
 // `on`, every branch runs and no tag does. `on.schedule` lists cron
 // schedules (src/ci/cron.ts, UTC) that run the default branch's head as
-// well (src/ci/schedule.ts). A step may have its own `on`,
-// narrowing where it runs (a deploy step on main only), and may name
+// well (src/ci/schedule.ts); such a run leaves out the steps that hold
+// credentials. A step may have its own `on`,
+// narrowing where it runs (a deploy step on main only), or an
+// `"on": { "schedule": [...] }` of its own: it then runs only on those
+// schedules, with the steps it needs, and may hold secrets (an hourly
+// health check, a weekly load test), since a schedule runs the default
+// branch's head, which a push to that branch runs with secrets too. It may name
 // repository secrets it receives as environment variables; see secrets.ts
 // for which runs may have them. A step with "fresh": true starts from a
 // clean checkout instead of the previous step's workspace, and "needs"
@@ -88,13 +93,20 @@ export interface CiConfigStep extends CiStepSpec {
   readonly matrix?: Matrix;
   // Its outputs become the tag's release files when a tag's run passes.
   readonly release?: true;
+  // Cron schedules it alone runs on (with its needs); such a step never
+  // runs for a push.
+  readonly schedule?: readonly string[];
 }
 
 export interface CiConfig {
   readonly branches: readonly string[];
   readonly tags: readonly string[];
-  // Cron schedules, each as written (trimmed); empty for none.
+  // Every cron schedule, the pipeline's and its steps', each as written
+  // (trimmed) and each once; empty for none.
   readonly schedule: readonly string[];
+  // The pipeline's own schedules: those that run every step without
+  // credentials.
+  readonly pipelineSchedule: readonly string[];
   // Values a run started by hand may set (src/ci/inputs.ts); empty for
   // none.
   readonly inputs: readonly CiInput[];
@@ -126,11 +138,14 @@ export function parseCiConfig(text: string): CiConfigResult {
         ? ["*"]
         : patterns(on["branches"], "branches");
     const tags = on["tags"] === undefined ? [] : patterns(on["tags"], "tags");
-    const schedule =
-      on["schedule"] === undefined ? [] : schedules(on["schedule"]);
+    const pipelineSchedule =
+      on["schedule"] === undefined
+        ? []
+        : schedules(on["schedule"], '"schedule"');
     const inputs =
       root["inputs"] === undefined ? [] : parseInputs(root["inputs"]);
     const steps = parseSteps(root["steps"]);
+    const schedule = allSchedules(pipelineSchedule, steps);
     // A release step does something only in a tag's run, and a tag's
     // push runs only when the pipeline's "on" names it.
     for (const step of steps) {
@@ -144,16 +159,27 @@ export function parseCiConfig(text: string): CiConfigResult {
           `step "${step.name}": "release" works only for tags, so the step's "on" must name tag patterns`,
         );
     }
-    // Checked with every step and every variant: what any ref runs is a
-    // part of it.
-    const plan = planSteps(expandMatrices(steps.map(withoutFilters)));
-    if (!plan.ok)
-      throw new Invalid(
-        steps.some((step) => step.matrix !== undefined)
-          ? `${plan.error} (a matrix runs two variants at once, which is all the run's parallel steps)`
-          : plan.error,
-      );
-    return { ok: true, config: { branches, tags, schedule, inputs, steps } };
+    // Checked with every step a push may run and every variant: what any
+    // ref runs is a part of it. Steps with schedules of their own run
+    // apart, each schedule its steps and their needs: each is checked too.
+    const pushed = steps.filter((step) => step.schedule === undefined);
+    const runs = [
+      pushed,
+      ...schedule.map((cron) => withNeeds(steps, cron)),
+    ].filter((run) => run.length > 0);
+    for (const run of runs) {
+      const plan = planSteps(expandKept(run));
+      if (!plan.ok)
+        throw new Invalid(
+          run.some((step) => step.matrix !== undefined)
+            ? `${plan.error} (a matrix runs two variants at once, which is all the run's parallel steps)`
+            : plan.error,
+        );
+    }
+    return {
+      ok: true,
+      config: { branches, tags, schedule, pipelineSchedule, inputs, steps },
+    };
   } catch (error) {
     if (
       error instanceof Invalid ||
@@ -175,12 +201,110 @@ export function ciRunsOn(config: CiConfig, ref: string): boolean {
 // A step that needs a left-out step no longer waits for it; one left with
 // no needs waits for the step before it, as any step without needs does.
 // Matrix steps are expanded last, from the steps the ref keeps.
+// A step with schedules of its own never runs for a push.
 export function stepsFor(config: CiConfig, ref: string): CiStepSpec[] {
-  const kept = config.steps.filter(
-    (step) =>
-      (step.branches === undefined && step.tags === undefined) ||
-      refMatches(step.branches ?? [], step.tags ?? [], ref),
+  return expandKept(
+    config.steps.filter(
+      (step) =>
+        step.schedule === undefined &&
+        ((step.branches === undefined && step.tags === undefined) ||
+          refMatches(step.branches ?? [], step.tags ?? [], ref)),
+    ),
   );
+}
+
+// The steps the scheduled run for `cron` executes on the default branch
+// `ref`. A pipeline schedule runs the steps a push of the branch would,
+// less those that hold credentials (queueSteps); a step's own schedule
+// runs that step, credentials and all, with every step it needs, directly
+// or through others (those needed steps also keep theirs: they run the
+// same commit a push of the branch runs with them). A schedule that is
+// both runs both sets. `cron` is compared by what it means, not how it is
+// spelled.
+export function scheduledSteps(
+  config: CiConfig,
+  ref: string,
+  cron: string,
+): CiStepSpec[] {
+  const wanted = new Set(
+    withNeeds(config.steps, cron).map((step) => step.name),
+  );
+  const whole = config.pipelineSchedule.some((source) =>
+    sameCron(source, cron),
+  );
+  return expandKept(
+    config.steps.filter(
+      (step) =>
+        wanted.has(step.name) ||
+        (whole &&
+          step.schedule === undefined &&
+          ((step.branches === undefined && step.tags === undefined) ||
+            refMatches(step.branches ?? [], step.tags ?? [], ref)) &&
+          !holdsCredentials(step)),
+    ),
+  );
+}
+
+function holdsCredentials(step: CiStepSpec): boolean {
+  return (
+    (step.secrets ?? []).length > 0 ||
+    step.sourceControl === true ||
+    step.environment !== undefined
+  );
+}
+
+// The steps whose own schedules include `cron`, with every step they
+// need, directly or through others, in the file's order.
+function withNeeds(
+  steps: readonly CiConfigStep[],
+  cron: string,
+): CiConfigStep[] {
+  const wanted = new Set<string>();
+  const byName = new Map(steps.map((step) => [step.name, step]));
+  const want = (name: string) => {
+    const step = byName.get(name);
+    if (step === undefined || wanted.has(name)) return;
+    wanted.add(name);
+    for (const need of step.needs ?? []) want(need);
+  };
+  for (const step of steps)
+    if ((step.schedule ?? []).some((source) => sameCron(source, cron)))
+      want(step.name);
+  return steps.filter((step) => wanted.has(step.name));
+}
+
+function sameCron(a: string, b: string): boolean {
+  try {
+    return parseCron(a).canonical === parseCron(b).canonical;
+  } catch {
+    return false;
+  }
+}
+
+// Every schedule once (by meaning), the pipeline's first.
+function allSchedules(
+  pipeline: readonly string[],
+  steps: readonly CiConfigStep[],
+): string[] {
+  const seen = new Set<string>();
+  const all: string[] = [];
+  for (const source of [
+    ...pipeline,
+    ...steps.flatMap((step) => step.schedule ?? []),
+  ]) {
+    const { canonical } = parseCron(source);
+    if (seen.has(canonical)) continue;
+    seen.add(canonical);
+    all.push(source);
+  }
+  if (all.length > MAX_CI_SCHEDULES)
+    throw new Invalid(
+      `the pipeline and its steps may have at most ${MAX_CI_SCHEDULES} schedules between them`,
+    );
+  return all;
+}
+
+function expandKept(kept: readonly CiConfigStep[]): CiStepSpec[] {
   const names = new Set(kept.map((step) => step.name));
   return expandMatrices(
     kept.map((step) => {
@@ -199,12 +323,7 @@ export function stepsFor(config: CiConfig, ref: string): CiStepSpec[] {
 // does. Needs on a left-out step are
 // dropped, as stepsFor drops them.
 export function queueSteps(steps: readonly CiStepSpec[]): CiStepSpec[] {
-  const kept = steps.filter(
-    (step) =>
-      (step.secrets ?? []).length === 0 &&
-      step.sourceControl !== true &&
-      step.environment === undefined,
-  );
+  const kept = steps.filter((step) => !holdsCredentials(step));
   const names = new Set(kept.map((step) => step.name));
   return kept.map((step) => {
     if (step.needs === undefined) return step;
@@ -232,6 +351,7 @@ function withoutFilters({
   branches: _branches,
   tags: _tags,
   release: _release,
+  schedule: _schedule,
   ...step
 }: CiConfigStep): CiStepSpec & { readonly matrix?: Matrix } {
   return step;
@@ -249,25 +369,25 @@ function refMatches(
   return false;
 }
 
-function schedules(value: unknown): string[] {
+function schedules(value: unknown, what: string): string[] {
   if (!Array.isArray(value) || value.length === 0)
-    throw new Invalid('"schedule" must be a non-empty list of cron schedules');
+    throw new Invalid(`${what} must be a non-empty list of cron schedules`);
   if (value.length > MAX_CI_SCHEDULES)
-    throw new Invalid(`"schedule" may list at most ${MAX_CI_SCHEDULES}`);
+    throw new Invalid(`${what} may list at most ${MAX_CI_SCHEDULES}`);
   // The same schedule spelled two ways would fire twice.
   const seen = new Set<string>();
   return value.map((entry) => {
     if (typeof entry !== "string")
-      throw new Invalid('"schedule" entries must be strings');
+      throw new Invalid(`${what} entries must be strings`);
     try {
       const { source, canonical } = parseCron(entry);
       if (seen.has(canonical))
-        throw new Invalid(`"schedule" lists "${source}" twice`);
+        throw new Invalid(`${what} lists "${source}" twice`);
       seen.add(canonical);
       return source;
     } catch (error) {
       if (error instanceof CronError)
-        throw new Invalid(`"schedule": ${error.message}`);
+        throw new Invalid(`${what}: ${error.message}`);
       throw error;
     }
   });
@@ -438,7 +558,24 @@ function parseSteps(value: unknown): CiConfigStep[] {
     }
     if (step["on"] !== undefined) {
       const on = object(step["on"], `${what}: "on"`);
-      only(on, ["branches", "tags"], `${what}: "on"`);
+      only(on, ["branches", "tags", "schedule"], `${what}: "on"`);
+      if (on["schedule"] !== undefined) {
+        // It runs on the default branch alone, so a ref filter would mean
+        // nothing; nor is there a release in a scheduled run.
+        if (on["branches"] !== undefined || on["tags"] !== undefined)
+          throw new Invalid(
+            `${what}: "on" names a schedule, so it may not also name branches or tags`,
+          );
+        if (spec.release === true)
+          throw new Invalid(
+            `${what}: a scheduled step cannot be a release step`,
+          );
+        spec = {
+          ...spec,
+          schedule: schedules(on["schedule"], `${what}: "schedule"`),
+        };
+        return spec;
+      }
       const branches =
         on["branches"] === undefined
           ? []

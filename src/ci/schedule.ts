@@ -108,7 +108,7 @@ export async function scheduleKey(cron: string, minute: Date): Promise<string> {
   return `schedule:${hex}:${minute.toISOString()}`;
 }
 
-// Starts the repository's run for this minute: the first of its due
+// Starts the repository's runs for this minute: one for each of its due
 // schedules the pipeline still lists. Whether ore-ci was asked.
 async function runOne(
   env: Env,
@@ -141,6 +141,7 @@ async function runOne(
     sha = (await artifacts.log({ ref: repo.defaultBranch, limit: 1 }))[0]?.hash;
   }
   if (sha === undefined) return false;
+  let asked = false;
   for (const cron of crons) {
     const outcome = await startRun(
       env,
@@ -163,10 +164,11 @@ async function runOne(
       cron,
       outcome: outcome.kind,
     });
-    // One run a minute is enough: several schedules due together would
-    // run the same steps on the same commit.
-    if (outcome.kind !== "filtered")
-      return outcome.kind !== "no_config" && outcome.kind !== "no_steps";
+    // Every due schedule runs: each may name its own steps
+    // (scheduledSteps), and each run is keyed by its schedule.
+    if (outcome.kind === "no_config") return asked;
+    if (outcome.kind !== "filtered" && outcome.kind !== "no_steps")
+      asked = true;
   }
-  return false;
+  return asked;
 }
