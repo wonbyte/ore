@@ -12,8 +12,17 @@ import {
   type WorkflowState,
 } from "../src/api";
 import {
+  attemptRecordKey,
+  CARRIED_NOTE,
+  decodeAttempt,
+  encodeAttempt,
+  replayLine,
+} from "../src/attempts";
+import {
+  MAX_CARRY_AGE_MS,
   markResult,
   markRestart,
+  restartedAt,
   recordStepEnd,
   recordStepStart,
   type RecordBucket,
@@ -426,6 +435,94 @@ describe("restarting runs", () => {
     expect(
       await (await call("GET", `/runs/${ID}/steps/test/log`)).text(),
     ).toContain("new");
+  });
+
+  it("re-runs only the failed steps by replaying the recorded passes", async () => {
+    const { call, instances, bucket } = setup();
+    const instance = new FakeInstance("errored", "x");
+    instances.set(ID, instance);
+    const now = Date.now();
+    const end = async (
+      step: string,
+      status: "passed" | "failed",
+      offset: number,
+    ) => {
+      await recordStepStart(bucket, ID, step, new Date(now - offset - 1000));
+      await recordStepEnd(
+        bucket,
+        ID,
+        step,
+        status,
+        { cacheHit: false, durationMs: 1000, logs: { stdout: "", stderr: "" } },
+        new Date(now - offset),
+      );
+    };
+    const record = (exitCode: number, at: number, snapshot = true) =>
+      encodeAttempt({
+        at: new Date(at).toISOString(),
+        exitCode,
+        stdout: "built\n",
+        stderr: "",
+        ...(snapshot ? { snapshot: { id: "snap", dir: "/workspace" } } : {}),
+      });
+    await end("install", "passed", 30_000);
+    await end("build", "passed", 20_000);
+    await end("old", "passed", 10_000);
+    await end("test", "failed", 0);
+    bucket.objects.set(
+      attemptRecordKey(ID, "install"),
+      record(0, now - 30_000),
+    );
+    // "build" kept outputs: no record, so it runs again.
+    bucket.objects.set(
+      attemptRecordKey(ID, "old"),
+      record(0, now - MAX_CARRY_AGE_MS - 60_000),
+    );
+    bucket.objects.set(
+      attemptRecordKey(ID, "test"),
+      record(1, now - 1000, false),
+    );
+
+    const response = await call("POST", `/runs/${ID}/restart`, {
+      failedOnly: true,
+    });
+    expect(response.status).toBe(202);
+    expect(await response.json()).toEqual({
+      id: ID,
+      created: false,
+      carried: ["install"],
+    });
+    expect(instance.restarts).toBe(1);
+    const since = (await restartedAt(bucket, ID)) as string;
+    // The pass is valid in the new attempt, marked as carried, and replays
+    // with its own note; the failure is not.
+    const carried = decodeAttempt(
+      bucket.objects.get(attemptRecordKey(ID, "install"))!,
+      since,
+    );
+    expect(carried).toMatchObject({ exitCode: 0, carried: true });
+    expect(replayLine(carried!, { stdout: "/o", stderr: "/e" })).toContain(
+      Buffer.from(`built\n${CARRIED_NOTE}\n`).toString("base64"),
+    );
+    expect(
+      decodeAttempt(bucket.objects.get(attemptRecordKey(ID, "test"))!, since),
+    ).toBeNull();
+    expect(
+      decodeAttempt(bucket.objects.get(attemptRecordKey(ID, "old"))!, since),
+    ).toBeNull();
+
+    // A whole restart carries nothing: no record is stamped again. A
+    // malformed body is refused.
+    instance.state = "errored";
+    const before = bucket.objects.get(attemptRecordKey(ID, "install"));
+    expect(await (await call("POST", `/runs/${ID}/restart`)).json()).toEqual({
+      id: ID,
+      created: false,
+    });
+    expect(bucket.objects.get(attemptRecordKey(ID, "install"))).toBe(before);
+    expect(
+      (await call("POST", `/runs/${ID}/restart`, { failedOnly: "yes" })).status,
+    ).toBe(400);
   });
 
   it("keeps the records when the restart itself fails", async () => {

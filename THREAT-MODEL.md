@@ -216,6 +216,11 @@ binding, LFS in R2, search in D1. One internet-facing deployment (`git.wonbyte.d
   - I28 Secrets are sealed with AES-GCM bound to their context. Enforced: `src/ci/sealed.ts` `seal`.
   - I29 `ore-ci` has no route; ore accepts a callback only for a run the repository recorded.
     Enforced: `ci/wrangler.jsonc` `workers_dev`, `src/ci/callback.ts` `reportRunFinished`.
+  - I?? API logs are masked like the page: what ore serves of a run that received secrets (step
+    logs and their pages, failure messages, test reports, failed cases) has every current secret of
+    the repository and its environments masked, before paging; `reproduce` names secrets, never
+    values. Enforced: `src/ci/mask.ts` `runMask`, `src/api/ci.ts` `getStepLog`, `getRun`,
+    `getRunFailures`, `src/ci/reproduce.ts` `reproduceSteps`.
 - sinks: Sandbox command execution, R2 logs and outputs, check events.
 
 ### S8 Background work: queue and cron

@@ -17,8 +17,9 @@
 //                                         outputs, once it passed)
 //   GET  /runs/:id/steps/:step/report  -> application/gzip (the step's
 //                                         test reports, passed or failed)
-//   POST /runs/:id/restart             -> CiStartResponse; 409 while the run
-//                                         is queued or running
+//   POST /runs/:id/restart             [{ failedOnly }] -> CiRestartResponse;
+//                                         409 while the run is queued or
+//                                         running
 
 // One step of a pipeline, as validated by ore from .ore/ci.json.
 export interface CiStepSpec {
@@ -110,6 +111,14 @@ export interface CiStartResponse {
   // (ci/src/run-id.ts): a second branch running the same steps finds the
   // first run; a tag, or a branch whose steps differ, gets its own.
   readonly created: boolean;
+}
+
+// A restart's answer. With { failedOnly: true } in the request, `carried`
+// names the passed steps whose recorded passes the restart replays
+// instead of running them again (ci/src/records.ts carryPasses); an
+// ore-ci that predates it leaves it out and runs every step.
+export interface CiRestartResponse extends CiStartResponse {
+  readonly carried?: readonly string[];
 }
 
 // What a run is doing, from the Workflow instance's state: "passed" is a

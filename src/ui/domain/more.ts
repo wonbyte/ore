@@ -181,6 +181,11 @@ export type CiTestReport = typeof CiTestReport.Type;
 export const CiRunDetail = Schema.Struct({
   ...CiRun.fields,
   id: Schema.String,
+  // A run with a failed step (src/api/ci.ts getRun): the page shows its
+  // message; the rest is for agents.
+  failure: Schema.optional(
+    Schema.Struct({ error: Schema.optional(Schema.String) }),
+  ),
   steps: Schema.Array(CiStep),
 });
 

@@ -21,13 +21,33 @@ import {
   MAX_CI_REPORT_BYTES,
   MAX_STATUS_IDS,
   type CiRunSummary,
+  type CiRunView,
+  type CiStepRecord,
+  type CiStepSpec,
 } from "../ci/contract";
 import {
   CI_CONFIG_PATH,
   MAX_CI_CONFIG_BYTES,
   parseCiConfig,
 } from "../ci/config";
-import { readTestReport, ReportError } from "../ci/junit";
+import { readTestReport, ReportError, type TestReport } from "../ci/junit";
+import {
+  caseView,
+  exitCodeOf,
+  firstError,
+  MAX_RUN_FAILED_CASES,
+  MAX_SUMMARY_CASES,
+  pageLog,
+  PageError,
+  type FailedCaseView,
+} from "../ci/failures";
+import { runMask, type Mask } from "../ci/mask";
+import {
+  reproduceSteps,
+  runSteps,
+  vitestNarrow,
+  type Reproduce,
+} from "../ci/reproduce";
 import { mirrorUrlProblem } from "../ci/mirror";
 import { open, seal, type Sealed } from "../ci/sealed";
 import { catalogContext, secretsAllowedFor } from "../ci/secrets";
@@ -75,20 +95,46 @@ export const listRuns: ApiHandler = async (context) => {
       message: error instanceof Error ? error.message : String(error),
     });
   }
+  // A run that received secrets has its failure masked (src/ci/mask.ts);
+  // every such run of the repository is masked alike.
+  let mask: Mask | null = null;
+  const masked = async (record: CiRunRecord, error: string) => {
+    if (record.sealed !== true) return error;
+    mask ??= await maskFor(context, repo, record);
+    return mask(error);
+  };
   return json({
-    runs: records.map((record) => {
-      if (record.waiting !== undefined) return { ...record, status: "waiting" };
-      if (record.id === null) return { ...record, status: "not_started" };
-      const summary = statuses.get(record.id);
-      return {
-        ...record,
-        status: summary?.status ?? "unknown",
-        ...(summary?.error !== undefined ? { failure: summary.error } : {}),
-      };
-    }),
+    runs: await Promise.all(
+      records.map(async (record) => {
+        if (record.waiting !== undefined)
+          return { ...record, status: "waiting" };
+        if (record.id === null) return { ...record, status: "not_started" };
+        const summary = statuses.get(record.id);
+        return {
+          ...record,
+          status: summary?.status ?? "unknown",
+          ...(summary?.error !== undefined
+            ? { failure: await masked(record, summary.error) }
+            : {}),
+        };
+      }),
+    ),
   });
 };
 
+function maskFor(
+  context: ApiContext,
+  repo: RepoRecord,
+  record: Pick<CiRunRecord, "sealed">,
+): Promise<Mask> {
+  return runMask(context.catalog, context.env.CI_SECRETS_KEY, repo, record);
+}
+
+// A run with its steps. Each step has `reproduce` (src/ci/reproduce.ts)
+// when the pipeline file at the run's commit still says what it ran, and
+// a run with a failed step has `failure`: the first failed step, its exit
+// code, the first error line of its log, its failed test cases and how to
+// run it locally, so an agent fixing it has the answer in one call.
 export const getRun: ApiHandler = async (context) => {
   const { repo } = await loadRepo(context, "read");
   const record = await ownedRun(context, repo);
@@ -96,31 +142,202 @@ export const getRun: ApiHandler = async (context) => {
   if (view === null)
     // Workflows keeps finished runs only for its retention period.
     return json({ ...record, status: "expired", steps: [] });
+  const [mask, specs] = await Promise.all([
+    maskFor(context, repo, record),
+    executedSteps(context, repo, record),
+  ]);
+  const reproductions =
+    specs === null
+      ? new Map<string, Reproduce>()
+      : reproduceSteps(specs, record.sha);
+  const failed = view.steps.filter(
+    (step) => step.status === "failed" && step.error !== "cancelled",
+  );
+  // The failed cases of the first few failed steps with test reports.
+  const cases = new Map<string, { list: FailedCaseView[]; total: number }>();
+  await Promise.all(
+    failed
+      .filter((step) => step.report !== undefined)
+      .slice(0, MAX_REPORTED_FAILED_STEPS)
+      .map(async (step) => {
+        const report = await reportOrNull(context, record.id, step.name);
+        if (report !== null)
+          cases.set(step.name, {
+            list: maskStrings(
+              report.failed.map((each) => caseView(step.name, each)),
+              mask,
+            ),
+            total: report.failures + report.errors,
+          });
+      }),
+  );
+  const reproduceOf = (step: CiStepRecord): Reproduce | undefined => {
+    const base = reproductions.get(step.name);
+    if (base === undefined) return undefined;
+    const run = specs?.find((spec) => spec.name === step.name)?.run;
+    const known = cases.get(step.name)?.list;
+    const narrow =
+      run === undefined || known === undefined || known.length === 0
+        ? undefined
+        : vitestNarrow(run, known);
+    return narrow === undefined ? base : { ...base, narrow };
+  };
+  const steps = view.steps.map((step) => {
+    const reproduce = reproduceOf(step);
+    return {
+      ...step,
+      ...(step.error !== undefined ? { error: mask(step.error) } : {}),
+      ...(reproduce !== undefined ? { reproduce } : {}),
+    };
+  });
+  const failure =
+    view.status === "failed" || failed.length > 0
+      ? await failureSummary(context, record.id, view, failed, mask, {
+          cases,
+          reproduce: reproduceOf,
+        })
+      : undefined;
   return json({
     ...record,
     status: view.status,
-    ...(view.error !== undefined ? { failure: view.error } : {}),
-    steps: view.steps,
+    ...(failure !== undefined ? { failure } : {}),
+    steps,
   });
 };
 
+// Failed steps whose test reports a run's view reads.
+const MAX_REPORTED_FAILED_STEPS = 3;
+
+async function failureSummary(
+  context: ApiContext,
+  id: string,
+  view: CiRunView,
+  failed: readonly CiStepRecord[],
+  mask: Mask,
+  known: {
+    cases: Map<string, { list: FailedCaseView[]; total: number }>;
+    reproduce: (step: CiStepRecord) => Reproduce | undefined;
+  },
+) {
+  const step = failed[0];
+  const error = view.error === undefined ? undefined : mask(view.error);
+  if (step === undefined) return { ...(error !== undefined ? { error } : {}) };
+  const exitCode = exitCodeOf(step.error);
+  const log = await client(context)
+    .log(id, step.name)
+    .catch(() => null);
+  const first = log === null ? undefined : firstError(mask(log.text));
+  const cases = known.cases.get(step.name);
+  const reproduce = known.reproduce(step);
+  return {
+    ...(error !== undefined ? { error } : {}),
+    step: step.name,
+    ...(exitCode !== undefined ? { exitCode } : {}),
+    ...(first !== undefined ? { firstError: first } : {}),
+    ...(cases !== undefined && cases.list.length > 0
+      ? {
+          failedCases: cases.list.slice(0, MAX_SUMMARY_CASES),
+          failedCasesTotal: cases.total,
+        }
+      : {}),
+    ...(reproduce !== undefined ? { reproduce } : {}),
+  };
+}
+
+// The steps the run executed, from the pipeline file at its commit (as
+// trigger.ts chose them), or null when that cannot be said: no file, an
+// invalid one, a mirror's run, or Artifacts not answering (the run's view
+// is still worth showing).
+async function executedSteps(
+  context: ApiContext,
+  repo: RepoRecord,
+  record: CiRunRecord,
+): Promise<CiStepSpec[] | null> {
+  if (record.trigger === "mirror" || record.trigger === "pull-mirror")
+    return null;
+  let text: string | null;
+  try {
+    using artifacts = await context.env.ARTIFACTS.get(repo.artifactsName);
+    const file = await artifacts.readFile({
+      ref: record.sha,
+      path: CI_CONFIG_PATH,
+    });
+    if (file === null || file.size > MAX_CI_CONFIG_BYTES) return null;
+    text = await file.text();
+  } catch (error) {
+    context.logger.warn("ci.pipeline_unreadable", {
+      owner: repo.owner,
+      repo: repo.name,
+      run: record.id ?? "",
+      message: error instanceof Error ? error.message : String(error),
+    });
+    return null;
+  }
+  const parsed = parseCiConfig(text);
+  return parsed.ok ? runSteps(parsed.config, record) : null;
+}
+
+// Every string in a value, masked.
+function maskStrings<T>(value: T, mask: Mask): T {
+  if (typeof value === "string") return mask(value) as T;
+  if (Array.isArray(value))
+    return value.map((each: unknown) => maskStrings(each, mask)) as T;
+  if (typeof value === "object" && value !== null)
+    return Object.fromEntries(
+      Object.entries(value).map(([key, each]) => [
+        key,
+        maskStrings(each, mask),
+      ]),
+    ) as T;
+  return value;
+}
+
+// GET .../steps/:step/log: the step's log, masked (src/ci/mask.ts). With
+// `start` or `lines`, a page of it: `lines` lines (default 200, at most
+// 1,000) from line `start` (counting from 1; below 0, back from the end;
+// without it, the last lines), each cut to 2,000 characters and 64 KiB in
+// all, shown inline, with the log's line count and the page's first and
+// last line in x-ore-log-lines, x-ore-log-start and x-ore-log-end.
 export const getStepLog: ApiHandler = async (context) => {
   const { repo } = await loadRepo(context, "read");
   const record = await ownedRun(context, repo);
   const step = param(context, "step");
   if (!CI_STEP_NAME.test(step))
     throw new HttpError("not_found", "no log for that step");
+  const start = context.url.searchParams.get("start");
+  const lines = context.url.searchParams.get("lines");
+  const paged = start !== null || lines !== null;
+  // Checked before anything is read.
+  if (paged)
+    try {
+      pageLog("", start, lines);
+    } catch (error) {
+      if (error instanceof PageError)
+        throw new HttpError("bad_request", error.message);
+      throw error;
+    }
   const log = await client(context).log(record.id, step);
   if (log === null) throw new HttpError("not_found", "no log for that step");
+  // Masked whole, before it is paged.
+  const text = (await maskFor(context, repo, record))(log.text);
+  const page = paged ? pageLog(text, start, lines) : null;
   // Output of commands from the repository: attacker-controlled text, so
   // served like repository contents (never rendered on ore's domain).
   // While the step runs it is the output so far: shown in the browser
   // (still sandboxed, as plain text) so it can be reloaded.
-  return new Response(log.text, {
+  return new Response(page === null ? text : page.text, {
     headers: {
       "content-type": "text/plain; charset=utf-8",
-      "content-disposition": log.live ? "inline" : "attachment",
+      "content-disposition":
+        log.live || page !== null ? "inline" : "attachment",
       ...(log.live ? { "x-ore-live": "true" } : {}),
+      ...(page !== null
+        ? {
+            "x-ore-log-lines": String(page.total),
+            "x-ore-log-start": String(page.start),
+            "x-ore-log-end": String(page.end),
+          }
+        : {}),
       "content-security-policy": "default-src 'none'; sandbox",
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
@@ -152,18 +369,15 @@ export const getStepOutput: ApiHandler = async (context) => {
   return new Response(output.body, { headers });
 };
 
-// A step's test reports, read into a summary of its tests and the cases
-// that failed. The reports are the repository's own files: the summary is
-// data for the page, which shows it as text.
-export const getStepReport: ApiHandler = async (context) => {
-  const { repo } = await loadRepo(context, "read");
-  const record = await ownedRun(context, repo);
-  const step = param(context, "step");
-  if (!CI_STEP_NAME.test(step))
-    throw new HttpError("not_found", "no test reports for that step");
-  const packed = await client(context).report(record.id, step);
-  if (packed === null || packed.body === null)
-    throw new HttpError("not_found", "no test reports for that step");
+// A step's test reports, read: null when it kept none. Throws 422 for an
+// archive ore does not read.
+async function loadReport(
+  context: ApiContext,
+  id: string,
+  step: string,
+): Promise<TestReport | null> {
+  const packed = await client(context).report(id, step);
+  if (packed === null || packed.body === null) return null;
   const length = Number(packed.headers.get("content-length"));
   if (!Number.isFinite(length) || length > MAX_CI_REPORT_BYTES) {
     await packed.body.cancel();
@@ -173,12 +387,137 @@ export const getStepReport: ApiHandler = async (context) => {
     );
   }
   try {
-    return json({ step, ...(await readTestReport(packed.body)) });
+    return await readTestReport(packed.body);
   } catch (error) {
     if (error instanceof ReportError)
       throw new HttpError("unprocessable", error.message);
     throw error;
   }
+}
+
+// A step's test reports for a summary that does without them when they
+// cannot be read.
+async function reportOrNull(
+  context: ApiContext,
+  id: string,
+  step: string,
+): Promise<TestReport | null> {
+  try {
+    return await loadReport(context, id, step);
+  } catch (error) {
+    if (error instanceof HttpError && error.code === "unprocessable")
+      return null;
+    throw error;
+  }
+}
+
+// A step's test reports, read into a summary of its tests and the cases
+// that failed. The reports are the repository's own files: the summary is
+// data for the page, which shows it as text.
+export const getStepReport: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "read");
+  const record = await ownedRun(context, repo);
+  const step = param(context, "step");
+  if (!CI_STEP_NAME.test(step))
+    throw new HttpError("not_found", "no test reports for that step");
+  const report = await loadReport(context, record.id, step);
+  if (report === null)
+    throw new HttpError("not_found", "no test reports for that step");
+  return json({
+    step,
+    ...maskStrings(report, await maskFor(context, repo, record)),
+  });
+};
+
+// GET .../ci/runs/:run/failures: the run's failed test cases across its
+// steps, from their test reports: at most 50, each with its step, name,
+// file (when the report names one), message and the first lines of its
+// stack, masked like the logs. `steps` says, for each step with reports
+// and each failed step without, what was read.
+export const getRunFailures: ApiHandler = async (context) => {
+  const { repo } = await loadRepo(context, "read");
+  const record = await ownedRun(context, repo);
+  const view = await client(context).run(record.id);
+  if (view === null)
+    return json({
+      run: record.id,
+      status: "expired",
+      total: 0,
+      truncated: false,
+      cases: [],
+      steps: [],
+    });
+  const mask = await maskFor(context, repo, record);
+  const read = await Promise.all(
+    view.steps.map(async (step) => {
+      if (step.report === undefined)
+        return {
+          step,
+          summary:
+            step.status === "failed"
+              ? { step: step.name, status: step.status, report: false }
+              : null,
+          report: null,
+        };
+      try {
+        const report = await loadReport(context, record.id, step.name);
+        if (report === null)
+          return {
+            step,
+            summary: { step: step.name, status: step.status, report: false },
+            report: null,
+          };
+        return {
+          step,
+          report,
+          summary: {
+            step: step.name,
+            status: step.status,
+            report: true,
+            tests: report.tests,
+            passed: report.passed,
+            failures: report.failures,
+            errors: report.errors,
+            skipped: report.skipped,
+            truncated: report.truncated,
+          },
+        };
+      } catch (error) {
+        if (!(error instanceof HttpError) || error.code !== "unprocessable")
+          throw error;
+        return {
+          step,
+          report: null,
+          summary: {
+            step: step.name,
+            status: step.status,
+            report: true,
+            unreadable: error.message,
+          },
+        };
+      }
+    }),
+  );
+  const all = read.flatMap(({ step, report }) =>
+    report === null
+      ? []
+      : report.failed.map((each) => caseView(step.name, each)),
+  );
+  const total = read.reduce(
+    (sum, { report }) =>
+      sum + (report === null ? 0 : report.failures + report.errors),
+    0,
+  );
+  const cases = maskStrings(all.slice(0, MAX_RUN_FAILED_CASES), mask);
+  return json({
+    run: record.id,
+    status: view.status,
+    total,
+    truncated:
+      total > cases.length || read.some(({ report }) => report?.truncated),
+    cases,
+    steps: read.flatMap(({ summary }) => (summary === null ? [] : [summary])),
+  });
 };
 
 const PULL_HEAD = /^refs\/pull\/[1-9][0-9]{0,9}\/head$/;
@@ -316,6 +655,10 @@ export const pipelineInputs: ApiHandler = async (context) => {
 export const rerun: ApiHandler = async (context) => {
   const { repo, role, principal } = await loadRepo(context, "write");
   const record = await ownedRun(context, repo);
+  const failedParam = context.url.searchParams.get("failed");
+  if (failedParam !== null && failedParam !== "true" && failedParam !== "false")
+    throw new HttpError("bad_request", "failed must be true or false");
+  const failedOnly = failedParam === "true";
   // A mirror's run would replay its remote and token as they were then,
   // after an admin may have removed or changed them; the next push, or
   // the next hour or sync of a pull mirror, starts a new one.
@@ -383,7 +726,11 @@ export const rerun: ApiHandler = async (context) => {
       outcome.kind === "existing" ||
       outcome.kind === "waiting"
     )
-      return json(outcome.record, 202);
+      // A new run: every step runs again.
+      return json(
+        { ...outcome.record, ...(failedOnly ? { carried: [] } : {}) },
+        202,
+      );
     throw new HttpError(
       "unprocessable",
       "record" in outcome && outcome.record?.error !== undefined
@@ -391,13 +738,18 @@ export const rerun: ApiHandler = async (context) => {
         : "the run could not start again; start a new run for its ref",
     );
   }
-  await client(context).restart(record.id);
+  const { carried } = await client(context).restart(record.id, failedOnly);
   context.logger.info("ci.run_restarted", {
     owner: repo.owner,
     repo: repo.name,
     run: record.id,
+    failedOnly,
+    carried: carried.length,
   });
-  return json({ ...record, status: "queued" }, 202);
+  return json(
+    { ...record, status: "queued", ...(failedOnly ? { carried } : {}) },
+    202,
+  );
 };
 
 // POST /api/repos/:owner/:name/ci/runs/:run/cancel (writers): stop a
