@@ -330,7 +330,7 @@ an organisation's audit log.
   [Passkeys and two-factor sign-in](#passkeys-and-two-factor-sign-in). Owner names the UI
   uses for its own paths (`login`, `logout`, `join`, `api`, `admin`,
   `assets`, `health`, `new`, `settings`, `ui`, `favicon.ico`,
-  `robots.txt`, `.well-known`) cannot be taken by new users or
+  `robots.txt`, `llms.txt`, `.well-known`) cannot be taken by new users or
   organisations.
 
 ### Rate limits
@@ -1647,7 +1647,7 @@ Every result is one the caller can read now, at most 30 a page.
 
 The Worker serves the web UI itself, built with [Effect
 UI](https://ui.effect.website). A `GET` for any path that is not git,
-`/api/...`, `/admin/...` or `/health` is a page: the route is resolved
+`/api/...`, `/admin/...`, `/health` or `/llms.txt` is a page: the route is resolved
 (an unknown path answers 404, a bad search value a redirect to the clean
 URL), the `App` component renders on the server, and its queries read
 the JSON API in the same Worker with the request's session cookie, so a
@@ -1837,6 +1837,39 @@ Speed is held four ways (src/ui/assets.ts, src/ui/App.ts, `ui/budget.json`):
   chunks it imports), gzipped, against `ui/budget.json` (`npm run
 budget`) and fails over any of them; a limit is raised only on purpose,
   in its own commit.
+
+## AGENTS.md
+
+A repository can leave instructions for coding agents in an `AGENTS.md`
+at its root, as many projects already do: how to build it, the check to
+run before a pull request, and the rules a change must keep. An agent
+should read it before changing the repository.
+
+ore surfaces it and does nothing else with it. `GET
+/api/repos/:owner/:name/agents-md` serves the file from the root of the
+default branch (or `ref`), through the contents route
+(`src/api/handlers.ts` `getAgentsMd`, which is `getContents` with the
+path fixed): the same read access, the same download headers, and 404
+when the caller may not read the repository or it holds no such file.
+The repository's page, at its root, links to the file beside the README
+when the listing holds one. ore does not parse it, and nothing in it
+changes what ore lets an agent do: its tokens, roles and branch rules do
+that.
+
+## llms.txt
+
+`GET /llms.txt` is a map of ore for language models and agents, in the
+[llms.txt](https://llmstxt.org) convention: a title, a one-line summary,
+and sections of links with short notes on the docs, the API reference,
+tokens, the event feed, and cloning and pushing. It is public, plain
+text and cacheable for an hour. `src/api/llms.ts` holds its sections
+and renders it once per Worker instance; the documentation links point
+at the raw Markdown in ore's own repository (`wonbyte/ore` on
+git.wonbyte.dev, through the contents route), since ore serves no docs
+site, and the API links at this instance's `PUBLIC_URL`. There is no
+`llms-full.txt`: the API reference alone is over 200 KB.
+`test/llms.test.ts` checks that every link names a file in the
+repository or a route ore has.
 
 ## Event feed
 

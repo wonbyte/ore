@@ -148,7 +148,7 @@ narrow token and a human approval instead of an admin's.
 | 7f   | ore as a remote MCP server: browse and search code, open pull requests, read CI, post review findings        | planned |
 | 7g   | CI for agents fixing failures: step logs and failed cases by API, a command to run a failed step locally     | planned |
 | 7h   | Provenance and limits per agent: owner and session on its work, its own quotas, a page of what it did        | planned |
-| 7i   | Docs for agents: `llms.txt`, and an `AGENTS.md` convention for how to build, check and land a change         | planned |
+| 7i   | Docs for agents: `llms.txt`, and an `AGENTS.md` convention for how to build, check and land a change         | done    |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; the CI
