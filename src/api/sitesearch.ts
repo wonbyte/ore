@@ -180,10 +180,11 @@ async function listedOwner(context: ApiContext, name: string): Promise<string> {
 // most MAX_REPOS_PER_OWNER records (as the owner's repository list reads).
 async function readableRepos(
   context: ApiContext,
-  canRead: (repo: RepoRecord) => Promise<boolean>,
   owner: string,
   names: readonly string[],
   limit: number,
+  // The search's reader, to share what it learnt.
+  canRead = reader(context),
 ): Promise<{ repos: RepoRecord[]; more: boolean }> {
   const repos: RepoRecord[] = [];
   for (let at = 0; at < names.length; at += 8) {
@@ -222,10 +223,10 @@ async function searchRepos(context: ApiContext, query: Query) {
     );
     const readable = await readableRepos(
       context,
-      canRead,
       owner,
       [...nameMatches, ...names.filter((name) => !nameMatches.has(name))],
       REPO_READS,
+      canRead,
     );
     more = readable.more;
     for (const repo of readable.repos) {
@@ -499,10 +500,10 @@ async function searchIndex(
   if (query.owner !== null && generation === undefined) {
     const readable = await readableRepos(
       context,
-      canRead,
       query.owner,
       await context.catalog.listRepos(await listedOwner(context, query.owner)),
       REPO_READS,
+      canRead,
     );
     if (readable.more) complete = false;
     generations = [];
