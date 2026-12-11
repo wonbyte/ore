@@ -225,7 +225,7 @@ describe("pull mirror runs", () => {
     await runPullMirrors(env, catalog, logger, at(3, 1));
     expect(await startedFor(artifactsName)).toHaveLength(0);
     await runPullMirrors(env, catalog, logger, at(3));
-    // It ends before the next hour, leaving the owner's one place free.
+    // It ends before the next hour, leaving a place in the owner's share free.
     await finishRuns(owner.token, `${owner.login}/${name}`);
     await runPullMirrors(env, catalog, logger, at(5));
     const keys = (await startedFor(artifactsName)).map((r) => r.key);

@@ -229,9 +229,12 @@ impl State {
     }
 }
 
+// ore's cap (MAX_ACTIVE_CI_RUNS_PER_OWNER), with one run more than it
+// has places: that one queues, and two starts can race for the last
+// place.
 model fixed {
     type Run = {r1, r2, r3};
-    const CAP = 1;
+    const CAP = 2;
     const WRITES = 3;
     const ATOMIC = true;
     const FRESH = true;

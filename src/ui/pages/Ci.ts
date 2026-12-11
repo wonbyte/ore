@@ -302,7 +302,7 @@ export const CiRunsPage = Html.component({
                           ? h.p
                               .class("muted")
                               .children(
-                                "Waiting for an earlier run of the same account to finish; it starts on its own.",
+                                "Waiting for earlier runs of the same account to finish; it starts on its own.",
                               )
                           : run.error === undefined && run.failure === undefined
                             ? null

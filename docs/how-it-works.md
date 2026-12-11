@@ -1973,12 +1973,12 @@ reports"), and
 ### CI queue
 
 ore-ci runs every tenant's runs in one small pool, so each user has a
-share of it: one run in ore-ci at once (`MAX_ACTIVE_CI_RUNS_PER_OWNER`),
+share of it: two runs in ore-ci at once (`MAX_ACTIVE_CI_RUNS_PER_OWNER`),
 queued there or running. Every run ore starts counts, a pipeline's, a
 mirror's, a pull mirror's or a re-run's. A run that finds its user's
-place taken is not refused: it waits in the user's CI queue, shown in the
+places taken is not refused: it waits in the user's CI queue, shown in the
 run history as `queued` with a `queued` id and no run id yet, and starts
-on its own when the place comes free, oldest first. At most 20 wait
+on its own when a place comes free, oldest first. At most 20 wait
 (`MAX_QUEUED_CI_RUNS_PER_USER`); one more is recorded as not started,
 saying so. A writer cancels a queued run like any run (its `queued` id in
 place of the run id, or Cancel on the CI page); a push that supersedes
@@ -1987,7 +1987,7 @@ ore-ci. The same start twice (a redelivered push, a pull
 mirror's next hour while the last still waits) waits once.
 
 The share is a user's, not a repository owner's: a user's own
-repositories and every organisation they created share one place (an
+repositories and every organisation they created share one pool (an
 agent's runs are its owner's). An organisation with several admins is
 charged to its creator (`createdBy`), for good: making organisations
 gains no places, handing one over does not move its runs to another

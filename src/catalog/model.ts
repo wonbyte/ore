@@ -741,7 +741,7 @@ export const MAX_CI_SCHEDULED_REPOS = 200;
 // created (src/ci/active.ts, chargedUser): ore-ci runs every tenant's
 // runs in one small pool, so one user's long pipelines would otherwise
 // hold it all. Runs past it wait in ore, in the user's CI queue.
-export const MAX_ACTIVE_CI_RUNS_PER_OWNER = 1;
+export const MAX_ACTIVE_CI_RUNS_PER_OWNER = 2;
 // The most runs one user's CI queue holds; one more is refused, and
 // recorded as not started.
 export const MAX_QUEUED_CI_RUNS_PER_USER = 20;

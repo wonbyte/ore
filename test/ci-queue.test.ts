@@ -1,7 +1,7 @@
 // Each user's share of ore-ci's pool and their CI queue (src/ci/active.ts,
-// src/ci/queue.ts): one run in ore-ci at once, charged across the user's
-// repositories and the organisations they created; more wait, in order,
-// and start as places come free. ore-ci is the fake in
+// src/ci/queue.ts): MAX_ACTIVE_CI_RUNS_PER_OWNER runs in ore-ci at once,
+// charged across the user's repositories and the organisations they
+// created; more wait, in order, and start as places come free. ore-ci is the fake in
 // test/helpers/fake-ci.ts behind the CI binding.
 
 import { env } from "cloudflare:test";
@@ -11,6 +11,7 @@ import {
   artifactsRepoName,
   CI_ACTIVE_TTL_MS,
   CI_START_CLAIM_MS,
+  MAX_ACTIVE_CI_RUNS_PER_OWNER,
   MAX_QUEUED_CI_RUNS_PER_USER,
 } from "../src/catalog/model";
 import { StrataClient } from "../src/catalog/stratadb";
@@ -49,8 +50,16 @@ interface RunView {
   error?: string;
 }
 
+// Branches whose runs fill a user's share of CI, one per place.
+const FILL = Array.from(
+  { length: MAX_ACTIVE_CI_RUNS_PER_OWNER },
+  (_, index) => `fill-${index}`,
+);
+const FILL_REFS = FILL.map((branch) => `refs/heads/${branch}`);
+
 // A repository of `owner`'s (a user's or an organisation's, pushed by
-// `user`) with branches a, b, c and d, each at its own commit.
+// `user`) with the FILL branches and a, b, c and d, each at its own
+// commit.
 async function repoWithBranches(
   user: TestUser,
   owner: string = user.login,
@@ -64,7 +73,7 @@ async function repoWithBranches(
   const file = await blob(PIPELINE);
   const dir = await tree([{ mode: "100644", name: "ci.json", oid: file.oid }]);
   objects.push(file, dir);
-  for (const branch of ["a", "b", "c", "d"]) {
+  for (const branch of [...FILL, "a", "b", "c", "d"]) {
     const readme = await blob(`readme ${branch}\n`);
     const root = await tree([
       { mode: "40000", name: ".ore", oid: dir.oid },
@@ -170,32 +179,46 @@ async function finish(
     ).toBe(true);
 }
 
+// Starts a run of each FILL branch of `repo`, each taking a place: the
+// user's share is then full.
+async function fill(
+  user: TestUser,
+  repo: { owner: string; name: string },
+): Promise<RunView[]> {
+  const started: RunView[] = [];
+  for (const branch of FILL) {
+    const run = await start(user, repo, branch);
+    expect(run.status).toBe(202);
+    expect(run.body.id).toMatch(/^ci-/);
+    started.push(run.body);
+  }
+  return started;
+}
+
 describe("a user's share of CI", () => {
-  it("runs one at a time, and queues the rest instead of refusing them", async () => {
+  it("runs up to the cap at once, and queues the rest instead of refusing them", async () => {
     const user = await createUser();
     const repo = await repoWithBranches(user);
-    const first = await start(user, repo, "a");
-    expect(first.status).toBe(202);
-    expect(first.body.id).not.toBeNull();
-    const second = await start(user, repo, "b");
-    expect(second.status).toBe(202);
-    expect(second.body).toMatchObject({ id: null });
-    expect(second.body.queued).toMatch(/^q-[0-9a-f]{32}$/);
-    // Only the first reached ore-ci; the second shows as queued.
+    const running = await fill(user, repo);
+    const next = await start(user, repo, "a");
+    expect(next.status).toBe(202);
+    expect(next.body).toMatchObject({ id: null });
+    expect(next.body.queued).toMatch(/^q-[0-9a-f]{32}$/);
+    // Only the first runs reached ore-ci; the next shows as queued.
     expect(
       (await startedFor(artifactsRepoName(repo.owner, repo.name))).map(
         (request) => request.ref,
       ),
-    ).toEqual(["refs/heads/a"]);
-    expect(await runOf(user, repo, "b")).toMatchObject({
+    ).toEqual(FILL_REFS);
+    expect(await runOf(user, repo, "a")).toMatchObject({
       id: null,
       status: "queued",
     });
     expect(
-      (await catalog.getCiPool(user.login, Date.now())).active.map(
-        (entry) => entry.id,
-      ),
-    ).toEqual([first.body.id]);
+      (await catalog.getCiPool(user.login, Date.now())).active
+        .map((entry) => entry.id)
+        .sort(),
+    ).toEqual(running.map((run) => run.id).sort());
   });
 
   it("counts the organisations a user created, and only those, with their own repositories", async () => {
@@ -223,13 +246,13 @@ describe("a user's share of CI", () => {
     const own = await repoWithBranches(user);
     const theirs = await repoWithBranches(user, org);
     const adminsOwn = await repoWithBranches(admin);
-    expect((await start(user, own, "a")).body.id).not.toBeNull();
+    await fill(user, own);
     // The organisation's run waits behind the user's own.
     const queued = await start(user, theirs, "a");
     expect(queued.body).toMatchObject({ id: null });
     expect(queued.body.queued).toBeDefined();
     // The other admin's own repositories have a share of their own.
-    expect((await start(admin, adminsOwn, "a")).body.id).not.toBeNull();
+    expect((await start(admin, adminsOwn, "a")).body.id).toMatch(/^ci-/);
     expect(await runOf(user, theirs, "a")).toMatchObject({ status: "queued" });
   });
 
@@ -237,39 +260,39 @@ describe("a user's share of CI", () => {
     const user = await createUser();
     const repo = await repoWithBranches(user);
     const artifactsName = artifactsRepoName(repo.owner, repo.name);
-    const first = (await start(user, repo, "a")).body;
+    const [first] = await fill(user, repo);
+    expect((await start(user, repo, "a")).body.queued).toBeDefined();
     expect((await start(user, repo, "b")).body.queued).toBeDefined();
     expect((await start(user, repo, "c")).body.queued).toBeDefined();
-    expect((await start(user, repo, "d")).body.queued).toBeDefined();
-    await finish(repo, first);
-    // b, the oldest, started; c and d still wait.
+    await finish(repo, first!);
+    // a, the oldest, started; b and c still wait.
     expect((await startedFor(artifactsName)).map((r) => r.ref)).toEqual([
+      ...FILL_REFS,
       "refs/heads/a",
-      "refs/heads/b",
     ]);
-    const second = (await runOf(user, repo, "b"))!;
+    const second = (await runOf(user, repo, "a"))!;
     expect(second).toMatchObject({ status: "queued" });
     expect(second.id).toMatch(/^ci-/);
     expect(second.queued).toBeUndefined();
-    expect(await runOf(user, repo, "c")).toMatchObject({ id: null });
+    expect(await runOf(user, repo, "b")).toMatchObject({ id: null });
     await finish(repo, second);
-    const third = (await runOf(user, repo, "c"))!;
+    const third = (await runOf(user, repo, "b"))!;
     expect(third.id).toMatch(/^ci-/);
-    expect(await runOf(user, repo, "d")).toMatchObject({
+    expect(await runOf(user, repo, "c")).toMatchObject({
       id: null,
       status: "queued",
     });
     expect((await startedFor(artifactsName)).map((r) => r.ref)).toEqual([
+      ...FILL_REFS,
       "refs/heads/a",
       "refs/heads/b",
-      "refs/heads/c",
     ]);
   });
 
   it("refuses a run once the queue is full, saying why", async () => {
     const user = await createUser();
     const repo = await repoWithBranches(user);
-    expect((await start(user, repo, "a")).body.id).not.toBeNull();
+    await fill(user, repo);
     const record = (await catalog.getRepo(repo.owner, repo.name))!;
     // The queue filled by other starts.
     for (let index = 0; index < MAX_QUEUED_CI_RUNS_PER_USER; index++) {
@@ -306,7 +329,7 @@ describe("a user's share of CI", () => {
     const user = await createUser();
     const reader = await createUser();
     const repo = await repoWithBranches(user);
-    const first = (await start(user, repo, "a")).body;
+    const [first] = await fill(user, repo);
     const queued = (await start(user, repo, "b")).body.queued!;
     const cancel = (as: TestUser) =>
       call(
@@ -328,23 +351,23 @@ describe("a user's share of CI", () => {
     expect((await catalog.getCiPool(user.login, Date.now())).queued).toEqual(
       [],
     );
-    await finish(repo, first);
+    await finish(repo, first!);
     expect(
       (await startedFor(artifactsRepoName(repo.owner, repo.name))).map(
         (r) => r.ref,
       ),
-    ).toEqual(["refs/heads/a"]);
+    ).toEqual(FILL_REFS);
   });
 
   it("frees the place of a run that died or ran out, without its callback", async () => {
     const user = await createUser();
     const repo = await repoWithBranches(user);
     const artifactsName = artifactsRepoName(repo.owner, repo.name);
-    const first = (await start(user, repo, "a")).body;
+    const [first] = await fill(user, repo);
     expect((await start(user, repo, "b")).body.queued).toBeDefined();
     // ore-ci says it failed, but its callback never came: the minute's
     // sweep asks ore-ci, and the queued run starts.
-    await env.CI.fetch(`http://ci/__test/runs/${first.id}`, {
+    await env.CI.fetch(`http://ci/__test/runs/${first!.id}`, {
       method: "POST",
       body: JSON.stringify({ status: "failed" }),
     });
@@ -361,7 +384,7 @@ describe("a user's share of CI", () => {
     });
     expect((await start(user, repo, "c")).body.id).toMatch(/^ci-/);
     expect((await startedFor(artifactsName)).map((r) => r.ref)).toEqual([
-      "refs/heads/a",
+      ...FILL_REFS,
       "refs/heads/b",
       "refs/heads/c",
     ]);
@@ -370,15 +393,15 @@ describe("a user's share of CI", () => {
   it("starts a queued run again when the start that claimed it stopped half way", async () => {
     const user = await createUser();
     const repo = await repoWithBranches(user);
-    const first = (await start(user, repo, "a")).body;
+    const [first] = await fill(user, repo);
     expect((await start(user, repo, "b")).body.queued).toBeDefined();
-    await env.CI.fetch(`http://ci/__test/runs/${first.id}`, {
+    await env.CI.fetch(`http://ci/__test/runs/${first!.id}`, {
       method: "POST",
       body: JSON.stringify({ status: "passed" }),
     });
     // A drain claims it, then its Worker stops before asking ore-ci.
     const now = Date.now();
-    const claim = await catalog.claimCiQueued(user.login, now, [first.id!]);
+    const claim = await catalog.claimCiQueued(user.login, now, [first!.id!]);
     expect(claim?.start).toMatchObject({ kind: "run" });
     await sweepCiQueues(env, catalog, logger);
     expect(await runOf(user, repo, "b")).toMatchObject({ id: null });
@@ -396,7 +419,7 @@ describe("a user's share of CI", () => {
   it("keeps a queued user marked for the minute's sweep", async () => {
     const user = await createUser();
     const repo = await repoWithBranches(user);
-    const first = (await start(user, repo, "a")).body;
+    const [first] = await fill(user, repo);
     expect((await start(user, repo, "b")).body.queued).toBeDefined();
     const marked = async () =>
       (await catalog.listCiQueueMarks()).find(
@@ -405,7 +428,7 @@ describe("a user's share of CI", () => {
     expect(await marked()).toBeDefined();
     await sweepCiQueues(env, catalog, logger);
     expect(await marked()).toBeDefined();
-    await finish(repo, first);
+    await finish(repo, first!);
     expect((await runOf(user, repo, "b"))?.id).toMatch(/^ci-/);
   });
 });

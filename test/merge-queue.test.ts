@@ -108,7 +108,7 @@ async function push(
   const text = new TextDecoder().decode(await response.arrayBuffer());
   if (response.status !== 200 || !text.includes("unpack ok"))
     throw new Error(`push failed: ${response.status} ${text}`);
-  // The push's own runs end, so the queue's test has the owner's one place
+  // The push's own runs end, so the queue's test has a place in the owner's share
   // in CI.
   await finishRuns(user.token, repo, "push");
   return made.oid;
@@ -233,7 +233,7 @@ async function started(): Promise<CiStartRequest[]> {
 
 // The queue's run for `commit`, as the repository recorded it. Runs of
 // main's pushes (the queue landing a commit starts one) end first, and the
-// owner's CI queue moves on, so the test has the owner's one place in CI.
+// owner's CI queue moves on, so the test has a place in the owner's share of CI.
 async function queueRun(f: Fixture, commit: string): Promise<string> {
   return waitFor(async () => {
     await finishRuns(f.owner.token, f.repo, "push");

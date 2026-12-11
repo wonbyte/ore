@@ -227,7 +227,7 @@ describe("mirror runs", () => {
     await waitFor(async () =>
       (await startedFor(artifactsName)).length >= 1 ? true : undefined,
     );
-    // It ends, so the next has the owner's one place in CI.
+    // It ends, so the next has a place in the owner's share of CI.
     await finishRuns(owner.token, `${owner.login}/${name}`);
     await push(
       owner,
