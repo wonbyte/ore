@@ -461,7 +461,8 @@ with their own type, and everything else (SVG included) as
 | Releases                                           | 100 per repository; 20 files each, 100 MB per file; notes 32 KiB                                                                                                                                                                                            | ore                                                                      |
 | Git LFS object                                     | 100 MB (uploads stream through the Worker); 100 objects per batch                                                                                                                                                                                           | Workers request body limit on ore's plan; ore                            |
 
-Not supported: Git LFS file locking, signed pushes (`push-cert`), partial
+Not supported: Git LFS file locking, signed pushes (`push-cert`), pushes
+that do not ask for a status report (`report-status`), partial
 clone (`filter`), the dumb HTTP protocol, and push over protocol v2 (git
 itself uses v1 for push). Git over SSH runs at `ssh.wonbyte.dev`
 ([How it works](how-it-works.md#ssh-gateway)); HTTPS with a token (and a credential helper) covers every git

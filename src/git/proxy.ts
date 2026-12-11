@@ -321,6 +321,19 @@ async function receivePack(
       return reportResponse(null);
     }
     push = body.push;
+    // Every verdict below (protected-branch checks, secret scanning, push
+    // history) reads storage's per-ref status report, and storage writes
+    // one only when the client asks for it. git always asks; a push that
+    // does not would land refs the proxy never learns about.
+    if (
+      !push.capabilities.includes("report-status") &&
+      !push.capabilities.includes("report-status-v2")
+    ) {
+      throw new HttpError(
+        "unprocessable",
+        "pushes must request the report-status capability",
+      );
+    }
     // Where the packfile starts in the (decoded) body: everything before
     // it is the command section the proxy may rewrite.
     headBytes = reader.consumed;
@@ -582,14 +595,15 @@ async function guardedReceivePack(
       parsed.results.filter((result) => result.ok).map((result) => result.ref),
     );
 
-    // A protected update the report does not mention at all (no report,
-    // or one that cannot be parsed) may still have landed: it is verified
-    // as if accepted, so a missing report never skips the check.
+    // A forwarded ref the report does not mention at all (no report, or
+    // one that cannot be parsed or leaves it out) may still have landed:
+    // it is verified, scanned and reverted as if accepted, so a missing
+    // status line never skips a check.
     const reported = new Set(parsed.results.map((result) => result.ref));
     const mayHaveLanded = new Set([
       ...accepted,
-      ...checks
-        .map((check) => check.command.ref)
+      ...forwarded
+        .map((command) => command.ref)
         .filter((ref) => !reported.has(ref)),
     ]);
     const violations = await verifyProtectedUpdates(
@@ -624,7 +638,7 @@ async function guardedReceivePack(
             repo,
             scanned.filter(
               (command) =>
-                accepted.has(command.ref) && !violations.has(command.ref),
+                mayHaveLanded.has(command.ref) && !violations.has(command.ref),
             ),
             push.commands,
             new URL(request.url).origin,
@@ -657,7 +671,7 @@ async function guardedReceivePack(
       (command) =>
         (reportBytes === null
           ? violations.has(command.ref)
-          : accepted.has(command.ref)) &&
+          : mayHaveLanded.has(command.ref)) &&
         (atomic || violations.has(command.ref)),
     );
     const restored = new Map<string, boolean>();

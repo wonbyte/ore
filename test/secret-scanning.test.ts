@@ -26,7 +26,12 @@ import {
   tree,
   type GitObject,
 } from "./helpers/git-objects";
-import { pushBody, ZERO, type PushCommand } from "./helpers/push";
+import {
+  pushBody,
+  withReportNamingNoRef,
+  ZERO,
+  type PushCommand,
+} from "./helpers/push";
 
 // A GitHub token's shape, with varied characters so it is no placeholder.
 const GITHUB = ["gh", "p_", "aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xY3zA5"].join("");
@@ -323,6 +328,45 @@ describe("secret scanning on push", () => {
         })
       ).status,
     ).toBe(204);
+  });
+
+  it("scans and reverts a ref the storage's report does not name", async () => {
+    const owner = await createUser();
+    const name = await createRepo(owner);
+    const first = await simpleCommit("README.md", "hello\n", "first");
+    await push(
+      owner.login,
+      name,
+      owner.token,
+      [{ ref: "refs/heads/main", oldOid: ZERO, newOid: first.commitOid }],
+      first.objects,
+    );
+    const leak = await simpleCommit(
+      "README.md",
+      `hello\n${AWS}\n`,
+      "leak",
+      first.commitOid,
+    );
+    const result = await withReportNamingNoRef(() =>
+      push(
+        owner.login,
+        name,
+        owner.token,
+        [
+          {
+            ref: "refs/heads/main",
+            oldOid: first.commitOid,
+            newOid: leak.commitOid,
+          },
+        ],
+        leak.objects,
+      ),
+    );
+    expect(result.lines[1]).toMatch(
+      /^ng refs\/heads\/main secret found: AWS access key in README\.md:2;/,
+    );
+    expect(result.lines[1]).not.toContain("WARNING");
+    expect(await headOf(owner.login, name, "main")).toBe(first.commitOid);
   });
 
   it("scans an annotated tag as its commit", async () => {

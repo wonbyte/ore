@@ -1,6 +1,7 @@
 // Builds a receive-pack request body: the command list in pkt-line form
 // followed by a packfile, exactly as `git push` sends it over smart HTTP.
 
+import { vi } from "vitest";
 import { concatBytes, encodePkt, FLUSH_PKT } from "../../src/pktline";
 import type { GitObject } from "./git-objects";
 import { packfile } from "./git-objects";
@@ -47,4 +48,44 @@ export async function gzip(bytes: Uint8Array): Promise<Uint8Array> {
     .stream()
     .pipeThrough(new CompressionStream("gzip"));
   return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+// Runs `body` while repository storage answers the first push with a
+// status report that names no ref ("unpack ok" alone, in side-band-64k
+// framing), after applying the push in full: a storage that leaves refs
+// out of its report, which the proxy must not take to mean "not applied".
+// Later pushes (the proxy's own reverts) get the storage's real report.
+export async function withReportNamingNoRef<T>(
+  body: () => Promise<T>,
+): Promise<T> {
+  const passThrough = globalThis.fetch.bind(globalThis);
+  let silenced = false;
+  vi.stubGlobal(
+    "fetch",
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url =
+        input instanceof Request
+          ? input.url
+          : input instanceof URL
+            ? input.href
+            : input;
+      const response = await passThrough(input, init);
+      if (silenced || !url.endsWith("/git-receive-pack")) return response;
+      silenced = true;
+      await response.arrayBuffer();
+      const inner = concatBytes([encodePkt("unpack ok\n"), FLUSH_PKT]);
+      return new Response(
+        concatBytes([
+          encodePkt(concatBytes([new Uint8Array([1]), inner])),
+          FLUSH_PKT,
+        ]),
+        { status: 200 },
+      );
+    },
+  );
+  try {
+    return await body();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 }

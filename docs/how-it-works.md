@@ -81,7 +81,12 @@ flowchart LR
    gzipped the body) and then cancelled; the other is forwarded whole and
    untouched. The command section is capped at 1 MiB and 10,000 commands,
    which bounds what the tee holds before forwarding starts; Artifacts
-   itself accepts at most 1 MiB of ref updates per push.
+   itself accepts at most 1 MiB of ref updates per push. A push whose
+   capabilities ask for neither `report-status` nor `report-status-v2`
+   is refused with 422: every check below reads Artifacts' per-ref status
+   report, which it writes only when asked (git always asks). A ref the
+   report still leaves out is treated as possibly applied: it is
+   verified, scanned and reverted like an accepted one.
 4. The commands are validated (ref names per `git check-ref-format`, 40 hex
    ids) and checked against the repository's branch rules: writers need
    write access, protected patterns may demand admin, deletes are refused
