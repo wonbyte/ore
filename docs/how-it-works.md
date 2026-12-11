@@ -1216,8 +1216,14 @@ the same way, and a review by any of them takes the team off. A locked
 conversation is asked writers by name, not teams. A team needs a
 member besides the author who can read the repository, the author is
 never asked through one, and `?reviewer=<login>` includes the pull
-requests asking a team they are in; Your work lists only those asked by
-name. A team deleted after being asked is no longer shown.
+requests asking a team they are in (when the caller is that user, or
+may see the organisation's teams: a member or a site admin); Your work
+lists only those asked by name. Asking a team that is not already asked
+takes write access or membership of the organisation (403 otherwise),
+and a writer from outside it gets one answer for a team that does not
+exist and one none of whose members can read the repository, since
+teams are visible only to members. A team deleted after being asked is
+no longer shown.
 
 ## Mentions
 

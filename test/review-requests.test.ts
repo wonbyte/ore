@@ -330,6 +330,93 @@ describe("review requests", () => {
     expect(page).toContain(`href="/settings/orgs/${org}/teams/core"`);
   });
 
+  it("keep an organisation's teams from callers who cannot see them", async () => {
+    const [admin, first, outside] = await Promise.all([
+      createUser(),
+      createUser(),
+      createUser(),
+    ]);
+    const org = unique("org");
+    await call("POST", "/api/orgs", {
+      token: admin.token,
+      body: { name: org },
+    });
+    await call("PUT", `/api/orgs/${org}/members/${first.login}`, {
+      token: admin.token,
+      body: { role: "member" },
+    });
+    for (const team of ["core", "empty"])
+      await call("POST", `/api/orgs/${org}/teams`, {
+        token: admin.token,
+        body: { name: team },
+      });
+    await call("PUT", `/api/orgs/${org}/teams/core/members/${first.login}`, {
+      token: admin.token,
+    });
+    const name = await createRepo(admin, undefined, {
+      owner: org,
+      visibility: "public",
+    });
+    const repo = `${org}/${name}`;
+    const api = `/api/repos/${repo}`;
+    const collaborator = (role: string) =>
+      call("PUT", `${api}/collaborators/${outside.login}`, {
+        token: admin.token,
+        body: { role },
+      });
+    expect((await collaborator("write")).status).toBeLessThan(300);
+    const main = await push(admin, repo, "refs/heads/main");
+    await push(admin, repo, "refs/heads/topic", main);
+    const opened = await call("POST", `${api}/pulls`, {
+      token: outside.token,
+      body: { title: "P", head: "topic" },
+    });
+    expect(opened.status).toBe(201);
+    const { number } = (await opened.json()) as { number: number };
+    const path = `${api}/pulls/${number}`;
+    const ask = (user: TestUser, teamReviewers: string[]) =>
+      call("PATCH", path, { token: user.token, body: { teamReviewers } });
+
+    // A member is told which teams do not exist.
+    expect(await (await ask(admin, ["nope"])).text()).toContain("no such team");
+    // A writer from outside the organisation gets one answer for a team
+    // that does not exist and one nobody could answer for.
+    const answers = [];
+    for (const slug of ["nope", "empty"]) {
+      const response = await ask(outside, [slug]);
+      expect(response.status).toBe(422);
+      const { reason } = (await response.json()) as { reason: string };
+      answers.push(reason.replace(slug, "<slug>"));
+    }
+    expect(answers[0]).toBe(answers[1]);
+    expect(answers[0]).not.toContain("no such team");
+
+    // The author with read access alone may not ask teams at all, but
+    // keeps one a writer asked.
+    expect((await collaborator("read")).status).toBeLessThan(300);
+    for (const slug of ["core", "nope"])
+      expect((await ask(outside, [slug])).status).toBe(403);
+    expect((await ask(admin, ["core"])).status).toBe(200);
+    expect((await ask(outside, ["core"])).status).toBe(200);
+
+    // The reviewer filter follows a login's teams only for themself and
+    // those who may see the organisation's teams.
+    const asked = async (login: string, user?: TestUser) =>
+      (
+        (await (
+          await call(
+            "GET",
+            `${api}/pulls?state=all&reviewer=${login}`,
+            user === undefined ? {} : { token: user.token },
+          )
+        ).json()) as { pulls: { number: number }[] }
+      ).pulls.map((each) => each.number);
+    expect(await asked(first.login, first)).toEqual([number]);
+    expect(await asked(first.login, admin)).toEqual([number]);
+    expect(await asked(first.login, outside)).toEqual([]);
+    expect(await asked(first.login)).toEqual([]);
+  });
+
   it("refuse closed, locked and same-party requests", async () => {
     const [owner, reader] = await Promise.all([createUser(), createUser()]);
     const name = await createRepo(owner, undefined, { visibility: "public" });
