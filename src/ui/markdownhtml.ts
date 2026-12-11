@@ -94,8 +94,13 @@ const DROPPED = new Set(["script", "style", "textarea", "iframe", "noscript"]);
 
 const KNOWN = new Set([...BLOCK_TAGS, ...INLINE_TAGS, ...DROPPED, "pre"]);
 
-// One tag: its name, whether it closes, and its attributes' text.
-const TAG = /<(\/?)([a-z][a-z0-9-]*)((?:\s+[^<>]*?)?)\s*(\/?)>/gi;
+// One tag: its name, whether it closes, and its attributes' text (which
+// may end in spaces and a self-closing "/": convertTags drops them).
+// One part takes the attributes, so a "<a" before a long run of spaces
+// with no ">" fails in one pass: with `\s+`, a lazy `[^<>]*?` and `\s*`
+// side by side, the regex tried every way to split the run among them
+// (cubic work, seconds of CPU for a few kilobytes of a comment).
+const TAG = /<(\/?)([a-z][a-z0-9-]*)((?:\s[^<>]*)?)\/?>/gi;
 
 const ENTITIES: Record<string, string> = {
   amp: "&",
@@ -189,7 +194,9 @@ interface State {
 function convertTags(text: string, state: State): string {
   return text.replace(
     TAG,
-    (all, closing: string, rawName: string, rest: string) => {
+    (all, closing: string, rawName: string, attrs: string) => {
+      const trimmed = attrs.trimEnd();
+      const rest = trimmed.endsWith("/") ? trimmed.slice(0, -1) : trimmed;
       const name = rawName.toLowerCase();
       if (!KNOWN.has(name) || DROPPED.has(name) || name === "pre") return all;
       const close = closing === "/";
