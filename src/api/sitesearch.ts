@@ -33,6 +33,7 @@
 
 import { effectiveRole } from "../auth/principal";
 import {
+  handleOf,
   isValidName,
   TOPIC_PATTERN,
   type IssueRecord,
@@ -163,17 +164,26 @@ interface Candidate {
   readonly generation?: string;
 }
 
+// The owner name an owner's repositories are listed under: for a user,
+// the name it goes by now, also when asked by one it went by before.
+async function listedOwner(context: ApiContext, name: string): Promise<string> {
+  const user = await context.catalog.findUser(name);
+  return user === null ? name : handleOf(user);
+}
+
 async function searchRepos(context: ApiContext, query: Query) {
   const principal = await callerOf(context);
   const login = principal?.user.login ?? null;
+  const mine = principal === null ? null : handleOf(principal.user);
   const candidates: Candidate[] = [];
   if (query.owner !== null) {
-    for (const name of await context.catalog.listRepos(query.owner))
-      candidates.push({ owner: query.owner, name });
+    const owner = await listedOwner(context, query.owner);
+    for (const name of await context.catalog.listRepos(owner))
+      candidates.push({ owner, name });
   } else {
     const topic = query.terms.find((term) => TOPIC_PATTERN.test(term));
     const [own, stars, work, recent, topical] = await Promise.all([
-      login === null ? [] : context.catalog.listRepos(login),
+      mine === null ? [] : context.catalog.listRepos(mine),
       login === null
         ? { entries: [] }
         : context.catalog.listUserStars(login, null, STARS_SEARCHED),
@@ -182,7 +192,7 @@ async function searchRepos(context: ApiContext, query: Query) {
       topic === undefined ? [] : context.catalog.listExplore(topic),
     ]);
     candidates.push(
-      ...own.map((name) => ({ owner: login as string, name })),
+      ...own.flatMap((name) => (mine === null ? [] : [{ owner: mine, name }])),
       ...stars.entries,
       ...work,
       ...topical,
@@ -435,7 +445,9 @@ async function searchIndex(
   let generations: string[] | undefined;
   let complete = true;
   if (query.owner !== null && generation === undefined) {
-    const names = await context.catalog.listRepos(query.owner);
+    const names = await context.catalog.listRepos(
+      await listedOwner(context, query.owner),
+    );
     if (names.length > REPO_READS) complete = false;
     generations = [];
     const reading = names.slice(0, REPO_READS);

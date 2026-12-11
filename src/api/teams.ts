@@ -174,7 +174,7 @@ export const addTeamMember: ApiHandler = async (context) => {
   const org = param(context, "org");
   const principal = await requireOrgAdmin(context, org);
   const slug = teamParam(context);
-  const login = loginParam(context);
+  const login = await loginParam(context);
   if ((await context.catalog.getMembership(org, login)) === null)
     throw new HttpError("unprocessable", `${login} is not a member of ${org}`);
   if (await context.catalog.setTeamMember(org, slug, login, true))
@@ -193,7 +193,7 @@ export const removeTeamMember: ApiHandler = async (context) => {
   const org = param(context, "org");
   const principal = await requireOrgAdmin(context, org);
   const slug = teamParam(context);
-  const login = loginParam(context);
+  const login = await loginParam(context);
   if (await context.catalog.setTeamMember(org, slug, login, false))
     await recordAudit(
       context,

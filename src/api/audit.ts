@@ -157,9 +157,15 @@ export const listAudit: ApiHandler = async (context) => {
   const before = search.get("before") ?? "";
   if (before !== "" && !/^\d{13}:[0-9a-f]{16}$/.test(before))
     throw new HttpError("unprocessable", "before is not a cursor");
-  const actor = (search.get("actor") ?? "").trim().toLowerCase();
-  if (actor !== "" && !isValidLogin(actor))
+  const asked = (search.get("actor") ?? "").trim().toLowerCase();
+  if (asked !== "" && !isValidLogin(asked))
     throw new HttpError("unprocessable", "actor must be a login");
+  // Entries name the account by its login; the name asked may be one it
+  // was renamed to.
+  const actor =
+    asked === ""
+      ? ""
+      : ((await context.catalog.findUser(asked))?.login ?? asked);
   const action = (search.get("action") ?? "").trim();
   if (
     action !== "" &&

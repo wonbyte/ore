@@ -11,8 +11,12 @@ import { roleAtLeast, type BranchRules, type Role } from "../git/policy";
 import { isValidBranchPattern } from "../git/refs";
 import type { PatRecord } from "../auth/pat";
 import type { Sealed } from "../ci/sealed";
+import { setHandles, type Handles } from "./handles";
 import {
   isRepoAlias,
+  ownsName,
+  isValidLogin,
+  RESERVED_OWNER_NAMES,
   twoFactorOn,
   keys,
   repoHome,
@@ -253,6 +257,101 @@ export class Catalog {
     );
   }
 
+  // The user a name finds: the account whose login it is (renamed or
+  // not), or the one renamed to it, or to it and then on again. For names
+  // people type or link (URLs, mentions, request bodies); a login read from
+  // a record goes to getUser.
+  async findUser(name: string): Promise<UserRecord | null> {
+    const user = await this.getUser(name);
+    if (user !== null) return user;
+    const owner = await this.getOwner(name);
+    return owner?.kind === "user" && owner.user !== undefined
+      ? this.getUser(owner.user)
+      : null;
+  }
+
+  // Gives a user a new name to go by (UserRecord.handle). The name is
+  // reserved first, pointing at the account, so it can be no other
+  // owner's; the names it went by before stay reserved and keep finding
+  // it. Renaming back to its login drops the handle. Answers the record
+  // written. The caller moves its repositories (renameUser in
+  // src/api/admin.ts).
+  async renameUser(login: string, handle: string): Promise<UserRecord> {
+    if (!isValidLogin(handle))
+      throw new HttpError(
+        "unprocessable",
+        "login must be lower-case letters, digits, '.', '_' or '-'",
+      );
+    if (RESERVED_OWNER_NAMES.has(handle))
+      throw new HttpError("unprocessable", `${handle} is reserved`);
+    if (handle !== login) {
+      try {
+        await this.#db.put(
+          keys.owner(handle),
+          JSON.stringify({ name: handle, kind: "user", user: login }),
+          { create: true },
+        );
+      } catch (error) {
+        if (!(error instanceof StrataConflict)) throw error;
+        const existing = await this.getOwner(handle);
+        // A name it went by before, or a rename that stopped half-way.
+        if (existing?.kind !== "user" || existing.user !== login)
+          throw new HttpError("conflict", `the name ${handle} is taken`);
+      }
+    }
+    const user = await this.updateUser(login, (current) => {
+      const { handle: previous, formerHandles, ...rest } = current;
+      const former = [
+        ...new Set([
+          ...(formerHandles ?? []),
+          ...(previous === undefined ? [] : [previous]),
+        ]),
+      ].filter((name) => name !== handle && name !== login);
+      return {
+        ...rest,
+        ...(handle === login ? {} : { handle }),
+        ...(former.length > 0 ? { formerHandles: former } : {}),
+      };
+    });
+    // The map follows the profile as it is now, so of two renames at once
+    // the one whose profile write came last is what both leave in it.
+    const handles = await withRetry(RETRIES, async () => {
+      const current = parse<Record<string, string>>(
+        await this.#db.get(keys.handles()),
+      );
+      const now = (await this.getUser(login)) ?? user;
+      const map: Record<string, string> = {
+        ...ownEntries(current?.value ?? {}),
+      };
+      if (now.handle === undefined) delete map[login];
+      else map[login] = now.handle;
+      await this.#db.put(
+        keys.handles(),
+        JSON.stringify(map),
+        writeOptions(current),
+      );
+      return map;
+    });
+    setHandles(handles);
+    return user;
+  }
+
+  // Whether two owner names are one owner: the same name, or names of one
+  // account (its login, handles it goes or went by).
+  async sameOwner(a: string, b: string): Promise<boolean> {
+    if (a === b) return true;
+    const [x, y] = await Promise.all([this.findUser(a), this.findUser(b)]);
+    return x !== null && y !== null && x.login === y.login;
+  }
+
+  // The handles of renamed users (src/catalog/handles.ts).
+  async loadHandles(): Promise<Handles> {
+    return (
+      parse<Record<string, string>>(await this.#db.get(keys.handles()))
+        ?.value ?? {}
+    );
+  }
+
   async getOwner(name: string): Promise<OwnerRecord | null> {
     return (
       parse<OwnerRecord>(await this.#db.get(keys.owner(name)))?.value ?? null
@@ -356,7 +455,12 @@ export class Catalog {
     } catch (error) {
       if (!(error instanceof StrataConflict)) throw error;
       const existing = await this.getOwner(owner.name);
-      if (existing === null || existing.kind !== owner.kind) {
+      // A name a user was renamed to is that account's (OwnerRecord.user).
+      if (
+        existing === null ||
+        existing.kind !== owner.kind ||
+        existing.user !== undefined
+      ) {
         throw new HttpError("conflict", `the name ${owner.name} is taken`);
       }
       // Same kind: a previous attempt reserved it; carry on and let the
@@ -1667,6 +1771,19 @@ export class Catalog {
     const held = parse<RepoRecord | RepoAlias>(
       await this.#db.get(keys.repoMeta(owner, name)),
     )?.value;
+    if (held === undefined) return this.#byUserLogin(owner, name);
+    return isRepoAlias(held) ? this.#followAlias(held) : held;
+  }
+
+  // A repository asked for by a name its owner was renamed to, before the
+  // rename moved it there (renameUser moves them one by one): by the
+  // account's login.
+  async #byUserLogin(owner: string, name: string): Promise<RepoRecord | null> {
+    const record = await this.getOwner(owner);
+    if (record?.kind !== "user" || record.user === undefined) return null;
+    const held = parse<RepoRecord | RepoAlias>(
+      await this.#db.get(keys.repoMeta(record.user, name)),
+    )?.value;
     if (held === undefined) return null;
     return isRepoAlias(held) ? this.#followAlias(held) : held;
   }
@@ -2117,7 +2234,7 @@ export class Catalog {
     if (repo.state !== "active") return "none";
     const publicRole: Role = repo.visibility === "public" ? "read" : "none";
     if (user === null) return publicRole;
-    if (user.siteAdmin || repo.owner === user.login) return "admin";
+    if (user.siteAdmin || ownsName(user, repo.owner)) return "admin";
     const [owner, collaborators] = await Promise.all([
       this.getOwner(repo.owner),
       this.getCollaborators(repo),

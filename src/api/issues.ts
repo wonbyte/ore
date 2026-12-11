@@ -247,6 +247,21 @@ function liveLabels(
   return issue.labels.filter((id) => ids.has(id));
 }
 
+// Names people gave for users, as the logins records use (ids): a name
+// an account was renamed to finds it. A name that finds no one is kept,
+// for the caller's own check to refuse.
+export async function resolveLogins(
+  context: ApiContext,
+  names: readonly string[],
+): Promise<string[]> {
+  const logins = await Promise.all(
+    names.map(
+      async (name) => (await context.catalog.findUser(name))?.login ?? name,
+    ),
+  );
+  return [...new Set(logins)];
+}
+
 // Assignees must be users who can read the repository.
 export async function checkAssignees(
   context: ApiContext,
@@ -451,11 +466,14 @@ export const createIssue: ApiHandler = async (context) => {
       labelSet,
     );
   if (body["assignees"] !== undefined) {
-    assignees = parseList(
-      body["assignees"],
-      "assignees",
-      MAX_ASSIGNEES_PER_ISSUE,
-      isLogin,
+    assignees = await resolveLogins(
+      context,
+      parseList(
+        body["assignees"],
+        "assignees",
+        MAX_ASSIGNEES_PER_ISSUE,
+        isLogin,
+      ),
     );
     await checkAssignees(context, repo, assignees);
   }
@@ -719,11 +737,14 @@ export const updateIssue: ApiHandler = async (context) => {
       labelSet,
     );
   if (body["assignees"] !== undefined) {
-    assignees = parseList(
-      body["assignees"],
-      "assignees",
-      MAX_ASSIGNEES_PER_ISSUE,
-      isLogin,
+    assignees = await resolveLogins(
+      context,
+      parseList(
+        body["assignees"],
+        "assignees",
+        MAX_ASSIGNEES_PER_ISSUE,
+        isLogin,
+      ),
     );
     // Only newly added assignees are checked: removing one who lost
     // access must stay possible.

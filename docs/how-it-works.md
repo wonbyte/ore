@@ -425,6 +425,37 @@ admin-scoped token, good for seven days, then clears the mark, and shows
 the token once for the administrator to hand over; nothing from before
 the suspension works again.
 
+### Renaming users
+
+An account's login is its id: every record that names a user (authors,
+reviews, members, collaborators, tokens, keys, its own `{ore:user:...}`
+keys) names it by the login it was created with, which no rename
+touches. An administrator renames an account with
+`POST /api/admin/users/:login/rename`, and from then on the account goes
+by the new name, its handle (`UserRecord.handle`):
+
+1. The new name is reserved in the owner namespace, pointing at the
+   account (`OwnerRecord.user`), so no user, organisation or later
+   rename can take it. Every name the account went by stays reserved
+   the same way, and keeps finding it.
+2. The account's profile gets the handle, and the small map of renamed
+   accounts (`{ore:handles}`, login to handle) gets an entry.
+3. Each of its repositories moves under the new name, as a transfer
+   would, leaving an alias at its old name, so clones, links and API
+   calls by the old names keep working. A move that fails is reported,
+   and repeating the call retries it.
+
+The API speaks names and the catalog speaks ids. Names in requests (a
+route's `:login`, collaborators, members, assignees, reviewers, agent
+owners, `@mentions`) are resolved to the account's login
+(`Catalog.findUser`). Answers show the handle: `json()` maps every value
+of a user field (`login`, `author`, `by`, `owner`, `assignees` and the
+like) that is a renamed account's login to its handle, from a copy of
+the map each isolate reads again at most every 30 seconds
+(src/catalog/handles.ts). With no one renamed the map is empty and
+answers are written as they were. Permissions compare logins, never
+names, so a rename changes no one's access.
+
 ## Passkeys and two-factor sign-in
 
 A user signed in with an admin-scoped token adds passkeys on

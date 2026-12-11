@@ -27,7 +27,9 @@ export function yearStart(now: number): string {
 
 export const listUserContributions: ApiHandler = async (context) => {
   const login = param(context, "login");
-  const user = isValidName(login) ? await context.catalog.getUser(login) : null;
+  const user = isValidName(login)
+    ? await context.catalog.findUser(login)
+    : null;
   if (user === null) throw new HttpError("not_found", "user not found");
   const now = Date.now();
   const from = yearStart(now);

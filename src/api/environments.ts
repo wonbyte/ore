@@ -9,6 +9,7 @@
 //   POST   /api/repos/:owner/:name/deployments/:id/approve       a reviewer
 //   POST   /api/repos/:owner/:name/deployments/:id/reject        a reviewer
 
+import { resolveLogins } from "./issues";
 import type {
   DeploymentRecord,
   EnvironmentConfig,
@@ -106,13 +107,17 @@ export const listEnvironments: ApiHandler = async (context) => {
 export const putEnvironment: ApiHandler = async (context) => {
   const { repo, principal } = await loadRepo(context, "admin");
   const name = environmentParam(context);
-  const rules = environmentRules(
+  const given = environmentRules(
     await readJson<{
       refs?: unknown;
       reviewers?: unknown;
       preventSelfReview?: unknown;
     }>(context.request),
   );
+  const rules = {
+    ...given,
+    reviewers: await resolveLogins(context, given.reviewers),
+  };
   // Reviewers are people with an account; their access is checked when
   // they review.
   const unknown: string[] = [];

@@ -17,6 +17,7 @@ import {
 } from "./security/dependencies";
 import { buildFormRouter, buildRouter } from "./api/routes";
 import { Catalog } from "./catalog/catalog";
+import { refreshHandles } from "./catalog/handles";
 import { StrataClient, type StrataCaller } from "./catalog/stratadb";
 import { consumePushEvents } from "./events/consumer";
 import { deliverEvents } from "./events/hooks";
@@ -143,6 +144,7 @@ export default {
     const started = Date.now();
     const url = new URL(request.url);
     const catalog = catalogFor(env, "web");
+    await refreshHandles(() => catalog.loadHandles());
     let response: Response;
     let route = "none";
     let limited: RateCheck | null = null;
@@ -246,6 +248,7 @@ export default {
 
   async queue(batch, env, ctx): Promise<void> {
     const catalog = catalogFor(env, "queue");
+    await refreshHandles(() => catalog.loadHandles());
     const logger = requestLogger(crypto.randomUUID());
     // The code index's own messages (src/events/codeindex.ts), by
     // repository. One sync runs per invocation, after the events, and its
@@ -329,6 +332,7 @@ export default {
   // and once a day the backup maintenance (src/backup/drill.ts).
   async scheduled(controller, env, ctx): Promise<void> {
     const catalog = catalogFor(env, "cron");
+    await refreshHandles(() => catalog.loadHandles());
     const logger = requestLogger(crypto.randomUUID());
     try {
       await sweepAutoMerges(env, catalog, logger, ctx);

@@ -89,7 +89,19 @@ import type { PatRecord } from "../auth/pat";
 import type { StoredKey } from "../auth/webauthn";
 
 export interface UserRecord {
+  // The account's id: the name it was created under. Every record that
+  // names a user (authors, members, tokens, keys, its {ore:user:...} keys)
+  // names it by this, so a rename rewrites none of them; the name stays
+  // reserved for the account for good, and still finds it.
   readonly login: string;
+  // The name the account goes by now, when it was renamed (renameUser):
+  // shown, linked and used as the owner of its repositories. Absent: the
+  // login. handleOf gives the one to show.
+  readonly handle?: string;
+  // The handles it went by before the current one, oldest first: still
+  // reserved for it (OwnerRecord.user), and still its as a repository
+  // owner until a rename has moved everything off them.
+  readonly formerHandles?: readonly string[];
   readonly name: string;
   readonly email: string;
   readonly createdAt: string;
@@ -143,6 +155,53 @@ export interface InviteRecord {
 export interface OwnerRecord {
   readonly name: string;
   readonly kind: "user" | "org";
+  // For a name a user was renamed to: the account's login (its id). The
+  // name stays the account's when it is renamed again, so a link by it
+  // still finds the account and no one else can take it. Absent: the
+  // name is the login itself, or an organisation's.
+  readonly user?: string;
+}
+
+// The name a user goes by now: its handle when it was renamed, else its
+// login.
+export function handleOf(user: {
+  readonly login: string;
+  readonly handle?: string;
+}): string {
+  return user.handle ?? user.login;
+}
+
+// Whether an owner name is one of this user's: its login or its handle.
+// Both are reserved for the account, so neither can be another owner's.
+export function ownsName(
+  user: {
+    readonly login: string;
+    readonly handle?: string;
+    readonly formerHandles?: readonly string[];
+  },
+  name: string,
+): boolean {
+  return (
+    name === user.login ||
+    name === user.handle ||
+    (user.formerHandles?.includes(name) ?? false)
+  );
+}
+
+// Every name the user goes or went by: its login, its former handles and
+// its handle.
+export function namesOf(user: {
+  readonly login: string;
+  readonly handle?: string;
+  readonly formerHandles?: readonly string[];
+}): string[] {
+  return [
+    ...new Set([
+      user.login,
+      ...(user.formerHandles ?? []),
+      ...(user.handle === undefined ? [] : [user.handle]),
+    ]),
+  ];
 }
 
 export interface OrgRecord {
@@ -2052,6 +2111,8 @@ export const keys = {
   session: (id: string) => `{ore:session:${id}}`,
   userSessions: (login: string) => `{ore:user:${login}}:sessions`,
   owner: (name: string) => `{ore:owner:${name}}`,
+  // The handles of renamed users, login -> handle (src/catalog/handles.ts).
+  handles: () => "{ore:handles}",
   invite: (id: string) => `{ore:invites}:invite:${id}`,
   invitePrefix: () => "{ore:invites}:invite:",
   // A GitHub account that has joined ore (its numeric id), kept when it

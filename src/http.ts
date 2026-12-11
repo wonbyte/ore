@@ -3,6 +3,7 @@
 
 import { HttpError, isHttpError } from "./errors";
 import type { RequestLogger } from "./log";
+import { handlesReplacer } from "./catalog/handles";
 import { concatBytes } from "./pktline";
 
 // Every response is private to its caller and must never be cached by a
@@ -13,6 +14,23 @@ const BASE_HEADERS: Readonly<Record<string, string>> = {
 };
 
 export function json(
+  body: unknown,
+  status = 200,
+  headers: Record<string, string> = {},
+): Response {
+  return new Response(JSON.stringify(body, handlesReplacer()), {
+    status,
+    headers: {
+      ...BASE_HEADERS,
+      "content-type": "application/json",
+      ...headers,
+    },
+  });
+}
+
+// json without showing handles: for answers whose user-named fields are
+// not ore's users (a linked GitHub account's login).
+export function jsonAsIs(
   body: unknown,
   status = 200,
   headers: Record<string, string> = {},

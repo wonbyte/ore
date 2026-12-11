@@ -89,6 +89,7 @@ export function buildRouter(): Router<h.ApiHandler> {
       .add("PATCH", "/api/admin/users/:login", admin.updateAdminUser)
       .add("POST", "/api/admin/users/:login/suspend", admin.suspendUser)
       .add("POST", "/api/admin/users/:login/restore", admin.restoreUser)
+      .add("POST", "/api/admin/users/:login/rename", admin.renameUser)
       .add("GET", "/api/user/email", email.getEmail)
       .add("PUT", "/api/user/email", email.setEmail)
       .add("PATCH", "/api/user/email", email.setEmailNotify)

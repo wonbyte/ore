@@ -28,7 +28,7 @@ import { lineageOf } from "../auth/pat";
 import { isGithubLinkUsable, sessionOwner } from "../auth/principal";
 import { createSession, readCookie, sessionCookie } from "../auth/session";
 import { HttpError } from "../errors";
-import { json, noContent } from "../http";
+import { json, jsonAsIs, noContent } from "../http";
 import {
   requireAdminScope,
   requirePrincipal,
@@ -260,7 +260,8 @@ export const authProviders: ApiHandler = async (context) =>
 export const getGithubLink: ApiHandler = async (context) => {
   const principal = await requirePrincipal(context);
   const link = await context.catalog.getGithubLink(principal.user.login);
-  return json({
+  // The login here is GitHub's, which may equal a renamed ore login.
+  return jsonAsIs({
     available: githubOAuthConfig(context.env) !== null,
     account:
       link === null
