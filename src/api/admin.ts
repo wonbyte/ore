@@ -20,7 +20,6 @@ import {
   namesOf,
   type UserRecord,
 } from "../catalog/model";
-import { recordRepoAudit } from "./audit";
 import { HttpError } from "../errors";
 import { json, readJson } from "../http";
 import { mailFrom } from "../mail";
@@ -242,6 +241,7 @@ export const renameUser: ApiHandler = async (context) => {
   for (const from of namesOf(user))
     for (const repoName of await context.catalog.listRepos(from)) {
       if (from === handle) continue;
+      // semguard: -repo-access-checked -- site administrators and the operator only (requireSiteAdmin above), moving the renamed account's own repositories
       const repo = await context.catalog.getRepo(from, repoName);
       if (
         repo === null ||
@@ -253,14 +253,6 @@ export const renameUser: ApiHandler = async (context) => {
       try {
         await context.catalog.moveRepo(repo, handle, repoName);
         moved.push(repoName);
-        await recordRepoAudit(
-          context,
-          handle,
-          actor ?? "",
-          "repo.transferred_in",
-          repoName,
-          `${from}/${repoName}`,
-        );
       } catch (error) {
         failed.push(repoName);
         context.logger.error("user.rename_move_failed", {

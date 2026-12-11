@@ -206,5 +206,17 @@ describe("renaming a user", () => {
       200,
     );
     expect((await rename(unique("nobody"), unique("h"))).status).toBe(404);
+    // An administrator making a repository for the old name makes it under
+    // the name the account goes by now.
+    const later = await call("GET", "/api/user", { token: user.token });
+    const handle = ((await later.json()) as { user: { login: string } }).user
+      .login;
+    const name = unique("r");
+    const made = await call("POST", "/api/repos", {
+      token: admin.token,
+      body: { name, owner: user.login },
+    });
+    expect(made.status).toBe(201);
+    expect(await made.json()).toMatchObject({ owner: handle });
   });
 });

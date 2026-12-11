@@ -28,6 +28,23 @@ export function json(
   });
 }
 
+// json without showing handles: for answers whose user-named fields are
+// not ore's users (a linked GitHub account's login).
+export function jsonAsIs(
+  body: unknown,
+  status = 200,
+  headers: Record<string, string> = {},
+): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      ...BASE_HEADERS,
+      "content-type": "application/json",
+      ...headers,
+    },
+  });
+}
+
 export function noContent(headers: Record<string, string> = {}): Response {
   return new Response(null, {
     status: 204,

@@ -189,7 +189,7 @@ export const generateRepo: ApiHandler = async (context) => {
   const principal = await requirePrincipal(context);
   requireAdminScope(principal, "create repositories");
   const body = await readJson<GenerateBody>(context.request);
-  const owner = ownerFor(principal, body.owner);
+  const owner = await ownerFor(context, principal, body.owner);
   if (
     typeof owner !== "string" ||
     typeof body.name !== "string" ||

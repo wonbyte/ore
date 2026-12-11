@@ -60,6 +60,7 @@ export function setHandles(map: Handles, now: number = Date.now()): void {
 const USER_KEYS = new Set([
   "login",
   "author",
+  "authorOwner",
   "by",
   "owner",
   "actor",

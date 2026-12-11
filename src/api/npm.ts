@@ -96,9 +96,11 @@ async function linkedRepo(
     record.repo.name,
     record.repo.generation,
   );
+  // A scope is its owner's for good: an account renamed since still owns
+  // its old scope's packages (Catalog.sameOwner).
   return repo !== null &&
     repo.generation === record.repo.generation &&
-    repo.owner === scope
+    (await context.catalog.sameOwner(repo.owner, scope))
     ? repo
     : null;
 }
@@ -557,7 +559,7 @@ async function firstLink(
     { ...context, params: { owner: named.owner, name: named.name } },
     "write",
   );
-  if (repo.owner !== pkg.scope)
+  if (!(await context.catalog.sameOwner(repo.owner, pkg.scope)))
     throw new HttpError(
       "unprocessable",
       `@${pkg.scope} packages link to a repository of ${pkg.scope}; ${repo.owner}/${repo.name} is not one`,

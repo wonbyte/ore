@@ -313,14 +313,18 @@ export class Catalog {
         ...(former.length > 0 ? { formerHandles: former } : {}),
       };
     });
+    // The map follows the profile as it is now, so of two renames at once
+    // the one whose profile write came last is what both leave in it.
     const handles = await withRetry(RETRIES, async () => {
       const current = parse<Record<string, string>>(
         await this.#db.get(keys.handles()),
       );
-      const next = ownEntries(current?.value ?? {});
-      const map: Record<string, string> = { ...next };
-      if (handle === login) delete map[login];
-      else map[login] = handle;
+      const now = (await this.getUser(login)) ?? user;
+      const map: Record<string, string> = {
+        ...ownEntries(current?.value ?? {}),
+      };
+      if (now.handle === undefined) delete map[login];
+      else map[login] = now.handle;
       await this.#db.put(
         keys.handles(),
         JSON.stringify(map),
@@ -330,6 +334,14 @@ export class Catalog {
     });
     setHandles(handles);
     return user;
+  }
+
+  // Whether two owner names are one owner: the same name, or names of one
+  // account (its login, handles it goes or went by).
+  async sameOwner(a: string, b: string): Promise<boolean> {
+    if (a === b) return true;
+    const [x, y] = await Promise.all([this.findUser(a), this.findUser(b)]);
+    return x !== null && y !== null && x.login === y.login;
   }
 
   // The handles of renamed users (src/catalog/handles.ts).

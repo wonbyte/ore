@@ -86,7 +86,7 @@ import {
   tipRuns,
 } from "./refs";
 import { checkView, checksView, commitChecks, type CheckState } from "./checks";
-import { closeLinkedIssues } from "./issues";
+import { closeLinkedIssues, resolveLogins } from "./issues";
 import { queueView } from "./queue";
 import { leftQueue } from "./automerge";
 import { previewView, releasePreview } from "./preview";
@@ -1030,9 +1030,13 @@ async function parseReviewers(
 ): Promise<{ logins: string[]; writers: ReadonlySet<string> }> {
   if (!Array.isArray(value) || !value.every((item) => typeof item === "string"))
     throw new HttpError("unprocessable", "reviewers must be a list of logins");
-  const logins = [
-    ...new Set(value.map((login) => login.trim().toLowerCase())),
-  ].filter((login) => login !== "");
+  // A name an account was renamed to asks the account (by its login).
+  const logins = await resolveLogins(
+    context,
+    [...new Set(value.map((login) => login.trim().toLowerCase()))].filter(
+      (login) => login !== "",
+    ),
+  );
   if (logins.length > MAX_REVIEWERS)
     throw new HttpError(
       "unprocessable",

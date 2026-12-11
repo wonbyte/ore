@@ -106,8 +106,16 @@ async function ownerMembers(
   owner: string,
 ): Promise<Set<string>> {
   const slash = owner.indexOf("/");
-  if (slash === -1)
-    return new Set(Object.keys(await catalog.getMembers(owner)));
+  if (slash === -1) {
+    // A user named by a name it was renamed to stands for its login.
+    const [members, user] = await Promise.all([
+      catalog.getMembers(owner),
+      catalog.findUser(owner),
+    ]);
+    const logins = new Set(Object.keys(members));
+    if (user !== null && user.login !== owner) logins.add(user.login);
+    return logins;
+  }
   const org = owner.slice(0, slash);
   const [team, members] = await Promise.all([
     catalog.getTeam(org, owner.slice(slash + 1)),

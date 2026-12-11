@@ -22,6 +22,7 @@ import {
   artifactsRepoName,
   handleOf,
   isValidLogin,
+  namesOf,
   isValidName,
   ownsName,
   MAX_TOPICS,
@@ -910,7 +911,7 @@ export const createRepo: ApiHandler = async (context) => {
   const principal = await requirePrincipal(context);
   requireAdminScope(principal, "create repositories");
   const body = await readJson<CreateRepoBody>(context.request);
-  const owner = ownerFor(principal, body.owner);
+  const owner = await ownerFor(context, principal, body.owner);
   if (!isValidName(owner) || !isValidName(body.name)) {
     throw new HttpError(
       "unprocessable",
@@ -1042,14 +1043,19 @@ export async function createEmptyRepo(
 // the name checks.
 // Whether the principal may put repositories under an owner: their own
 // login, or an organisation they administer (site admins anywhere).
-// The owner a new repository gets: the one asked for, or the caller.
-// Any name of the caller's own (its login or handle) means the name it
-// goes by now.
-export function ownerFor(principal: Principal, asked: unknown): unknown {
-  return asked === undefined ||
-    (typeof asked === "string" && ownsName(principal.user, asked))
-    ? handleOf(principal.user)
-    : asked;
+// The owner a new repository gets: the one asked for, or the caller. A
+// user's name, its own or one it went by, means the name it goes by now.
+export async function ownerFor(
+  context: ApiContext,
+  principal: Principal,
+  asked: unknown,
+): Promise<unknown> {
+  if (asked === undefined) return handleOf(principal.user);
+  if (typeof asked !== "string") return asked;
+  if (ownsName(principal.user, asked)) return handleOf(principal.user);
+  if (!isValidName(asked)) return asked;
+  const user = await context.catalog.findUser(asked);
+  return user === null ? asked : handleOf(user);
 }
 
 async function authoriseOwner(
@@ -1126,7 +1132,7 @@ export const importRepo: ApiHandler = async (context) => {
   const principal = await requirePrincipal(context);
   requireAdminScope(principal, "import repositories");
   const body = await readJson<ImportRepoBody>(context.request);
-  const owner = ownerFor(principal, body.owner);
+  const owner = await ownerFor(context, principal, body.owner);
   if (!isValidName(owner) || !isValidName(body.name)) {
     throw new HttpError(
       "unprocessable",
@@ -1380,7 +1386,7 @@ export const forkRepo: ApiHandler = async (context) => {
   const principal = await requirePrincipal(context);
   requireAdminScope(principal, "fork repositories");
   const body = await readJson<ForkRepoBody>(context.request);
-  const owner = ownerFor(principal, body.owner);
+  const owner = await ownerFor(context, principal, body.owner);
   const name = body.name === undefined ? source.repo.name : body.name;
   if (!isValidName(owner) || !isValidName(name)) {
     throw new HttpError(
@@ -1942,20 +1948,30 @@ export const deleteRepo: ApiHandler = async (context) => {
 export const listOwnerRepos: ApiHandler = async (context) => {
   const principal = await callerOf(context);
   const asked = param(context, "owner");
-  // A user's repositories are listed under the name it goes by now, also
-  // when asked by a name it went by before.
+  // A user's repositories, also when asked by a name it went by before:
+  // those under every name it goes or went by (a rename moves them to the
+  // newest; one it could not move stays where it was).
   const user = await context.catalog.findUser(asked);
-  const owner = user === null ? asked : handleOf(user);
-  const names = await context.catalog.listRepos(owner);
+  const owners = user === null ? [asked] : namesOf(user);
+  const listed = (
+    await Promise.all(
+      owners.map(async (owner) =>
+        (await context.catalog.listRepos(owner)).map((name) => ({
+          owner,
+          name,
+        })),
+      ),
+    )
+  ).flat();
   // An owner with no repositories may still exist; one that is neither a
   // user nor an organisation is a 404, like a missing repository.
   if (
-    names.length === 0 &&
+    listed.length === 0 &&
     user === null &&
-    (await context.catalog.getOrg(owner)) === null
+    (await context.catalog.getOrg(asked)) === null
   )
-    throw new HttpError("not_found", `no user or organisation ${owner}`);
-  const views = await mapLimited(names, 6, async (name) => {
+    throw new HttpError("not_found", `no user or organisation ${asked}`);
+  const views = await mapLimited(listed, 6, async ({ owner, name }) => {
     const repo = await context.catalog.getRepo(owner, name);
     // A name a move left on the list (it crashed before taking it off)
     // answers for the repository under its new name, listed there.
