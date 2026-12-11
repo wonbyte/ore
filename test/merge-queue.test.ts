@@ -9,7 +9,8 @@ import {
   waitOnExecutionContext,
 } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { sweepAutoMerges } from "../src/api/automerge";
+import { requesterContext, sweepAutoMerges } from "../src/api/automerge";
+import { queueStep } from "../src/api/queue";
 import { Catalog } from "../src/catalog/catalog";
 import { artifactsRepoName } from "../src/catalog/model";
 import { StrataClient } from "../src/catalog/stratadb";
@@ -458,6 +459,43 @@ describe("the merge queue", () => {
       (await view(f, a.number)).autoMerge === undefined ? true : undefined,
     );
     await testing(f, b.number);
+  });
+
+  it("tests and lands only the head agreed to, read once", async () => {
+    const f = await fixture();
+    const a = await open(f, "topic-a", "a.txt");
+    await enqueue(f, a.number);
+    await testing(f, a.number);
+    // An attempt that checked the head just before this push lands.
+    const agreed = (await catalog.getPull(f.record, a.number))!;
+    await push(
+      f.author,
+      f.repo,
+      "refs/heads/topic-a",
+      await commitFiles(
+        { ...f.files, "a.txt": "unseen\n" },
+        "unseen",
+        a.head,
+        true,
+      ),
+      a.head,
+    );
+    const ctx = createExecutionContext();
+    const asked = await requesterContext(
+      env,
+      catalog,
+      requestLogger("test"),
+      ctx,
+      f.record,
+      agreed,
+    );
+    if (!("context" in asked)) throw new Error(asked.reason);
+    expect(await queueStep(asked.context, f.record, agreed)).toEqual({
+      outcome: "dropped",
+      status: 409,
+      reason: "new commits were pushed to the head branch",
+    });
+    await waitOnExecutionContext(ctx);
   });
 
   it("keeps a pull request's place when auto-merge is asked for again", async () => {

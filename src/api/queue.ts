@@ -137,8 +137,9 @@ function entriesOf(
 }
 
 // One step of the queue for a pull request with auto-merge on, as the
-// writer who asked (context.principal). The caller has checked that the
-// head is still the one agreed to. `requester` gives the others' writers,
+// writer who asked (context.principal). Only the head they agreed to is
+// tested and landed: the tips are read here, once, and a head that moved
+// since the caller looked ends it. `requester` gives the others' writers,
 // for a batch; without it every test holds one pull request.
 export async function queueStep(
   context: ApiContext,
@@ -150,6 +151,10 @@ export async function queueStep(
   if (pull.autoMerge === undefined) return waiting;
   const { role } = await loadRepo(context, "write");
   const tips = await openTips(context, repo, pull);
+  // Pushed to between the caller's look and this read: everything below
+  // works from these tips.
+  if (tips.head !== pull.autoMerge.head)
+    return dropped("new commits were pushed to the head branch", 409);
   // Not in line yet: it joins once nothing blocks it.
   if (pull.autoMerge.queuedAt === undefined) {
     const decided = await mergeDecision(context, repo, role, pull, tips);
