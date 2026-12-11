@@ -28,7 +28,9 @@ import { cookieName, findSession, readCookie } from "./session";
 import {
   isExpired,
   isRevokedBy,
+  isRestricted,
   parsePat,
+  reachesRepository,
   scopeAsRole,
   verifyPatSecret,
   type PatRecord,
@@ -123,7 +125,14 @@ async function anySessionPrincipal(
     return null;
   if (session.patId === undefined) return null;
   const pat = await catalog.getPat(session.patId);
-  if (pat === null || pat.login !== session.login || isExpired(pat, now))
+  // A restricted token starts no session (src/api/session.ts refuses
+  // it): one would carry its restrictions into forms that do not ask.
+  if (
+    pat === null ||
+    pat.login !== session.login ||
+    isExpired(pat, now) ||
+    isRestricted(pat)
+  )
     return null;
   const user = await catalog.getUser(pat.login);
   if (user === null || isRevokedBy(pat, user.tokensValidFrom)) return null;
@@ -319,13 +328,26 @@ function standInPat(
   };
 }
 
-// The role a principal has on a repository, after the token's scope cap.
+// The role a principal has on a repository, after the token's caps: none
+// on a repository outside a deploy key's (Principal.repo) or outside a
+// restricted token's list (PatRecord.repositories), so it answers as if
+// missing; the lesser of the user's role and the token's scope; and at
+// most write for a token restricted to actions, which never administers.
+// Every role a request acts with is worked out here, so the restrictions
+// hold for the API, git, LFS and the registry alike.
 export function effectiveRole(
   principal: Principal | null,
   userRole: Role,
+  repo: { readonly generation: string },
 ): Role {
   if (principal === null) return userRole;
-  return minRole(userRole, scopeAsRole(principal.pat.scope));
+  if (principal.repo !== undefined && principal.repo !== repo.generation)
+    return "none";
+  if (!reachesRepository(principal.pat, repo)) return "none";
+  const capped = minRole(userRole, scopeAsRole(principal.pat.scope));
+  return principal.pat.actions === undefined
+    ? capped
+    : minRole(capped, "write");
 }
 
 // The operator token. Compared in constant time, like a token secret.

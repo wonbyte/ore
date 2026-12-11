@@ -17,6 +17,8 @@ import { GetSecondFactor, SignInProviders } from "../api";
 // choosing on the sign-in page.
 const ERRORS: Record<string, string> = {
   invalid: "That token was not accepted.",
+  restricted:
+    "That token is restricted to some repositories or actions, for API calls and git only. Sign in with an unrestricted token.",
   "github-off": "Signing in with GitHub is not set up on this server.",
   "github-unlinked":
     "That GitHub account is not linked to an ore account (or its link was revoked). Sign in with a token and link it from your settings.",

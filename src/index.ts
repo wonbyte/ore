@@ -109,6 +109,7 @@ async function dispatch(
     ...services,
     params: match.params,
     url,
+    route: match.pattern,
   });
   return { route: `api:${match.pattern}`, response };
 }

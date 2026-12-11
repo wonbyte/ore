@@ -110,7 +110,7 @@ export const listNotifications: ApiHandler = async (context) => {
         )
           return { state: "gone" } as const;
         const role = await context.catalog.resolveRole(repo, principal.user);
-        return roleAtLeast(effectiveRole(principal, role), "read")
+        return roleAtLeast(effectiveRole(principal, role, repo), "read")
           ? ({ state: "shown", owner: repo.owner, name: repo.name } as const)
           : ({ state: "hidden" } as const);
       })();

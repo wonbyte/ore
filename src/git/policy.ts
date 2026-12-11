@@ -190,6 +190,9 @@ export interface PolicyInput {
   // The merge queue landing a pull request for the writer who queued it:
   // a rule's queueRole stands in for its requiredRole, for updates only.
   readonly queued?: boolean;
+  // A token restricted to actions (PatRecord.actions): it writes only
+  // branches that no branch rule protects, never tags or notes.
+  readonly unprotectedOnly?: boolean;
 }
 
 // Only branches, tags and notes may be written. Anything else (refs/pull,
@@ -219,6 +222,15 @@ export function refusedCommands(
 function refuseCommand(command: RefCommand, input: PolicyInput): string | null {
   if (!WRITABLE_PREFIXES.some((prefix) => command.ref.startsWith(prefix))) {
     return "only refs/heads, refs/tags and refs/notes may be pushed";
+  }
+  if (input.unprotectedOnly === true) {
+    if (!command.ref.startsWith("refs/heads/"))
+      return "this token may write branches only";
+    const rule = input.rules.rules.find((candidate) =>
+      branchPatternMatches(candidate.pattern, command.ref),
+    );
+    if (rule !== undefined)
+      return `protected branch (${rule.pattern}): this token may write only branches no rule protects`;
   }
 
   if (
