@@ -96,6 +96,11 @@ import {
   MAX_THREADS_PER_PULL,
   type PullRequestRecord,
   type SessionEntry,
+  IDEMPOTENCY_STALE_MS,
+  IDEMPOTENCY_TTL_MS,
+  MAX_IDEMPOTENCY_KEYS,
+  type IdempotencyEntry,
+  type IdempotencyRecord,
   type SessionRecord,
   MAX_SESSIONS_PER_USER,
   type IssueCommentRecord,
@@ -664,6 +669,155 @@ export class Catalog {
     await Promise.all(
       dropped.map((entry) => this.#db.delete(keys.session(entry.id))),
     );
+  }
+
+  // ---- idempotency keys -------------------------------------------------
+  //
+  // A caller's Idempotency-Keys (src/api/idempotency.ts): one record per
+  // key's digest and an index of them, both in the caller's slot, so a
+  // claim is one commit that also prunes and counts. A record counts
+  // until its expiresAt whatever stratadb still holds; a finished one is
+  // written with a TTL, so stratadb drops it soon after, and the index
+  // deletes the rest (a claim whose request died) as it prunes.
+
+  // Claims `digest` for a request whose fingerprint is `fingerprint`:
+  // "claimed" (with the claim's id) when this request is the one to run;
+  // the record when another request holds or held it; "full" when the
+  // caller holds MAX_IDEMPOTENCY_KEYS live keys. Two requests racing for
+  // one key: the commit lets one claim it, the other reads its record.
+  async claimIdempotencyKey(
+    login: string,
+    digest: string,
+    fingerprint: string,
+    now = new Date(),
+  ): Promise<
+    | { readonly kind: "claimed"; readonly claim: string }
+    | { readonly kind: "held"; readonly record: IdempotencyRecord }
+    | { readonly kind: "full" }
+  > {
+    const indexKey = keys.userIdempotency(login);
+    const recordKey = keys.idempotencyKey(login, digest);
+    const nowMs = now.getTime();
+    return withRetry(RETRIES, async () => {
+      const [index, record] = await Promise.all([
+        this.#db.get(indexKey).then(parse<IdempotencyEntry[]>),
+        this.#db.get(recordKey).then(parse<IdempotencyRecord>),
+      ]);
+      if (record !== null && Date.parse(record.value.expiresAt) > nowMs) {
+        const abandoned =
+          record.value.response === undefined &&
+          record.value.fingerprint === fingerprint &&
+          Date.parse(record.value.at) < nowMs - IDEMPOTENCY_STALE_MS;
+        if (!abandoned) return { kind: "held", record: record.value } as const;
+      }
+      const entries = (index?.value ?? []).filter(
+        (entry) => entry.d !== digest,
+      );
+      const expired = entries.filter((entry) => entry.e * 1000 <= nowMs);
+      const live = entries.filter((entry) => entry.e * 1000 > nowMs);
+      if (live.length >= MAX_IDEMPOTENCY_KEYS) return { kind: "full" } as const;
+      // The expired ones' records go with this commit, a few at a time
+      // (a commit writes at most 16 keys); the rest wait for the next.
+      const pruned = new Set(expired.slice(0, 12).map((entry) => entry.d));
+      const expiresAt = nowMs + IDEMPOTENCY_TTL_MS;
+      const claim = crypto.randomUUID();
+      const value: IdempotencyRecord = {
+        fingerprint,
+        claim,
+        at: now.toISOString(),
+        expiresAt: new Date(expiresAt).toISOString(),
+      };
+      await this.#db.commit(
+        [
+          { key: indexKey, version: index?.version ?? null },
+          { key: recordKey, version: record?.version ?? null },
+        ],
+        [
+          { key: recordKey, value: JSON.stringify(value) },
+          {
+            key: indexKey,
+            value: JSON.stringify([
+              ...entries.filter((entry) => !pruned.has(entry.d)),
+              { d: digest, e: Math.ceil(expiresAt / 1000) },
+            ]),
+          },
+          ...[...pruned].map((d) => ({
+            key: keys.idempotencyKey(login, d),
+            delete: true as const,
+          })),
+        ],
+      );
+      return { kind: "claimed", claim } as const;
+    });
+  }
+
+  async getIdempotencyKey(
+    login: string,
+    digest: string,
+  ): Promise<IdempotencyRecord | null> {
+    return (
+      parse<IdempotencyRecord>(
+        await this.#db.get(keys.idempotencyKey(login, digest)),
+      )?.value ?? null
+    );
+  }
+
+  // Keeps the answer of the request that holds `claim`, until the key
+  // expires; nothing when another request has taken the key over since.
+  async finishIdempotencyKey(
+    login: string,
+    digest: string,
+    claim: string,
+    response: NonNullable<IdempotencyRecord["response"]>,
+    now = new Date(),
+  ): Promise<void> {
+    const recordKey = keys.idempotencyKey(login, digest);
+    await withRetry(RETRIES, async () => {
+      const record = parse<IdempotencyRecord>(await this.#db.get(recordKey));
+      if (record === null || record.value.claim !== claim) return;
+      const left = Date.parse(record.value.expiresAt) - now.getTime();
+      await this.#db.put(
+        recordKey,
+        JSON.stringify({ ...record.value, response }),
+        {
+          ifMatch: record.version,
+          ttlSeconds: Math.max(1, Math.ceil(left / 1000)),
+        },
+      );
+    });
+  }
+
+  // Lets the key go when its request made nothing (it was refused or
+  // failed), so a retry runs it again.
+  async releaseIdempotencyKey(
+    login: string,
+    digest: string,
+    claim: string,
+  ): Promise<void> {
+    const indexKey = keys.userIdempotency(login);
+    const recordKey = keys.idempotencyKey(login, digest);
+    await withRetry(RETRIES, async () => {
+      const [index, record] = await Promise.all([
+        this.#db.get(indexKey).then(parse<IdempotencyEntry[]>),
+        this.#db.get(recordKey).then(parse<IdempotencyRecord>),
+      ]);
+      if (record === null || record.value.claim !== claim) return;
+      await this.#db.commit(
+        [
+          { key: indexKey, version: index?.version ?? null },
+          { key: recordKey, version: record.version },
+        ],
+        [
+          { key: recordKey, delete: true },
+          {
+            key: indexKey,
+            value: JSON.stringify(
+              (index?.value ?? []).filter((entry) => entry.d !== digest),
+            ),
+          },
+        ],
+      );
+    });
   }
 
   // Deletes a session and its index entry.
@@ -2218,7 +2372,13 @@ export class Catalog {
         await this.#db.get(keys.repoRules(repo)),
       );
       if (expected !== undefined && !expected(current?.value ?? { rules: [] }))
-        throw new HttpError("conflict", "the rules were changed meanwhile");
+        throw new HttpError(
+          "conflict",
+          "the rules were changed meanwhile",
+          {},
+          undefined,
+          "rules_changed",
+        );
       // The rules already stored: nothing to write. Sync scripts send the
       // same rules on every run.
       if (

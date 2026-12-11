@@ -1,0 +1,192 @@
+// Idempotency keys (src/api/idempotency.ts, src/catalog/catalog.ts
+// claimIdempotencyKey, finishIdempotencyKey, releaseIdempotencyKey).
+//
+// Requests with the same key, caller and body: the first and its retries,
+// some racing each other. Each claims the key, runs the handler (which
+// makes the thing, or is refused and makes nothing), then keeps its
+// answer or lets the key go. A request may die while it runs; a claim
+// left standing IDEMPOTENCY_STALE_MS is taken over by a later request,
+// on the assumption that its own request has stopped by then.
+//
+// What must hold:
+// - one key makes at most one thing, under retries and races.
+
+type Req;
+
+// Whether a claim is one commit on the record as read (else a read, and
+// a write later that does not check it), whether a pending claim is
+// taken over only once its request has stopped (the stale time is
+// longer than any request runs), and whether a request can die between
+// making the thing and keeping its answer.
+const ATOMIC: Bool;
+const SAFE_TAKEOVER: Bool;
+const DIES_AFTER_MAKE: Bool;
+
+type Rec = | Absent | Pending(Req) | Done
+
+// Where a request is: about to claim, holding what it read (non-atomic
+// claims only), running the handler, having made the thing, answered
+// (its own answer or the replay), refused, or dead.
+type Pc = | Start | Saw(Rec) | Running | Made | Answered | Refused | Dead
+
+struct State {
+    rec: Rec,
+    pcs: Map<Req, Pc>,
+    // Things made under the key.
+    made: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { rec: Absent, pcs: { r -> Start for r: Req }, made: 0 }
+    }
+
+    fn set(self, r: Req, pc: Pc) -> State {
+        Self { ..self, pcs: self.pcs.update(r, pc) }
+    }
+
+    // Whether a pending claim of o may be taken over now.
+    fn stale(self, o: Req) -> Bool {
+        if SAFE_TAKEOVER {
+            self.pcs[o] == Dead
+        } else {
+            self.pcs[o] != Answered && self.pcs[o] != Refused
+        }
+    }
+
+    // What a request does with the record it acts on: claim it, replay
+    // its answer, or wait (the request polls the record again).
+    fn decide(self, r: Req, seen: Rec) -> State {
+        match seen {
+            Absent => Self { ..self.set(r, Running), rec: Pending(r) },
+            Done => self.set(r, Answered),
+            Pending(o) => if self.stale(o) {
+                Self { ..self.set(r, Running), rec: Pending(r) }
+            } else {
+                self.set(r, Start)
+            },
+        }
+    }
+
+    // Whether a request acting on `seen` would claim the key or replay
+    // its answer; otherwise it waits, polling, which changes nothing.
+    fn moves(self, seen: Rec) -> Bool {
+        match seen {
+            Absent => true,
+            Done => true,
+            Pending(o) => self.stale(o),
+        }
+    }
+
+    // claimIdempotencyKey: the record is read and claimed in one commit.
+    action claim(self, r: Req) -> State {
+        require ATOMIC;
+        require self.pcs[r] == Start;
+        require self.moves(self.rec);
+        self.decide(r, self.rec)
+    }
+
+    // Without the commit: a read, then a write that does not check it.
+    action look(self, r: Req) -> State {
+        require !ATOMIC;
+        require self.pcs[r] == Start;
+        self.set(r, Saw(self.rec))
+    }
+
+    fn saw(self, r: Req) -> Option<Rec> {
+        match self.pcs[r] {
+            Saw(seen) => Some(seen),
+            _ => None,
+        }
+    }
+
+    action act(self, r: Req) -> State {
+        require !ATOMIC;
+        require self.saw(r) != None;
+        match self.saw(r) {
+            Some(seen) => self.decide(r, seen),
+            None => self,
+        }
+    }
+
+    // The handler makes the thing.
+    action make(self, r: Req) -> State {
+        require self.pcs[r] == Running;
+        Self { ..self.set(r, Made), made: self.made + 1 }
+    }
+
+    // The handler refuses, having made nothing: the key is let go if
+    // this request still holds it.
+    action refuse(self, r: Req) -> State {
+        require self.pcs[r] == Running;
+        let released = if self.rec == Pending(r) { Absent } else { self.rec };
+        Self { ..self.set(r, Refused), rec: released }
+    }
+
+    // finishIdempotencyKey: the answer is kept if this request still
+    // holds the key.
+    action finish(self, r: Req) -> State {
+        require self.pcs[r] == Made;
+        let kept = if self.rec == Pending(r) { Done } else { self.rec };
+        Self { ..self.set(r, Answered), rec: kept }
+    }
+
+    action die(self, r: Req) -> State {
+        require self.pcs[r] == Running || (DIES_AFTER_MAKE && self.pcs[r] == Made);
+        self.set(r, Dead)
+    }
+
+    action next(self) -> State {
+        any r: Req {
+            any {
+                self.claim(r),
+                self.look(r),
+                self.act(r),
+                self.make(r),
+                self.refuse(r),
+                self.finish(r),
+                self.die(r),
+            }
+        }
+    }
+
+    fn at_most_one(self) -> Bool {
+        self.made <= 1
+    }
+}
+
+model fixed {
+    type Req = {a, b, c};
+    const ATOMIC = true;
+    const SAFE_TAKEOVER = true;
+    const DIES_AFTER_MAKE = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::at_most_one];
+    symmetry = [Req];
+    deadlock = false;
+}
+
+// Check, then act: two requests both read the key as free and both run.
+model check_then_act {
+    ..fixed;
+    const ATOMIC = false;
+    expect = invariant(State::at_most_one);
+}
+
+// A stale time shorter than a request runs: a retry takes over the claim
+// of a request that is still running, and both make the thing.
+model short_stale {
+    ..fixed;
+    const SAFE_TAKEOVER = false;
+    expect = invariant(State::at_most_one);
+}
+
+// The window that remains: a request that dies after making the thing
+// and before keeping its answer leaves a claim a retry takes over once it
+// is stale (docs/how-it-works.md, "Idempotency keys").
+model dies_after_make {
+    ..fixed;
+    const DIES_AFTER_MAKE = true;
+    expect = invariant(State::at_most_one);
+}

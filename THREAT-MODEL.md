@@ -132,6 +132,11 @@ binding, LFS in R2, search in D1. One internet-facing deployment (`git.wonbyte.d
     `src/api/handlers.ts` `loginParam`, `src/catalog/model.ts` `isValidLogin`, `isValidName`.
   - I10 A fork of, or repository generated from, a private source stays private. Enforced:
     `src/api/handlers.ts` `forkRepo`, `updateRepo`.
+  - I32 An `Idempotency-Key` replays an answer only to the account and token that made the request,
+    for the same method, path, query and body, within a day; one commit claims a key, so racing
+    duplicates make one thing; the record keeps the key's digest, never the key, the body or a
+    secret (token creation takes no key). Enforced: `src/api/idempotency.ts` `idempotent`,
+    `src/catalog/catalog.ts` `claimIdempotencyKey`, `specs/idempotency.spock`.
 - sinks: catalog writes in stratadb, Artifacts writes, notifications and email.
 
 ### S3 Git smart HTTP, LFS and push policy

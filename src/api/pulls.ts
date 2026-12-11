@@ -37,7 +37,7 @@ import {
   type ReviewIndex,
   partyOf,
 } from "../catalog/model";
-import { HttpError, isHttpError, unauthorized } from "../errors";
+import { errorFields, HttpError, isHttpError, unauthorized } from "../errors";
 import {
   diffTrees,
   MAX_PATCH_FILE_BYTES,
@@ -2085,10 +2085,12 @@ export const updateBranch: ApiHandler = async (context) => {
   if (planned.kind === "conflict")
     return json(
       {
-        error: "conflict",
-        reason: `${planned.paths.length} file(s) changed on both branches; merge them locally`,
+        ...errorFields(
+          "merge_conflict",
+          `${planned.paths.length} file(s) changed on both branches; merge them locally`,
+          context.logger.requestId,
+        ),
         conflicts: planned.paths,
-        requestId: context.logger.requestId,
       },
       409,
     );
@@ -2304,10 +2306,12 @@ export async function mergeDecision(
       kind: "refused",
       response: json(
         {
-          error: "conflict",
-          reason: `the pull request cannot merge yet: ${decision.blockers.map(describeBlocker).join("; ")}`,
+          ...errorFields(
+            "merge_blocked",
+            `the pull request cannot merge yet: ${decision.blockers.map(describeBlocker).join("; ")}`,
+            context.logger.requestId,
+          ),
           blockers: decision.blockers,
-          requestId: context.logger.requestId,
         },
         409,
       ),
@@ -2414,10 +2418,12 @@ export async function planMerge(
       kind: "refused",
       response: json(
         {
-          error: "conflict",
-          reason: `${planned.paths.length} file(s) changed on both branches; merge them locally`,
+          ...errorFields(
+            "merge_conflict",
+            `${planned.paths.length} file(s) changed on both branches; merge them locally`,
+            context.logger.requestId,
+          ),
           conflicts: planned.paths,
-          requestId: context.logger.requestId,
         },
         409,
       ),

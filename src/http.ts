@@ -1,7 +1,7 @@
 // Small HTTP helpers shared by the API and the git proxy: JSON responses,
 // request ids, bounded body reading and the error-to-response mapping.
 
-import { HttpError, isHttpError } from "./errors";
+import { errorFields, HttpError, isHttpError } from "./errors";
 import type { RequestLogger } from "./log";
 import { handlesReplacer } from "./catalog/handles";
 import { concatBytes } from "./pktline";
@@ -83,7 +83,13 @@ export async function readBody(
   request: Request,
   limit: number,
   tooLarge: () => Error = () =>
-    new HttpError("payload_too_large", `body larger than ${limit} bytes`),
+    new HttpError(
+      "payload_too_large",
+      `body larger than ${limit} bytes`,
+      {},
+      undefined,
+      "body_too_large",
+    ),
 ): Promise<Uint8Array> {
   if (Number(request.headers.get("content-length") ?? "0") > limit)
     throw tooLarge();
@@ -103,12 +109,24 @@ export async function readJson<T>(
 ): Promise<T> {
   const bytes = await readBody(request, max);
   if (bytes.byteLength === 0) {
-    throw new HttpError("bad_request", "a JSON body is required");
+    throw new HttpError(
+      "bad_request",
+      "a JSON body is required",
+      {},
+      undefined,
+      "body_required",
+    );
   }
   try {
     return JSON.parse(new TextDecoder().decode(bytes)) as T;
   } catch {
-    throw new HttpError("bad_request", "body is not valid JSON");
+    throw new HttpError(
+      "bad_request",
+      "body is not valid JSON",
+      {},
+      undefined,
+      "invalid_json",
+    );
   }
 }
 
@@ -131,7 +149,7 @@ export function errorResponse(error: unknown, logger: RequestLogger): Response {
       });
     }
     return json(
-      { error: error.code, reason: error.message, requestId: logger.requestId },
+      errorFields(error.stable, error.message, logger.requestId),
       error.status,
       {
         ...error.headers,
@@ -143,11 +161,7 @@ export function errorResponse(error: unknown, logger: RequestLogger): Response {
   const stack = error instanceof Error ? error.stack : undefined;
   logger.error("request.crashed", { message, stack });
   return json(
-    {
-      error: "internal",
-      reason: "internal error",
-      requestId: logger.requestId,
-    },
+    errorFields("internal", "internal error", logger.requestId),
     500,
     {
       "x-request-id": logger.requestId,

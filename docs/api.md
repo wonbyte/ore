@@ -5,14 +5,19 @@ Requests authenticate with a personal access token as a Bearer token
 (`Authorization: Bearer ore_...`); git sends the same token as its
 password. See the [README](../README.md#using-the-api) for a quick start.
 
-Every error has the shape `{ "error", "reason", "requestId" }` and every
-response carries `x-request-id`. Bodies are JSON. `ADMIN` means the
-operator token; `PAT` means a personal access token; `(admin)` after a
-route means an admin-scoped token is required.
+Every error has the shape `{ "error", "code", "reason", "requestId" }`
+([Errors](#errors): `code` is a stable machine code from a closed list)
+and every response carries `x-request-id`. Bodies are JSON. `ADMIN` means
+the operator token; `PAT` means a personal access token; `(admin)` after
+a route means an admin-scoped token is required. The POSTs that create
+something take an `Idempotency-Key` ([Idempotency keys](#idempotency-keys)).
+`GET /api/openapi.json` describes the JSON API as OpenAPI 3.1, made from
+the route table itself.
 
 | Request                                                                                              | Auth                   | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ---------------------------------------------------------------------------------------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /health`                                                                                        | none                   | liveness                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `GET /api/openapi.json`                                                                              | none                   | the API as OpenAPI 3.1, generated from the route table: every path and method, path parameters, `x-ore-action` (the action a fine-grained token needs), `Idempotency-Key`, the error shape and its codes (`x-ore-error-codes`); `ETag` is its version, `If-None-Match` answers 304, cached 5 minutes                                                                                                                                                                                                                                                                       |
 | `POST /admin/users`                                                                                  | ADMIN                  | create a user: `{ login, name?, email?, siteAdmin?, kind?: "human" \|"agent", owner?, tokenMaxHours? }` (an agent needs a human `owner`; `tokenMaxHours`, agents only, caps every token it is issued, its first included); returns the user's first token                                                                                                                                                                                                                                                                                                                  |
 | `POST /admin/users/:login/tokens`                                                                    | ADMIN                  | issue a new token for an existing user: `{ label?, scope?, expiresInDays? \|expiresInHours?, repositories?, actions?, revokeExisting? }` (restrictions as for `POST /api/user/tokens`); admin scope and no expiry by default                                                                                                                                                                                                                                                                                                                                               |
 | `GET /admin/owners/:owner/repos`                                                                     | ADMIN                  | `{ owner, kind, repos }`: every repository of an owner, private ones too, for the reindex script                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -417,6 +422,94 @@ serves anything a browser would run on ore's domain: it sends
 `Content-Security-Policy`, text of any kind as `text/plain`, raster images
 with their own type, and everything else (SVG included) as
 `application/octet-stream`.
+
+## Errors
+
+Every refusal is JSON:
+
+```json
+{
+  "error": "conflict",
+  "code": "rules_changed",
+  "reason": "the rules were changed meanwhile",
+  "requestId": "4f6c…"
+}
+```
+
+`error` is the kind, one per HTTP status, as before. `code` is the
+stable machine code to branch on: the kind itself, or a narrower code.
+Both lists are closed: a code is added (here and in the OpenAPI
+description's `x-ore-error-codes`), never renamed or reused. `reason` is
+for people and may change. A few refusals carry more fields beside them
+(`blockers`, `conflicts`, `preview`, `deployment`). The registries keep
+their clients' formats: npm (`/api/npm`), Git LFS and the container
+registry (`/v2/`, whose `errors[].code` are the registry's own).
+
+| Kind                  | Status | Meaning                                               |
+| --------------------- | ------ | ----------------------------------------------------- |
+| `bad_request`         | 400    | the request is malformed                              |
+| `unauthorized`        | 401    | no credentials, or credentials ore does not accept    |
+| `forbidden`           | 403    | the caller may not do this                            |
+| `not_found`           | 404    | no such thing, or none the caller may see             |
+| `conflict`            | 409    | the state changed or does not allow this now          |
+| `precondition_failed` | 412    | a precondition the request named does not hold        |
+| `payload_too_large`   | 413    | the body is too large                                 |
+| `unprocessable`       | 422    | the request is well formed but its values are refused |
+| `rate_limited`        | 429    | too many requests; wait for `Retry-After`             |
+| `internal`            | 500    | a bug in ore                                          |
+| `upstream_error`      | 502    | a service ore depends on failed                       |
+| `unavailable`         | 503    | ore or a service it depends on is busy; retry         |
+
+| Code                          | Kind                | Meaning                                                                           |
+| ----------------------------- | ------------------- | --------------------------------------------------------------------------------- |
+| `no_such_route`               | `not_found`         | no route serves this path                                                         |
+| `method_not_allowed`          | `bad_request`       | a route serves this path, but not with this method                                |
+| `body_required`               | `bad_request`       | the route needs a JSON body                                                       |
+| `invalid_json`                | `bad_request`       | the body is not valid JSON                                                        |
+| `body_too_large`              | `payload_too_large` | the body passed the route's limit                                                 |
+| `authentication_required`     | `unauthorized`      | send a token (`Authorization: Bearer ore_...`)                                    |
+| `token_restricted`            | `forbidden`         | the token's repositories or actions do not cover this route                       |
+| `admin_scope_required`        | `forbidden`         | the route needs an admin-scoped token                                             |
+| `repository_archived`         | `forbidden`         | the repository is archived and refuses writes                                     |
+| `repository_not_found`        | `not_found`         | no such repository, or none the caller may see                                    |
+| `concurrent_change`           | `conflict`          | the record changed while it was written; retry                                    |
+| `rules_changed`               | `conflict`          | the branch rules changed since the digest sent (`shown`)                          |
+| `merge_blocked`               | `conflict`          | the pull request cannot merge yet (`blockers` says why)                           |
+| `merge_conflict`              | `conflict`          | files changed on both branches (`conflicts` lists them)                           |
+| `idempotency_key_invalid`     | `bad_request`       | the `Idempotency-Key` header is empty, too long or not printable ASCII            |
+| `idempotency_key_reused`      | `unprocessable`     | the `Idempotency-Key` was used with another request (method, path, body or token) |
+| `idempotency_key_in_progress` | `conflict`          | a request with this `Idempotency-Key` is still running; retry shortly             |
+
+## Idempotency keys
+
+These POSTs take an `Idempotency-Key` header (1 to 255 printable ASCII
+characters, a UUID say): `/api/repos`, `/api/repos/import`, `/api/gists`,
+and under `/api/repos/:owner/:name`: `/forks`, `/generate`, `/pulls`,
+`/issues`, `/issues/:number/comments`, `/pulls/:number/reviews`,
+`/pulls/:number/threads`, `/pulls/:number/threads/:thread/comments`,
+`/discussions`, `/discussions/:number/comments`, `/releases`, `/hooks`,
+`/ci/runs` and `/ci/bisects`. The OpenAPI description marks each
+(`x-ore-idempotent`).
+
+- The same key, from the same account with the same token, method, path,
+  query and body, within 24 hours of the first: the first answer again,
+  status and body, with `idempotent-replayed: true`. Nothing new is
+  made. An answer larger than 24 KiB comes back as a reference to what
+  was made (`id`, `number`, `name`, `url` and the like) with
+  `idempotent-replayed: reference`.
+- The same key with anything else different: 422 `idempotency_key_reused`.
+- A request while another with the same key runs: it waits for that
+  one's answer (up to 5 s), then 409 `idempotency_key_in_progress` with
+  `Retry-After`. Concurrent duplicates make one thing.
+- Only a 2xx answer is kept. A refused or failed request made nothing,
+  and its key is free for the retry, which runs again.
+- An account holds at most 500 keys from the last 24 hours (429 past
+  it). A key's request that died holds the key for 10 minutes, then a
+  retry with the same request runs again (if it had made the thing
+  before dying, a second is made: [How it works](how-it-works.md#idempotency-keys)).
+- Keys belong to the account; without a token (or with the operator's)
+  the header is ignored. Token creation takes no key: its answer is the
+  secret, which ore never stores.
 
 ## Limits
 

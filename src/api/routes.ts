@@ -62,12 +62,20 @@ import * as invites from "./invites";
 import * as email from "./email";
 import * as admin from "./admin";
 import * as backups from "./backups";
+import { idempotent, IDEMPOTENT_ROUTES } from "./idempotency";
+import * as openapi from "./openapi";
 import { Router } from "./router";
 
 export function buildRouter(): Router<h.ApiHandler> {
-  return (
+  return moreRoutes(
     new Router<h.ApiHandler>()
       .add("GET", "/health", h.health)
+      // The table's own description (src/api/openapi.ts), made once.
+      .add(
+        "GET",
+        "/api/openapi.json",
+        openapi.serveDescription(() => buildRouter().routes()),
+      )
       .add("POST", "/login", session.login)
       .add("POST", "/logout", session.logout)
       .add("GET", "/login/oauth/github", oauth.startGithubLogin)
@@ -442,7 +450,16 @@ export function buildRouter(): Router<h.ApiHandler> {
       .add("GET", "/api/npm/:package", npm.packument)
       .add("PUT", "/api/npm/:scope/:name", npm.publish)
       .add("PUT", "/api/npm/:package", npm.publish)
-      .add("GET", "/api/repos/:owner/:name/packages", npm.repoPackages)
+      .add("GET", "/api/repos/:owner/:name/packages", npm.repoPackages),
+  );
+}
+
+// The rest of the table, a chain of its own: prettier prints a chain of
+// calls only so long.
+function moreRoutes(first: Router<h.ApiHandler>): Router<h.ApiHandler> {
+  return (
+    new Router<h.ApiHandler>(first)
+      // Sites, deploy keys, mirrors, issues, pull requests, reviews, CI...
       .add("GET", "/api/repos/:owner/:name/site", sites.getSite)
       .add("PUT", "/api/repos/:owner/:name/site", sites.setSite)
       .add("DELETE", "/api/repos/:owner/:name/site", sites.deleteSite)
@@ -853,6 +870,8 @@ export function buildRouter(): Router<h.ApiHandler> {
         "/api/repos/:owner/:name/contents/*path",
         contents.deleteContents,
       )
+      // Last: the routes that take an Idempotency-Key (src/api/idempotency.ts).
+      .wrap(IDEMPOTENT_ROUTES, idempotent)
   );
 }
 
