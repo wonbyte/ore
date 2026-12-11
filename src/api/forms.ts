@@ -3857,6 +3857,7 @@ export const saveBranchRule = formRoute({
           : {}),
         ...(checked("requireUpToDate") ? { requireUpToDate: true } : {}),
         ...(checked("mergeQueue") ? { mergeQueue: true } : {}),
+        ...(checked("queueRole") ? { queueRole: "write" } : {}),
         // Empty or 1 is no batches; anything else goes on for the API to
         // refuse if it is no batch size.
         ...(batch !== undefined && batch !== 1

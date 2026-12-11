@@ -906,6 +906,13 @@ export interface PullRequestRecord {
     // into (null for an external merge, where ore did not see it).
     readonly head: string;
     readonly base: string | null;
+    // Merged by the merge queue for the writer who queued it (`by`): the
+    // approvals that counted as it landed, and whether only the branch
+    // rule's queueRole let that writer merge.
+    readonly queued?: {
+      readonly approvedBy: readonly string[];
+      readonly byQueueRole?: true;
+    };
   };
   readonly locked?: ConversationLock;
   readonly reactions?: Reactions;

@@ -40,6 +40,7 @@ import {
   landMerge,
   mergeDecision,
   openTips,
+  type MergeOptions,
   planMerge,
   withArtifacts,
 } from "./pulls";
@@ -630,7 +631,7 @@ async function land(
           newOid: leader.commit,
           pack: undefined,
         },
-        optionsOf(autoMerge),
+        optionsOf(autoMerge, decided),
       );
     } catch (error) {
       if (isHttpError(error) && error.status === 409) return waiting;
@@ -648,6 +649,7 @@ async function land(
     readonly context: ApiContext;
     readonly role: Parameters<typeof landMerge>[2];
     readonly entry: QueueBatchEntry;
+    readonly decided: Decided;
   }[] = [];
   for (const entry of held.slice(1)) {
     const member = await context.catalog.getPull(repo, entry.number);
@@ -661,6 +663,7 @@ async function land(
         ? await requester(member)
         : null;
     let allowed: Parameters<typeof landMerge>[2] | null = null;
+    let decided: Decided | null = null;
     if (own !== null && member !== null) {
       try {
         const { role: theirs } = await loadRepo(own, "write");
@@ -668,13 +671,17 @@ async function land(
           base: build.base,
           head: entry.head,
         });
-        if (verdict.kind === "ok") allowed = theirs;
+        if (verdict.kind === "ok") {
+          allowed = theirs;
+          decided = verdict;
+        }
       } catch (error) {
         if (!isHttpError(error)) throw error;
       }
     }
-    if (own === null || member === null || allowed === null) return "stale";
-    others.push({ pull: member, context: own, role: allowed, entry });
+    if (own === null || member === null || allowed === null || decided === null)
+      return "stale";
+    others.push({ pull: member, context: own, role: allowed, entry, decided });
   }
   // Turned into a draft, or closed, while it was tested.
   const fresh = await context.catalog.getPull(repo, pull.number);
@@ -712,8 +719,9 @@ async function land(
     readonly pull: PullRequestRecord;
     readonly base: string;
     readonly entry: QueueBatchEntry;
+    readonly decided: Decided;
   }[] = [
-    { context, role, pull, base: build.base, entry: leader },
+    { context, role, pull, base: build.base, entry: leader, decided },
     ...others.map((other, index) => ({
       ...other,
       base: held[index]!.commit,
@@ -733,7 +741,7 @@ async function land(
           newOid: record.entry.commit,
           pack: undefined,
         },
-        optionsOf(record.pull.autoMerge!),
+        optionsOf(record.pull.autoMerge!, record.decided),
       );
     } catch (error) {
       context.logger.error("pulls.queue.record_failed", {
@@ -754,15 +762,27 @@ async function land(
   return { outcome: "merged", also: others.map((other) => other.pull.number) };
 }
 
-function optionsOf(autoMerge: NonNullable<PullRequestRecord["autoMerge"]>): {
-  readonly method: NonNullable<PullRequestRecord["autoMerge"]>["method"];
-  readonly deleteHeadBranch?: true;
-} {
+// The verdict mergeDecision gave as the queue landed a pull request.
+type Decided = {
+  readonly approvers: readonly string[];
+  readonly byQueueRole: boolean;
+};
+
+// How the queue lands a pull request: as its writer asked, with who
+// approved it recorded on the merge and its event.
+function optionsOf(
+  autoMerge: NonNullable<PullRequestRecord["autoMerge"]>,
+  decided: Decided,
+): MergeOptions {
   return {
     method: autoMerge.method,
     ...(autoMerge.deleteHeadBranch === true
       ? { deleteHeadBranch: true as const }
       : {}),
+    queued: {
+      approvedBy: decided.approvers,
+      ...(decided.byQueueRole ? { byQueueRole: true as const } : {}),
+    },
   };
 }
 

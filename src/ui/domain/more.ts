@@ -366,6 +366,7 @@ export const BranchRule = Schema.Struct({
   requireUpToDate: Schema.optional(Schema.Boolean),
   mergeQueue: Schema.optional(Schema.Boolean),
   mergeQueueBatch: Schema.optional(Schema.Number),
+  queueRole: Schema.optional(Schema.Literal("write")),
 });
 export type BranchRule = typeof BranchRule.Type;
 

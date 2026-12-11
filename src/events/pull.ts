@@ -64,6 +64,13 @@ export interface PullRequestEvent {
   readonly reason?: string;
   // For "edited": a renamed title.
   readonly title?: { readonly from: string; readonly to: string };
+  // For "merged" through the merge queue: `by` is the writer who queued
+  // it; approvedBy the approvals that counted when it landed, and
+  // byQueueRole whether only the rule's queueRole let that writer merge.
+  readonly queued?: {
+    readonly approvedBy: readonly string[];
+    readonly byQueueRole?: true;
+  };
 }
 
 export function isPullRequestEvent(value: unknown): value is PullRequestEvent {
