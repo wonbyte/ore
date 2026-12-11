@@ -62,6 +62,7 @@ import * as invites from "./invites";
 import * as email from "./email";
 import * as admin from "./admin";
 import * as backups from "./backups";
+import * as branchRules from "./branchrules";
 import { idempotent, IDEMPOTENT_ROUTES } from "./idempotency";
 import * as openapi from "./openapi";
 import { Router } from "./router";
@@ -258,6 +259,11 @@ export function buildRouter(): Router<h.ApiHandler> {
         "/api/repos/:owner/:name/releases/:release/assets/:asset",
         releases.deleteAsset,
       )
+      .add(
+        "POST",
+        "/api/repos/:owner/:name/releases/:release/assets",
+        releases.postAsset,
+      )
       .add("GET", "/api/repos/:owner/:name/hooks", hooks.listHooks)
       .add("POST", "/api/repos/:owner/:name/hooks", hooks.createHook)
       .add("PATCH", "/api/repos/:owner/:name/hooks/:hook", hooks.updateHook)
@@ -285,6 +291,16 @@ export function buildRouter(): Router<h.ApiHandler> {
       )
       .add("GET", "/api/repos/:owner/:name/branch-rules", h.getBranchRules)
       .add("PUT", "/api/repos/:owner/:name/branch-rules", h.setBranchRules)
+      .add(
+        "PUT",
+        "/api/repos/:owner/:name/branch-rules/*pattern",
+        branchRules.putBranchRule,
+      )
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/branch-rules/*pattern",
+        branchRules.deleteBranchRule,
+      )
       .add("GET", "/api/repos/:owner/:name/collaborators", h.listCollaborators)
       .add(
         "PUT",

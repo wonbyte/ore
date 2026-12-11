@@ -439,6 +439,85 @@ export const uploadAsset: ApiHandler = async (context) => {
   return json(shown, 201);
 };
 
+// The largest file POST .../assets takes, as the release page's upload
+// form (src/api/forms.ts uploadReleaseAsset): bigger ones go through PUT,
+// which streams up to MAX_RELEASE_ASSET_BYTES.
+export const MAX_POSTED_ASSET_BYTES = 25 * 1024 * 1024;
+
+function tooLarge(): HttpError {
+  return new HttpError(
+    "payload_too_large",
+    `a posted asset is at most ${MAX_POSTED_ASSET_BYTES} bytes; PUT takes larger ones`,
+    {},
+    undefined,
+    "body_too_large",
+  );
+}
+
+// POST /api/repos/:owner/:name/releases/:release/assets: what the upload
+// form sends, for a client that has a file rather than a name and bytes:
+// multipart/form-data with a `file` part (named by its filename, or by a
+// `name` field), or the raw bytes with `?name=`. Either within
+// MAX_POSTED_ASSET_BYTES, with a Content-Length checked before the body
+// is read; then the same upload as PUT. API writes take a token, never a
+// session (src/auth/principal.ts), so there is no CSRF field to check.
+export const postAsset: ApiHandler = async (context) => {
+  const { principal } = await loadRepo(context, "write");
+  idParam(context);
+  const declared = Number(
+    context.request.headers.get("content-length") ?? "NaN",
+  );
+  if (!Number.isSafeInteger(declared) || declared < 0) {
+    await context.request.body?.cancel();
+    throw new HttpError("bad_request", "a Content-Length is required");
+  }
+  const type = context.request.headers.get("content-type") ?? "";
+  const multipart = /^multipart\/form-data\s*;/i.test(type);
+  // A multipart body carries its boundaries and field names beside the
+  // file: 64 KiB of room for them, as the form has.
+  if (declared > MAX_POSTED_ASSET_BYTES + (multipart ? 64 * 1024 : 0)) {
+    await context.request.body?.cancel();
+    throw tooLarge();
+  }
+  let name: string;
+  let fileType: string;
+  let size: number;
+  let body: BodyInit | null;
+  if (multipart) {
+    let form: FormData;
+    try {
+      // semguard: -multipart-form-checks -- a JSON API route: writes take a token, never a session cookie (src/auth/principal.ts anySessionPrincipal), so there is no session or CSRF field to check; content-length is checked above
+      form = await context.request.formData();
+    } catch {
+      throw new HttpError("bad_request", "the body is not a multipart form");
+    }
+    const file = form.get("file");
+    if (file === null || typeof file === "string")
+      throw new HttpError("unprocessable", "a file part is required");
+    if (file.size > MAX_POSTED_ASSET_BYTES) throw tooLarge();
+    const named = form.get("name");
+    name = typeof named === "string" && named !== "" ? named : file.name;
+    fileType = file.type || "application/octet-stream";
+    size = file.size;
+    body = await file.arrayBuffer();
+  } else {
+    name = context.url.searchParams.get("name") ?? "";
+    fileType = type || "application/octet-stream";
+    size = declared;
+    body = context.request.body;
+  }
+  return uploadAsset({
+    ...context,
+    ...(principal === null ? {} : { principal }),
+    params: { ...context.params, asset: name },
+    request: new Request(context.url.toString(), {
+      method: "PUT",
+      headers: { "content-type": fileType, "content-length": String(size) },
+      body,
+    }),
+  });
+};
+
 // DELETE /api/repos/:owner/:name/releases/:release/assets/:asset
 export const deleteAsset: ApiHandler = async (context) => {
   const { repo } = await loadRepo(context, "write");

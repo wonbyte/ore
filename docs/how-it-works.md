@@ -414,6 +414,14 @@ days. An administrator can give an agent a longest token lifetime
 asked for, expires within that many hours. Tokens it already holds keep
 their expiry.
 
+The JSON routes for what were only settings forms (one branch rule at a
+time, release files posted as the upload form posts them) are left out
+of that table on purpose, with every other repository setting
+(collaborators, teams, branch rules, webhooks, mirrors, CI and
+environment secrets, deploy keys, the static site) and releases: a token
+limited to actions changes none of them. A token limited only to
+repositories reaches them with its user's role.
+
 ### Idempotency keys
 
 The POSTs that create something take an `Idempotency-Key`

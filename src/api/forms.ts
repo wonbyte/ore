@@ -24,12 +24,13 @@ import {
 import { csrfToken, readCookie } from "../auth/session";
 import { ARCHIVED_REASON, HttpError, isHttpError } from "../errors";
 import { json } from "../http";
-import { editedDigest, rulesDigest } from "../ui/digest";
+import { editedDigest } from "../ui/digest";
 import { pageHeaders } from "../ui/render";
 import { assetPath } from "../ui/assets";
 import { CI_ENVIRONMENT_NAME, CI_RUN_ID, CI_SECRET_NAME } from "../ci/contract";
 import { CI_CONFIG_PATH } from "../ci/config";
 import { isValidBranchName, isValidTagName } from "../git/refs";
+import { changeBranchRule, type RuleChange } from "./branchrules";
 import * as ci from "./ci";
 import * as environments from "./environments";
 import * as githubImport from "./githubimport";
@@ -3455,9 +3456,9 @@ export const deleteReleaseAsset = formRoute({
   done: (params) => `${releasePath(params)}?done=asset-deleted`,
 });
 
-// The largest file the upload form takes; bigger ones go through the API,
-// which streams up to MAX_RELEASE_ASSET_BYTES.
-export const MAX_FORM_UPLOAD_BYTES = 25 * 1024 * 1024;
+// The largest file the upload form takes, as POST .../assets; bigger
+// ones go through PUT, which streams up to MAX_RELEASE_ASSET_BYTES.
+export const MAX_FORM_UPLOAD_BYTES = releases.MAX_POSTED_ASSET_BYTES;
 
 // POST /<owner>/<name>/releases/<id>/assets: a multipart form with `csrf`
 // and `file`. The checks are formRoute's; the body is multipart, so it is
@@ -3769,54 +3770,16 @@ export const setBranchRules = formRoute({
   done: (params) => `${settingsPath(params)}?done=rules`,
 });
 
-interface RulesChange {
-  readonly shown?: unknown;
-  readonly pattern?: unknown;
-  readonly rule?: Record<string, unknown>;
-}
-
-// Reads the rules, refuses if they are not the ones the page showed (its
-// `shown` digest), then puts them back with one branch rule changed: the
-// one with the change's pattern replaced by `rule` (added at the end when
-// there is none), or removed when there is no `rule`. Tag rules are kept.
+// The rule form's change, through the API's own (src/api/branchrules.ts);
+// the page always sends the digest of the rules it showed.
 function changeRule(context: ApiContext): Promise<Response> {
   return (async () => {
     // Admins only, before anything is said about the rules.
     await handlers.loadRepo(context, "admin");
-    const change = (await context.request.json()) as RulesChange;
+    const change = (await context.request.json()) as RuleChange;
     if (typeof change.shown !== "string")
       throw new HttpError("unprocessable", "shown is required");
-    const current = (await (await handlers.getBranchRules(context)).json()) as {
-      rules: { pattern: string }[];
-      tagRules?: unknown[];
-    };
-    if (change.shown !== rulesDigest(current))
-      throw new HttpError("conflict", "the rules were changed meanwhile");
-    const pattern = change.rule?.["pattern"] ?? change.pattern;
-    const at = current.rules.findIndex((rule) => rule.pattern === pattern);
-    const rules: unknown[] = [...current.rules];
-    if (change.rule === undefined) {
-      // Already gone: nothing to save.
-      if (at < 0) return new Response(null, { status: 204 });
-      rules.splice(at, 1);
-    } else if (at < 0) rules.push(change.rule);
-    else rules[at] = change.rule;
-    return handlers.setBranchRules({
-      ...context,
-      request: new Request(context.url.toString(), {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        // The digest again, for the write to check atomically: another
-        // change between this read and that write is refused too.
-        body: JSON.stringify({
-          shown: change.shown,
-          rules,
-          ...(current.tagRules !== undefined
-            ? { tagRules: current.tagRules }
-            : {}),
-        }),
-      }),
-    });
+    return changeBranchRule(context, change);
   })();
 }
 
