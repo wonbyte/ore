@@ -6,12 +6,21 @@
 //   POST /api/admin/users/:login/suspend   revokes everything they hold
 //   POST /api/admin/users/:login/restore   lifts it; answers a new
 //                                          admin-scoped token, once
+//   POST /api/admin/users/:login/rename    { login }: the name it goes by
+//                                          (renameUser), its repositories
+//                                          moved there
 // An administrator cannot change their own standing here, so one cannot
 // lock out the last of them by accident.
 
 import { isAdminRequest } from "../auth/principal";
 import { githubOAuthConfig } from "../auth/github";
-import { isValidLogin, type UserRecord } from "../catalog/model";
+import {
+  handleOf,
+  isValidLogin,
+  namesOf,
+  type UserRecord,
+} from "../catalog/model";
+import { recordRepoAudit } from "./audit";
 import { HttpError } from "../errors";
 import { json, readJson } from "../http";
 import { mailFrom } from "../mail";
@@ -48,6 +57,9 @@ export async function requireSiteAdmin(
 
 export function userView(user: UserRecord) {
   return {
+    // The account's id, kept through renames; login is the name it goes
+    // by (the API shows handles: src/catalog/handles.ts).
+    id: user.login,
     login: user.login,
     name: user.name,
     kind: user.kind ?? "human",
@@ -114,8 +126,9 @@ async function target(
   context: ApiContext,
   actor: string | null,
 ): Promise<string> {
-  const login = param(context, "login");
-  if (!isValidLogin(login)) throw new HttpError("not_found", "user not found");
+  const name = param(context, "login");
+  if (!isValidLogin(name)) throw new HttpError("not_found", "user not found");
+  const login = (await context.catalog.findUser(name))?.login ?? name;
   if (login === actor)
     throw new HttpError(
       "conflict",
@@ -201,4 +214,69 @@ export const restoreUser: ApiHandler = async (context) => {
     token: pat.token,
     expiresAt: pat.record.expiresAt,
   });
+};
+
+// POST /api/admin/users/:login/rename: `{ login }`, the name the account
+// goes by from now on. The name is reserved for it first (renameUser),
+// then each of its repositories moves there as a transfer would, leaving
+// an alias at its old name: clones, links and API calls by the old names
+// keep working. The names it went by stay its own. Repeating the call
+// with the same name moves what a stopped call left behind; renaming back
+// to its first login is allowed. Answers the user and what moved.
+export const renameUser: ApiHandler = async (context) => {
+  const actor = await requireSiteAdmin(context);
+  const name = param(context, "login");
+  if (!isValidLogin(name)) throw new HttpError("not_found", "user not found");
+  const before = await context.catalog.findUser(name);
+  if (before === null) throw new HttpError("not_found", "user not found");
+  const body = await readJson<{ login?: unknown }>(context.request);
+  if (typeof body.login !== "string")
+    throw new HttpError("unprocessable", "login is required");
+  const handle = body.login;
+  const previous = handleOf(before);
+  const user = await context.catalog.renameUser(before.login, handle);
+  const moved: string[] = [];
+  const failed: string[] = [];
+  // Its repositories under every name it went by (one a stopped rename
+  // left behind included): each still there moves under the new name.
+  for (const from of namesOf(user))
+    for (const repoName of await context.catalog.listRepos(from)) {
+      if (from === handle) continue;
+      const repo = await context.catalog.getRepo(from, repoName);
+      if (
+        repo === null ||
+        repo.state === "deleting" ||
+        repo.owner !== from ||
+        repo.name !== repoName
+      )
+        continue;
+      try {
+        await context.catalog.moveRepo(repo, handle, repoName);
+        moved.push(repoName);
+        await recordRepoAudit(
+          context,
+          handle,
+          actor ?? "",
+          "repo.transferred_in",
+          repoName,
+          `${from}/${repoName}`,
+        );
+      } catch (error) {
+        failed.push(repoName);
+        context.logger.error("user.rename_move_failed", {
+          login: user.login,
+          repo: `${from}/${repoName}`,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+  context.logger.info("user.renamed", {
+    login: user.login,
+    from: previous,
+    to: handle,
+    by: actor,
+    moved: moved.length,
+    failed: failed.length,
+  });
+  return json({ user: userView(user), moved, failed });
 };

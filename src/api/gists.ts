@@ -184,7 +184,7 @@ function parsePublic(value: unknown, fallback: boolean): boolean {
 
 // The gist a path names, or 404.
 async function loadGist(context: ApiContext): Promise<GistRecord> {
-  const login = loginParam(context);
+  const login = await loginParam(context);
   const id = param(context, "id");
   if (!GIST_ID.test(id)) throw new HttpError("not_found", GIST_NOT_FOUND);
   const gist = await context.catalog.getGist(login, id);
@@ -211,7 +211,7 @@ async function atVersion(context: ApiContext, gist: GistRecord) {
 }
 
 export const listUserGists: ApiHandler = async (context) => {
-  const login = loginParam(context);
+  const login = await loginParam(context);
   const [user, caller] = await Promise.all([
     context.catalog.getUser(login),
     callerOf(context),

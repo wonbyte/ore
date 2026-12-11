@@ -20,8 +20,10 @@ import {
 import type { Catalog } from "../catalog/catalog";
 import {
   artifactsRepoName,
+  handleOf,
   isValidLogin,
   isValidName,
+  ownsName,
   MAX_TOPICS,
   repoHome,
   RESERVED_OWNER_NAMES,
@@ -141,10 +143,14 @@ export function requireOperator(context: ApiContext): void {
 // A :login path parameter. Logins become part of catalog keys, so one that
 // is not a valid login (for example one containing '{' or '}', which would
 // change the key's hash tag) cannot name a user and is answered 404.
-export function loginParam(context: ApiContext): string {
+// The user a route's :login names, as the login records use (its id):
+// the name may be one the account was renamed to (Catalog.findUser). A
+// name that finds no user is answered as given, for the caller's own
+// "user not found" or for removing what an account left behind.
+export async function loginParam(context: ApiContext): Promise<string> {
   const login = param(context, "login");
   if (!isValidLogin(login)) throw new HttpError("not_found", "user not found");
-  return login;
+  return (await context.catalog.findUser(login))?.login ?? login;
 }
 
 export function param(context: ApiContext, name: string): string {
@@ -450,12 +456,12 @@ export const createUser: ApiHandler = async (context) => {
   if (body.kind === "agent") {
     if (!isValidLogin(body.owner))
       throw new HttpError("unprocessable", "an agent needs an owner login");
-    const owner = await context.catalog.getUser(body.owner);
+    const owner = await context.catalog.findUser(body.owner);
     if (owner === null || owner.kind === "agent")
       throw new HttpError("unprocessable", "owner must be a human user");
     if (body.siteAdmin === true)
       throw new HttpError("unprocessable", "an agent cannot be a site admin");
-    agent = { kind: "agent", owner: body.owner };
+    agent = { kind: "agent", owner: owner.login };
   } else if (body.owner !== undefined) {
     throw new HttpError("unprocessable", "only an agent has an owner");
   }
@@ -506,7 +512,7 @@ interface IssueTokenBody {
 // secrets are never logged.
 export const issueUserToken: ApiHandler = async (context) => {
   requireOperator(context);
-  const login = loginParam(context);
+  const login = await loginParam(context);
   const user = await context.catalog.getUser(login);
   if (user === null) throw new HttpError("not_found", "user not found");
   if (user.suspended !== undefined)
@@ -838,7 +844,7 @@ export const listMembers: ApiHandler = async (context) => {
 // a demotion nor a removal can leave it unmanageable.
 export const setMember: ApiHandler = async (context) => {
   const org = param(context, "org");
-  const login = loginParam(context);
+  const login = await loginParam(context);
   const principal = await requireOrgAdmin(context, org);
   const body = await readJson<{ role?: unknown }>(context.request);
   const role = body.role;
@@ -866,7 +872,7 @@ export const setMember: ApiHandler = async (context) => {
 export const removeMember: ApiHandler = async (context) => {
   const org = param(context, "org");
   const principal = await requireOrgAdmin(context, org);
-  const login = loginParam(context);
+  const login = await loginParam(context);
   const before = await context.catalog.setMembership(org, login, null);
   if (before !== null)
     await recordAudit(
@@ -904,7 +910,7 @@ export const createRepo: ApiHandler = async (context) => {
   const principal = await requirePrincipal(context);
   requireAdminScope(principal, "create repositories");
   const body = await readJson<CreateRepoBody>(context.request);
-  const owner = body.owner === undefined ? principal.user.login : body.owner;
+  const owner = ownerFor(principal, body.owner);
   if (!isValidName(owner) || !isValidName(body.name)) {
     throw new HttpError(
       "unprocessable",
@@ -1036,6 +1042,16 @@ export async function createEmptyRepo(
 // the name checks.
 // Whether the principal may put repositories under an owner: their own
 // login, or an organisation they administer (site admins anywhere).
+// The owner a new repository gets: the one asked for, or the caller.
+// Any name of the caller's own (its login or handle) means the name it
+// goes by now.
+export function ownerFor(principal: Principal, asked: unknown): unknown {
+  return asked === undefined ||
+    (typeof asked === "string" && ownsName(principal.user, asked))
+    ? handleOf(principal.user)
+    : asked;
+}
+
 async function authoriseOwner(
   context: ApiContext,
   principal: Principal,
@@ -1043,7 +1059,7 @@ async function authoriseOwner(
 ): Promise<void> {
   const ownerRecord = await context.catalog.getOwner(owner);
   if (ownerRecord === null) throw new HttpError("not_found", "owner not found");
-  if (owner !== principal.user.login && !principal.user.siteAdmin) {
+  if (!ownsName(principal.user, owner) && !principal.user.siteAdmin) {
     if (ownerRecord.kind !== "org")
       throw new HttpError(
         "forbidden",
@@ -1110,7 +1126,7 @@ export const importRepo: ApiHandler = async (context) => {
   const principal = await requirePrincipal(context);
   requireAdminScope(principal, "import repositories");
   const body = await readJson<ImportRepoBody>(context.request);
-  const owner = body.owner === undefined ? principal.user.login : body.owner;
+  const owner = ownerFor(principal, body.owner);
   if (!isValidName(owner) || !isValidName(body.name)) {
     throw new HttpError(
       "unprocessable",
@@ -1364,7 +1380,7 @@ export const forkRepo: ApiHandler = async (context) => {
   const principal = await requirePrincipal(context);
   requireAdminScope(principal, "fork repositories");
   const body = await readJson<ForkRepoBody>(context.request);
-  const owner = body.owner === undefined ? principal.user.login : body.owner;
+  const owner = ownerFor(principal, body.owner);
   const name = body.name === undefined ? source.repo.name : body.name;
   if (!isValidName(owner) || !isValidName(name)) {
     throw new HttpError(
@@ -1925,13 +1941,17 @@ export const deleteRepo: ApiHandler = async (context) => {
 
 export const listOwnerRepos: ApiHandler = async (context) => {
   const principal = await callerOf(context);
-  const owner = param(context, "owner");
+  const asked = param(context, "owner");
+  // A user's repositories are listed under the name it goes by now, also
+  // when asked by a name it went by before.
+  const user = await context.catalog.findUser(asked);
+  const owner = user === null ? asked : handleOf(user);
   const names = await context.catalog.listRepos(owner);
   // An owner with no repositories may still exist; one that is neither a
   // user nor an organisation is a 404, like a missing repository.
   if (
     names.length === 0 &&
-    (await context.catalog.getUser(owner)) === null &&
+    user === null &&
     (await context.catalog.getOrg(owner)) === null
   )
     throw new HttpError("not_found", `no user or organisation ${owner}`);
@@ -2212,7 +2232,7 @@ export const listCollaborators: ApiHandler = async (context) => {
 
 export const setCollaborator: ApiHandler = async (context) => {
   const access = await loadRepo(context, "admin");
-  const login = loginParam(context);
+  const login = await loginParam(context);
   const body = await readJson<{ role?: unknown }>(context.request);
   if (body.role !== "read" && body.role !== "write" && body.role !== "admin")
     throw new HttpError("unprocessable", "role must be read, write or admin");
@@ -2238,7 +2258,7 @@ export const setCollaborator: ApiHandler = async (context) => {
 
 export const removeCollaborator: ApiHandler = async (context) => {
   const access = await loadRepo(context, "admin");
-  const login = loginParam(context);
+  const login = await loginParam(context);
   const changed = await context.catalog.setCollaborator(
     access.repo,
     login,

@@ -33,6 +33,7 @@
 
 import { effectiveRole } from "../auth/principal";
 import {
+  handleOf,
   isValidName,
   TOPIC_PATTERN,
   type IssueRecord,
@@ -173,7 +174,9 @@ async function searchRepos(context: ApiContext, query: Query) {
   } else {
     const topic = query.terms.find((term) => TOPIC_PATTERN.test(term));
     const [own, stars, work, recent, topical] = await Promise.all([
-      login === null ? [] : context.catalog.listRepos(login),
+      principal === null
+        ? []
+        : context.catalog.listRepos(handleOf(principal.user)),
       login === null
         ? { entries: [] }
         : context.catalog.listUserStars(login, null, STARS_SEARCHED),

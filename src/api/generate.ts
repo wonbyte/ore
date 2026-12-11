@@ -30,6 +30,7 @@ import {
   loadRepo,
   MAX_DESCRIPTION,
   optionalString,
+  ownerFor,
   repoView,
   requireAdminScope,
   requirePrincipal,
@@ -188,7 +189,7 @@ export const generateRepo: ApiHandler = async (context) => {
   const principal = await requirePrincipal(context);
   requireAdminScope(principal, "create repositories");
   const body = await readJson<GenerateBody>(context.request);
-  const owner = body.owner === undefined ? principal.user.login : body.owner;
+  const owner = ownerFor(principal, body.owner);
   if (
     typeof owner !== "string" ||
     typeof body.name !== "string" ||

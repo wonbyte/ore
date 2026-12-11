@@ -15,7 +15,7 @@
 
 import { safeEqual } from "../auth/compare";
 import { sessionAndOwner } from "../auth/principal";
-import { RESERVED_OWNER_NAMES, TEAM_SLUG } from "../catalog/model";
+import { ownsName, RESERVED_OWNER_NAMES, TEAM_SLUG } from "../catalog/model";
 import { csrfToken, readCookie } from "../auth/session";
 import { ARCHIVED_REASON, HttpError, isHttpError } from "../errors";
 import { json } from "../http";
@@ -3137,7 +3137,9 @@ export const removeOrgMember = formRoute({
   handler: async (context) => {
     await handlers.removeMember(context);
     return json({
-      self: context.principal?.user.login === context.params["login"],
+      self:
+        context.principal !== undefined &&
+        ownsName(context.principal.user, context.params["login"] ?? ""),
     });
   },
   body: () => ({}),

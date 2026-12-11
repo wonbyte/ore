@@ -24,6 +24,7 @@
 import type { Catalog } from "../catalog/catalog";
 import {
   NOTIFICATION_TITLE,
+  ownsName,
   type NotificationEntry,
   type NotificationKind,
   type RepoRecord,
@@ -285,21 +286,28 @@ export async function notifyThreads(
         ...subscribers,
       ]);
       // Only users are notified: a name that is no account (or is an
-      // organisation) is skipped.
-      const users = await Promise.all(
-        [...new Set([...mentioned, ...requested])].map(async (login) =>
-          (await catalog.getUser(login)) === null ? null : login,
+      // organisation) is skipped. A mention may use a name the account was
+      // renamed to; each becomes the account's login.
+      const names = [...new Set([...mentioned, ...requested])];
+      const logins = await Promise.all(
+        names.map(
+          async (name) => (await catalog.findUser(name))?.login ?? null,
         ),
       );
-      const known = new Set(
-        users.filter((login): login is string => login !== null),
-      );
-      const mentionedUsers = new Set(
-        [...mentioned].filter((login) => known.has(login)),
-      );
-      const requestedUsers = new Set(
-        [...requested].filter((login) => known.has(login)),
-      );
+      const known = new Map<string, string>();
+      names.forEach((name, index) => {
+        const login = logins[index];
+        if (login !== null && login !== undefined) known.set(name, login);
+      });
+      const usersOf = (from: Iterable<string>) =>
+        new Set(
+          [...from].flatMap((name) => {
+            const login = known.get(name);
+            return login === undefined ? [] : [login];
+          }),
+        );
+      const mentionedUsers = usersOf(mentioned);
+      const requestedUsers = usersOf(requested);
       const everyone = wanted
         ? new Set([
             ...watchers,
@@ -557,7 +565,7 @@ function readerOf(catalog: Catalog, repo: RepoRecord): Reader {
             catalog.getOrg(repo.owner),
           ])
         : [none, null];
-    return { collaborators, members, org };
+    return { collaborators, members, org, kind: owner?.kind };
   })();
   const answers = new Map<string, Promise<boolean>>();
   return (login) => {
@@ -565,7 +573,12 @@ function readerOf(catalog: Catalog, repo: RepoRecord): Reader {
     if (answer === undefined) {
       answer = (async () => {
         if (login === repo.owner) return true;
-        const { collaborators, members, org } = await records;
+        const { collaborators, members, org, kind } = await records;
+        if (kind === "user") {
+          // The owner, by the name it goes by now (UserRecord.handle).
+          const user = await catalog.getUser(login);
+          if (user !== null && ownsName(user, repo.owner)) return true;
+        }
         const role = collaborators[login];
         const granted =
           role !== undefined

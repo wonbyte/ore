@@ -3,6 +3,7 @@
 
 import { HttpError, isHttpError } from "./errors";
 import type { RequestLogger } from "./log";
+import { handlesReplacer } from "./catalog/handles";
 import { concatBytes } from "./pktline";
 
 // Every response is private to its caller and must never be cached by a
@@ -17,7 +18,7 @@ export function json(
   status = 200,
   headers: Record<string, string> = {},
 ): Response {
-  return new Response(JSON.stringify(body), {
+  return new Response(JSON.stringify(body, handlesReplacer()), {
     status,
     headers: {
       ...BASE_HEADERS,
