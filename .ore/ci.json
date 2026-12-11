@@ -71,6 +71,16 @@
       "timeoutMinutes": 5,
       "fresh": true,
       "needs": ["deploy"]
+    },
+    {
+      "name": "deps",
+      "run": "node scripts/deps-update.mjs wonbyte/ore",
+      "on": {
+        "schedule": ["29 6 * * 1"]
+      },
+      "secrets": ["DEPS_TOKEN"],
+      "fresh": true,
+      "timeoutMinutes": 15
     }
   ]
 }

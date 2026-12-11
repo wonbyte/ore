@@ -2595,7 +2595,7 @@ refuses every `OreSSH` credential:
    step, `scripts/build-images.sh`). The tag is
    `node scripts/image-tag.mjs ssh` (a digest of the image's sources), and
    `ci/test/images.test.ts` fails while wrangler.jsonc names another
-   tag, so a change to ssh/ (Dependabot's too) must also paste the new
+   tag, so a change to ssh/ must also paste the new
    tag there. Locally the image can be built from the Dockerfile:
 
    ```jsonc
