@@ -124,6 +124,10 @@ export interface UserRecord {
   // from an administrator restoring the account.
   // Nothing signs in while it is set (src/auth/principal.ts).
   readonly suspended?: { readonly at: string; readonly by: string };
+  // An agent's longest token lifetime, in hours, set by an administrator:
+  // every token issued to it expires within that (newPat), however it is
+  // asked for.
+  readonly tokenMaxHours?: number;
   // In the directory of users ({ore:directory}), which the admin page
   // lists. Accounts from before the directory join on their next request.
   readonly listed?: true;

@@ -637,6 +637,7 @@ async function transferPlace(
   const role = effectiveRole(
     principal,
     await context.catalog.resolveRole(other, principal?.user ?? null),
+    other,
   );
   if (!roleAtLeast(role, "read")) return null;
   return { owner: other.owner, name: other.name, number: transfer.number };

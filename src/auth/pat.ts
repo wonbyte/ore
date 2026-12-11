@@ -11,10 +11,45 @@
 //
 // Scopes cap what the token may do on the user's behalf; the effective
 // role on a repository is the lesser of the scope and the user's own role.
+//
+// A token may also be restricted (fine-grained), for an agent that should
+// reach one task's worth of ore and no more:
+//
+// - repositories: the only repositories it reaches. Every other one
+//   answers as if it did not exist (effectiveRole, src/auth/principal.ts,
+//   resolves it to "none"), over the API, git, LFS and the registry.
+// - actions: the only kinds of write it makes (PatAction), and CI's own
+//   reads; it never acts above write, and writes only branches no branch
+//   rule protects.
+//
+// A restricted token changes nothing outside its repositories (tokens,
+// SSH keys, new repositories: src/api/tokenroutes.ts), mints no tokens
+// and starts no browser session. A token without either field is
+// unrestricted, as every token was before they existed.
 
 import type { Role } from "../git/policy";
 
 export type PatScope = "read" | "write" | "admin";
+
+// The kinds of write a restricted token may make, and CI's reads.
+export type PatAction =
+  "contents:write" | "pulls:write" | "issues:write" | "ci:read" | "ci:write";
+
+export const PAT_ACTIONS: readonly PatAction[] = [
+  "contents:write",
+  "pulls:write",
+  "issues:write",
+  "ci:read",
+  "ci:write",
+];
+
+// A repository a restricted token reaches: by its generation, so a
+// rename or transfer keeps it and a new repository that takes the old
+// name later does not; `name` is "<owner>/<name>" as it was given.
+export interface PatRepository {
+  readonly name: string;
+  readonly generation: string;
+}
 
 export interface PatRecord {
   readonly id: string;
@@ -33,6 +68,40 @@ export interface PatRecord {
   // with it even if it was minted after the revocation. Absent on records
   // written before the field existed; createdAt stands in for it.
   readonly lineageAt?: string;
+  // Fine-grained restrictions (see the top of this file). Absent on an
+  // unrestricted token, and on every record written before they existed.
+  readonly repositories?: readonly PatRepository[];
+  readonly actions?: readonly PatAction[];
+}
+
+// Whether a token carries any restriction.
+export function isRestricted(record: PatRecord): boolean {
+  return record.repositories !== undefined || record.actions !== undefined;
+}
+
+// Whether a token reaches a repository (of this generation).
+export function reachesRepository(
+  record: PatRecord,
+  repo: { readonly generation: string },
+): boolean {
+  return (
+    record.repositories === undefined ||
+    record.repositories.some((entry) => entry.generation === repo.generation)
+  );
+}
+
+// Whether a token may make writes of this kind: any, without an actions
+// list. ci:write includes ci:read.
+export function hasAction(record: PatRecord, action: PatAction): boolean {
+  if (record.actions === undefined) return true;
+  return (
+    record.actions.includes(action) ||
+    (action === "ci:read" && record.actions.includes("ci:write"))
+  );
+}
+
+export function isValidAction(value: unknown): value is PatAction {
+  return PAT_ACTIONS.some((action) => action === value);
 }
 
 export function lineageOf(record: PatRecord): string {

@@ -86,7 +86,7 @@ export const listWork: ApiHandler = async (context) => {
           return "gone";
         if (repo.state !== "active") return "hidden";
         const role = await context.catalog.resolveRole(repo, principal.user);
-        return roleAtLeast(effectiveRole(principal, role), "read")
+        return roleAtLeast(effectiveRole(principal, role, repo), "read")
           ? repo
           : "hidden";
       })();

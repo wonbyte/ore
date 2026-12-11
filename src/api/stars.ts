@@ -124,7 +124,7 @@ export const listStarred: ApiHandler = async (context) => {
       // A star the repository does not hold (a crash between the two
       // writes) is not one.
       if (!starred) return { entry, stale: true } as const;
-      if (!roleAtLeast(effectiveRole(principal, role), "read"))
+      if (!roleAtLeast(effectiveRole(principal, role, repo), "read"))
         return { entry, stale: false } as const;
       return { entry, stale: false, repo } as const;
     }),

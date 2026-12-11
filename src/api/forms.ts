@@ -2494,6 +2494,11 @@ export const createToken = formRoute({
   handler: handlers.createToken,
   body: (form) => {
     const days = form.get("expiresInDays") ?? "";
+    const hours = form.get("expiresInHours") ?? "";
+    const repositories = (form.get("repositories") ?? "")
+      .split(/[\s,]+/)
+      .filter((name) => name !== "");
+    const actions = form.getAll("actions");
     return {
       label: field(form, "label"),
       scope: form.get("scope") ?? "",
@@ -2501,6 +2506,13 @@ export const createToken = formRoute({
       ...(days === ""
         ? {}
         : { expiresInDays: /^[0-9]{1,6}$/.test(days) ? Number(days) : days }),
+      ...(hours === ""
+        ? {}
+        : {
+            expiresInHours: /^[0-9]{1,6}$/.test(hours) ? Number(hours) : hours,
+          }),
+      ...(repositories.length > 0 ? { repositories } : {}),
+      ...(actions.length > 0 ? { actions } : {}),
     };
   },
   back: () => "/settings",
