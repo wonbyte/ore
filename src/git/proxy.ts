@@ -50,6 +50,7 @@ import {
   type RefCommand,
 } from "./receive";
 import { scanPushedSecrets } from "./pushsecrets";
+import { ZERO_OID } from "./refs";
 import { prepend, skipBytes } from "./streams";
 import {
   acquirePushLock,
@@ -633,6 +634,21 @@ async function guardedReceivePack(
                   await listRefs(repo, token, [ref], deps)
                 ).filter((listed) => listed.name === ref);
                 return found?.peeled ?? null;
+              },
+              // Every ref as it was before the push: the pushed ones at
+              // their old ids (none, for those it created).
+              tipsBefore: async () => {
+                const before = new Map(
+                  push.commands.map((command) => [command.ref, command.oldOid]),
+                );
+                const tips = new Set<string>();
+                for (const listed of await listRefs(repo, token, [], deps)) {
+                  if (listed.symrefTarget !== undefined) continue;
+                  const old = before.get(listed.name);
+                  if (old === undefined) tips.add(listed.peeled ?? listed.oid);
+                  else if (old !== ZERO_OID) tips.add(old);
+                }
+                return [...tips];
               },
             },
             repo,

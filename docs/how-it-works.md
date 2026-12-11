@@ -133,10 +133,15 @@ the rule allows it.
 ### Secret scanning
 
 A push that adds a credential is refused before anyone can fetch it for
-long. Once the push has applied, the proxy diffs each created or updated
-ref against what it pointed at before (a new branch against the default
-branch as it was), reads the files that changed, and scans only the lines
-the change adds (`src/git/secrets.ts`). Each detector matches one kind
+long. Once the push has applied, the proxy scans only what each created
+or updated ref adds, as `git rev-list <new> --not --all` would before
+the push: a ref created or moved at a commit some ref already reached
+adds nothing and is not scanned; otherwise the ref's new commit is diffed
+against the nearest commit on its first-parent line that a ref already
+reached (when a bounded walk cannot find one, against what the ref
+pointed at before, or for a new ref the default branch as it was). It
+reads the files that changed and scans only the lines the change adds
+(`src/git/secrets.ts`). Each detector matches one kind
 of credential by its documented shape: private keys, AWS access keys,
 GitHub, GitLab, Slack, Stripe, Google, npm, PyPI, SendGrid, Anthropic and
 OpenAI keys, Slack webhook URLs, and ore's own tokens. A match that is
