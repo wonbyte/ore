@@ -449,17 +449,25 @@ export async function attempt(
   if (await queues(catalog, repo, pull.base)) {
     let step: Awaited<ReturnType<typeof queueStep>>;
     try {
-      step = await queueStep(context, repo, pull, async (member) => {
-        const theirs = await requesterContext(
-          env,
-          catalog,
-          logger,
-          ctx,
-          repo,
-          member,
-        );
-        return "context" in theirs ? theirs.context : null;
-      });
+      // As the queue: a rule's queueRole counts for its writers.
+      step = await queueStep(
+        { ...context, queued: true },
+        repo,
+        pull,
+        async (member) => {
+          const theirs = await requesterContext(
+            env,
+            catalog,
+            logger,
+            ctx,
+            repo,
+            member,
+          );
+          return "context" in theirs
+            ? { ...theirs.context, queued: true }
+            : null;
+        },
+      );
     } catch (error) {
       if (!isHttpError(error)) throw error;
       // A race, a busy service: the next attempt. Lost access, a gone

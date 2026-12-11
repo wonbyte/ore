@@ -108,6 +108,11 @@ export interface ApiContext {
   // UI form (src/api/forms.ts) that checked the session and its CSRF
   // token calls the API handler with the session's principal.
   readonly principal?: Principal;
+  // Set by the merge queue when it acts for the writer who queued a pull
+  // request (src/api/automerge.ts): a branch rule's queueRole then stands
+  // in for its requiredRole as the queue decides on and lands the merge
+  // (mergeDecision, applyAsPush). Never set for a push or a merge by hand.
+  readonly queued?: true;
 }
 
 // The caller: the form's principal when one was given, else whoever the
@@ -2076,6 +2081,13 @@ function parseQueueBatch(value: unknown): number | undefined {
   return value;
 }
 
+function parseQueueRole(value: unknown): "write" | undefined {
+  if (value === undefined) return undefined;
+  if (value !== "write")
+    throw new HttpError("unprocessable", 'queueRole must be "write"');
+  return value;
+}
+
 function parseApprovals(
   value: unknown,
 ): { humans?: number; agents?: number } | undefined {
@@ -2163,6 +2175,7 @@ export const setBranchRules: ApiHandler = async (context) => {
       requireUpToDate?: boolean;
       mergeQueue?: boolean;
       mergeQueueBatch?: number;
+      queueRole?: "write";
     } = {
       pattern: parsePattern(rule["pattern"], "branch"),
     };
@@ -2201,6 +2214,27 @@ export const setBranchRules: ApiHandler = async (context) => {
     const batch = parseQueueBatch(rule["mergeQueueBatch"]);
     // 1 is the queue without batches: the default, not stored.
     if (batch !== undefined && batch > 1) out.mergeQueueBatch = batch;
+    const queueRole = parseQueueRole(rule["queueRole"]);
+    if (queueRole !== undefined) {
+      // Writers merging into a branch through the queue: never without a
+      // person's review of exactly what lands.
+      if (out.mergeQueue !== true)
+        throw new HttpError(
+          "unprocessable",
+          `queueRole needs mergeQueue on "${out.pattern}"`,
+        );
+      if ((out.requiredApprovals?.humans ?? 0) < 1)
+        throw new HttpError(
+          "unprocessable",
+          `queueRole needs requiredApprovals.humans of at least 1 on "${out.pattern}", so a person approves what writers queue`,
+        );
+      if (out.dismissStaleApprovals === false)
+        throw new HttpError(
+          "unprocessable",
+          `queueRole needs stale approvals dismissed on "${out.pattern}", so an approval covers the commits that land`,
+        );
+      out.queueRole = queueRole;
+    }
     return out;
   });
   const tagRules: TagRule[] = parseRuleList(body.tagRules, "tagRules").map(

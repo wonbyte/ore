@@ -912,6 +912,9 @@ of every rule matching the base:
   Merge queue); the merge route refuses them.
 - `mergeQueueBatch` (1 to 10, default 1): with `mergeQueue`, how many pull
   requests the queue may test together (see Batches).
+- `queueRole: "write"`: with `mergeQueue`, writers may queue pull
+  requests into a branch whose `requiredRole` is `admin`, and the queue
+  lands them (see Writers who queue).
 
 Reading an open pull request returns `reviewDecision` (`approved`,
 `changes_requested`, `review_required` or `none`), the `approvals`
@@ -1086,6 +1089,43 @@ A pull request's page shows its place in line; the open pull request list
 filtered by that base (`?base=main`; the default branch unfiltered) shows
 the queue in order, as does `GET /api/repos/:owner/:name/merge-queue`.
 One test runs at a time, which keeps within CI's three parallel steps.
+
+### Writers who queue
+
+A branch only admins push to keeps agents and other writers from landing
+anything, which is the point, but it also means a person must queue
+every pull request by hand. A rule's `queueRole: "write"` lets writers,
+an agent with a write-scoped token among them, turn on auto-merge for a
+pull request into the branch, and the queue lands it for them once the
+rule's other conditions hold. The person's part moves from queueing to
+approving:
+
+- A rule with `queueRole` must set `mergeQueue`, ask for at least one
+  human approval (`requiredApprovals.humans` of 1 or more) and keep
+  `dismissStaleApprovals` on; anything else is refused (422). So
+  writer queueing never opens a branch to unreviewed merges, and an
+  approval covers exactly the commits that land: new commits end the
+  auto-merge, and the approval of an earlier head no longer counts.
+- The approval must come from a person who is neither the author nor
+  of the author's party (the usual review rules: an agent and its owner,
+  or two agents of one owner, never approve each other's work, nor does
+  anyone who pushed to the head), and, for a pull request that lands
+  only by `queueRole`, nor of the party of the writer who queued it. So
+  an agent's owner cannot be the approval that lets the agent's
+  queueing land anything.
+- The queue checks all of this as the writer who queued, each time it
+  decides: when the pull request joins the line and again just before
+  the branch moves. An approval that went stale or was dismissed in
+  between holds it back.
+- Pushing to the branch and the merge route still need `requiredRole`;
+  only the queue's own landing counts `queueRole`, and only for updates
+  (a writer still cannot delete or force-push the branch).
+
+The merge records who queued it (`merge.by`, the event's `by`) and the
+approvals that counted when it landed: `merge.queued: { approvedBy,
+byQueueRole? }` on the pull request, and the same `queued` on its
+`merged` event (in the feed and to webhooks). `byQueueRole` says the
+rule's `queueRole`, not the writer's own role, let it land.
 
 ### Batches
 
