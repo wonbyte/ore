@@ -450,14 +450,33 @@ const NONE: Carry = { mode: "none" };
 // the page (and the Worker that renders it).
 export const MAX_HIGHLIGHT_LINE = 2000;
 
+// The tokenizing one text gets, counted as the sum of its lines' squared
+// lengths (the worst case above): 50 lines at MAX_HIGHLIGHT_LINE, or
+// 20,000 lines of 100 characters, far past a source file's. The lines
+// after it are shown plain, so a file of many lines just under the line
+// limit cannot cost seconds of CPU on every view.
+export const MAX_HIGHLIGHT_WORK = 200_000_000;
+
+// Counts a line's tokenizing against MAX_HIGHLIGHT_WORK: whether the
+// text's budget still covers it.
+function budget(): (line: string) => boolean {
+  let work = 0;
+  return (line) => {
+    work += line.length * line.length;
+    return work <= MAX_HIGHLIGHT_WORK;
+  };
+}
+
 export function highlight(path: string, text: string): Token[][] {
   const lines = (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n");
   const spec = languageOf(path);
   if (spec === null)
     return lines.map((line) => (line === "" ? [] : [plain(line)]));
   let carry: Carry = NONE;
+  const covered = budget();
   return lines.map((line) => {
     if (line.length > MAX_HIGHLIGHT_LINE) return [plain(line)];
+    if (!covered(line)) return line === "" ? [] : [plain(line)];
     const [tokens, next] =
       spec.kind === "code"
         ? codeLine(spec, line, carry)
@@ -476,9 +495,11 @@ export function highlightLines(
   lines: readonly string[],
 ): Token[][] {
   const spec = languageOf(path);
+  const covered = budget();
   return lines.map((line) => {
     if (spec === null) return line === "" ? [] : [plain(line)];
     if (line.length > MAX_HIGHLIGHT_LINE) return [plain(line)];
+    if (!covered(line)) return line === "" ? [] : [plain(line)];
     return (
       spec.kind === "code"
         ? codeLine(spec, line, NONE)
