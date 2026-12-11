@@ -74,7 +74,7 @@ ore-ci's runner image carries the Chromium build of the pinned playwright
 version (`PLAYWRIGHT_VERSION` in `ci/Dockerfile`), so ore's own pipeline
 runs the check on every push and fails e2e when it cannot start a browser
 there. Elsewhere, without a browser, e2e skips it (`npx playwright install
-chromium` adds one). Dependabot leaves playwright alone: bump the
+chromium` adds one). The weekly dependency update leaves playwright alone: bump the
 devDependency and `PLAYWRIGHT_VERSION` together. Run it alone against any
 local ore:
 
@@ -316,6 +316,22 @@ daemon as Cloudflare documents Docker-in-Docker for Containers (no
 iptables, so builds use the host's network:
 `WRANGLER_CI_OVERRIDE_NETWORK_MODE_HOST=1` for Wrangler, `docker build
 --network=host` otherwise).
+
+Every Monday at 06:29 UTC the `deps` step, which has a schedule of its
+own, runs `scripts/deps-update.mjs`, ore's stand-in for Dependabot's
+version updates. It clones `main`, moves every npm dependency pinned to a
+version (exact, `^` or `~`) to npm's latest stable release in the folders
+`.ore/deps.json` lists (here the root and `ci/`), refreshes the lockfiles
+and force-pushes the branch `deps/update`, then opens a pull request from
+it or updates the open one. Packages that `.ore/deps.json` ignores
+(playwright, which must match `PLAYWRIGHT_VERSION`) and anything under
+`overrides` are left alone, as are Go modules (`ssh/`), base images and
+Node.js itself: those move by hand. It pushes with the repository's CI
+secret `DEPS_TOKEN`, a personal access token with write on the
+repository; until that is set, the weekly run does not start. `node
+scripts/deps-update.mjs wonbyte/ore --dry-run` prints what it would
+change and pushes nothing. Dependency alerts (OSV advisories against
+package-lock.json) are ore's own and need no step.
 
 The halves are split by time, not by file count (`test/sequencer.ts`,
 used for `--shard` runs only): `test/durations.json` records how long

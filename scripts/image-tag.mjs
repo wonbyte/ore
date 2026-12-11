@@ -18,7 +18,7 @@
 // they agree. A deploy then only references the images, so deploying
 // needs no Docker.
 //
-// A change to an image's sources (Dependabot's included) must also set the
+// A change to an image's sources must also set the
 // new tag in its config: run this script and paste its output there.
 
 import { createHash } from "node:crypto";

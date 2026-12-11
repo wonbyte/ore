@@ -103,10 +103,16 @@ describe("ore's own .ore/ci.json", () => {
     const smoke = config.steps.find((step) => step.name === "smoke");
     expect(smoke?.secrets).toEqual(["ADMIN_TOKEN"]);
     expect(smoke?.branches).toEqual(["main"]);
+    // The weekly dependency update runs on its own schedule only, with
+    // the one token it pushes with.
+    const deps = config.steps.find((step) => step.name === "deps");
+    expect(deps?.secrets).toEqual(["DEPS_TOKEN"]);
+    expect(deps?.schedule).toEqual(["29 6 * * 1"]);
+    expect(deps?.branches).toBeUndefined();
     expect(
       config.steps
         .filter((step) => step.secrets !== undefined)
         .map((step) => step.name),
-    ).toEqual(["images", "deploy", "smoke"]);
+    ).toEqual(["images", "deploy", "smoke", "deps"]);
   });
 });
