@@ -114,6 +114,15 @@ binding, LFS in R2, search in D1. One internet-facing deployment (`git.wonbyte.d
   - I6 `/login` and forms need ore's own origin; the GitHub flow keeps state and PKCE in a sealed,
     browser-bound cookie. Enforced: `src/api/session.ts` `sameOrigin`, `src/auth/github.ts`
     `sealFlow`, `openFlow`.
+  - I32 A token with a repository list reaches no other repository: each answers 404 over the API,
+    git, LFS, the registry, the event feed and webhooks. A token with actions acts at most as a
+    writer, only on routes `ACTION_ROUTES` names for those actions (a route it does not name is
+    refused), never on protected branches or tags, and cannot mint tokens, add SSH keys, change the
+    account or sign in to the web UI. Enforced: `src/auth/principal.ts` `effectiveRole`,
+    `src/api/handlers.ts` `callerOf`, `src/api/tokenroutes.ts` `tokenRouteProblem`,
+    `src/git/policy.ts`.
+  - I33 An agent with `tokenMaxHours` gets no token that outlives it. Enforced: `src/api/admin.ts`,
+    `src/auth/pat.ts`.
 
 ### S2 JSON API, web forms, catalog
 
@@ -132,6 +141,11 @@ binding, LFS in R2, search in D1. One internet-facing deployment (`git.wonbyte.d
     `src/api/handlers.ts` `loginParam`, `src/catalog/model.ts` `isValidLogin`, `isValidName`.
   - I10 A fork of, or repository generated from, a private source stays private. Enforced:
     `src/api/handlers.ts` `forkRepo`, `updateRepo`.
+  - I34 A merge that lands only because a rule's `queueRole` lets a writer queue it needs a current
+    approval of its head from a human outside both the author's party and the queuer's party,
+    checked again just before the branch moves; a rule with `queueRole` and no human approval, no
+    merge queue or kept stale approvals is refused. Enforced: `src/api/handlers.ts` (branch rules),
+    `src/api/automerge.ts`, `src/git/policy.ts`.
 - sinks: catalog writes in stratadb, Artifacts writes, notifications and email.
 
 ### S3 Git smart HTTP, LFS and push policy
