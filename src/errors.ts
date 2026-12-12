@@ -58,6 +58,10 @@ export const STABLE_CODES = {
     "forbidden",
     "the token's repositories or actions do not cover this route",
   ],
+  agent_quota_exceeded: [
+    "rate_limited",
+    "the agent's quota for this is used up (`quota`, `limit`); wait for Retry-After",
+  ],
   admin_scope_required: ["forbidden", "the route needs an admin-scoped token"],
   repository_archived: [
     "forbidden",
@@ -147,6 +151,9 @@ export class HttpError extends Error {
   // Internal context for the log line only (an upstream status or
   // message). Never sent to the client, which sees `message` alone.
   readonly detail: string | undefined;
+  // Extra fields of the response body beside error, reason and requestId,
+  // for a client to act on (an agent quota's name and limit).
+  readonly fields: Readonly<Record<string, unknown>> | undefined;
 
   constructor(
     code: ErrorCode,
@@ -154,6 +161,7 @@ export class HttpError extends Error {
     headers: Record<string, string> = {},
     detail?: string,
     stable?: keyof typeof STABLE_CODES,
+    fields?: Readonly<Record<string, unknown>>,
   ) {
     super(reason);
     this.name = "HttpError";
@@ -164,6 +172,7 @@ export class HttpError extends Error {
     this.status = STATUS[code];
     this.headers = headers;
     this.detail = detail;
+    this.fields = fields;
   }
 }
 

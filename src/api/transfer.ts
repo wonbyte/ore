@@ -28,6 +28,7 @@ import { HttpError } from "../errors";
 import { roleAtLeast } from "../git/policy";
 import { json } from "../http";
 import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
+import { knownProvenance, withProvenance } from "./agents";
 import { emitIssue, readObject } from "./issues";
 
 // The most comments an issue may have to be transferred.
@@ -298,6 +299,7 @@ async function afterTransfer(
       );
     })
     .catch(failed("subscribers"));
+  const provenance = withProvenance(await knownProvenance(context, by));
   await emitIssue(
     context.env,
     context.logger,
@@ -305,6 +307,7 @@ async function afterTransfer(
     moved,
     "transferred",
     by,
+    provenance,
   );
   if (copy.pendingTransfer === undefined)
     await emitIssue(
@@ -314,5 +317,6 @@ async function afterTransfer(
       copy,
       "transferred",
       by,
+      provenance,
     );
 }

@@ -13,6 +13,7 @@ import { HttpError } from "../errors";
 import { roleAtLeast } from "../git/policy";
 import { json } from "../http";
 import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
+import { provenanceFor, withProvenance } from "./agents";
 import { emitIssue, issueView } from "./issues";
 
 function issueNumber(context: ApiContext): number {
@@ -94,6 +95,7 @@ async function setPin(context: ApiContext, pinned: boolean): Promise<Response> {
       issue,
       pinned ? "pinned" : "unpinned",
       principal.user.login,
+      withProvenance(provenanceFor(principal, context.request)),
     );
   return json({ pinnedIssues: updated.pinnedIssues ?? [] });
 }

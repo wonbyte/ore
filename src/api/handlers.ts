@@ -42,6 +42,11 @@ import {
 import { secretsAllowedFor } from "../ci/secrets";
 import { listRefs, upstreamToken } from "../git/upstream";
 import { tokenRouteProblem } from "./tokenroutes";
+import {
+  isValidSession,
+  SESSION_HEADER,
+  SESSION_PROBLEM,
+} from "../catalog/agents";
 import { archivedError, HttpError, isHttpError, unauthorized } from "../errors";
 import type { BranchRule, BranchRules, Role, TagRule } from "../git/policy";
 import { MAX_QUEUE_BATCH, roleAtLeast } from "../git/policy";
@@ -154,6 +159,16 @@ export function callerOf(context: ApiContext): Promise<Principal | null> {
           undefined,
           "token_restricted",
         );
+      // An agent's session reference (src/catalog/agents.ts) is checked
+      // here, before any work, so the provenance its work records later
+      // never refuses a change already made.
+      const session = context.request.headers.get(SESSION_HEADER);
+      if (
+        principal.user.kind === "agent" &&
+        session !== null &&
+        !isValidSession(session)
+      )
+        throw new HttpError("bad_request", SESSION_PROBLEM);
     }
     return principal;
   })();
@@ -166,7 +181,7 @@ const CALLERS = new WeakMap<Request, Promise<Principal | null>>();
 // The caller of a request whose handler has already asked (callerOf), or
 // the form's principal; undefined when nobody has asked.
 export async function knownCaller(
-  context: ApiContext,
+  context: Pick<ApiContext, "request" | "principal">,
 ): Promise<Principal | null | undefined> {
   if (context.principal !== undefined) return context.principal;
   const known = CALLERS.get(context.request);

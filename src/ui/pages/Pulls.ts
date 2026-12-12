@@ -51,6 +51,7 @@ import {
   sidebarSection,
   when,
   listToolbar,
+  provenanceNote,
 } from "../views";
 import { SavedRepliesMenu } from "./SavedRepliesMenu";
 
@@ -566,7 +567,9 @@ function threadView<Msg>(
           thread.resolved
             ? h.span.class("badge state-closed").children("resolved")
             : h.span.class("badge state-open").children("open"),
-          ` ${thread.importedFrom?.author ?? thread.author}${where} · ${date(thread.at)}`,
+          ` ${thread.importedFrom?.author ?? thread.author}`,
+          provenanceNote(h, thread.provenance),
+          `${where} · ${date(thread.at)}`,
           thread.importedFrom === undefined
             ? null
             : [" · ", importedNote(h, thread.importedFrom, thread.author)],
@@ -630,7 +633,9 @@ function threadView<Msg>(
                     h.p
                       .class("muted")
                       .children(
-                        `${reply.author} · ${date(reply.at)}`,
+                        reply.author,
+                        provenanceNote(h, reply.provenance),
+                        ` · ${date(reply.at)}`,
                         editor === reply.author
                           ? edit(
                               `${base}/threads/${thread.id}/comments/${reply.id}/edit`,
@@ -1180,6 +1185,7 @@ export const PullPage = Html.component({
                     draftBadge(h, pull),
                     " ",
                     h.strong(pull.author),
+                    provenanceNote(h, pull.provenance),
                     " wants to merge ",
                     pull.commits === undefined
                       ? ""
@@ -1213,6 +1219,9 @@ export const PullPage = Html.component({
                       author: pull.author,
                       at: pull.createdAt,
                       verb: "opened",
+                      ...(pull.provenance !== undefined
+                        ? { provenance: pull.provenance }
+                        : {}),
                       ...(pull.importedFrom !== undefined
                         ? { imported: pull.importedFrom }
                         : {}),
@@ -1309,7 +1318,9 @@ export const PullPage = Html.component({
                               h.p
                                 .class("muted")
                                 .children(
-                                  `${review.author} ${VERDICTS[review.verdict] ?? review.verdict} · ${date(review.at)}`,
+                                  review.author,
+                                  provenanceNote(h, review.provenance),
+                                  ` ${VERDICTS[review.verdict] ?? review.verdict} · ${date(review.at)}`,
                                   review.dismissal === undefined ? "" : " · ",
                                   review.dismissal === undefined
                                     ? null

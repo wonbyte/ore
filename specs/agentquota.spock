@@ -1,0 +1,151 @@
+// An agent's windowed quotas (src/catalog/agents.ts, Catalog
+// .chargeAgentQuota and .refundAgentQuota): pullsPerDay, pushesPerHour,
+// commentsPerHour and ciRunsPerDay.
+//
+// One catalog value per agent holds each quota's count and the window it
+// was counted in. A request reads it, and takes one if the count in the
+// current window is below the limit (an older window's count counts
+// nothing), writing the new count under the version it read; a write
+// that finds another version reads again. A CI start that took one and
+// was then refused for another reason (concurrentCiRuns) gives it back,
+// but only in the window it was taken in. Time moves the window on
+// between any two steps.
+//
+// What must hold:
+// - no window grants more than the limit, however requests interleave
+//   and whenever windows turn.
+
+type Req;
+
+const LIMIT: Int;
+// Windows that pass while the requests run.
+const WINDOWS: Int;
+// Writes of the value: each request's take, retries included, fits.
+const WRITES: Int;
+// Whether a take is written under the version it read, and whether a
+// refund gives back only in the window it was taken in.
+const VERSIONED: Bool;
+const SAME_WINDOW_REFUND: Bool;
+
+type Window = 0..=WINDOWS;
+type Version = 0..=WRITES;
+type Count = 0..=WRITES;
+
+// Where a request is: not yet read; read the value (its window, count
+// and version) at a time in window `now`; holding one taken in a window;
+// refused; or given back.
+type Pc = | New | Seen(Window, Count, Version, Window) | Taken(Window) | Refused | Refunded
+
+struct State {
+    pc: Map<Req, Pc>,
+    now: Window,
+    // The stored value: the window its count is of, the count, and its
+    // version.
+    window: Window,
+    count: Count,
+    version: Version,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            pc: { r -> New for r: Req },
+            now: 0,
+            window: 0,
+            count: 0,
+            version: 0,
+        }
+    }
+
+    fn at(self, r: Req, pc: Pc) -> State {
+        Self { ..self, pc: self.pc.update(r, pc) }
+    }
+
+    // Time passes into the next window.
+    action tick(self) -> State {
+        require self.now < WINDOWS;
+        Self { ..self, now: self.now + 1 }
+    }
+
+    // chargeAgentQuota reads the value.
+    action read(self, r: Req) -> State {
+        require self.pc[r] == New;
+        self.at(r, Seen(self.window, self.count, self.version, self.now))
+    }
+
+    // It takes one if the window it is in has room: written under the
+    // version read (else it reads again), or blindly.
+    action write(self, r: Req) -> State {
+        require let Seen(w, c, v, t) = self.pc[r];
+        let used = if w == t { c } else { 0 };
+        if used >= LIMIT {
+            self.at(r, Refused)
+        } else if VERSIONED && v != self.version {
+            self.at(r, New)
+        } else {
+            require self.version < WRITES;
+            Self { ..self, window: t, count: used + 1, version: self.version + 1 }.at(r, Taken(t))
+        }
+    }
+
+    // refundAgentQuota: one taken is given back.
+    action refund(self, r: Req) -> State {
+        require let Taken(w) = self.pc[r];
+        require self.version < WRITES;
+        let here = !SAME_WINDOW_REFUND || self.window == w;
+        if here && self.count > 0 {
+            Self { ..self, count: self.count - 1, version: self.version + 1 }.at(r, Refunded)
+        } else {
+            self.at(r, Refunded)
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            self.tick(),
+            any r: Req {
+                any { self.read(r), self.write(r), self.refund(r) }
+            },
+        }
+    }
+
+    // No window grants more than the limit: the takes that stand in it.
+    fn within_limit(self) -> Bool {
+        all w: Window {
+            { r for r: Req if self.pc[r] == Taken(w) }.len() <= LIMIT
+        }
+    }
+}
+
+// One a window, three requests, two windows: two requests can race for
+// the last one, and a refund can come after the window turned.
+model fixed {
+    type Req = {r1, r2, r3};
+    const LIMIT = 1;
+    const WINDOWS = 1;
+    const WRITES = 6;
+    const VERSIONED = true;
+    const SAME_WINDOW_REFUND = true;
+    init = State::init;
+    next = State::next;
+    invariants = [State::within_limit];
+    symmetry = [Req];
+    deadlock = false;
+}
+
+// Written without the version read: two requests both see room for the
+// last one and both take it.
+model unversioned {
+    ..fixed;
+    const VERSIONED = false;
+    expect = invariant(State::within_limit);
+}
+
+// A refund that gives back in whatever window the value is in now: one
+// taken before the window turned frees a place in the new window, which
+// then grants one more than its limit.
+model refund_any_window {
+    ..fixed;
+    const SAME_WINDOW_REFUND = false;
+    expect = invariant(State::within_limit);
+}

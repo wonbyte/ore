@@ -74,6 +74,8 @@ import * as totp from "./totp";
 import * as invites from "./invites";
 import * as email from "./email";
 import * as admin from "./admin";
+import * as agents from "./agents";
+import { AGENT_QUOTAS } from "../catalog/agents";
 import * as deployKeys from "./deploykeys";
 import * as sites from "./sites";
 import { readForm, redirect, sameOrigin } from "./session";
@@ -2585,6 +2587,27 @@ export const revokeInvite = formRoute({
   body: () => ({}),
   back: () => "/settings",
   done: () => "/settings?done=invite-revoked",
+});
+
+// POST /settings/agents/:login/quotas: an agent's owner (or a site
+// administrator) sets its quotas (src/api/agents.ts); an empty field
+// turns that quota off.
+export const setAgentQuotas = formRoute({
+  handler: agents.setQuotas,
+  body: (form) =>
+    Object.fromEntries(
+      AGENT_QUOTAS.filter((quota) => form.has(quota)).map((quota) => {
+        const raw = (form.get(quota) ?? "").trim();
+        return [
+          quota,
+          raw === "" ? null : /^[0-9]{1,6}$/.test(raw) ? Number(raw) : raw,
+        ];
+      }),
+    ),
+  back: (params) =>
+    `/settings/agents/${encodeURIComponent(params["login"] ?? "")}`,
+  done: (params) =>
+    `/settings/agents/${encodeURIComponent(params["login"] ?? "")}?done=quotas`,
 });
 
 // The admin page (src/api/admin.ts), /settings/admin.

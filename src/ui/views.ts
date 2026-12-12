@@ -1198,6 +1198,32 @@ export function importedNote<Msg>(
     );
 }
 
+// Whom an agent's work was done for, beside the agent's name: "for
+// <owner>", and the session it named.
+export function provenanceNote<Msg>(
+  h: Html.H<Msg>,
+  provenance:
+    | { readonly owner: string; readonly session?: string | undefined }
+    | undefined,
+): View.Content<Msg> | null {
+  if (provenance === undefined) return null;
+  return h.span
+    .class("provenance muted")
+    .children(
+      " for ",
+      h.a
+        .attr("href", `/${encodeURIComponent(provenance.owner)}`)
+        .children(provenance.owner),
+      provenance.session === undefined
+        ? null
+        : h.span
+            .class("provenance-session")
+            .attr("title", "the session the agent named")
+            .children(" · session ", h.code(provenance.session)),
+      " ",
+    );
+}
+
 // Only a GitHub page's own address is linked.
 function githubUrl(url: string): string {
   return url.startsWith("https://github.com/") ? url : "";
@@ -1216,6 +1242,10 @@ export function commentCard<Msg>(
     readonly tools?: readonly View.Content<Msg>[];
     readonly badge?: View.Content<Msg> | null;
     readonly imported?: { readonly url: string; readonly author: string };
+    readonly provenance?: {
+      readonly owner: string;
+      readonly session?: string | undefined;
+    };
   },
   ...body: (View.Content<Msg> | null)[]
 ): View.Content<Msg> {
@@ -1229,6 +1259,7 @@ export function commentCard<Msg>(
             .attr("href", `/${encodeURIComponent(card.author)}`)
             .children(card.author)
         : h.span.class("comment-author").children(imported.author),
+      provenanceNote(h, card.provenance),
       h.span
         .class("muted")
         .children(`${card.verb ?? "commented"} `, when(h, card.at)),

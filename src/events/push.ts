@@ -1,3 +1,5 @@
+import type { Provenance } from "../catalog/agents";
+
 // Push events: one per ref the upstream accepted. The proxy hands them to
 // the repository's Durable Object outbox, which delivers them to the
 // PUSH_EVENTS queue; the consumer in this Worker records them in the
@@ -25,6 +27,8 @@ export interface PushEvent {
   // Whose commits these are when not the pusher's: a merged pull
   // request's author (contribution graphs credit them).
   readonly credit?: string;
+  // Pushed by an agent: for whom, and in which session.
+  readonly provenance?: Provenance;
 }
 
 export function isPushEvent(value: unknown): value is PushEvent {
@@ -80,6 +84,7 @@ export function pushEventsFor(
   by: string,
   requestId: string,
   credit?: string,
+  provenance?: Provenance,
 ): PushEvent[] {
   const at = new Date().toISOString();
   return commands.map((command) => ({
@@ -95,5 +100,6 @@ export function pushEventsFor(
     kind: command.kind,
     requestId,
     ...(credit === undefined || credit === by ? {} : { credit }),
+    ...(provenance === undefined ? {} : { provenance }),
   }));
 }

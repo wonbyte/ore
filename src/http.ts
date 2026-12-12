@@ -149,7 +149,10 @@ export function errorResponse(error: unknown, logger: RequestLogger): Response {
       });
     }
     return json(
-      errorFields(error.stable, error.message, logger.requestId),
+      {
+        ...error.fields,
+        ...errorFields(error.stable, error.message, logger.requestId),
+      },
       error.status,
       {
         ...error.headers,

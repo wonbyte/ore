@@ -283,6 +283,9 @@ async function nextState(
     case "failed":
       return null;
     case "invalid":
+      // An agent that started it is at one of its CI quotas.
+      if (run.quota !== undefined)
+        return stopped(bisect, run.record.error ?? "");
       return stopped(
         bisect,
         `the pipeline at ${sha.slice(0, 7)} is invalid: ${run.record.error ?? ""}`,

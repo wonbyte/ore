@@ -12,7 +12,7 @@
 // making organisations gains no places (chargedUser).
 
 import type { Catalog } from "../catalog/catalog";
-import { heldPlaces } from "../catalog/catalog";
+import { agentHeld, heldPlaces } from "../catalog/catalog";
 import {
   CI_SLOT_PREFIX,
   MAX_ACTIVE_CI_RUNS_PER_OWNER,
@@ -23,6 +23,7 @@ import {
   type RepoRecord,
 } from "../catalog/model";
 import type { RequestLogger } from "../log";
+import { quotaReason, type AgentQuota } from "../catalog/agents";
 import { CiClient } from "./client";
 import { MAX_STATUS_IDS } from "./contract";
 
@@ -59,8 +60,10 @@ export async function finishedRuns(
   logger: RequestLogger,
   login: string,
   pool: CiPool,
+  // Asked also when the pool is not full: an agent's own cap is reached.
+  force = false,
 ): Promise<string[]> {
-  if (heldPlaces(pool) < MAX_ACTIVE_CI_RUNS_PER_OWNER) return [];
+  if (!force && heldPlaces(pool) < MAX_ACTIVE_CI_RUNS_PER_OWNER) return [];
   const ids = pool.active
     .filter((entry) => !entry.id.startsWith(CI_SLOT_PREFIX))
     .slice(-MAX_STATUS_IDS)
@@ -101,6 +104,14 @@ export type Admission =
     }
   // The queue is full: refused, for the run's record.
   | { readonly kind: "full"; readonly error: string }
+  // The agent that starts it is at one of its quotas (ciRunsPerDay,
+  // concurrentCiRuns): refused, for the run's record, or a 429.
+  | {
+      readonly kind: "quota";
+      readonly error: string;
+      readonly quota: AgentQuota;
+      readonly retryAfterSeconds: number;
+    }
   // The pool could not be read: the run starts uncounted, as it did
   // before there was a pool.
   | { readonly kind: "open" };
@@ -110,10 +121,47 @@ export function newQueuedId(): string {
   return `q-${crypto.randomUUID().replaceAll("-", "")}`;
 }
 
+// Who a start is an agent's act of: a run asked for by `by` (a push, a
+// start through the API, a merge queue's or a preview's), or a re-run
+// (`restartBy`). A scheduled run is no one's act now, and a mirror's is
+// the push's that it copies.
+function actorOf(start: CiQueuedStart, restartBy?: string): string | null {
+  if (start.kind === "run")
+    return start.request.trigger === "schedule" ? null : start.request.by;
+  if (start.kind === "restart") return restartBy ?? null;
+  return null;
+}
+
+// The agent quotas a start of `login`'s is held to, if it is an agent
+// with any of them set.
+async function agentLimits(
+  catalog: Catalog,
+  login: string | null,
+): Promise<{
+  readonly login: string;
+  readonly perDay?: number;
+  readonly concurrent?: number;
+} | null> {
+  if (login === null || login === "") return null;
+  const user = await catalog.getUser(login);
+  if (user?.kind !== "agent") return null;
+  return {
+    login,
+    ...(user.quotas?.ciRunsPerDay !== undefined
+      ? { perDay: user.quotas.ciRunsPerDay }
+      : {}),
+    ...(user.quotas?.concurrentCiRuns !== undefined
+      ? { concurrent: user.quotas.concurrentCiRuns }
+      : {}),
+  };
+}
+
 // Asks for a place for a run of `repo`'s, which `start` would start
 // again from the queue; `dedupe` makes two such starts one queued run.
 // A queued run must be recorded, then readied (readyQueued), before a
-// drain takes it.
+// drain takes it. A start that is an agent's act (actorOf; `restartBy`
+// names who re-runs) counts against the agent's ciRunsPerDay and
+// concurrentCiRuns (src/catalog/agents.ts).
 export async function admit(
   env: Env,
   catalog: Catalog,
@@ -121,16 +169,44 @@ export async function admit(
   repo: RepoRecord,
   start: CiQueuedStart,
   dedupe?: string,
+  restartBy?: string,
 ): Promise<Admission> {
   try {
     const user = await chargedUser(catalog, repo.owner);
     const now = Date.now();
+    const agent = await agentLimits(catalog, actorOf(start, restartBy));
+    if (agent?.perDay !== undefined) {
+      const charged = await catalog.chargeAgentQuota(
+        agent.login,
+        "ciRunsPerDay",
+        agent.perDay,
+        now,
+      );
+      if (!charged.ok)
+        return {
+          kind: "quota",
+          quota: "ciRunsPerDay",
+          retryAfterSeconds: charged.retryAfterSeconds,
+          error: quotaReason(
+            "ciRunsPerDay",
+            agent.perDay,
+            charged.retryAfterSeconds,
+          ),
+        };
+    }
     // Marked first, always: a mark is never removed while it is fresh
     // (src/ci/queue.ts, sweepCiQueues), so a run queued now keeps it,
     // whatever stops after (specs/ciqueue.spock).
     await catalog.markCiQueue(user, now);
     const pool = await catalog.getCiPool(user, now);
-    const done = await finishedRuns(env, logger, user, pool);
+    const done = await finishedRuns(
+      env,
+      logger,
+      user,
+      pool,
+      agent?.concurrent !== undefined &&
+        agentHeld(pool, agent.login) >= agent.concurrent,
+    );
     const id = newQueuedId();
     const entry: CiQueuedEntry = {
       id,
@@ -142,6 +218,7 @@ export async function admit(
       // Recorded in the run history before a drain may take it.
       pending: true,
       ...(dedupe !== undefined ? { dedupe } : {}),
+      ...(agent !== null ? { agent: agent.login } : {}),
     };
     const admitted = await catalog.admitCiRun(
       user,
@@ -150,7 +227,21 @@ export async function admit(
       id,
       entry,
       start,
+      agent?.concurrent,
     );
+    if (admitted.kind === "agent_full") {
+      // Not started: the day's count gives the start back.
+      if (agent?.perDay !== undefined)
+        await catalog
+          .refundAgentQuota(agent.login, "ciRunsPerDay", now)
+          .catch(() => undefined);
+      return {
+        kind: "quota",
+        quota: "concurrentCiRuns",
+        retryAfterSeconds: 60,
+        error: quotaReason("concurrentCiRuns", agent?.concurrent ?? 0),
+      };
+    }
     if (admitted.kind === "slot")
       return { kind: "slot", slot: { user, token: id } };
     if (admitted.kind === "full")
