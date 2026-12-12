@@ -192,6 +192,9 @@ export const Token = Schema.Struct({
   scope: Schema.String,
   createdAt: Schema.String,
   expiresAt: Schema.NullOr(Schema.String),
+  // Restrictions (null: none). Optional for an older server's answer.
+  repositories: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+  actions: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
   // The token this session runs on.
   current: Schema.optional(Schema.Boolean),
 });
@@ -366,6 +369,7 @@ export const BranchRule = Schema.Struct({
   requireUpToDate: Schema.optional(Schema.Boolean),
   mergeQueue: Schema.optional(Schema.Boolean),
   mergeQueueBatch: Schema.optional(Schema.Number),
+  queueRole: Schema.optional(Schema.Literal("write")),
 });
 export type BranchRule = typeof BranchRule.Type;
 

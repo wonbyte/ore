@@ -30,7 +30,13 @@ import { CiClient } from "../ci/client";
 import { MAX_STATUS_IDS, type CiRunSummary } from "../ci/contract";
 import { json, noContent, readJson } from "../http";
 import type { Principal } from "../auth/principal";
-import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
+import {
+  knownCaller,
+  loadRepo,
+  param,
+  type ApiContext,
+  type ApiHandler,
+} from "./handlers";
 
 export type Kind = "branch" | "tag";
 
@@ -288,10 +294,18 @@ export async function applyAsPush(
   ownCode = true,
 ): Promise<void> {
   const rules = await context.catalog.getBranchRules(repo);
+  // A caller's token restricted to actions writes unprotected branches
+  // only, whichever route writes for it.
+  const caller = await knownCaller(context);
   const reason = refusedCommands([command], {
     role,
     defaultBranch: repo.defaultBranch,
     rules,
+    queued: context.queued === true,
+    unprotectedOnly:
+      caller !== null &&
+      caller !== undefined &&
+      caller.pat.actions !== undefined,
   }).get(command.ref);
   if (reason !== undefined) throw new HttpError("forbidden", reason);
 

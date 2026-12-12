@@ -239,6 +239,8 @@ an organisation's audit log.
   role. Only an `admin` token can mint or delete tokens, create
   repositories or organisations. A minted token never outlives the token
   that minted it: its expiry is clamped to the parent's.
+- A token may also be restricted (fine-grained), for an agent that
+  should reach one task and no more; see Fine-grained tokens below.
 - Roles on a repository: `none < read < write < admin`. A site admin and
   the owning user are admins; organisation admins are admins and members
   are writers on the organisation's repositories unless an explicit grant
@@ -358,6 +360,59 @@ location, so a limit is approximate rather than exact. Pages rendered by
 the Worker read the API in process, which does not count again. A
 request with no client address (local development and the tests) is not
 limited, and a limiter that fails lets the request through.
+
+### Fine-grained tokens
+
+A token's scope caps the role its user has on every repository they can
+reach. A restricted token narrows that further, with two optional lists
+given when it is created (`POST /api/user/tokens`, the operator's
+`POST /admin/users/:login/tokens`, or the form on `/settings`):
+
+- `repositories`: the only repositories it reaches, named `owner/name`
+  and each one its user can read at the time. They are kept by the
+  repository's identity, so a rename or transfer keeps it and a new
+  repository that later takes an old name does not. Any other repository
+  answers 404, as if it did not exist, public ones included.
+- `actions`: the only kinds of write it makes: `contents:write` (push and
+  write branches no branch rule protects; no tags, notes or protected
+  branches, whatever the user's role), `pulls:write` (open, edit, review,
+  comment, update a pull request's branch, turn auto-merge on or off; not
+  the merge route), `issues:write` (issues, their comments and
+  reactions, labels, milestones), `ci:write` (start, re-run, cancel and
+  bisect runs, post checks) and `ci:read` (read CI runs and logs, which
+  `ci:write` includes). Other reads are as the scope allows. A token with
+  actions acts at most as a writer, so it takes scope `write`, or `read`
+  with `ci:read` alone.
+
+How they combine, for a request on a repository: the user's role there
+(collaborator, team, owner, public) is capped by the token's scope; it is
+`none` if the repository is not in the token's list; and it is capped at
+`write` if the token has actions. Every role a request acts with is
+worked out in that one place (`effectiveRole`), so git over HTTP, LFS,
+the container registry, the API, the event feed and webhooks all honour
+the list. Then, for a token with actions, one table of the API's routes
+(`src/api/tokenroutes.ts`), checked as the caller is resolved, names the
+action each write needs; a write route it does not list is refused
+(403), so a new route is closed to such tokens until it is listed. git
+pushes and LFS uploads need `contents:write`.
+
+Whatever its lists, a restricted token changes nothing outside its
+repositories: no tokens (so it cannot mint an unrestricted one), SSH keys
+(SSH takes keys, never tokens, so a key added by a restricted token
+would be access everywhere), passkeys, email, organisations, gists, npm
+packages, new repositories or forks. It reads its user, their
+notifications, work and stars, and the site's public lists, which the
+role computation narrows to what it may read; other account reads are
+refused. It cannot sign in to the web UI (`/login` answers with
+`error=restricted`). Tokens from before restrictions existed, and tokens
+created without them, are unrestricted, as before.
+
+Expiry can be given in hours (`expiresInHours`, 1 to 8760) as well as
+days. An administrator can give an agent a longest token lifetime
+(`tokenMaxHours`, on `POST /admin/users` or `PATCH
+/api/admin/users/:login`): every token issued to it afterwards, however
+asked for, expires within that many hours. Tokens it already holds keep
+their expiry.
 
 ## Joining
 
@@ -912,6 +967,9 @@ of every rule matching the base:
   Merge queue); the merge route refuses them.
 - `mergeQueueBatch` (1 to 10, default 1): with `mergeQueue`, how many pull
   requests the queue may test together (see Batches).
+- `queueRole: "write"`: with `mergeQueue`, writers may queue pull
+  requests into a branch whose `requiredRole` is `admin`, and the queue
+  lands them (see Writers who queue).
 
 Reading an open pull request returns `reviewDecision` (`approved`,
 `changes_requested`, `review_required` or `none`), the `approvals`
@@ -1086,6 +1144,43 @@ A pull request's page shows its place in line; the open pull request list
 filtered by that base (`?base=main`; the default branch unfiltered) shows
 the queue in order, as does `GET /api/repos/:owner/:name/merge-queue`.
 One test runs at a time, which keeps within CI's three parallel steps.
+
+### Writers who queue
+
+A branch only admins push to keeps agents and other writers from landing
+anything, which is the point, but it also means a person must queue
+every pull request by hand. A rule's `queueRole: "write"` lets writers,
+an agent with a write-scoped token among them, turn on auto-merge for a
+pull request into the branch, and the queue lands it for them once the
+rule's other conditions hold. The person's part moves from queueing to
+approving:
+
+- A rule with `queueRole` must set `mergeQueue`, ask for at least one
+  human approval (`requiredApprovals.humans` of 1 or more) and keep
+  `dismissStaleApprovals` on; anything else is refused (422). So
+  writer queueing never opens a branch to unreviewed merges, and an
+  approval covers exactly the commits that land: new commits end the
+  auto-merge, and the approval of an earlier head no longer counts.
+- The approval must come from a person who is neither the author nor
+  of the author's party (the usual review rules: an agent and its owner,
+  or two agents of one owner, never approve each other's work, nor does
+  anyone who pushed to the head), and, for a pull request that lands
+  only by `queueRole`, nor of the party of the writer who queued it. So
+  an agent's owner cannot be the approval that lets the agent's
+  queueing land anything.
+- The queue checks all of this as the writer who queued, each time it
+  decides: when the pull request joins the line and again just before
+  the branch moves. An approval that went stale or was dismissed in
+  between holds it back.
+- Pushing to the branch and the merge route still need `requiredRole`;
+  only the queue's own landing counts `queueRole`, and only for updates
+  (a writer still cannot delete or force-push the branch).
+
+The merge records who queued it (`merge.by`, the event's `by`) and the
+approvals that counted when it landed: `merge.queued: { approvedBy,
+byQueueRole? }` on the pull request, and the same `queued` on its
+`merged` event (in the feed and to webhooks). `byQueueRole` says the
+rule's `queueRole`, not the writer's own role, let it land.
 
 ### Batches
 

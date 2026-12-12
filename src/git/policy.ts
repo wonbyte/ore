@@ -87,6 +87,16 @@ export interface BranchRule {
   // again on the new tip, so a failing pull request ends up tested alone
   // and leaves the line.
   readonly mergeQueueBatch?: number;
+  // With mergeQueue: the role that may put a pull request into the queue
+  // and have it land, when that is less than requiredRole. Only "write":
+  // a writer (an agent with a write token among them) queues its own
+  // pull requests, and the queue merges them once the rule's other
+  // conditions hold. A rule with it must ask for at least one human
+  // approval and dismiss stale approvals (setBranchRules refuses it
+  // otherwise), and an approval from the party of the writer who queued
+  // (an agent and its owner are one) does not count towards it. Pushes
+  // and merges by hand still need requiredRole.
+  readonly queueRole?: "write";
 }
 
 // The most pull requests one merge queue test may hold.
@@ -177,6 +187,12 @@ export interface PolicyInput {
   readonly role: Role;
   readonly defaultBranch: string;
   readonly rules: BranchRules;
+  // The merge queue landing a pull request for the writer who queued it:
+  // a rule's queueRole stands in for its requiredRole, for updates only.
+  readonly queued?: boolean;
+  // A token restricted to actions (PatRecord.actions): it writes only
+  // branches that no branch rule protects, never tags or notes.
+  readonly unprotectedOnly?: boolean;
 }
 
 // Only branches, tags and notes may be written. Anything else (refs/pull,
@@ -207,6 +223,16 @@ function refuseCommand(command: RefCommand, input: PolicyInput): string | null {
   if (!WRITABLE_PREFIXES.some((prefix) => command.ref.startsWith(prefix))) {
     return "only refs/heads, refs/tags and refs/notes may be pushed";
   }
+  if (input.unprotectedOnly === true) {
+    if (!command.ref.startsWith("refs/heads/"))
+      return "this token may write branches only";
+    const rule = input.rules.rules.find((candidate) =>
+      branchPatternMatches(candidate.pattern, command.ref),
+    );
+    if (rule !== undefined)
+      return `protected branch (${rule.pattern}): this token may write only branches no rule protects`;
+  }
+
   if (
     command.kind === "delete" &&
     command.ref === `refs/heads/${input.defaultBranch}`
@@ -218,7 +244,12 @@ function refuseCommand(command: RefCommand, input: PolicyInput): string | null {
     if (command.kind === "delete" && !(rule.allowDelete ?? false)) {
       return `protected branch (${rule.pattern}) cannot be deleted`;
     }
-    const required: Role = rule.requiredRole ?? "write";
+    const required: Role =
+      input.queued === true &&
+      command.kind === "update" &&
+      rule.queueRole !== undefined
+        ? minRole(rule.requiredRole ?? "write", rule.queueRole)
+        : (rule.requiredRole ?? "write");
     if (!roleAtLeast(input.role, required)) {
       return `protected branch (${rule.pattern}) requires ${required} access`;
     }

@@ -41,17 +41,23 @@ import {
 } from "../catalog/model";
 import { secretsAllowedFor } from "../ci/secrets";
 import { listRefs, upstreamToken } from "../git/upstream";
+import { tokenRouteProblem } from "./tokenroutes";
 import { archivedError, HttpError, isHttpError, unauthorized } from "../errors";
 import type { BranchRule, BranchRules, Role, TagRule } from "../git/policy";
 import { MAX_QUEUE_BATCH, roleAtLeast } from "../git/policy";
 import { isValidBranchName, isValidBranchPattern } from "../git/refs";
 import {
   hashPatSecret,
+  isRestricted,
   isRevokedBy,
+  isValidAction,
   lineageOf,
   isValidScope,
   mintPat,
+  PAT_ACTIONS,
+  type PatAction,
   type PatRecord,
+  type PatRepository,
   type PatScope,
 } from "../auth/pat";
 import {
@@ -108,14 +114,56 @@ export interface ApiContext {
   // UI form (src/api/forms.ts) that checked the session and its CSRF
   // token calls the API handler with the session's principal.
   readonly principal?: Principal;
+  // Set by the merge queue when it acts for the writer who queued a pull
+  // request (src/api/automerge.ts): a branch rule's queueRole then stands
+  // in for its requiredRole as the queue decides on and lands the merge
+  // (mergeDecision, applyAsPush). Never set for a push or a merge by hand.
+  readonly queued?: true;
+  // The route the request matched, as registered ("/api/repos/:owner/:name"),
+  // for what a restricted token may call (callerOf).
+  readonly route?: string;
 }
 
 // The caller: the form's principal when one was given, else whoever the
-// request's credentials name.
+// request's credentials name. A restricted token is held to the routes
+// it may call (src/api/tokenroutes.ts) here, once for every handler. The
+// answer is kept for the request, so a handler asking again (and
+// applyAsPush, through knownCaller) gets the same principal.
 export function callerOf(context: ApiContext): Promise<Principal | null> {
   if (context.principal !== undefined)
     return Promise.resolve(context.principal);
-  return authenticate(context.request, context.catalog, context.env.PAT_PEPPER);
+  const known = CALLERS.get(context.request);
+  if (known !== undefined) return known;
+  const caller = (async () => {
+    const principal = await authenticate(
+      context.request,
+      context.catalog,
+      context.env.PAT_PEPPER,
+    );
+    if (principal !== null) {
+      const problem = tokenRouteProblem(
+        principal.pat,
+        context.request.method,
+        context.route,
+      );
+      if (problem !== null) throw new HttpError("forbidden", problem);
+    }
+    return principal;
+  })();
+  CALLERS.set(context.request, caller);
+  return caller;
+}
+
+const CALLERS = new WeakMap<Request, Promise<Principal | null>>();
+
+// The caller of a request whose handler has already asked (callerOf), or
+// the form's principal; undefined when nobody has asked.
+export async function knownCaller(
+  context: ApiContext,
+): Promise<Principal | null | undefined> {
+  if (context.principal !== undefined) return context.principal;
+  const known = CALLERS.get(context.request);
+  return known === undefined ? undefined : known.catch(() => undefined);
 }
 
 export type ApiHandler = (context: ApiContext) => Promise<Response>;
@@ -202,6 +250,7 @@ export async function loadRepo(
         { ...found, state: "active" },
         principal?.user ?? null,
       ),
+      found,
     ) !== "none"
   ) {
     found = await reconcileImport(
@@ -232,6 +281,7 @@ export async function loadRepo(
   const role = effectiveRole(
     principal,
     await context.catalog.resolveRole(active, principal?.user ?? null),
+    active,
   );
   const needed: Role = repo.state === "active" ? required : "admin";
   if (!roleAtLeast(role, needed)) {
@@ -327,6 +377,9 @@ function patView(pat: PatRecord): Record<string, unknown> {
     scope: pat.scope,
     createdAt: pat.createdAt,
     expiresAt: pat.expiresAt,
+    // Restrictions, when it has them (null: none).
+    repositories: pat.repositories?.map((entry) => entry.name) ?? null,
+    actions: pat.actions ?? null,
   };
 }
 
@@ -339,6 +392,9 @@ function userView(user: UserRecord): Record<string, unknown> {
     siteAdmin: user.siteAdmin,
     kind: user.kind ?? "human",
     ...(user.owner !== undefined ? { owner: user.owner } : {}),
+    ...(user.tokenMaxHours !== undefined
+      ? { tokenMaxHours: user.tokenMaxHours }
+      : {}),
   };
 }
 
@@ -352,9 +408,20 @@ export async function newPat(
   scope: PatScope,
   expiresAt: string | null,
   lineageAt?: string,
+  restrictions: Restrictions = {},
 ): Promise<{ record: PatRecord; token: string }> {
   const minted = mintPat();
   const createdAt = new Date().toISOString();
+  // An agent with a longest token lifetime gets no token that outlives it.
+  const max = (await context.catalog.getUser(login))?.tokenMaxHours;
+  const latest =
+    max === undefined ? null : Date.parse(createdAt) + max * HOUR_MS;
+  const expires =
+    latest === null
+      ? expiresAt
+      : new Date(
+          expiresAt === null ? latest : Math.min(latest, Date.parse(expiresAt)),
+        ).toISOString();
   const record: PatRecord = {
     id: minted.id,
     login,
@@ -362,8 +429,14 @@ export async function newPat(
     scope,
     hash: await hashPatSecret(context.env.PAT_PEPPER, minted.secret),
     createdAt,
-    expiresAt,
+    expiresAt: expires,
     lineageAt: lineageAt ?? createdAt,
+    ...(restrictions.repositories !== undefined
+      ? { repositories: restrictions.repositories }
+      : {}),
+    ...(restrictions.actions !== undefined
+      ? { actions: restrictions.actions }
+      : {}),
   };
   await context.catalog.createPat(record);
   return { record, token: minted.token };
@@ -371,8 +444,146 @@ export async function newPat(
 
 const MAX_LABEL = 100;
 export const MAX_DESCRIPTION = 1000;
+const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
 export const MAX_TOKEN_DAYS = 365;
+const MAX_TOKEN_HOURS = MAX_TOKEN_DAYS * 24;
+const MAX_TOKEN_REPOSITORIES = 50;
+
+// A restricted token's restrictions (src/auth/pat.ts), as asked for.
+interface Restrictions {
+  readonly repositories?: readonly PatRepository[];
+  readonly actions?: readonly PatAction[];
+}
+
+// When a new token expires, from `expiresInDays` or `expiresInHours`
+// (one of them at most): ms since the epoch, or null for no expiry.
+function requestedExpiry(body: {
+  expiresInDays?: unknown;
+  expiresInHours?: unknown;
+}): number | null {
+  if (body.expiresInDays !== undefined && body.expiresInHours !== undefined)
+    throw new HttpError(
+      "unprocessable",
+      "give expiresInDays or expiresInHours, not both",
+    );
+  if (body.expiresInHours !== undefined) {
+    if (
+      typeof body.expiresInHours !== "number" ||
+      !Number.isInteger(body.expiresInHours) ||
+      body.expiresInHours < 1 ||
+      body.expiresInHours > MAX_TOKEN_HOURS
+    )
+      throw new HttpError(
+        "unprocessable",
+        `expiresInHours must be an integer from 1 to ${MAX_TOKEN_HOURS}`,
+      );
+    return Date.now() + body.expiresInHours * HOUR_MS;
+  }
+  if (body.expiresInDays === undefined) return null;
+  if (
+    typeof body.expiresInDays !== "number" ||
+    !Number.isInteger(body.expiresInDays) ||
+    body.expiresInDays < 1 ||
+    body.expiresInDays > MAX_TOKEN_DAYS
+  )
+    throw new HttpError(
+      "unprocessable",
+      `expiresInDays must be an integer from 1 to ${MAX_TOKEN_DAYS}`,
+    );
+  return Date.now() + body.expiresInDays * DAY_MS;
+}
+
+// An agent's longest token lifetime (UserRecord.tokenMaxHours): hours,
+// or null for none.
+export function parseTokenMaxHours(value: unknown): number | null {
+  if (value === null) return null;
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_TOKEN_HOURS
+  )
+    throw new HttpError(
+      "unprocessable",
+      `tokenMaxHours must be an integer from 1 to ${MAX_TOKEN_HOURS}, or null`,
+    );
+  return value;
+}
+
+// A new token's restrictions from `repositories` ("owner/name", each one
+// the user `login` can read now) and `actions` (PAT_ACTIONS). Actions cap
+// the token at write, so they go with a read or write scope, and a write
+// action with write.
+async function parseRestrictions(
+  context: ApiContext,
+  login: string,
+  scope: PatScope,
+  body: { repositories?: unknown; actions?: unknown },
+): Promise<Restrictions> {
+  const out: { repositories?: PatRepository[]; actions?: PatAction[] } = {};
+  if (body.actions !== undefined) {
+    if (
+      !Array.isArray(body.actions) ||
+      body.actions.length === 0 ||
+      !body.actions.every(isValidAction)
+    )
+      throw new HttpError(
+        "unprocessable",
+        `actions must list some of ${PAT_ACTIONS.join(", ")}`,
+      );
+    const asked: readonly unknown[] = body.actions;
+    const actions = PAT_ACTIONS.filter((action) => asked.includes(action));
+    if (scope === "admin")
+      throw new HttpError(
+        "unprocessable",
+        "a token with actions acts at most as a writer: give it scope read or write",
+      );
+    if (scope === "read" && actions.some((action) => action !== "ci:read"))
+      throw new HttpError("unprocessable", "write actions need scope write");
+    out.actions = actions;
+  }
+  if (body.repositories !== undefined) {
+    if (
+      !Array.isArray(body.repositories) ||
+      body.repositories.length === 0 ||
+      body.repositories.length > MAX_TOKEN_REPOSITORIES ||
+      !body.repositories.every((entry) => typeof entry === "string")
+    )
+      throw new HttpError(
+        "unprocessable",
+        `repositories must list 1 to ${MAX_TOKEN_REPOSITORIES} names of the form owner/name`,
+      );
+    const user = await context.catalog.getUser(login);
+    const repositories: PatRepository[] = [];
+    const names: readonly string[] = body.repositories.filter(
+      (entry): entry is string => typeof entry === "string",
+    );
+    for (const entry of new Set(names)) {
+      const [owner, name, ...rest] = entry.split("/");
+      const repo =
+        owner === undefined || name === undefined || rest.length > 0
+          ? null
+          : await context.catalog.getRepo(owner, name);
+      // One answer for missing and unreadable, as everywhere.
+      if (
+        repo === null ||
+        repo.state !== "active" ||
+        !roleAtLeast(await context.catalog.resolveRole(repo, user), "read")
+      )
+        throw new HttpError(
+          "unprocessable",
+          `repositories: no repository ${entry} you can read`,
+        );
+      repositories.push({
+        name: `${repo.owner}/${repo.name}`,
+        generation: repo.generation,
+      });
+    }
+    out.repositories = repositories;
+  }
+  return out;
+}
 
 export function optionalString(
   value: unknown,
@@ -425,6 +636,7 @@ interface CreateUserBody {
   siteAdmin?: unknown;
   kind?: unknown;
   owner?: unknown;
+  tokenMaxHours?: unknown;
 }
 
 // GET /admin/reserved-owners: which reserved names (paths ore's own pages
@@ -468,7 +680,7 @@ export const createUser: ApiHandler = async (context) => {
     throw new HttpError("unprocessable", "kind must be human or agent");
   // An agent belongs to a human who answers for it; an agent cannot be a
   // site administrator.
-  let agent: Pick<UserRecord, "kind" | "owner"> = {};
+  let agent: Pick<UserRecord, "kind" | "owner" | "tokenMaxHours"> = {};
   if (body.kind === "agent") {
     if (!isValidLogin(body.owner))
       throw new HttpError("unprocessable", "an agent needs an owner login");
@@ -477,9 +689,19 @@ export const createUser: ApiHandler = async (context) => {
       throw new HttpError("unprocessable", "owner must be a human user");
     if (body.siteAdmin === true)
       throw new HttpError("unprocessable", "an agent cannot be a site admin");
-    agent = { kind: "agent", owner: owner.login };
+    const maxHours =
+      body.tokenMaxHours === undefined
+        ? null
+        : parseTokenMaxHours(body.tokenMaxHours);
+    agent = {
+      kind: "agent",
+      owner: owner.login,
+      ...(maxHours !== null ? { tokenMaxHours: maxHours } : {}),
+    };
   } else if (body.owner !== undefined) {
     throw new HttpError("unprocessable", "only an agent has an owner");
+  } else if (body.tokenMaxHours !== undefined) {
+    throw new HttpError("unprocessable", "tokenMaxHours is for agent users");
   }
   const user: UserRecord = {
     login: body.login,
@@ -505,6 +727,9 @@ interface IssueTokenBody {
   label?: unknown;
   scope?: unknown;
   expiresInDays?: unknown;
+  expiresInHours?: unknown;
+  repositories?: unknown;
+  actions?: unknown;
   revokeExisting?: unknown;
 }
 
@@ -543,23 +768,10 @@ export const issueUserToken: ApiHandler = async (context) => {
   const scope = body.scope === undefined ? "admin" : body.scope;
   if (!isValidScope(scope))
     throw new HttpError("unprocessable", "scope must be read, write or admin");
-  let expiresAt: string | null = null;
-  if (body.expiresInDays !== undefined) {
-    if (
-      typeof body.expiresInDays !== "number" ||
-      !Number.isInteger(body.expiresInDays) ||
-      body.expiresInDays < 1 ||
-      body.expiresInDays > MAX_TOKEN_DAYS
-    ) {
-      throw new HttpError(
-        "unprocessable",
-        `expiresInDays must be an integer from 1 to ${MAX_TOKEN_DAYS}`,
-      );
-    }
-    expiresAt = new Date(
-      Date.now() + body.expiresInDays * DAY_MS,
-    ).toISOString();
-  }
+  const requested = requestedExpiry(body);
+  const expiresAt =
+    requested === null ? null : new Date(requested).toISOString();
+  const restrictions = await parseRestrictions(context, login, scope, body);
   if (
     body.revokeExisting !== undefined &&
     typeof body.revokeExisting !== "boolean"
@@ -589,7 +801,15 @@ export const issueUserToken: ApiHandler = async (context) => {
     });
   }
 
-  const pat = await newPat(context, login, label, scope, expiresAt);
+  const pat = await newPat(
+    context,
+    login,
+    label,
+    scope,
+    expiresAt,
+    undefined,
+    restrictions,
+  );
   context.logger.info("audit.token_issued_by_operator", {
     login,
     tokenId: pat.record.id,
@@ -648,6 +868,9 @@ interface CreateTokenBody {
   label?: unknown;
   scope?: unknown;
   expiresInDays?: unknown;
+  expiresInHours?: unknown;
+  repositories?: unknown;
+  actions?: unknown;
 }
 
 // Only an admin-scoped token may mint tokens. A new token can never outlive
@@ -657,25 +880,23 @@ interface CreateTokenBody {
 export const createToken: ApiHandler = async (context) => {
   const principal = await requirePrincipal(context);
   requireAdminScope(principal, "create tokens");
+  // A restricted token mints nothing: a child could drop its restrictions.
+  if (isRestricted(principal.pat))
+    throw new HttpError(
+      "forbidden",
+      "a token restricted to repositories or actions cannot create tokens",
+    );
   const body = await readJson<CreateTokenBody>(context.request);
   const label = optionalString(body.label, "label", MAX_LABEL) ?? "";
   if (!isValidScope(body.scope))
     throw new HttpError("unprocessable", "scope must be read, write or admin");
-  let requested: number | null = null;
-  if (body.expiresInDays !== undefined) {
-    if (
-      typeof body.expiresInDays !== "number" ||
-      !Number.isInteger(body.expiresInDays) ||
-      body.expiresInDays < 1 ||
-      body.expiresInDays > MAX_TOKEN_DAYS
-    ) {
-      throw new HttpError(
-        "unprocessable",
-        `expiresInDays must be an integer from 1 to ${MAX_TOKEN_DAYS}`,
-      );
-    }
-    requested = Date.now() + body.expiresInDays * DAY_MS;
-  }
+  const requested = requestedExpiry(body);
+  const restrictions = await parseRestrictions(
+    context,
+    principal.user.login,
+    body.scope,
+    body,
+  );
   const parent =
     principal.pat.expiresAt === null
       ? null
@@ -697,6 +918,7 @@ export const createToken: ApiHandler = async (context) => {
     body.scope,
     expiresAt,
     lineageOf(principal.pat),
+    restrictions,
   );
   return json({ token: pat.token, ...patView(pat.record) }, 201);
 };
@@ -1585,6 +1807,7 @@ async function readableSource(
   const role = effectiveRole(
     access.principal,
     await context.catalog.resolveRole(source, access.principal?.user ?? null),
+    source,
   );
   return roleAtLeast(role, "read") ? `${from.owner}/${from.name}` : null;
 }
@@ -2004,6 +2227,7 @@ export const listOwnerRepos: ApiHandler = async (context) => {
       const adminRole = effectiveRole(
         principal,
         await context.catalog.resolveRole(asActive, principal?.user ?? null),
+        asActive,
       );
       return roleAtLeast(adminRole, "admin")
         ? repoView(repo, context.env, adminRole)
@@ -2012,6 +2236,7 @@ export const listOwnerRepos: ApiHandler = async (context) => {
     const role = effectiveRole(
       principal,
       await context.catalog.resolveRole(repo, principal?.user ?? null),
+      repo,
     );
     return roleAtLeast(role, "read") ? repoView(repo, context.env, role) : null;
   });
@@ -2073,6 +2298,13 @@ function parseQueueBatch(value: unknown): number | undefined {
       "unprocessable",
       `mergeQueueBatch must be an integer from 1 to ${MAX_QUEUE_BATCH}`,
     );
+  return value;
+}
+
+function parseQueueRole(value: unknown): "write" | undefined {
+  if (value === undefined) return undefined;
+  if (value !== "write")
+    throw new HttpError("unprocessable", 'queueRole must be "write"');
   return value;
 }
 
@@ -2163,6 +2395,7 @@ export const setBranchRules: ApiHandler = async (context) => {
       requireUpToDate?: boolean;
       mergeQueue?: boolean;
       mergeQueueBatch?: number;
+      queueRole?: "write";
     } = {
       pattern: parsePattern(rule["pattern"], "branch"),
     };
@@ -2201,6 +2434,27 @@ export const setBranchRules: ApiHandler = async (context) => {
     const batch = parseQueueBatch(rule["mergeQueueBatch"]);
     // 1 is the queue without batches: the default, not stored.
     if (batch !== undefined && batch > 1) out.mergeQueueBatch = batch;
+    const queueRole = parseQueueRole(rule["queueRole"]);
+    if (queueRole !== undefined) {
+      // Writers merging into a branch through the queue: never without a
+      // person's review of exactly what lands.
+      if (out.mergeQueue !== true)
+        throw new HttpError(
+          "unprocessable",
+          `queueRole needs mergeQueue on "${out.pattern}"`,
+        );
+      if ((out.requiredApprovals?.humans ?? 0) < 1)
+        throw new HttpError(
+          "unprocessable",
+          `queueRole needs requiredApprovals.humans of at least 1 on "${out.pattern}", so a person approves what writers queue`,
+        );
+      if (out.dismissStaleApprovals === false)
+        throw new HttpError(
+          "unprocessable",
+          `queueRole needs stale approvals dismissed on "${out.pattern}", so an approval covers the commits that land`,
+        );
+      out.queueRole = queueRole;
+    }
     return out;
   });
   const tagRules: TagRule[] = parseRuleList(body.tagRules, "tagRules").map(

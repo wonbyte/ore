@@ -150,6 +150,7 @@ export function reader(context: ApiContext) {
         const role = effectiveRole(
           principal,
           await context.catalog.resolveRole(repo, principal?.user ?? null),
+          repo,
         );
         return roleAtLeast(role, "read");
       })();

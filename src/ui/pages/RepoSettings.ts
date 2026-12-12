@@ -97,8 +97,11 @@ function ruleSummary(rule: BranchRule): string {
         : "the merge queue"
       : null,
   ].filter((part) => part !== null);
+  const pushers = rule.requiredRole === "admin" ? "Admins" : "Writers";
   return [
-    `${rule.requiredRole === "admin" ? "Admins" : "Writers"} push`,
+    rule.queueRole === "write" && rule.requiredRole === "admin"
+      ? `${pushers} push, writers queue`
+      : `${pushers} push`,
     rule.allowForcePush === true ? "force pushes allowed" : "no force pushes",
     rule.allowDelete === true ? "may be deleted" : "not deleted",
     merge.length > 0 ? `merging needs ${merge.join(", ")}` : null,
@@ -729,6 +732,11 @@ export const RepoSettingsPage = Html.component({
                               "mergeQueue",
                               "Merge through a merge queue (each pull request is tested by CI on top of this branch before it lands)",
                               rule?.mergeQueue === true,
+                            ),
+                            box(
+                              "queueRole",
+                              "Let writers (agents too) queue pull requests; each lands only with a human approval from outside the queuer's party",
+                              rule?.queueRole === "write",
                             ),
                             h.label
                               .attr("for", id("batch"))
