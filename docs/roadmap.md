@@ -176,10 +176,12 @@ In this order:
 | 8d   | ore-ci stores outputs through its R2 binding, so an install needs no R2 S3 key                                      | done    |
 | 8e   | Container images for SSH and CI published to Docker Hub, so an install builds nothing                               | planned |
 | 8f   | `ore-cli preflight`: the account's plan, R2, Artifacts, Containers and zone checked read-only, each gap explained   | done    |
-| 8g   | `ore-cli install` and `upgrade`: resources, then stratadb, ore-ci and ore, with generated tokens and a health check | planned |
-| 8h   | A hosted install site: connect an account, preflight, install, opt-in automatic upgrades with rollback              | planned |
+| 8g   | `ore-cli install` and `upgrade`: resources, then stratadb, ore-ci and ore, with generated tokens and a health check | done    |
+| 8h1  | Install site (`install/`): a prefilled token link, then preflight on the pasted token, which it never keeps         | done    |
+| 8h2  | The install site runs an install on the visitor's account                                                           | planned |
+| 8h3  | Opt-in automatic upgrades from the install site, with rollback                                                      | planned |
 
-Automatic upgrades (8h) are opt-in. They use a token limited to the
+Automatic upgrades (8h3) are opt-in. They use a token limited to the
 install's account and resources, stored encrypted and revocable at any
 time. Every upgrade is checked for health and rolled back on failure, and
 rolled out to installs in stages.

@@ -16,5 +16,6 @@
     "worker": "ore-ci-mygit",
     "workflow": "ore-ci-mygit",
     "bucket": "ore-ci-mygit"
-  }
+  },
+  "install": { "worker": "ore-install-mygit", "zone": "example.com" }
 }

@@ -14,6 +14,8 @@ Git objects live in Cloudflare Artifacts, everything else in the stratadb catalo
 binding, LFS in R2, search in D1. One internet-facing deployment (`git.wonbyte.dev`, SSH on
 `ssh.wonbyte.dev` via Spectrum), one operator; invitation-only sign-up, static sites off (`SIGNUP`,
 `SITES_DOMAIN` unset). It deploys itself from `wonbyte/ore`'s `main`. `test/`, `scripts/` do not ship.
+`ore-install` (`install/`) is a third Worker, deployed by hand, served at `<domain>/install`: it runs
+ore-cli's read-only preflight on a visitor's own Cloudflare token. It has no bindings.
 
 ## Principals
 
@@ -46,6 +48,7 @@ binding, LFS in R2, search in D1. One internet-facing deployment (`git.wonbyte.d
 - A3 CI secrets (sealed with `CI_SECRETS_KEY`), including `wonbyte/ore`'s deploy secrets (Cloudflare API
   token, `STRATADB_TOKEN`, `ADMIN_TOKEN`, `PAT_PEPPER`, `CI_SECRETS_KEY`, the optional R2 keys).
 - A4 Protected refs (`main` of `wonbyte/ore` deploys production) and catalog integrity in stratadb.
+- A5 A visitor's Cloudflare API token, pasted into the install site: it can change their account.
 
 ## Wanted
 
@@ -66,6 +69,8 @@ binding, LFS in R2, search in D1. One internet-facing deployment (`git.wonbyte.d
   command. Where: S6.
 - W7 Code reaches the production deploy without passing `main`'s rules. Where: S9.
 - W8 A user string changes a catalog key (hash tag) to reach another record. Where: S2.
+- W9 The install site keeps, logs or shows back a visitor's token, sends Cloudflare anything but a
+  read with it, or is made to use it by another site. Where: S11.
 
 ## Not wanted
 
@@ -320,6 +325,32 @@ binding, LFS in R2, search in D1. One internet-facing deployment (`git.wonbyte.d
     is the path dispatched, so arguments cannot reach another route. Enforced: `src/mcp/api.ts`
     `segment`, `Api.fetch`.
 - sinks: the JSON API's handlers (S2) as the token's user.
+
+### S11 Install site
+
+- paths: `install/**`, `cli/src/http.mjs`, `cli/src/preflight.mjs`, `cli/src/permissions.mjs`
+- reached by: P1
+- input: `/install` and `/install/*` requests on ore's domain; the `POST /install/check` form (CSRF
+  value, API token, account id, domain, mail and SSH choices); Cloudflare API answers (P6)
+- invariants:
+  - I46 The token is read only from the POST body, used for one preflight and dropped: the Worker
+    has no bindings, logs nothing, sets no cookie from it, and puts it in no URL; every page is
+    scrubbed of it, so an API answer that repeats it is not shown. Enforced: `install/src/site.mjs`
+    `check`, `scrub`, `install/wrangler.jsonc`, `install/test/site.test.mjs`.
+  - I47 Every request made with the token is a GET to `api.cloudflare.com`; the client refuses any
+    other method before sending. Enforced: `cli/src/http.mjs` `createApi`, `cli/test/http.test.mjs`,
+    `install/test/site.test.mjs`.
+  - I48 `POST /install/check` needs the site's own `Origin`, a same-origin `Sec-Fetch-Site` when
+    sent, a form content type, at most 4 KiB, and the CSRF value of its `__Host-` cookie (compared in
+    constant time), all before the token is read; other methods answer 405. Pages run no script
+    (`default-src 'none'`) and cannot be framed. Enforced: `install/src/site.mjs` `check`,
+    `PAGE_CSP`, `sameSecret`, `install/test/site.test.mjs`.
+  - I49 The site is served only at `<domain>/install` and below, by its own Worker, so a token never
+    reaches ore's code; "install" is a reserved owner name. Enforced: `scripts/deploy-config.mjs`
+    `renderConfigs`, `src/catalog/model.ts` `RESERVED_OWNER_NAMES`.
+    Not covered: the site has no rate limit of its own, so anyone can make it send Cloudflare reads
+    with a token they hold (about 15 per check, their own token's quota).
+- sinks: Cloudflare API reads with the visitor's token; the result page.
 
 ## Global invariants
 

@@ -1,5 +1,6 @@
 // Writes the Wrangler configurations of one deployment, ore's and
-// ore-ci's, from its settings file, and prints the two paths it wrote.
+// ore-ci's (and the install site's, when the settings have one), from its
+// settings file, and prints the paths it wrote.
 //
 //   node scripts/deploy-config.mjs <name>     reads deploy/<name>.json
 //
@@ -15,11 +16,13 @@
 // describes each field.
 //
 // The outputs are .wrangler.<name>.jsonc next to wrangler.jsonc and
-// ci/.wrangler.<name>.jsonc next to ci/wrangler.jsonc (both ignored by
+// ci/.wrangler.<name>.jsonc next to ci/wrangler.jsonc, and with an
+// "install" block install/.wrangler.<name>.jsonc (all ignored by
 // git), so that paths in them resolve as they do in the files they copy:
 // each is a copy with one environment, <name>, holding the deployment.
 // Deploy them with `wrangler deploy -c <file> --env <name>`
-// (scripts/deploy.sh does). An environment rather than a flat file keeps
+// (scripts/deploy.sh does, for ore and ore-ci only: the install site is
+// deployed by hand, see install/README.md). An environment rather than a flat file keeps
 // what Wrangler sends identical to the "env" blocks this replaced, down to
 // the Workers' cf:service and cf:environment tags.
 
@@ -35,6 +38,7 @@ export function configPaths(name) {
   return {
     ore: join(ROOT, `.wrangler.${name}.jsonc`),
     ci: join(ROOT, "ci", `.wrangler.${name}.jsonc`),
+    install: join(ROOT, "install", `.wrangler.${name}.jsonc`),
   };
 }
 
@@ -52,12 +56,19 @@ function checkName(name) {
   }
 }
 
-/** wrangler.jsonc and ci/wrangler.jsonc as written (comments removed). */
+/**
+ * wrangler.jsonc, ci/wrangler.jsonc and install/wrangler.jsonc as written
+ * (comments removed).
+ */
 export async function readBaseConfigs() {
   const { experimental_readRawConfig } = await import("wrangler");
   const read = (path) =>
     experimental_readRawConfig({ config: join(ROOT, path) }).rawConfig;
-  return { ore: read("wrangler.jsonc"), ci: read("ci/wrangler.jsonc") };
+  return {
+    ore: read("wrangler.jsonc"),
+    ci: read("ci/wrangler.jsonc"),
+    install: read("install/wrangler.jsonc"),
+  };
 }
 
 /**
@@ -93,12 +104,14 @@ const FIELDS = {
     "mail",
     "ssh",
     "ci",
+    "install",
   ],
   sites: ["zone", "serve"],
   searchDatabase: ["name", "id"],
   mail: ["from"],
   ssh: ["host", "image", "instances", "connections"],
   ci: ["worker", "workflow", "bucket", "image"],
+  install: ["worker", "zone"],
 };
 
 const WORKER = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -110,10 +123,11 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 /**
- * The deployment's two configurations: wrangler.jsonc and ci/wrangler.jsonc,
+ * The deployment's configurations: wrangler.jsonc and ci/wrangler.jsonc,
  * each with one environment, `name`, that has the settings in place of the
- * local names. Throws on a settings file with a missing, unknown or
- * malformed field.
+ * local names, and install/wrangler.jsonc the same way when the settings
+ * have an "install" block (otherwise `install` is undefined). Throws on a
+ * settings file with a missing, unknown or malformed field.
  */
 export function renderConfigs(bases, settings, name) {
   const fail = (message) => {
@@ -157,6 +171,15 @@ export function renderConfigs(bases, settings, name) {
   if (new Set([worker, ciWorker, stratadb]).size !== 3) {
     fail("worker, ci.worker and stratadbWorker must be three different names");
   }
+  const installWorker = optional(s.install, (value) => {
+    const name = matches("install.worker", value.worker, WORKER, workerName);
+    if ([worker, ciWorker, stratadb].includes(name)) {
+      fail(
+        "install.worker must differ from worker, ci.worker and stratadbWorker",
+      );
+    }
+    return name;
+  });
   const domain = optional(s.domain, (value) =>
     matches("domain", value, HOST, "a host name such as git.example.com"),
   );
@@ -171,6 +194,21 @@ export function renderConfigs(bases, settings, name) {
   } else if (s.publicUrl !== undefined) {
     fail("publicUrl is https://<domain> when domain is set; leave it out");
   } else publicUrl = `https://${domain}`;
+  // The install site is served under ore's domain, on the zone that holds it.
+  const installZone = optional(s.install, (value) => {
+    if (domain === undefined)
+      fail("install needs domain: it is served at <domain>/install");
+    const zone = matches(
+      "install.zone",
+      value.zone,
+      HOST,
+      "a zone such as example.com",
+    );
+    if (domain !== zone && !domain.endsWith(`.${zone}`)) {
+      fail(`install.zone must be the zone that holds ${domain}`);
+    }
+    return zone;
+  });
   const sites = optional(s.sites, (value) => ({
     zone: matches("sites.zone", value.zone, HOST, "a zone such as example.com"),
     serve:
@@ -411,24 +449,52 @@ export function renderConfigs(bases, settings, name) {
     },
   };
 
+  // The install site (install/README.md): exactly /install and the paths
+  // below it on ore's domain. Two routes, not `/install*`, so that ore keeps
+  // every other path (an owner named "installer", say); "install" itself is
+  // a reserved owner name (src/catalog/model.ts).
+  const installBase = bases.install;
+  const installEnv =
+    installWorker === undefined
+      ? undefined
+      : {
+          name: installWorker,
+          ...copied(installBase),
+          routes: [
+            { pattern: `${domain}/install`, zone_name: installZone },
+            { pattern: `${domain}/install/*`, zone_name: installZone },
+          ],
+          workers_dev: false,
+        };
+
   return {
     ore: { ...base, env: { [name]: ore } },
     ci: { ...ciBase, env: { [name]: ciEnv } },
+    install:
+      installEnv === undefined
+        ? undefined
+        : { ...installBase, env: { [name]: installEnv } },
   };
 }
 
-/** Writes both configurations and returns their paths. */
+/**
+ * Writes the configurations and returns their paths; `install` only when
+ * the settings have an install site.
+ */
 export async function writeConfigs(name) {
   const configs = renderConfigs(
     await readBaseConfigs(),
     readSettings(name),
     name,
   );
-  const paths = configPaths(name);
+  const { install, ...paths } = configPaths(name);
+  if (configs.install !== undefined) paths.install = install;
   for (const [which, source] of [
     ["ore", "wrangler.jsonc"],
     ["ci", "ci/wrangler.jsonc"],
+    ["install", "install/wrangler.jsonc"],
   ]) {
+    if (configs[which] === undefined) continue;
     writeFileSync(
       paths[which],
       `// Generated by scripts/deploy-config.mjs from deploy/${name}.json and\n` +
@@ -449,6 +515,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const paths = await writeConfigs(name);
     console.log(paths.ore);
     console.log(paths.ci);
+    if (paths.install) console.log(paths.install);
   } catch (error) {
     console.error(`deploy-config: ${error.message}`);
     process.exit(2);

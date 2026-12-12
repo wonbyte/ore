@@ -26,6 +26,8 @@ is in [docs/how-it-works.md](docs/how-it-works.md).
 | `src/ui/`                | The web UI (Effect UI): routes, pages, server rendering                        |
 | `src/search/`, `ssh/`... | Search indexes; `src/ssh/` and `ssh/*.go` are the SSH gateway                  |
 | `ci/`                    | ore-ci, its own package with its own tests                                     |
+| `cli/`                   | ore-cli: `preflight`, a read-only check of a Cloudflare account                |
+| `install/`               | ore-install, the install site's Worker: preflight in a browser (no storage)    |
 | `ui/`                    | The browser entry and `style.css`                                              |
 | `test/`                  | The suite, run inside `workerd`; helpers in `test/helpers/`                    |
 | `specs/`                 | spock models; `.semguard/rules` holds the security rules                       |
@@ -47,8 +49,8 @@ npm run check
 
 - types: `wrangler types --check`, then `tsc` for `src/`, `test/` and `ui/`;
 - formatting: `prettier --check .`;
-- the deploy settings and ore-cli's tests: `npm run test:deploy`,
-  `npm run test:cli`;
+- the deploy settings, ore-cli's and the install site's tests:
+  `npm run test:deploy`, `npm run test:cli`, `npm run test:install`;
 - ore-ci's own checks: `npm --prefix ci run check`;
 - security rules: `npm run semguard`;
 - specs: `npm run spock`;

@@ -22,7 +22,11 @@ import {
 } from "./deploy-config.mjs";
 
 const bases = await readBaseConfigs();
-const DIRS = { ore: ROOT, ci: join(ROOT, "ci") };
+const DIRS = {
+  ore: ROOT,
+  ci: join(ROOT, "ci"),
+  install: join(ROOT, "install"),
+};
 const written = [];
 after(() => written.forEach((path) => rmSync(path, { force: true })));
 
@@ -87,10 +91,14 @@ function deployed(settings, name = "production") {
   };
 }
 
-/** The two environments renderConfigs makes, unresolved. */
+/** The environments renderConfigs makes, unresolved. */
 function rendered(settings, name = "example") {
   const configs = renderConfigs(bases, settings, name);
-  return { ore: configs.ore.env[name], ci: configs.ci.env[name] };
+  return {
+    ore: configs.ore.env[name],
+    ci: configs.ci.env[name],
+    install: configs.install?.env[name],
+  };
 }
 
 const now = deployed(production);
@@ -214,8 +222,48 @@ test("the example renders without the optional parts or pinned ids", () => {
   deployed(readSettings("example"), "example");
 });
 
+test("production has no install site", () => {
+  assert.equal(production.install, undefined);
+  assert.equal(
+    renderConfigs(bases, production, "production").install,
+    undefined,
+  );
+});
+
+test("an install block adds the install site under ore's domain", () => {
+  const example = readSettings("example");
+  const { install } = rendered(example);
+  assert.equal(install.name, "ore-install-mygit");
+  assert.equal(install.main, undefined); // inherited from install/wrangler.jsonc
+  assert.deepEqual(install.routes, [
+    { pattern: "git.example.com/install", zone_name: "example.com" },
+    { pattern: "git.example.com/install/*", zone_name: "example.com" },
+  ]);
+  assert.equal(install.workers_dev, false);
+  // It binds nothing: the site stores nothing.
+  for (const key of Object.keys(install)) {
+    assert.ok(
+      ["name", "routes", "workers_dev", "preview_urls"].includes(key),
+      key,
+    );
+  }
+  // And Wrangler accepts it.
+  const configs = renderConfigs(bases, example, "example");
+  const read = resolved("install", configs.install, "example");
+  assert.equal(read.name, "ore-install-mygit");
+  assert.equal(read.workers_dev, false);
+  assert.deepEqual(read.routes, install.routes);
+  // Without the block, no install site.
+  const { install: _install, ...without } = example;
+  assert.equal(renderConfigs(bases, without, "example").install, undefined);
+});
+
 test("without a domain, ore is on workers.dev at publicUrl", () => {
-  const { domain: _domain, ...settings } = readSettings("example");
+  const {
+    domain: _domain,
+    install: _install,
+    ...settings
+  } = readSettings("example");
   const url = "https://ore-mygit.someone.workers.dev";
   const { ore } = rendered({ ...settings, publicUrl: url });
   assert.equal(ore.workers_dev, true);
@@ -283,6 +331,31 @@ test("settings mistakes are refused with the field's name", () => {
     [{ ...good, ssh: { host: "ssh.example.com", instances: 0 } }, /instances/],
     [{ ...good, rateLimitNamespaceIds: undefined }, /rateLimitNamespaceIds/],
     [
+      { ...good, install: { ...good.install, route: "x" } },
+      /unknown field "install.route"/,
+    ],
+    [{ ...good, install: { zone: "example.com" } }, /install.worker must be/],
+    [
+      { ...good, install: { ...good.install, worker: good.worker } },
+      /install.worker must differ/,
+    ],
+    [
+      { ...good, install: { ...good.install, zone: "example.org" } },
+      /install.zone must be the zone that holds git.example.com/,
+    ],
+    [
+      { ...good, install: { ...good.install, zone: "ample.com" } },
+      /install.zone must be the zone/,
+    ],
+    [
+      {
+        ...good,
+        domain: undefined,
+        publicUrl: "https://ore-mygit.someone.workers.dev",
+      },
+      /install needs domain/,
+    ],
+    [
       {
         ...good,
         rateLimitNamespaceIds: { ...good.rateLimitNamespaceIds, RATE_X: "9" },
@@ -313,10 +386,11 @@ test("settings mistakes are refused with the field's name", () => {
   }
 });
 
-test("wrangler.jsonc and ci/wrangler.jsonc name no deployment", () => {
+test("wrangler.jsonc, ci/ and install/wrangler.jsonc name no deployment", () => {
   for (const [which, path] of [
     ["ore", "wrangler.jsonc"],
     ["ci", "ci/wrangler.jsonc"],
+    ["install", "install/wrangler.jsonc"],
   ]) {
     const text = readFileSync(join(ROOT, path), "utf8");
     assert.equal(bases[which].env, undefined, path);
@@ -337,6 +411,8 @@ test("wrangler.jsonc and ci/wrangler.jsonc name no deployment", () => {
         settings.ci.worker,
         settings.ci.bucket,
         settings.ci.image,
+        settings.install?.worker,
+        settings.install?.zone,
         ...Object.values(settings.rateLimitNamespaceIds).map((id) => `"${id}"`),
       ]) {
         if (value !== undefined) assert.ok(!text.includes(value), value);

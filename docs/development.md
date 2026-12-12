@@ -333,23 +333,31 @@ ore-ci and ore from a release, and checks their health; `ore-cli upgrade`
 moves an install to a new release and rolls a Worker back when its health
 check fails. See [cli/README.md](../cli/README.md), "install". The steps
 below are what it automates, for a deployment run by hand.
+The same check runs in a browser on the install site, a separate Worker
+(`install/`, ore-install) served at `<domain>/install`: it links to
+Cloudflare's create-token form with the permissions filled in, takes the
+token in a form and runs preflight with it once, never storing, logging
+or showing it. [install/README.md](../install/README.md) says what it does
+and never does, and how to deploy it (by hand; `scripts/deploy.sh` does
+not).
 
-| Field                              | What it is                                                                                                         |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `worker`                           | ore's Worker name                                                                                                  |
-| `domain`                           | ore's custom domain, on a zone in the account; `PUBLIC_URL` is `https://<domain>`                                  |
-| `publicUrl`                        | only without `domain`: the Worker's `workers.dev` address, which it is then served on                              |
-| `stratadbWorker`                   | the stratadb Worker ore binds as its catalog                                                                       |
-| `artifactsNamespace`               | the Artifacts namespace, shared by ore and ore-ci                                                                  |
-| `lfsBucket`                        | the R2 bucket for Git LFS objects                                                                                  |
-| `searchDatabase`                   | `{ "name", "id" }` of the D1 search database; leave `id` out and the first deploy creates it                       |
-| `pushQueue`, `pushDeadLetterQueue` | the push-event queue and its dead-letter queue                                                                     |
-| `rateLimitNamespaceIds`            | a positive integer for each of `RATE_SIGNIN`, `RATE_TOKEN`, `RATE_ANON`, unique in the account                     |
-| `ci`                               | `{ "worker", "workflow", "bucket", "image" }`: ore-ci's Worker, Workflow and R2 bucket; `image` is optional        |
-| `featuredRepos` (optional)         | up to six `owner/name` the front page offers visitors                                                              |
-| `mail` (optional)                  | `{ "from" }`: an address on a domain onboarded to Email Service; adds the `EMAIL` binding and `MAIL_FROM`          |
-| `ssh` (optional)                   | `{ "host", "image", "instances", "connections" }`: the SSH gateway's host and pool (default 4 gateways of 40)      |
-| `sites` (optional)                 | `{ "zone", "serve" }`: the route `*.<zone>/*` for static sites; `serve: true` also sets `SITES_DOMAIN` to the zone |
+| Field                              | What it is                                                                                                          |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `worker`                           | ore's Worker name                                                                                                   |
+| `domain`                           | ore's custom domain, on a zone in the account; `PUBLIC_URL` is `https://<domain>`                                   |
+| `publicUrl`                        | only without `domain`: the Worker's `workers.dev` address, which it is then served on                               |
+| `stratadbWorker`                   | the stratadb Worker ore binds as its catalog                                                                        |
+| `artifactsNamespace`               | the Artifacts namespace, shared by ore and ore-ci                                                                   |
+| `lfsBucket`                        | the R2 bucket for Git LFS objects                                                                                   |
+| `searchDatabase`                   | `{ "name", "id" }` of the D1 search database; leave `id` out and the first deploy creates it                        |
+| `pushQueue`, `pushDeadLetterQueue` | the push-event queue and its dead-letter queue                                                                      |
+| `rateLimitNamespaceIds`            | a positive integer for each of `RATE_SIGNIN`, `RATE_TOKEN`, `RATE_ANON`, unique in the account                      |
+| `ci`                               | `{ "worker", "workflow", "bucket", "image" }`: ore-ci's Worker, Workflow and R2 bucket; `image` is optional         |
+| `featuredRepos` (optional)         | up to six `owner/name` the front page offers visitors                                                               |
+| `mail` (optional)                  | `{ "from" }`: an address on a domain onboarded to Email Service; adds the `EMAIL` binding and `MAIL_FROM`           |
+| `ssh` (optional)                   | `{ "host", "image", "instances", "connections" }`: the SSH gateway's host and pool (default 4 gateways of 40)       |
+| `sites` (optional)                 | `{ "zone", "serve" }`: the route `*.<zone>/*` for static sites; `serve: true` also sets `SITES_DOMAIN` to the zone  |
+| `install` (optional)               | `{ "worker", "zone" }`: the install site's Worker and the zone of `domain`; writes `install/.wrangler.<name>.jsonc` |
 
 Without `image`, ore-ci and the SSH gateway use
 `registry.cloudflare.com/ore-ci|ore-ssh:<tag of the current sources>`, so
@@ -607,4 +615,5 @@ images against the repository.
 | `scripts/ui-compare.sh`, `ui-compare.mjs`                              | Screenshots of every page, compared with main's                |
 | `scripts/deploy.sh`, `scripts/smoke.mjs`                               | Deploy with secrets; read-only smoke test                      |
 | `cli/`                                                                 | ore-cli: a read-only check of an account before install        |
+| `install/`                                                             | The install site: preflight in a browser, a Worker of its own  |
 | `docs/runbook.md`                                                      | Operating instructions                                         |

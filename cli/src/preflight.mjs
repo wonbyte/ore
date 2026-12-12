@@ -38,6 +38,45 @@ import { rawError } from "./http.mjs";
 
 const DASH = "https://dash.cloudflare.com";
 
+/**
+ * The sentences of a report that say where its inputs come from. ore-cli
+ * names its environment variables and flags; the install site (install/)
+ * names its form's fields instead.
+ *
+ * @typedef {{
+ *   tokenRejected: string,
+ *   tokenFix: string,
+ *   chooseAccount: string,
+ *   noDomain: string,
+ *   noDomainFix: string,
+ *   mailNoZone: string,
+ *   mailNoZoneFix: string,
+ *   sshNoZone: string,
+ *   sshNoZoneFix: string,
+ *   sshFreeZoneFix: string,
+ * }} Wording
+ */
+
+/** @type {Wording} */
+export const CLI_WORDING = {
+  tokenRejected: "Cloudflare rejected the token in CLOUDFLARE_API_TOKEN",
+  tokenFix:
+    "create a token with the permissions below and export it as CLOUDFLARE_API_TOKEN",
+  chooseAccount: "pick one with --account <id> (or set CLOUDFLARE_ACCOUNT_ID)",
+  noDomain:
+    "no --domain: ore would be served on workers.dev, and stratadb's read cache only works behind a custom domain, so every catalog read goes to a shard",
+  noDomainFix: "pass --domain <host> for a host on a zone in this account",
+  mailNoZone:
+    "Email sending answers, but without an active zone for --domain preflight cannot check for an onboarded sending domain",
+  mailNoZoneFix:
+    "pass --domain, or onboard a sending domain before setting mail.from",
+  sshNoZone:
+    "--ssh needs --domain on an active zone: the SSH host is a Spectrum application on that zone",
+  sshNoZoneFix: "pass --domain <host>",
+  sshFreeZoneFix:
+    "upgrade the zone, or install without --ssh (git over HTTPS still works)",
+};
+
 /** Cloudflare's codes for "authenticated, but not allowed". */
 const PERMISSION_CODES = new Set([10000, 9109]);
 
@@ -132,10 +171,18 @@ const PROBES = [
  *   domain?: string | undefined,
  *   mail?: boolean,
  *   ssh?: boolean,
+ *   wording?: Wording,
  * }} options
  * @returns {Promise<Report>}
  */
-export async function preflight({ api, accountId, domain, mail, ssh }) {
+export async function preflight({
+  api,
+  accountId,
+  domain,
+  mail,
+  ssh,
+  wording = CLI_WORDING,
+}) {
   /** @type {Check[]} */
   const checks = [];
 
@@ -149,15 +196,15 @@ export async function preflight({ api, accountId, domain, mail, ssh }) {
       id: "token",
       label: "API token",
       status: "fail",
-      detail: "Cloudflare rejected the token in CLOUDFLARE_API_TOKEN",
-      fix: "create a token with the permissions below and export it as CLOUDFLARE_API_TOKEN",
+      detail: wording.tokenRejected,
+      fix: wording.tokenFix,
       raw: rawError(listed.res),
     });
     return { checks, account: null, accounts: [] };
   }
   const accounts = listed.accounts;
 
-  const chosen = chooseAccount(accounts, accountId);
+  const chosen = chooseAccount(accounts, accountId, wording);
   const account = chosen.account;
   if (!account) {
     if (userVerify.ok) checks.push(tokenCheck(userVerify, "user token"));
@@ -210,9 +257,8 @@ export async function preflight({ api, accountId, domain, mail, ssh }) {
       id: "zone",
       label: "Domain",
       status: "warn",
-      detail:
-        "no --domain: ore would be served on workers.dev, and stratadb's read cache only works behind a custom domain, so every catalog read goes to a shard",
-      fix: "pass --domain <host> for a host on a zone in this account",
+      detail: wording.noDomain,
+      fix: wording.noDomainFix,
     });
   } else {
     const result = /** @type {ZoneLookup} */ (zoneFound);
@@ -223,10 +269,16 @@ export async function preflight({ api, accountId, domain, mail, ssh }) {
   // Optional features.
   if (mail) {
     checks.push(
-      await mailCheck(api, /** @type {ApiResponse} */ (mailLimits), zone, a),
+      await mailCheck(
+        api,
+        /** @type {ApiResponse} */ (mailLimits),
+        zone,
+        a,
+        wording,
+      ),
     );
   }
-  if (ssh) checks.push(await sshCheck(api, zone, domain));
+  if (ssh) checks.push(await sshCheck(api, zone, domain, wording));
 
   return { checks, account, accounts };
 }
@@ -258,9 +310,10 @@ async function listAccounts(api) {
 /**
  * @param {Account[]} accounts
  * @param {string | undefined} accountId
+ * @param {Wording} wording
  * @returns {{ account: Account, check: Check } | { account: null, check: Check }}
  */
-function chooseAccount(accounts, accountId) {
+function chooseAccount(accounts, accountId, wording) {
   const label = "Account";
   if (accountId) {
     const account = accounts.find((x) => x.id === accountId);
@@ -314,7 +367,7 @@ function chooseAccount(accounts, accountId) {
       label,
       status: "fail",
       detail: `the token sees ${accounts.length} accounts and none was chosen`,
-      fix: "pick one with --account <id> (or set CLOUDFLARE_ACCOUNT_ID)",
+      fix: wording.chooseAccount,
     },
   };
 }
@@ -609,9 +662,10 @@ function zoneCheck({ zone, res }, domain, account) {
  * @param {ApiResponse} limits
  * @param {any} zone
  * @param {string} account
+ * @param {Wording} wording
  * @returns {Promise<Check>}
  */
-async function mailCheck(api, limits, zone, account) {
+async function mailCheck(api, limits, zone, account, wording) {
   const base = { id: "mail", label: "Email sending" };
   const permission = "Account > Email Sending > Read";
   const kind = classify(limits);
@@ -648,9 +702,8 @@ async function mailCheck(api, limits, zone, account) {
     return {
       ...base,
       status: "warn",
-      detail:
-        "Email sending answers, but without an active zone for --domain preflight cannot check for an onboarded sending domain",
-      fix: "pass --domain, or onboard a sending domain before setting mail.from",
+      detail: wording.mailNoZone,
+      fix: wording.mailNoZoneFix,
     };
   }
   const subdomains = await api.get(
@@ -684,17 +737,17 @@ async function mailCheck(api, limits, zone, account) {
  * @param {Api} api
  * @param {any} zone
  * @param {string | undefined} domain
+ * @param {Wording} wording
  * @returns {Promise<Check>}
  */
-async function sshCheck(api, zone, domain) {
+async function sshCheck(api, zone, domain, wording) {
   const base = { id: "ssh", label: "Spectrum (SSH)" };
   if (!domain || !zone) {
     return {
       ...base,
       status: "fail",
-      detail:
-        "--ssh needs --domain on an active zone: the SSH host is a Spectrum application on that zone",
-      fix: "pass --domain <host>",
+      detail: wording.sshNoZone,
+      fix: wording.sshNoZoneFix,
     };
   }
   const plan = String(zone.plan?.legacy_id ?? zone.plan?.name ?? "");
@@ -703,7 +756,7 @@ async function sshCheck(api, zone, domain) {
       ...base,
       status: "fail",
       detail: `Spectrum to a Worker needs a Pro or Business zone; ${zone.name} is on ${zone.plan?.name ?? "Free"}`,
-      fix: "upgrade the zone, or install without --ssh (git over HTTPS still works)",
+      fix: wording.sshFreeZoneFix,
     };
   }
   const res = await api.get(`/zones/${zone.id}/spectrum/apps`);

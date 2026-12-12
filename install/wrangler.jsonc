@@ -1,0 +1,19 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  // ore-install, the install site: a page under <ore's domain>/install
+  // that checks, read-only, whether a visitor's own Cloudflare account can
+  // run ore (install/README.md). A Worker of its own, apart from ore, so
+  // a visitor's token never reaches the forge's code. It has no bindings:
+  // it stores nothing.
+  // This file is local development. A deployment is generated from it and
+  // the optional "install" block of deploy/<name>.json by
+  // scripts/deploy-config.mjs, which adds the routes.
+  "name": "ore-install",
+  "main": "src/index.mjs",
+  "compatibility_date": "2026-11-30",
+  "workers_dev": false,
+  "preview_urls": false,
+  // Request logs carry the method and path, never the form body that
+  // holds the token; the Worker itself logs nothing.
+  "observability": { "enabled": true },
+}

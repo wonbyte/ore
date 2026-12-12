@@ -1,0 +1,13 @@
+{
+  "name": "ore-install",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ore's install site: a Worker that checks, read-only, that a visitor's own Cloudflare account can run ore",
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}

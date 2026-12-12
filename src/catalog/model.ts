@@ -1691,6 +1691,8 @@ export const RESERVED_OWNER_NAMES: ReadonlySet<string> = new Set([
   "favicon.ico",
   "gists",
   "health",
+  // The install site, a Worker of its own on ore's domain (install/).
+  "install",
   "join",
   // A map of ore for language models (src/api/llms.ts).
   "llms.txt",
