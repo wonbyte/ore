@@ -333,19 +333,19 @@ ore-cli's read-only preflight on a visitor's own Cloudflare token. It has no bin
 - input: `/install` and `/install/*` requests on ore's domain; the `POST /install/check` form (CSRF
   value, API token, account id, domain, mail and SSH choices); Cloudflare API answers (P6)
 - invariants:
-  - I46 The token is read only from the POST body, used for one preflight and dropped: the Worker
+  - I51 The token is read only from the POST body, used for one preflight and dropped: the Worker
     has no bindings, logs nothing, sets no cookie from it, and puts it in no URL; every page is
     scrubbed of it, so an API answer that repeats it is not shown. Enforced: `install/src/site.mjs`
     `check`, `scrub`, `install/wrangler.jsonc`, `install/test/site.test.mjs`.
-  - I47 Every request made with the token is a GET to `api.cloudflare.com`; the client refuses any
+  - I52 Every request made with the token is a GET to `api.cloudflare.com`; the client refuses any
     other method before sending. Enforced: `cli/src/http.mjs` `createApi`, `cli/test/http.test.mjs`,
     `install/test/site.test.mjs`.
-  - I48 `POST /install/check` needs the site's own `Origin`, a same-origin `Sec-Fetch-Site` when
+  - I53 `POST /install/check` needs the site's own `Origin`, a same-origin `Sec-Fetch-Site` when
     sent, a form content type, at most 4 KiB, and the CSRF value of its `__Host-` cookie (compared in
     constant time), all before the token is read; other methods answer 405. Pages run no script
     (`default-src 'none'`) and cannot be framed. Enforced: `install/src/site.mjs` `check`,
     `PAGE_CSP`, `sameSecret`, `install/test/site.test.mjs`.
-  - I49 The site is served only at `<domain>/install` and below, by its own Worker, so a token never
+  - I54 The site is served only at `<domain>/install` and below, by its own Worker, so a token never
     reaches ore's code; "install" is a reserved owner name. Enforced: `scripts/deploy-config.mjs`
     `renderConfigs`, `src/catalog/model.ts` `RESERVED_OWNER_NAMES`.
     Not covered: the site has no rate limit of its own, so anyone can make it send Cloudflare reads
