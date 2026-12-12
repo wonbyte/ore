@@ -100,7 +100,14 @@ async function payload(
     url: `${env.PUBLIC_URL}/${repo.owner}/${repo.name}`,
     cloneUrl: `${env.PUBLIC_URL}/${repo.owner}/${repo.name}.git`,
   };
-  const common = { repository, by: e.by, at: e.at };
+  // An agent's work says for whom it was done.
+  const provenance = e.type === "check" ? undefined : e.provenance;
+  const common = {
+    repository,
+    by: e.by,
+    at: e.at,
+    ...(provenance !== undefined ? { provenance } : {}),
+  };
   switch (e.type) {
     case "push":
       return {

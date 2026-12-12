@@ -41,12 +41,16 @@ export class HttpError extends Error {
   // Internal context for the log line only (an upstream status or
   // message). Never sent to the client, which sees `message` alone.
   readonly detail: string | undefined;
+  // Extra fields of the response body beside error, reason and requestId,
+  // for a client to act on (an agent quota's name and limit).
+  readonly fields: Readonly<Record<string, unknown>> | undefined;
 
   constructor(
     code: ErrorCode,
     reason: string,
     headers: Record<string, string> = {},
     detail?: string,
+    fields?: Readonly<Record<string, unknown>>,
   ) {
     super(reason);
     this.name = "HttpError";
@@ -54,6 +58,7 @@ export class HttpError extends Error {
     this.status = STATUS[code];
     this.headers = headers;
     this.detail = detail;
+    this.fields = fields;
   }
 }
 

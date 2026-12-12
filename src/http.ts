@@ -131,7 +131,12 @@ export function errorResponse(error: unknown, logger: RequestLogger): Response {
       });
     }
     return json(
-      { error: error.code, reason: error.message, requestId: logger.requestId },
+      {
+        ...error.fields,
+        error: error.code,
+        reason: error.message,
+        requestId: logger.requestId,
+      },
       error.status,
       {
         ...error.headers,

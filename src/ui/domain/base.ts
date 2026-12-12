@@ -181,8 +181,18 @@ export const ImportedFrom = Schema.Struct({
   state: Schema.optional(Schema.String),
 });
 export type ImportedFrom = typeof ImportedFrom.Type;
+
+// Who an agent's work was done for, and the session it named
+// (src/catalog/agents.ts); absent on a person's.
+export const Provenance = Schema.Struct({
+  owner: Schema.String,
+  session: Schema.optional(Schema.String),
+});
+export type Provenance = typeof Provenance.Type;
+
 export const Issue = Schema.Struct({
   importedFrom: Schema.optional(ImportedFrom),
+  provenance: Schema.optional(Provenance),
   // Moved to another repository: it takes no more writes.
   transferred: Schema.optional(Schema.Boolean),
   transferredTo: Schema.optional(IssuePlace),
@@ -239,6 +249,7 @@ export const PinnedIssues = Schema.Struct({ issues: Schema.Array(Issue) });
 
 export const Comment = Schema.Struct({
   importedFrom: Schema.optional(ImportedFrom),
+  provenance: Schema.optional(Provenance),
   reactions: Schema.optional(ReactionsField),
   id: Schema.String,
   author: Schema.String,
@@ -297,6 +308,7 @@ export const StackPull = Schema.Struct({
 
 export const Pull = Schema.Struct({
   importedFrom: Schema.optional(ImportedFrom),
+  provenance: Schema.optional(Provenance),
   locked: Schema.optional(
     Schema.Struct({ at: Schema.String, by: Schema.String }),
   ),
@@ -440,6 +452,7 @@ export const CommitChecks = Schema.Struct({
 export const Review = Schema.Struct({
   id: Schema.String,
   author: Schema.String,
+  provenance: Schema.optional(Provenance),
   verdict: Schema.String,
   commit: Schema.String,
   at: Schema.String,
@@ -458,12 +471,14 @@ export const Reviews = Schema.Struct({ reviews: Schema.Array(Review) });
 export const ThreadReply = Schema.Struct({
   id: Schema.String,
   author: Schema.String,
+  provenance: Schema.optional(Provenance),
   body: Schema.String,
   at: Schema.String,
 });
 
 export const Thread = Schema.Struct({
   importedFrom: Schema.optional(ImportedFrom),
+  provenance: Schema.optional(Provenance),
   id: Schema.String,
   author: Schema.String,
   body: Schema.String,

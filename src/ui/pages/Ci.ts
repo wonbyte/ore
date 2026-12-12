@@ -27,6 +27,7 @@ import {
   loading,
   repoHeader,
   writeForm,
+  provenanceNote,
 } from "../views";
 import { size } from "./Releases";
 
@@ -72,7 +73,9 @@ function canWrite(
 function runSummary<Msg>(h: Html.H<Msg>, run: CiRun) {
   return [
     h.code(run.sha.slice(0, 7)),
-    ` on ${shortRef(run.ref)} · ${run.trigger} by ${run.by || "ore"}${
+    ` on ${shortRef(run.ref)} · ${run.trigger} by ${run.by || "ore"}`,
+    provenanceNote(h, run.provenance),
+    `${
       run.inputs === undefined
         ? ""
         : ` with ${Object.entries(run.inputs)

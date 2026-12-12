@@ -21,6 +21,7 @@ import { startRun } from "../ci/trigger";
 import { HttpError } from "../errors";
 import { json } from "../http";
 import { loadRepo, type ApiContext, type ApiHandler } from "./handlers";
+import { knownProvenance, withProvenance } from "./agents";
 import { loadPull, login, openTips, planMerge } from "./pulls";
 import { hold, release } from "./queue";
 import { exactRefs, tipRuns } from "./refs";
@@ -163,6 +164,7 @@ export const startPreview: ApiHandler = async (context) => {
       ref: `refs/heads/${pull.base}`,
       by,
       trigger: "preview",
+      ...withProvenance(await knownProvenance(context, by)),
     },
     false,
   );

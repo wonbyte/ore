@@ -74,6 +74,8 @@ import {
   Org,
   OrgMembers,
   AuditLog,
+  AgentActivity,
+  AgentQuotas,
   Discussions,
   Discussion,
   DiscussionComments,
@@ -942,6 +944,48 @@ export class ListOrgMembers extends Query.Service<ListOrgMembers>()(
     Effect.gen(function* () {
       const ore = yield* Ore;
       return ({ org }) => ore.get(`/orgs/${segment(org)}/members`, OrgMembers);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// An agent's quotas and their use (its owner, site administrators and
+// the agent itself).
+export class AgentQuotasQuery extends Query.Service<AgentQuotasQuery>()(
+  "ore/AgentQuotas",
+  {
+    args: { login: Schema.String },
+    success: AgentQuotas,
+    error: ApiError,
+    staleTime: "0 millis",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ login }) =>
+        ore.get(`/users/${segment(login)}/quotas`, AgentQuotas);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// A page of what an agent did, newest first.
+export class AgentActivityQuery extends Query.Service<AgentActivityQuery>()(
+  "ore/AgentActivity",
+  {
+    args: { login: Schema.String, before: Schema.optional(Schema.String) },
+    success: AgentActivity,
+    error: ApiError,
+    staleTime: "0 millis",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return ({ login, before }) =>
+        ore.get(
+          `/users/${segment(login)}/activity${query({ before })}`,
+          AgentActivity,
+        );
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

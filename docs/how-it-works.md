@@ -414,6 +414,53 @@ days. An administrator can give an agent a longest token lifetime
 asked for, expires within that many hours. Tokens it already holds keep
 their expiry.
 
+### Agents' work and limits
+
+An agent's work says whose it is. Every handler that records work for an
+agent (a push over git or a ref write through the API, an issue, a
+comment, a pull request, a review, a thread or reply, a CI run, a merge)
+stores its provenance beside it: the agent's human `owner`, and the
+session its client named in `X-Ore-Session`, if any
+(`src/catalog/agents.ts`). The session is checked for shape (64
+characters at most, a small alphabet) as the caller is resolved and a
+malformed one is refused, but it is only a label: no decision reads it.
+Events carry the same provenance, so the feed, webhooks and the pages
+show "by agent for owner" (`provenanceNote` in `src/ui/views.ts`).
+
+Quotas are the agent's own, set by its owner or a site administrator
+(`PATCH /api/users/:login/quotas`, or the form on the agent's page,
+`/settings/agents/:login`); never by the agent, and never by a restricted
+token, which reaches no account write. All are off until set:
+`pullsPerDay`, `pushesPerHour`, `commentsPerHour`, `ciRunsPerDay` and
+`concurrentCiRuns`. The windowed ones count in fixed UTC hours or days in
+one small catalog value per agent (`{ore:user:<login>}:agent-usage`,
+one count per quota and the window it belongs to), charged with a
+versioned write before the work is done, so two Workers cannot both take
+the last place; a quota counts only from when it is set, and a count
+from an earlier window reads as zero. A refusal is a 429 with the
+quota's name and when its window ends. A git push over its quota gets a
+report that rejects every ref, since git shows a report's reasons and
+not a status code. A CI start over `ciRunsPerDay` is recorded as a run
+that did not start, with the reason, as a full queue is.
+`concurrentCiRuns` lowers the agent's places in its charged user's CI
+pool (runs in ore-ci and waiting, at most `MAX_ACTIVE_CI_RUNS_PER_OWNER`)
+and is checked in the same versioned write as the pool
+(`admitCiRun`); a start refused there gives back its daily count. These
+are on top of every user's own limits, never instead of them.
+
+What an agent did is kept in a log of its own: the event consumer
+(`src/events/consumer.ts`) writes an entry for each settled event that
+carries provenance (`src/events/activity.ts`), and CI runs started
+through the API add theirs. Entries go in one value per hour
+(`{ore:user:<login>}:activity:<order>`), at most 60 an hour (more are
+counted as dropped) and kept 14 days; writing a new hour removes the old
+ones. The log is best-effort: a failed write is logged and the work
+stands. `GET /api/users/:login/activity` and the agent's page read it
+newest first for the owner, a site administrator or the agent itself,
+showing only entries of repositories the viewer may read now, found by
+their identity so a renamed repository shows under its new name and a
+deleted one not at all.
+
 ## Joining
 
 ore is invitation only by default. A site administrator (or the

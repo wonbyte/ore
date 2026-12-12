@@ -115,6 +115,11 @@ const ACCOUNT_READS: ReadonlySet<string> = new Set([
   "/api/orgs/:org/teams",
   "/api/orgs/:org/teams/:team",
   "/api/users/:login/contributions",
+  // An agent's quotas and activity (src/api/agents.ts): its own, to pace
+  // itself; the activity is narrowed to what the token may read. Setting
+  // quotas is an account write, refused to every restricted token.
+  "/api/users/:login/quotas",
+  "/api/users/:login/activity",
   "/:owner/:name/number/:number",
 ]);
 

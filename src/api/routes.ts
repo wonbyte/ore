@@ -61,6 +61,7 @@ import * as searchindex from "./searchindex";
 import * as invites from "./invites";
 import * as email from "./email";
 import * as admin from "./admin";
+import * as agents from "./agents";
 import * as backups from "./backups";
 import { Router } from "./router";
 
@@ -130,6 +131,9 @@ export function buildRouter(): Router<h.ApiHandler> {
         "/api/users/:login/contributions",
         contributions.listUserContributions,
       )
+      .add("GET", "/api/users/:login/quotas", agents.getQuotas)
+      .add("PATCH", "/api/users/:login/quotas", agents.setQuotas)
+      .add("GET", "/api/users/:login/activity", agents.listActivity)
       .add("POST", "/api/gists", gists.createGist)
       .add("GET", "/api/gists/:login/:id", gists.getGist)
       .add("PATCH", "/api/gists/:login/:id", gists.updateGist)
@@ -869,6 +873,7 @@ export function buildFormRouter(): Router<h.ApiHandler> {
     .add("POST", "/settings/tokens/:token/revoke", forms.revokeToken)
     .add("POST", "/settings/invitations", forms.createInvite)
     .add("POST", "/settings/admin/users/:login/site-admin", forms.setSiteAdmin)
+    .add("POST", "/settings/agents/:login/quotas", forms.setAgentQuotas)
     .add("POST", "/settings/admin/users/:login/suspend", forms.suspendUser)
     .add("POST", "/settings/admin/users/:login/restore", forms.restoreUser)
     .add("POST", "/settings/email", forms.setEmail)

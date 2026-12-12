@@ -14,6 +14,7 @@ import {
   type RepoRecord,
 } from "../catalog/model";
 import type { PushEvent } from "../events/push";
+import type { AgentQuota, Provenance } from "../catalog/agents";
 import { HttpError } from "../errors";
 import type { RequestLogger } from "../log";
 import {
@@ -81,6 +82,9 @@ export interface RunRequest {
   // the place it holds, its token the queued run's id. It takes no other
   // place, and its record replaces the queued one.
   readonly queued?: Slot;
+  // Asked for by an agent: for whom, and in which session (its record's
+  // provenance).
+  readonly provenance?: Provenance;
 }
 
 // Keeps the site-wide list of scheduled repositories in step with a push
@@ -124,7 +128,16 @@ export type RunOutcome =
   // Waiting in its user's CI queue for a place (src/ci/active.ts): it
   // starts on its own once one comes free.
   | { readonly kind: "queued"; readonly record: CiRunRecord }
-  | { readonly kind: "invalid" | "failed"; readonly record: CiRunRecord }
+  | {
+      readonly kind: "invalid" | "failed";
+      readonly record: CiRunRecord;
+      // Refused for a quota of the agent that asked for it: the API
+      // answers 429 (quotaError).
+      readonly quota?: {
+        readonly name: AgentQuota;
+        readonly retryAfterSeconds: number;
+      };
+    }
   // Held until a reviewer approves its deployments.
   | { readonly kind: "waiting"; readonly record: CiRunRecord }
   | { readonly kind: "no_config" | "filtered" | "no_steps" }
@@ -237,6 +250,7 @@ async function startRunNow(
   const base = {
     at: new Date().toISOString(),
     by: run.by,
+    ...(run.provenance !== undefined ? { provenance: run.provenance } : {}),
     ref: run.ref,
     sha: run.sha,
     trigger: run.trigger,
@@ -430,6 +444,23 @@ async function startRunNow(
       ]),
     );
     if (admission.kind === "full") return refuse(admission.error);
+    if (admission.kind === "quota") {
+      const record: CiRunRecord = {
+        ...recordBase,
+        id: null,
+        error: admission.error,
+      };
+      await save(record);
+      await deployed({ error: admission.error });
+      return {
+        kind: "invalid",
+        record,
+        quota: {
+          name: admission.quota,
+          retryAfterSeconds: admission.retryAfterSeconds,
+        },
+      };
+    }
     if (admission.kind === "queued") {
       const record: CiRunRecord = {
         ...recordBase,
@@ -629,7 +660,15 @@ export async function startRunsForPushes(
           catalog,
           logger,
           repo,
-          { sha: event.after, ref: event.ref, by: event.by, trigger: "push" },
+          {
+            sha: event.after,
+            ref: event.ref,
+            by: event.by,
+            trigger: "push",
+            ...(event.provenance !== undefined
+              ? { provenance: event.provenance }
+              : {}),
+          },
           true,
         );
       } catch (error) {

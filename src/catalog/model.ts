@@ -18,6 +18,8 @@
 //   {ore:user:<login>}:gists                      GistEntry[]: the user's gists, newest first
 //   {ore:user:<login>}:gist:<id>                  GistRecord
 //   {ore:user:<login>}:gist:<id>:<v>              GistRevision: a gist's files at version v
+//   {ore:user:<login>}:agent-usage                QuotaUsage: an agent's counts in its quota windows
+//   {ore:user:<login>}:activity:<hour countdown>  ActivityBucket: what an agent did that hour
 //   {ore:owner:<name>}                            OwnerRecord: reserves a name for a user or an org
 //   {ore:generation:<id>}                         home ("<owner>/<name>") of a moved repository
 //   {ore:owner:<name>}:repos                      string[] of repository names under the owner
@@ -88,6 +90,7 @@ import type { Sealed } from "../ci/sealed";
 import type { BranchRules, Role } from "../git/policy";
 import type { PatRecord } from "../auth/pat";
 import type { StoredKey } from "../auth/webauthn";
+import type { AgentQuotas, Provenance } from "./agents";
 
 export interface UserRecord {
   // The account's id: the name it was created under. Every record that
@@ -128,6 +131,9 @@ export interface UserRecord {
   // every token issued to it expires within that (newPat), however it is
   // asked for.
   readonly tokenMaxHours?: number;
+  // An agent's own limits, set by its owner or a site administrator
+  // (src/api/agents.ts): each absent quota is off.
+  readonly quotas?: AgentQuotas;
   // In the directory of users ({ore:directory}), which the admin page
   // lists. Accounts from before the directory join on their next request.
   readonly listed?: true;
@@ -432,6 +438,8 @@ export interface PushRecord {
   readonly before: string;
   readonly after: string;
   readonly kind: "create" | "update" | "delete";
+  // Pushed by an agent: for whom, and in which session.
+  readonly provenance?: Provenance;
 }
 
 // A CI run ore asked ore-ci for (or tried to): one per commit. `id` is the
@@ -441,6 +449,8 @@ export interface CiRunRecord {
   readonly id: string | null;
   readonly at: string;
   readonly by: string;
+  // Started by an agent (`by`): for whom, and in which session.
+  readonly provenance?: Provenance;
   readonly ref: string;
   readonly sha: string;
   // "queue": a merge queue's test of a pull request on top of its base
@@ -758,6 +768,8 @@ export const MAX_QUEUED_CI_RUNS_PER_USER = 20;
 export interface CiActiveEntry {
   readonly id: string;
   readonly at: number;
+  // The agent whose start this is, counted against its concurrentCiRuns.
+  readonly agent?: string;
 }
 export const CI_ACTIVE_TTL_MS = 2 * 24 * 60 * 60 * 1000;
 export const CI_SLOT_PREFIX = "slot:";
@@ -786,6 +798,8 @@ export interface CiQueuedEntry {
   // queued after it) until it is, or CI_START_CLAIM_MS have passed.
   readonly pending?: true;
   readonly claimed?: number;
+  // The agent whose start this is (CiActiveEntry.agent).
+  readonly agent?: string;
 }
 
 // What starts a queued run again: everything is read afresh from it when
@@ -804,6 +818,7 @@ export type CiQueuedStart =
         readonly inputs?: Readonly<Record<string, string>>;
         readonly byAdmin?: boolean;
         readonly approved?: string;
+        readonly provenance?: Provenance;
       };
     }
   | {
@@ -853,6 +868,8 @@ export interface PullRequestRecord {
   readonly mentioned?: readonly string[];
   readonly state: PullRequestState;
   readonly author: string;
+  // Written by an agent: for whom, and in which session.
+  readonly provenance?: Provenance;
   // Branch names, without refs/heads/.
   readonly base: string;
   readonly head: string;
@@ -1108,6 +1125,8 @@ export interface IssueRecord {
   readonly mentioned?: readonly string[];
   readonly state: IssueState;
   readonly author: string;
+  // Written by an agent: for whom, and in which session.
+  readonly provenance?: Provenance;
   // Label ids: a label deleted and made again under the same name gets a
   // new id, so it does not return to the issues the old one was on.
   readonly labels: readonly string[];
@@ -1429,6 +1448,8 @@ export const MAX_ISSUES_PER_MILESTONE = 1500;
 export interface IssueCommentRecord {
   readonly id: string;
   readonly author: string;
+  // Written by an agent: for whom, and in which session.
+  readonly provenance?: Provenance;
   readonly authorKind: UserKind;
   readonly body: string;
   readonly createdAt: string;
@@ -1746,6 +1767,8 @@ export type ReviewIndex = readonly ReviewSummary[];
 
 export interface ReviewRecord extends ReviewSummary {
   readonly body: string;
+  // Written by an agent: for whom, and in which session.
+  readonly provenance?: Provenance;
   // The threads the review's findings opened.
   readonly threads: readonly string[];
   readonly dismissal?: {
@@ -1760,6 +1783,8 @@ export type FindingSeverity = "info" | "warning" | "error";
 export interface CommentRecord {
   readonly id: string;
   readonly author: string;
+  // Written by an agent: for whom, and in which session.
+  readonly provenance?: Provenance;
   readonly authorKind: UserKind;
   readonly body: string;
   readonly at: string;
@@ -2385,6 +2410,10 @@ export const keys = {
   // A user's share of ore-ci's pool (CiPool; before the CI queue, a
   // CiActiveEntry[] per repository owner), and each queued run's start
   // (CiQueuedStart), in the same slot so that both change in one commit.
+  // An agent's use of its quotas (QuotaUsage), and its activity log, one
+  // ActivityBucket per hour (src/catalog/agents.ts).
+  agentUsage: (login: string) => `{ore:user:${login}}:agent-usage`,
+  agentActivity: (login: string) => `{ore:user:${login}}:activity:`,
   userCiActive: (login: string) => `{ore:user:${login}}:ci-active`,
   userCiQueued: (login: string, id: string) =>
     `{ore:user:${login}}:ci-queued:${id}`,

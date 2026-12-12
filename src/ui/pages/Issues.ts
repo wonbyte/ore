@@ -43,6 +43,7 @@ import {
   interleave,
   timelineItem,
   listToolbar,
+  provenanceNote,
 } from "../views";
 import { MAX_LABEL_DESCRIPTION, MAX_LABEL_NAME } from "../../catalog/limits";
 import { SavedRepliesMenu } from "./SavedRepliesMenu";
@@ -940,6 +941,9 @@ export const IssuePage = Html.component({
               {
                 author: comment.author,
                 at: comment.createdAt,
+                ...(comment.provenance !== undefined
+                  ? { provenance: comment.provenance }
+                  : {}),
                 ...(comment.importedFrom !== undefined
                   ? { imported: comment.importedFrom }
                   : {}),
@@ -1069,6 +1073,7 @@ export const IssuePage = Html.component({
                 stateBadge(h, issue.state),
                 " ",
                 h.strong(issue.author),
+                provenanceNote(h, issue.provenance),
                 " opened this issue ",
                 when(h, issue.createdAt),
                 ` · ${plural(issue.comments, "comment")}`,
@@ -1102,6 +1107,9 @@ export const IssuePage = Html.component({
                       author: issue.author,
                       at: issue.createdAt,
                       verb: "opened",
+                      ...(issue.provenance !== undefined
+                        ? { provenance: issue.provenance }
+                        : {}),
                       ...(issue.importedFrom !== undefined
                         ? { imported: issue.importedFrom }
                         : {}),

@@ -10,6 +10,8 @@
 // logs them and turns them into notifications. A merge also produces the push event of the
 // base branch moving, as any other write to a branch does.
 
+import type { Provenance } from "../catalog/agents";
+
 export type PullRequestAction =
   | "opened"
   | "edited"
@@ -71,6 +73,8 @@ export interface PullRequestEvent {
     readonly approvedBy: readonly string[];
     readonly byQueueRole?: true;
   };
+  // Done by an agent: for whom, and in which session.
+  readonly provenance?: Provenance;
 }
 
 export function isPullRequestEvent(value: unknown): value is PullRequestEvent {

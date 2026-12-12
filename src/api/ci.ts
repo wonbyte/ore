@@ -38,6 +38,8 @@ import { cancelQueued, drainCiQueue, runEnded } from "../ci/queue";
 import { HttpError } from "../errors";
 import { json, noContent, readJson } from "../http";
 import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
+import { provenanceFor, quotaRefusal, withProvenance } from "./agents";
+import { recordAgentRun } from "../events/activity";
 import { releaseFromRun } from "../ci/release";
 import { exactRefs, resolveRefName } from "./refs";
 
@@ -235,9 +237,17 @@ export const startRunForRef: ApiHandler = async (context) => {
       trigger: "api",
       ...(given !== undefined ? { inputs: given } : {}),
       byAdmin: role === "admin",
+      ...withProvenance(provenanceFor(principal, context.request)),
     },
     false,
   );
+  if (outcome.kind !== "existing" && "record" in outcome)
+    await recordAgentRun(
+      context.catalog,
+      repo,
+      outcome.record,
+      context.logger.requestId,
+    );
   switch (outcome.kind) {
     case "started":
     // Held for a deployment's approval, or waiting in its user's CI
@@ -253,6 +263,8 @@ export const startRunForRef: ApiHandler = async (context) => {
         `there is no .ore/ci.json at ${resolved.ref}`,
       );
     case "invalid":
+      if (outcome.quota !== undefined)
+        throw quotaRefusal(outcome.quota, principal);
       throw new HttpError(
         "unprocessable",
         outcome.record.error ?? "invalid pipeline",
@@ -385,9 +397,19 @@ export const rerun: ApiHandler = async (context) => {
         key: `rerun:${Date.now().toString(36)}`,
         ...(record.inputs !== undefined ? { inputs: record.inputs } : {}),
         byAdmin: role === "admin",
+        ...withProvenance(provenanceFor(principal, context.request)),
       },
       false,
     );
+    if ("record" in outcome)
+      await recordAgentRun(
+        context.catalog,
+        repo,
+        outcome.record,
+        context.logger.requestId,
+      );
+    if (outcome.kind === "invalid" && outcome.quota !== undefined)
+      throw quotaRefusal(outcome.quota, principal);
     if (
       outcome.kind === "started" ||
       outcome.kind === "existing" ||
@@ -421,9 +443,19 @@ export const rerun: ApiHandler = async (context) => {
     repo,
     { kind: "restart", id: record.id },
     `restart:${record.id}`,
+    principal?.user.login,
   );
   if (admission.kind === "full")
     throw new HttpError("unprocessable", admission.error);
+  if (admission.kind === "quota")
+    throw quotaRefusal(
+      {
+        name: admission.quota,
+        retryAfterSeconds: admission.retryAfterSeconds,
+      },
+      principal,
+    );
+  const provenance = withProvenance(provenanceFor(principal, context.request));
   if (admission.kind === "queued") {
     const { sealed: _sealed, ...rest } = record;
     const queued: CiRunRecord = {
@@ -431,10 +463,17 @@ export const rerun: ApiHandler = async (context) => {
       id: null,
       at: new Date().toISOString(),
       by: principal?.user.login ?? "",
+      ...provenance,
       queued: admission.id,
     };
     if (admission.fresh) {
       await context.catalog.recordCiRun(repo, queued);
+      await recordAgentRun(
+        context.catalog,
+        repo,
+        queued,
+        context.logger.requestId,
+      );
       await readyQueued(
         context.catalog,
         context.logger,
@@ -464,6 +503,17 @@ export const rerun: ApiHandler = async (context) => {
     throw error;
   }
   await settle(context.catalog, context.logger, slot, record.id);
+  await recordAgentRun(
+    context.catalog,
+    repo,
+    {
+      ...record,
+      at: new Date().toISOString(),
+      by: principal?.user.login ?? "",
+      ...provenance,
+    },
+    context.logger.requestId,
+  );
   context.logger.info("ci.run_restarted", {
     owner: repo.owner,
     repo: repo.name,

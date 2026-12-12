@@ -55,6 +55,12 @@ import {
   type ApiContext,
   type ApiHandler,
 } from "./handlers";
+import {
+  chargeQuota,
+  knownProvenance,
+  provenanceFor,
+  withProvenance,
+} from "./agents";
 
 const encoder = new TextEncoder();
 const STATES: ReadonlySet<IssueState> = new Set(["open", "closed"]);
@@ -395,6 +401,7 @@ export async function emitIssue(
     | "assignees"
     | "milestone"
     | "title"
+    | "provenance"
   > = {},
 ): Promise<void> {
   const event: IssueEvent = {
@@ -479,11 +486,13 @@ export const createIssue: ApiHandler = async (context) => {
   }
   const now = new Date().toISOString();
   const by = principal.user.login;
+  const provenance = withProvenance(provenanceFor(principal, context.request));
   const issue = await context.catalog.createIssue(repo, {
     title,
     body: text,
     state: "open",
     author: by,
+    ...provenance,
     labels,
     assignees,
     comments: 0,
@@ -499,15 +508,10 @@ export const createIssue: ApiHandler = async (context) => {
       (({ milestone: _set, ...rest }) => rest)(issue),
       issue,
     );
-  await emitIssue(
-    context.env,
-    context.logger,
-    repo,
-    issue,
-    "opened",
-    by,
-    mentionField(mentions(issue.body)),
-  );
+  await emitIssue(context.env, context.logger, repo, issue, "opened", by, {
+    ...mentionField(mentions(issue.body)),
+    ...provenance,
+  });
   return json(issueView(issue, labelSet, milestones), 201);
 };
 
@@ -839,15 +843,11 @@ export const updateIssue: ApiHandler = async (context) => {
     },
   );
   await syncMilestone(context.catalog, context.logger, repo, before, updated);
+  const provenance = withProvenance(await knownProvenance(context, by));
   for (const action of actions)
-    await emitIssue(
-      context.env,
-      context.logger,
-      repo,
-      updated,
-      action,
-      by,
-      action === "edited"
+    await emitIssue(context.env, context.logger, repo, updated, action, by, {
+      ...provenance,
+      ...(action === "edited"
         ? {
             ...mentionField(mentionsAdded),
             ...(before.title !== updated.title
@@ -868,8 +868,8 @@ export const updateIssue: ApiHandler = async (context) => {
                     milestones.find((each) => each.id === updated.milestone)
                       ?.title ?? null,
                 }
-              : {},
-    );
+              : {}),
+    });
   return json(issueView(updated, labelSet, milestones));
 };
 
@@ -918,15 +918,19 @@ export const addComment: ApiHandler = async (context) => {
   const principal = participant(maybe);
   const issue = await loadIssue(context, repo);
   const body = await readObject(context.request);
+  const provenance = withProvenance(provenanceFor(principal, context.request));
   const comment: IssueCommentRecord = {
     id: commentId(),
     author: principal.user.login,
     authorKind: principal.user.kind ?? "human",
+    ...provenance,
     body: parseText(body["body"], "body", MAX_COMMENT_BYTES, true),
     createdAt: new Date().toISOString(),
   };
   const writer = roleAtLeast(role, "write");
   refuseIfLocked(issue, writer);
+  // An agent comments no more than its owner allows (commentsPerHour).
+  await chargeQuota(context.catalog, principal, "commentsPerHour");
   const updated = await context.catalog.addIssueComment(
     repo,
     issue.number,
@@ -940,7 +944,11 @@ export const addComment: ApiHandler = async (context) => {
     updated,
     "commented",
     comment.author,
-    { commentId: comment.id, ...mentionField(mentions(comment.body)) },
+    {
+      commentId: comment.id,
+      ...mentionField(mentions(comment.body)),
+      ...provenance,
+    },
   );
   return json(comment, 201);
 };
@@ -1009,7 +1017,11 @@ export const updateComment: ApiHandler = async (context) => {
       issue,
       "comment_edited",
       principal.user.login,
-      { commentId: id, mentions: told },
+      {
+        commentId: id,
+        mentions: told,
+        ...withProvenance(provenanceFor(principal, context.request)),
+      },
     );
   return json(updated);
 };

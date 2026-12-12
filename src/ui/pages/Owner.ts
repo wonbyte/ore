@@ -47,6 +47,9 @@ export const OwnerPage = Html.component({
       const repos = AsyncResult.isSuccess(h.queries.repos)
         ? h.queries.repos.value.repos
         : null;
+      const agentOf = AsyncResult.isSuccess(h.queries.contributions)
+        ? (h.queries.contributions.value.agentOf ?? null)
+        : null;
       // Only a 404 means a user: loading or another failure names neither.
       const kind =
         org !== null
@@ -65,6 +68,29 @@ export const OwnerPage = Html.component({
                 avatar(h, h.props.owner, "huge"),
                 h.h1.class("profile-name").children(h.props.owner),
                 kind === null ? null : h.p.class("muted").children(kind),
+                // An agent says whom it works for, and links its page of
+                // quotas and activity (its owner's to read).
+                agentOf === null
+                  ? null
+                  : h.p(
+                      h.span.class("muted").children("Agent of "),
+                      h.a
+                        .attr(
+                          "href",
+                          AppRoute.Owner.href({ params: { owner: agentOf } }),
+                        )
+                        .children(agentOf),
+                      " · ",
+                      h.a
+                        .attr(
+                          "href",
+                          AppRoute.Agent.href({
+                            params: { login: h.props.owner },
+                            search: {},
+                          }),
+                        )
+                        .children("Activity and quotas"),
+                    ),
                 repos === null
                   ? null
                   : h.p

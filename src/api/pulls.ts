@@ -87,6 +87,12 @@ import {
 } from "./handlers";
 import { refuseIfLocked } from "./locks";
 import {
+  chargeQuota,
+  knownProvenance,
+  provenanceFor,
+  withProvenance,
+} from "./agents";
+import {
   applyAsPush,
   commitOrNull,
   exactRefs,
@@ -879,7 +885,8 @@ function withoutDraft(pull: PullRequestRecord): PullRequestRecord {
 // ---- events ------------------------------------------------------------------
 
 export async function emit(
-  context: Pick<ApiContext, "env" | "logger">,
+  context: Pick<ApiContext, "env" | "logger"> &
+    Partial<Pick<ApiContext, "request" | "principal">>,
   repo: RepoRecord,
   pull: PullRequestRecord,
   action: PullRequestAction,
@@ -913,6 +920,8 @@ export async function emit(
       : {}),
     ...(pull.draft === true ? { draft: true as const } : {}),
     requestId: context.logger.requestId,
+    // An agent's work, done in this request, says for whom.
+    ...withProvenance(await knownProvenance(context, by)),
   };
   context.logger.info(`pull.${action}`, {
     owner: repo.owner,
@@ -1026,12 +1035,15 @@ export const createPull: ApiHandler = async (context) => {
   try {
     if (staged !== null)
       trackedHead = await checkProposal(context, repo, base, head, staged.oid);
+    // An agent opens no more than its owner allows (pullsPerDay).
+    await chargeQuota(context.catalog, principal, "pullsPerDay");
     const now = new Date().toISOString();
     const pull = await context.catalog.createPull(repo, {
       title,
       body: text,
       state: "open",
       author: login(principal),
+      ...withProvenance(provenanceFor(principal, context.request)),
       base,
       head,
       ...(fork !== null

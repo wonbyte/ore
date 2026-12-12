@@ -6,6 +6,8 @@
 //   logged and become notifications (src/events/notify.ts).
 // - Every event settled for good then goes to `afterSettled` (the
 //   webhooks, src/events/hooks.ts), which never retries a message.
+//   Before that, an agent's events go into its activity log
+//   (src/events/activity.ts), best-effort.
 // - Any other message that is not a push event (a future producer's
 //   mistake) is acknowledged and logged rather than retried forever.
 // - Events for a repository that is gone, being deleted, or re-created
@@ -20,6 +22,7 @@
 import type { Catalog } from "../catalog/catalog";
 import type { PushRecord } from "../catalog/model";
 import { log } from "../log";
+import { recordAgentActivity } from "./activity";
 import { isCheckEvent } from "./check";
 import { isIssueEvent } from "./issue";
 import { isPullRequestEvent } from "./pull";
@@ -121,6 +124,9 @@ export async function consumePushEvents(
       before: event.before,
       after: event.after,
       kind: event.kind,
+      ...(event.provenance !== undefined
+        ? { provenance: event.provenance }
+        : {}),
     });
   }
   for (const group of groups.values()) {
@@ -173,6 +179,8 @@ export async function consumePushEvents(
       if (typeof event.generation === "string") settled.push(event);
     }
   }
+  // What agents did, into their activity logs (never throws).
+  if (settled.length > 0) await recordAgentActivity(catalog, settled);
   try {
     if (settled.length > 0) await afterSettled(settled);
   } catch (error) {

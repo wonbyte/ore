@@ -132,6 +132,21 @@ binding, LFS in R2, search in D1. One internet-facing deployment (`git.wonbyte.d
     `src/api/handlers.ts` `loginParam`, `src/catalog/model.ts` `isValidLogin`, `isValidName`.
   - I10 A fork of, or repository generated from, a private source stays private. Enforced:
     `src/api/handlers.ts` `forkRepo`, `updateRepo`.
+  - I?? An agent's session reference (`X-Ore-Session`) is a label, never a credential: it is
+    checked for length and alphabet and a malformed one is refused, and no access decision reads
+    it; provenance names the owner from the agent's own record, never from the request. Enforced:
+    `src/catalog/agents.ts` `isValidSession`, `provenanceOfUser`, `src/api/handlers.ts` `callerOf`,
+    `src/git/proxy.ts` `receivePack`.
+  - I?? Only an agent's owner, a site administrator (admin-scoped token or session) or the operator
+    sets its quotas; the agent itself and any restricted token cannot, so an agent cannot raise
+    its own limits. Quotas are charged with a versioned write before the work, in one bounded
+    value per agent. Enforced: `src/api/agents.ts` `setQuotas`, `chargeQuota`,
+    `src/api/tokenroutes.ts`, `src/catalog/catalog.ts` `chargeAgentQuota`, `admitCiRun`,
+    `specs/agentquota.spock`.
+  - I?? An agent's activity is shown only to its owner, a site administrator or the agent, and
+    only for repositories the viewer may read now, found by identity (a deleted or since-private
+    repository is left out); the log is bounded per hour and in age. Enforced:
+    `src/api/agents.ts` `listActivity`, `src/catalog/catalog.ts` `appendAgentActivity`.
 - sinks: catalog writes in stratadb, Artifacts writes, notifications and email.
 
 ### S3 Git smart HTTP, LFS and push policy

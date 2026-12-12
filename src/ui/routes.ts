@@ -92,6 +92,17 @@ export const AppRoute = Route.union({
       action: Schema.optional(Schema.String),
     },
   }),
+  // An agent's quotas and what it did (its owner, site administrators
+  // and the agent itself).
+  Agent: Route.make("/settings/agents/:login", {
+    params: { login: Schema.String },
+    search: {
+      // An opaque cursor: the previous page's `next`.
+      before: Schema.optional(Schema.String),
+      error: Schema.optional(Schema.String),
+      done: Schema.optional(Schema.String),
+    },
+  }),
   OrgTeam: Route.make("/settings/orgs/:org/teams/:team", {
     params: { org: Schema.String, team: Schema.String },
     search: {
