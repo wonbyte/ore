@@ -7,6 +7,8 @@
 // events, so the event feed reads one ordered stream per repository.
 // The consumer logs them and turns them into notifications.
 
+import type { Provenance } from "../catalog/agents";
+
 export type IssueAction =
   | "opened"
   | "edited"
@@ -46,6 +48,8 @@ export interface IssueEvent {
   readonly assignees?: readonly string[];
   readonly milestone?: string | null;
   readonly title?: { readonly from: string; readonly to: string };
+  // Done by an agent: for whom, and in which session.
+  readonly provenance?: Provenance;
 }
 
 export function isIssueEvent(value: unknown): value is IssueEvent {

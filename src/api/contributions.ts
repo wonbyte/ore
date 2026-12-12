@@ -37,6 +37,9 @@ export const listUserContributions: ApiHandler = async (context) => {
   const db = context.env.SEARCH;
   const empty = {
     login: user.login,
+    // An agent's owner, who answers for it (its profile says so); null
+    // for a person.
+    agentOf: user.kind === "agent" ? (user.owner ?? null) : null,
     from,
     to,
     total: 0,

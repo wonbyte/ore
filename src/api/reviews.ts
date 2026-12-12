@@ -44,6 +44,7 @@ import { roleAtLeast } from "../git/policy";
 import { json, readJson } from "../http";
 import type { Principal } from "../auth/principal";
 import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
+import { chargeQuota, provenanceFor, withProvenance } from "./agents";
 import {
   compare,
   emit,
@@ -296,6 +297,7 @@ async function checkLocations(
 function threadFrom(
   finding: Finding,
   author: Principal,
+  request: Request,
   commit: string,
   at: string,
   review?: string,
@@ -304,6 +306,7 @@ function threadFrom(
     id: shortId(),
     author: author.user.login,
     authorKind: kindOf(author),
+    ...withProvenance(provenanceFor(author, request)),
     body: finding.body,
     at,
     ...(review !== undefined ? { review } : {}),
@@ -423,15 +426,18 @@ export const createReview: ApiHandler = async (context) => {
       `the head branch is at ${head}, not ${String(commit).slice(0, 40)}; review the current commit`,
     );
   await checkLocations(context, repo, pull, head, findings);
+  // An agent reviews no more than its owner allows (commentsPerHour).
+  await chargeQuota(context.catalog, principal, "commentsPerHour");
 
   const at = new Date().toISOString();
   const threads = findings.map((finding) =>
-    threadFrom(finding, principal, head, at),
+    threadFrom(finding, principal, context.request, head, at),
   );
   const review: ReviewRecord = {
     id: shortId(),
     author: by,
     authorKind: kindOf(principal),
+    ...withProvenance(provenanceFor(principal, context.request)),
     verdict: verdict as ReviewVerdict,
     commit: head,
     at,
@@ -630,7 +636,14 @@ export const createThread: ApiHandler = async (context) => {
       `the head branch is at ${head}, not ${String(commit).slice(0, 40)}; comment on the current commit`,
     );
   await checkLocations(context, repo, pull, head, [finding]);
-  const thread = threadFrom(finding, principal, head, new Date().toISOString());
+  await chargeQuota(context.catalog, principal, "commentsPerHour");
+  const thread = threadFrom(
+    finding,
+    principal,
+    context.request,
+    head,
+    new Date().toISOString(),
+  );
   await context.catalog.createThread(repo, pull.number, thread, (current) => {
     mustBeOpen(current);
     refuseIfLocked(current, writer);
@@ -774,9 +787,11 @@ export const addComment: ApiHandler = async (context) => {
     id: shortId(),
     author: principal.user.login,
     authorKind: kindOf(principal),
+    ...withProvenance(provenanceFor(principal, context.request)),
     body: text(body["body"], "body", MAX_COMMENT_BYTES, true),
     at: new Date().toISOString(),
   };
+  await chargeQuota(context.catalog, principal, "commentsPerHour");
   await context.catalog.addComment(
     repo,
     pull.number,

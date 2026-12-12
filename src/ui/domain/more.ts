@@ -2,7 +2,7 @@
 // not in the bundle every page waits for.
 
 import { Schema } from "effect";
-import { CheckSummary, Commit, PullFile, Repo } from "./base";
+import { CheckSummary, Commit, PullFile, Provenance, Repo } from "./base";
 
 export const AuthProviders = Schema.Struct({
   github: Schema.Boolean,
@@ -33,6 +33,7 @@ export const CiRun = Schema.Struct({
   waiting: Schema.optional(Schema.String),
   // Waiting in its user's CI queue for a place: the queued run's id.
   queued: Schema.optional(Schema.String),
+  provenance: Schema.optional(Provenance),
 });
 export type CiRun = typeof CiRun.Type;
 // Deployment environments and their history (src/api/environments.ts).
@@ -344,8 +345,51 @@ export const Contributions = Schema.Struct({
     }),
   ),
   complete: Schema.Boolean,
+  // The owner of an agent (null: a person, or an agent with none).
+  agentOf: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type Contributions = typeof Contributions.Type;
+
+// An agent's quotas and their use (src/api/agents.ts).
+export const AgentQuotas = Schema.Struct({
+  login: Schema.String,
+  owner: Schema.NullOr(Schema.String),
+  quotas: Schema.Record(Schema.String, Schema.NullOr(Schema.Number)),
+  usage: Schema.Record(
+    Schema.String,
+    Schema.NullOr(
+      Schema.Struct({ used: Schema.Number, resetsAt: Schema.String }),
+    ),
+  ),
+  ciPlaces: Schema.Number,
+});
+export type AgentQuotas = typeof AgentQuotas.Type;
+
+// One thing an agent did, in its activity log.
+export const AgentActivityEntry = Schema.Struct({
+  id: Schema.String,
+  at: Schema.String,
+  type: Schema.String,
+  action: Schema.String,
+  owner: Schema.String,
+  name: Schema.String,
+  number: Schema.optional(Schema.Number),
+  ref: Schema.optional(Schema.String),
+  sha: Schema.optional(Schema.String),
+  run: Schema.optional(Schema.String),
+  provenance: Schema.Struct({
+    owner: Schema.String,
+    session: Schema.optional(Schema.String),
+  }),
+});
+export type AgentActivityEntry = typeof AgentActivityEntry.Type;
+export const AgentActivity = Schema.Struct({
+  login: Schema.String,
+  owner: Schema.NullOr(Schema.String),
+  entries: Schema.Array(AgentActivityEntry),
+  next: Schema.NullOr(Schema.String),
+  dropped: Schema.Number,
+});
 
 export const Collaborators = Schema.Struct({
   collaborators: Schema.Array(

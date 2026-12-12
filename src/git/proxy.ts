@@ -62,6 +62,13 @@ import {
   type UpstreamDeps,
 } from "./upstream";
 import { readBounded } from "../http";
+import {
+  isValidSession,
+  provenanceOfUser,
+  quotaReason,
+  SESSION_HEADER,
+  SESSION_PROBLEM,
+} from "../catalog/agents";
 
 export type GitService = "git-upload-pack" | "git-receive-pack";
 
@@ -317,6 +324,14 @@ async function receivePack(
 ): Promise<Response> {
   if (request.body === null)
     throw new HttpError("bad_request", "push has no body");
+  // An agent's session reference is checked before anything is read.
+  const session = request.headers.get(SESSION_HEADER);
+  if (
+    principal.user.kind === "agent" &&
+    session !== null &&
+    !isValidSession(session)
+  )
+    throw new HttpError("bad_request", SESSION_PROBLEM);
 
   // One branch is inspected up to the end of the command list and then
   // cancelled; the other is forwarded whole and untouched. Until the
@@ -403,6 +418,40 @@ async function receivePack(
     // a bare "error: 403".
     return reportResponse(rejectionReport(push, refused, sideband));
   }
+  // An agent pushes no more than its owner allows (pushesPerHour): past
+  // it, every ref is refused, with the reason beside each.
+  const pushLimit =
+    principal.user.kind === "agent"
+      ? principal.user.quotas?.pushesPerHour
+      : undefined;
+  if (pushLimit !== undefined) {
+    const charged = await deps.catalog.chargeAgentQuota(
+      principal.user.login,
+      "pushesPerHour",
+      pushLimit,
+      Date.now(),
+    );
+    if (!charged.ok) {
+      await forwardBranch.cancel();
+      deps.logger.info("git.push_quota", {
+        owner: repo.owner,
+        repo: repo.name,
+        by: principal.user.login,
+      });
+      const reason = quotaReason(
+        "pushesPerHour",
+        pushLimit,
+        charged.retryAfterSeconds,
+      );
+      return reportResponse(
+        rejectionReport(
+          push,
+          new Map(push.commands.map((command) => [command.ref, reason])),
+          sideband,
+        ),
+      );
+    }
+  }
 
   // The commands that go upstream. When some were refused, the body is
   // rewritten: a new command section with only these, then the original
@@ -480,7 +529,9 @@ async function receivePack(
   const [toClient, toParse] = upstream.body.tee();
   deps.ctx.waitUntil(
     parsePushReport(toParse, sideband !== "none")
-      .then((parsed) => recordPush(parsed, push, repo, principal, deps))
+      .then((parsed) =>
+        recordPush(parsed, push, repo, principal, deps, request),
+      )
       .catch((error: unknown) => logRecordFailure(error, repo, deps)),
   );
   return passThrough(upstream, toClient);
@@ -692,7 +743,7 @@ async function guardedReceivePack(
     for (const [ref, reason] of secrets.violations) violations.set(ref, reason);
     if (reportBytes !== null && violations.size === 0 && refused.size === 0) {
       deps.ctx.waitUntil(
-        recordPush(parsed, push, repo, principal, deps).catch(
+        recordPush(parsed, push, repo, principal, deps, request).catch(
           (error: unknown) => logRecordFailure(error, repo, deps),
         ),
       );
@@ -752,7 +803,7 @@ async function guardedReceivePack(
       ),
     };
     deps.ctx.waitUntil(
-      recordPush(keptReport, push, repo, principal, deps).catch(
+      recordPush(keptReport, push, repo, principal, deps, request).catch(
         (error: unknown) => logRecordFailure(error, repo, deps),
       ),
     );
@@ -993,6 +1044,7 @@ async function recordPush(
   repo: RepoRecord,
   principal: Principal,
   deps: ProxyDeps,
+  request: Request,
 ): Promise<void> {
   const accepted = new Set(
     parsed.results.filter((result) => result.ok).map((result) => result.ref),
@@ -1002,6 +1054,9 @@ async function recordPush(
     repo,
     principal.user.login,
     deps.logger.requestId,
+    undefined,
+    // An agent's push says for whom (its session checked in receivePack).
+    provenanceOfUser(principal.user, request.headers.get(SESSION_HEADER)),
   );
   deps.logger.info("git.push", {
     owner: repo.owner,

@@ -116,6 +116,9 @@ const LoginVerifyPage = Component.lazy("LoginVerifyPage", () =>
     .catch(reloadOnce)
     .then((module) => module.LoginVerifyPage),
 );
+const AgentPage = Component.lazy("AgentPage", () =>
+  import("./pages/Agent").catch(reloadOnce).then((module) => module.AgentPage),
+);
 const OrgAuditPage = Component.lazy("OrgAuditPage", () =>
   import("./pages/Org").catch(reloadOnce).then((module) => module.OrgAuditPage),
 );
@@ -1072,6 +1075,11 @@ export const App = Html.component({
                 }),
               OrgMembers: (r) =>
                 OrgMembersPage(h, {
+                  key: AppRoute.printPath(r),
+                  props: { ...r.params, ...r.search },
+                }),
+              Agent: (r) =>
+                AgentPage(h, {
                   key: AppRoute.printPath(r),
                   props: { ...r.params, ...r.search },
                 }),

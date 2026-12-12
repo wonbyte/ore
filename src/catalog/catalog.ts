@@ -183,6 +183,20 @@ import {
   type AuditEntry,
 } from "./model";
 import {
+  ACTIVITY_DAYS,
+  activityOrder,
+  addActivity,
+  charge,
+  HOUR_MS,
+  type ActivityBucket,
+  type AgentActivityEntry,
+  type Charge,
+  usedIn,
+  windowOf,
+  type QuotaUsage,
+  type WindowedQuota,
+} from "./agents";
+import {
   INVITE_KEEP_MS,
   MAX_PENDING_INVITES,
   MAX_DISCUSSION_COMMENTS,
@@ -1641,6 +1655,156 @@ export class Catalog {
       ),
       last: page.items.at(-1)?.key.slice(prefix.length) ?? null,
       next: page.next === null ? null : page.next.slice(prefix.length),
+    };
+  }
+
+  // ---- agents: quotas and activity ----------------------------------------
+
+  // An agent's use of its windowed quotas.
+  async getAgentUsage(login: string): Promise<QuotaUsage> {
+    return (
+      parse<QuotaUsage>(await this.#db.get(keys.agentUsage(login)))?.value ?? {}
+    );
+  }
+
+  // Takes one from an agent's `quota` (of `limit` a window) at `now`,
+  // under the usage value's version, so two requests never both take the
+  // last one. Refused: the seconds until the window ends.
+  async chargeAgentQuota(
+    login: string,
+    quota: WindowedQuota,
+    limit: number,
+    now: number,
+  ): Promise<Charge> {
+    return withRetry(RETRIES, async () => {
+      const key = keys.agentUsage(login);
+      const raw = await this.#db.get(key);
+      const charged = charge(
+        parse<QuotaUsage>(raw)?.value ?? {},
+        quota,
+        limit,
+        now,
+      );
+      if (!charged.ok) return charged;
+      await this.#db.put(
+        key,
+        JSON.stringify(charged.usage),
+        raw === null ? { create: true } : { ifMatch: raw.version },
+      );
+      return charged;
+    });
+  }
+
+  // Gives back one taken from `quota` in the window of `now` (a start
+  // charged, then refused for another reason). Nothing in an earlier
+  // window is given back.
+  async refundAgentQuota(
+    login: string,
+    quota: WindowedQuota,
+    now: number,
+  ): Promise<void> {
+    await withRetry(RETRIES, async () => {
+      const key = keys.agentUsage(login);
+      const raw = await this.#db.get(key);
+      const usage = parse<QuotaUsage>(raw)?.value ?? {};
+      const used = usedIn(usage, quota, now);
+      if (raw === null || used === 0) return;
+      await this.#db.put(
+        key,
+        JSON.stringify({
+          ...usage,
+          [quota]: { window: windowOf(quota, now), count: used - 1 },
+        }),
+        { ifMatch: raw.version },
+      );
+    });
+  }
+
+  // Adds entries to an agent's activity log, each in the value of its
+  // hour. A new hour's value also prunes the hours past ACTIVITY_DAYS.
+  async appendAgentActivity(
+    login: string,
+    entries: readonly AgentActivityEntry[],
+  ): Promise<void> {
+    const byHour = new Map<number, AgentActivityEntry[]>();
+    for (const entry of entries) {
+      const ms = Date.parse(entry.at);
+      if (!Number.isFinite(ms)) continue;
+      const hour = Math.floor(ms / HOUR_MS);
+      byHour.set(hour, [...(byHour.get(hour) ?? []), entry]);
+    }
+    const prefix = keys.agentActivity(login);
+    let created = false;
+    for (const [hour, added] of byHour) {
+      const key = `${prefix}${activityOrder(hour)}`;
+      await withRetry(RETRIES, async () => {
+        const raw = await this.#db.get(key);
+        const bucket = parse<ActivityBucket>(raw)?.value ?? {
+          hour,
+          entries: [],
+          dropped: 0,
+        };
+        const next = addActivity(bucket, added);
+        if (JSON.stringify(next) === JSON.stringify(bucket)) return;
+        await this.#db.put(
+          key,
+          JSON.stringify(next),
+          raw === null ? { create: true } : { ifMatch: raw.version },
+        );
+        if (raw === null) created = true;
+      });
+    }
+    if (!created) return;
+    // Hours count down in the keys: those older than the cutoff list
+    // after it.
+    const cutoff = Math.floor(Date.now() / HOUR_MS) - ACTIVITY_DAYS * 24;
+    const old = await this.#db.list(prefix, {
+      after: `${prefix}${activityOrder(cutoff)}`,
+      limit: 100,
+      values: false,
+    });
+    for (const item of old.items) await this.#db.delete(item.key);
+  }
+
+  // One hour of an agent's activity log, by its place in the keys.
+  async getAgentActivityHour(
+    login: string,
+    order: string,
+  ): Promise<ActivityBucket | null> {
+    return (
+      parse<ActivityBucket>(
+        await this.#db.get(`${keys.agentActivity(login)}${order}`),
+      )?.value ?? null
+    );
+  }
+
+  // Up to `limit` hours of an agent's activity log, newest first, after
+  // the hour `after` (its place in the keys), with each one's place.
+  async listAgentActivity(
+    login: string,
+    after: string | null,
+    limit: number,
+  ): Promise<{
+    hours: { order: string; bucket: ActivityBucket }[];
+    more: boolean;
+  }> {
+    const prefix = keys.agentActivity(login);
+    const page = await this.#db.list(prefix, {
+      limit,
+      ...(after === null ? {} : { after: `${prefix}${after}` }),
+    });
+    return {
+      hours: page.items.flatMap((item) =>
+        item.value === null
+          ? []
+          : [
+              {
+                order: item.key.slice(prefix.length),
+                bucket: JSON.parse(item.value) as ActivityBucket,
+              },
+            ],
+      ),
+      more: page.next !== null,
     };
   }
 
@@ -4415,7 +4579,10 @@ export class Catalog {
   // queued, `entry` with `start` under its own key ("queued", with the
   // id of the queued run, which is an earlier one when `entry.dedupe`
   // matches), or refused once MAX_QUEUED_CI_RUNS_PER_USER wait ("full").
-  // `done` are runs found finished, taken out first.
+  // `done` are runs found finished, taken out first. A start of an
+  // agent's (`entry.agent`) with `agentCap` is refused ("agent_full")
+  // while that many of the agent's runs are in the pool, in ore-ci or
+  // waiting (agentHeld).
   async admitCiRun(
     login: string,
     now: number,
@@ -4423,11 +4590,23 @@ export class Catalog {
     token: string,
     entry: CiQueuedEntry,
     start: CiQueuedStart,
+    agentCap?: number,
   ): Promise<CiAdmission> {
     return this.#changePool<CiAdmission>(login, now, done, (pool) => {
       const waiting = pool.queued.filter(
         (other) => other.claimed === undefined,
       );
+      const same =
+        entry.dedupe === undefined
+          ? undefined
+          : waiting.find((other) => other.dedupe === entry.dedupe);
+      if (
+        same === undefined &&
+        entry.agent !== undefined &&
+        agentCap !== undefined &&
+        agentHeld(pool, entry.agent) >= agentCap
+      )
+        return { pool, result: { kind: "agent_full" as const } };
       if (
         waiting.length === 0 &&
         heldPlaces(pool) < MAX_ACTIVE_CI_RUNS_PER_OWNER
@@ -4435,14 +4614,17 @@ export class Catalog {
         return {
           pool: {
             ...pool,
-            active: [...pool.active, { id: CI_SLOT_PREFIX + token, at: now }],
+            active: [
+              ...pool.active,
+              {
+                id: CI_SLOT_PREFIX + token,
+                at: now,
+                ...(entry.agent !== undefined ? { agent: entry.agent } : {}),
+              },
+            ],
           },
           result: { kind: "slot" as const },
         };
-      const same =
-        entry.dedupe === undefined
-          ? undefined
-          : waiting.find((other) => other.dedupe === entry.dedupe);
       if (same !== undefined)
         return { pool, result: { kind: "queued" as const, id: same.id } };
       if (pool.queued.length >= MAX_QUEUED_CI_RUNS_PER_USER)
@@ -4523,13 +4705,27 @@ export class Catalog {
   ): Promise<void> {
     await this.#changePool(login, now, [], (pool) => {
       const queued = pool.queued.some((other) => other.id === token);
+      // The agent whose start it was keeps the run counted as its own.
+      const agent = (
+        pool.active.find((entry) => entry.id === CI_SLOT_PREFIX + token) ??
+        pool.queued.find((other) => other.id === token)
+      )?.agent;
       const active = pool.active.filter(
         (entry) => entry.id !== CI_SLOT_PREFIX + token && entry.id !== run,
       );
       return {
         pool: {
           active:
-            run === undefined ? active : [...active, { id: run, at: now }],
+            run === undefined
+              ? active
+              : [
+                  ...active,
+                  {
+                    id: run,
+                    at: now,
+                    ...(agent !== undefined ? { agent } : {}),
+                  },
+                ],
           queued: pool.queued.filter((other) => other.id !== token),
         },
         writes: queued
@@ -7408,7 +7604,8 @@ const MAX_CI_POOL_ENTRIES = 4 * MAX_ACTIVE_CI_RUNS_PER_OWNER + 4;
 type CiAdmission =
   | { readonly kind: "slot" }
   | { readonly kind: "queued"; readonly id: string }
-  | { readonly kind: "full" };
+  | { readonly kind: "full" }
+  | { readonly kind: "agent_full" };
 
 interface PoolChange<T> {
   readonly pool: CiPool;
@@ -7460,6 +7657,14 @@ function livePool(pool: CiPool, now: number, done: Set<string>): CiPool {
 
 // The places a live pool holds: its runs in ore-ci, the slots of starts
 // under way, and the queued runs a drain is starting.
+// The runs of `agent`'s in a pool: in ore-ci, being started, or waiting.
+export function agentHeld(pool: CiPool, agent: string): number {
+  return (
+    pool.active.filter((entry) => entry.agent === agent).length +
+    pool.queued.filter((entry) => entry.agent === agent).length
+  );
+}
+
 export function heldPlaces(pool: CiPool): number {
   return (
     pool.active.length +

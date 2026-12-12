@@ -5048,6 +5048,40 @@ ol.audit time {
   font-variant-numeric: tabular-nums;
 }
 
+/* ---- agents: provenance and their page (src/ui/pages/Agent.ts) ---------- */
+
+.provenance {
+  font-weight: normal;
+}
+table.agent-quotas {
+  border-collapse: collapse;
+  margin-bottom: 0.75rem;
+  font-size: 0.875rem;
+}
+table.agent-quotas th,
+table.agent-quotas td {
+  padding: 0.375rem 0.75rem 0.375rem 0;
+  text-align: left;
+}
+table.agent-quotas input {
+  width: 6rem;
+}
+ol.agent-activity {
+  font-size: 0.875rem;
+}
+ol.agent-activity > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.125rem 1rem;
+}
+ol.agent-activity time {
+  white-space: nowrap;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
 /* ---- file uploads (src/ui/pages/Upload.ts) ------------------------------- */
 
 form.upload .dropzone,

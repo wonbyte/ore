@@ -37,6 +37,7 @@ import {
   type ApiContext,
   type ApiHandler,
 } from "./handlers";
+import { chargeQuota, knownProvenance } from "./agents";
 
 export type Kind = "branch" | "tag";
 
@@ -308,6 +309,10 @@ export async function applyAsPush(
       caller.pat.actions !== undefined,
   }).get(command.ref);
   if (reason !== undefined) throw new HttpError("forbidden", reason);
+  // An agent's write to a ref counts as a push (pushesPerHour), whichever
+  // route makes it; the merge queue landing a pull request later does not.
+  if (context.queued !== true && caller?.user.login === by)
+    await chargeQuota(context.catalog, caller, "pushesPerHour");
 
   // A push to a protected branch verifies after it applies and may revert;
   // a write in between would make that revert fail. Hold the same lock.
@@ -363,7 +368,14 @@ export async function applyAsPush(
         by,
       );
     await object.enqueuePushEvents(
-      pushEventsFor([command], repo, by, context.logger.requestId, credit),
+      pushEventsFor(
+        [command],
+        repo,
+        by,
+        context.logger.requestId,
+        credit,
+        await knownProvenance(context, by),
+      ),
     );
   } catch (error) {
     // The ref moved upstream; only ore's bookkeeping failed.

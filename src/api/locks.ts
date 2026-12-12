@@ -7,6 +7,7 @@ import { HttpError } from "../errors";
 import { roleAtLeast } from "../git/policy";
 import { json } from "../http";
 import { loadRepo, param, type ApiContext, type ApiHandler } from "./handlers";
+import { provenanceFor, withProvenance } from "./agents";
 import { emitIssue } from "./issues";
 import { emit } from "./pulls";
 
@@ -67,7 +68,15 @@ async function setLock(
       { touch: false },
     );
     if (changed)
-      await emitIssue(context.env, context.logger, repo, issue, action, by);
+      await emitIssue(
+        context.env,
+        context.logger,
+        repo,
+        issue,
+        action,
+        by,
+        withProvenance(provenanceFor(principal, context.request)),
+      );
     updated = issue;
   } else {
     const pull = await context.catalog.updatePull(
