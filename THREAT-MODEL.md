@@ -202,7 +202,7 @@ binding, LFS in R2, search in D1. One internet-facing deployment (`git.wonbyte.d
   - I19 HTML in Markdown becomes escaped Markdown; link and image URLs pass `allowedUrl`. Enforced:
     `src/ui/markdownhtml.ts` `htmlToMarkdown`.
   - I20 Stored bytes go out with `default-src 'none'; sandbox`, `nosniff`, a safe type, as
-    attachments. Enforced: `src/api/handlers.ts` `safeContentType`, `getContents`,
+    attachments. Enforced: `src/api/handlers.ts` `safeContentType`, `getContents` (and `getAgentsMd`, through it),
     `.semguard/rules/sandboxed-user-content.dl`.
   - I21 A site host serves only site files and reads no cookies or credentials. Enforced:
     `src/index.ts` `fetch`, `src/sites/host.ts` `siteOwner`, `src/sites/serve.ts` `serveSite`.

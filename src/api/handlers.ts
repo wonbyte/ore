@@ -2737,6 +2737,15 @@ export const getContents: ApiHandler = async (context) => {
   });
 };
 
+// A repository's AGENTS.md, the instructions it leaves for coding agents
+// (docs/how-it-works.md, "AGENTS.md"): the file at the root of the
+// default branch (or `ref`), served as the contents route serves it, to
+// whoever may read it there.
+export const AGENTS_MD = "AGENTS.md";
+
+export const getAgentsMd: ApiHandler = (context) =>
+  getContents({ ...context, params: { ...context.params, path: AGENTS_MD } });
+
 // Image types by file extension, for a blob read by its id (which has no
 // name of its own): what an image diff shows.
 const IMAGE_TYPES: Record<string, string> = {
