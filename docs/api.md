@@ -182,7 +182,17 @@ Signing in, signing out and linking a GitHub account stay browser flows.
 | `GET /api/user/github`                                                                               | PAT                    | `{ available, account: { id, login, linkedAt } \|null }`: the caller's linked GitHub account                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `DELETE /api/user/github`                                                                            | PAT (admin)            | unlink it; ends sessions it started                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `GET /api/user`                                                                                      | PAT                    | the caller and the token in use                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `POST /mcp`                                                                                          | PAT                    | ore's MCP server: Streamable HTTP, stateless; tools that call this API with the same token (see [MCP](#mcp))                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `POST /mcp`                                                                                          | PAT or OAuth           | ore's MCP server: Streamable HTTP, stateless; tools that call this API with the same token (see [MCP](#mcp)); takes an OAuth access token too, which nothing else takes                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `GET /.well-known/oauth-protected-resource`, `GET /.well-known/oauth-protected-resource/mcp`         | none                   | protected resource metadata for `/mcp` (RFC 9728): `{ resource: "<origin>/mcp", authorization_servers: ["<origin>"], scopes_supported, bearer_methods_supported }`; CORS `*`                                                                                                                                                                                                                                                                                                                                                                                               |
+| `GET /.well-known/oauth-authorization-server`                                                        | none                   | authorization server metadata (RFC 8414): endpoints, `code_challenge_methods_supported: ["S256"]`, `token_endpoint_auth_methods_supported: ["none"]`, `client_id_metadata_document_supported: true`; CORS `*`. No OpenID Connect discovery                                                                                                                                                                                                                                                                                                                                 |
+| `POST /oauth/register`                                                                               | none                   | Dynamic Client Registration (RFC 7591): `{ redirect_uris, client_name?, token_endpoint_auth_method?: "none", grant_types?, response_types? }`; 201 `{ client_id, ... }`. Public clients only; rate limited as sign-in; unapproved registrations expire in 7 days. Errors `invalid_redirect_uri`, `invalid_client_metadata`                                                                                                                                                                                                                                                 |
+| `GET /oauth/authorize`                                                                               | session                | the consent page for `response_type=code`, `client_id`, `redirect_uri`, `code_challenge` + `code_challenge_method=S256`, `state?`, `scope?`, `resource?`; signed out: 303 to `/login?next=` and back                                                                                                                                                                                                                                                                                                                                                                       |
+| `POST /oauth/authorize`                                                                              | session + CSRF         | form: the request's fields, `csrf`, `access` (`read` \|`write`), `repositories?`, `actions?` (repeated), `decision` (`approve` \|`deny`); 303 to the client's redirect URI with `code`, `state`, `iss` (or `error=access_denied`)                                                                                                                                                                                                                                                                                                                                          |
+| `POST /oauth/token`                                                                                  | none (public client)   | form `grant_type=authorization_code` (`code`, `redirect_uri`, `client_id`, `code_verifier`, `resource?`) or `grant_type=refresh_token` (`refresh_token`, `client_id`, `resource?`): `{ access_token, token_type: "Bearer", expires_in, refresh_token, scope }`; OAuth errors (`invalid_grant`, `invalid_request`, `invalid_target`, `unsupported_grant_type`, `invalid_client`)                                                                                                                                                                                            |
+| `POST /oauth/revoke`                                                                                 | none (public client)   | form `token`, `client_id?` (RFC 7009): an access or refresh token revokes its whole grant; always 200                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `GET /api/user/oauth-grants`                                                                         | PAT                    | `{ grants }`: the apps the caller connected over OAuth: `{ id, clientId, clientName, redirectHost, verifiedHost, scope, repositories, actions, createdAt, refreshedAt, expiresAt }`                                                                                                                                                                                                                                                                                                                                                                                        |
+| `DELETE /api/user/oauth-grants/:id`                                                                  | PAT                    | disconnect one: its tokens stop working at once; 204                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `POST /settings/apps/:id/revoke`                                                                     | session + CSRF         | form `csrf`: the same from settings; 303 to `/settings`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `GET /api/user/starred?before=`                                                                      | PAT                    | the caller's starred repositories they can still read, newest first, 20 a page; `next` is an opaque cursor to send as `before`, and there is no cap on how many                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `GET /api/user/notifications`                                                                        | PAT                    | `{ unread, notifications }`: the latest activity on each issue and pull request the caller watches or takes part in, newest first (up to 50), from repositories they can read now                                                                                                                                                                                                                                                                                                                                                                                          |
 | `PUT /api/user/notifications`                                                                        | PAT(write)             | `{ ids? }`: mark those threads read, or all; 204                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -465,10 +475,70 @@ with their own type, and everything else (SVG included) as
 stateless (no `Mcp-Session-Id`; GET and DELETE answer 405; one JSON-RPC
 message per request, batches answer 400). It serves the 2025 revisions
 (`initialize`, `tools/list`, `tools/call`) and 2026-07-28. It takes a
-personal access token as a Bearer token, fine-grained ones included;
-without one the answer is 401 with `WWW-Authenticate: Bearer
-realm="ore"`. OAuth for MCP is not supported yet. A request with an
-`Origin` other than ore's answers 403.
+Bearer token: a personal access token, fine-grained ones included, or an
+OAuth access token from the flow below. Without one the answer is 401
+with `WWW-Authenticate: Bearer realm="ore",
+resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp"`,
+and a token that was sent but refused adds `error="invalid_token"`. A
+request with an `Origin` other than ore's answers 403.
+
+### OAuth
+
+ore follows the MCP authorization spec, so a client that signs in with
+OAuth needs no pasted token. ore is its own authorization server: the
+issuer is the origin the client reached, and the resource is that
+origin's `/mcp`.
+
+1. The client reads the resource metadata the 401 points at, then
+   `/.well-known/oauth-authorization-server`.
+2. It identifies itself with a Client ID Metadata Document (its
+   `client_id` is an https URL whose JSON names it and its
+   `redirect_uris`; ore fetches it without following redirects, from
+   public hosts only, at most 16 KiB in 5 seconds, and keeps it 5
+   minutes) or registers at `/oauth/register`. Both are public clients:
+   no secret, PKCE instead.
+3. It sends the browser to `/oauth/authorize`. ore asks the user to sign
+   in if needed, then shows a consent page with the client's name, marked
+   unverified, and the host approving sends them to. The user chooses
+   read or write access, and optionally repositories and actions, as for
+   a fine-grained token. Approving returns a code, single use, for 60
+   seconds.
+4. The client redeems the code at `/oauth/token` with its PKCE verifier
+   (S256 only; `plain` and a missing challenge are refused). The
+   `redirect_uri` must match exactly, and `resource`, when sent, must be
+   `<origin>/mcp` (left out, the token is bound to it all the same).
+
+The access token (`oreat_...`) lasts an hour and is good for `/mcp`
+only: the API, git and sign-in refuse it, and the tools reach the API
+with it in process only. It is a fine-grained token with the access the
+user chose, capped by the token behind the session that approved it
+(that session's own token, or the one behind its passkey or GitHub
+link): never admin, never more than that token's scope, never past its
+expiry, and it stops when that token is revoked. The refresh token
+(`orert_...`) lasts 30 days from its last use and is single use: each
+refresh returns a new pair, and presenting a refresh token already
+replaced revokes the grant and every token of it. A code redeemed twice
+does the same. Users see and disconnect their apps under Connected apps
+in settings (or `DELETE /api/user/oauth-grants/:id`); revoking all of a
+user's tokens, or suspending them, ends their apps too.
+
+To connect from claude.ai: Settings, Connectors, Add custom connector,
+with the URL `https://<your ore>/mcp` and no client ID or secret; Claude
+registers itself, sends you to ore to sign in and approve, and comes
+back. From Claude Code:
+
+```sh
+claude mcp add --transport http ore https://git.wonbyte.dev/mcp
+```
+
+then `/mcp` in Claude Code, choose ore, and Authenticate: a browser
+opens ore's consent page. A personal access token still works in place
+of OAuth:
+
+```sh
+claude mcp add --transport http ore https://git.wonbyte.dev/mcp \
+  --header "Authorization: Bearer <your ore token>"
+```
 
 Each tool calls the API route it names below, in process, with the same
 token, so the route's auth, the token's repository list and actions, and
@@ -511,13 +581,6 @@ is `/api/repos/:owner/:name`. The action in brackets is what a
 fine-grained token with actions needs, as for the route. Reads are
 annotated `readOnlyHint`; writes are not, and `queue_pull_request`,
 which can merge at once, is annotated `destructiveHint`.
-
-From Claude Code:
-
-```sh
-claude mcp add --transport http ore https://git.wonbyte.dev/mcp \
-  --header "Authorization: Bearer <your ore token>"
-```
 
 ## Errors
 

@@ -31,8 +31,11 @@ binding, LFS in R2, search in D1. One internet-facing deployment (`git.wonbyte.d
 - P5 CI job code: the commands of `.ore/ci.json` at a commit, chosen by whoever can push the ref (or
   a fork PR's author, in a run a writer starts). Controls: its container and step output. Trusted
   for: a read-only clone; secrets only on admin-only refs or after an environment approval.
-- P6 External parties: GitHub (OAuth, import API), import and mirror remotes, webhook receivers.
-  Controls: their responses. Trusted for: nothing.
+- P6 External parties: GitHub (OAuth, import API), import and mirror remotes, webhook receivers,
+  and OAuth clients of ore's MCP server (any app that registers or hosts a client metadata
+  document, and the hosts those documents are fetched from). Controls: their responses, a client's
+  name and redirect URIs. Trusted for: nothing; an OAuth client acts only within a grant a user
+  approved.
 - P7 Site administrator (`siteAdmin`, admin-scoped token): `/api/admin/*`, invitations, suspend and
   restore. Trusted for: every account and repository.
 - P8 Operator (`ADMIN_TOKEN`, Cloudflare account, `wonbyte/ore` CI secrets) and internal services:
@@ -42,7 +45,8 @@ binding, LFS in R2, search in D1. One internet-facing deployment (`git.wonbyte.d
 ## Assets
 
 - A1 Private repository contents: code, LFS, issues, pulls, CI logs and outputs, search and code index.
-- A2 Credentials: PATs, sessions, passkeys, TOTP and recovery codes, SSH/deploy keys, invitations.
+- A2 Credentials: PATs, sessions, passkeys, TOTP and recovery codes, SSH/deploy keys, invitations,
+  OAuth codes, access and refresh tokens.
 - A3 CI secrets (sealed with `CI_SECRETS_KEY`), including `wonbyte/ore`'s deploy secrets (Cloudflare API
   token, `STRATADB_TOKEN`, `ADMIN_TOKEN`, `PAT_PEPPER`, `CI_SECRETS_KEY`, the optional R2 keys).
 - A4 Protected refs (`main` of `wonbyte/ore` deploys production) and catalog integrity in stratadb.
@@ -63,7 +67,7 @@ binding, LFS in R2, search in D1. One internet-facing deployment (`git.wonbyte.d
 - W5 Script runs on ore's origin from user content (Markdown, blobs, gists, logs). Where: S5, S6.
 
 - W6 Outbound requests steered to internal hosts or ore itself, or shell injection in the mirror
-  command. Where: S6.
+  command. Where: S6, S10.
 - W7 Code reaches the production deploy without passing `main`'s rules. Where: S9.
 - W8 A user string changes a catalog key (hash tag) to reach another record. Where: S2.
 
@@ -303,14 +307,17 @@ binding, LFS in R2, search in D1. One internet-facing deployment (`git.wonbyte.d
 
 ### S10 MCP server
 
-- paths: `src/mcp/**`, `src/index.ts` (`mcpApi`)
+- paths: `src/mcp/**`, `src/index.ts` (`mcpApi`), `src/api/oauthserver.ts`, `src/auth/oauth.ts`,
+  `src/auth/oauthclients.ts`
 - reached by: P1, P2, P3, P7
 - input: `/mcp` requests: `Authorization`, `Origin`, one JSON-RPC message (tool names and arguments:
-  owners, names, paths, refs, bodies, review findings)
+  owners, names, paths, refs, bodies, review findings); OAuth requests: registrations, authorization
+  parameters (client id, redirect URI, PKCE, resource, state), the consent form, token and
+  revocation forms; client metadata documents
 - invariants:
-  - I35 `/mcp` takes only a Bearer PAT, checked by `authenticate` before any MCP is read; anything
-    else is a 401 with a Bearer challenge, and the request counts against the token tier like any
-    other (I1). Enforced: `src/mcp/endpoint.ts` `requireToken`, `test/mcp.test.ts`.
+  - I35 `/mcp` takes only a Bearer PAT or OAuth access token, checked by `authenticate` before any
+    MCP is read; anything else is a 401 with a Bearer challenge naming the resource metadata, and the
+    request counts against the token tier like any other (I1). Enforced: `src/mcp/endpoint.ts` `requireToken`, `test/mcp.test.ts`.
   - I36 A tool reads and writes only through an in-process API request carrying the MCP request's
     own `Authorization` and no principal, so `callerOf`, `tokenRouteProblem`, `loadRepo` and
     `effectiveRole` decide it as for that route: a tool reaches nothing its token could not reach
@@ -319,7 +326,35 @@ binding, LFS in R2, search in D1. One internet-facing deployment (`git.wonbyte.d
   - I37 A path segment built from a tool's arguments is never empty, `.` or `..`, and the built path
     is the path dispatched, so arguments cannot reach another route. Enforced: `src/mcp/api.ts`
     `segment`, `Api.fetch`.
-- sinks: the JSON API's handlers (S2) as the token's user.
+  - I46 An OAuth access token is good only at `/mcp`: `authenticate` takes one only on a request the
+    MCP endpoint marked (the `/mcp` request and its tools' in-process API requests, a `WeakSet` no
+    client can join), as a Bearer token, for a grant whose resource is this origin's `/mcp`; it
+    always counts as restricted. Enforced: `src/auth/principal.ts` `authenticate`,
+    `src/auth/oauth.ts` `markForMcp`, `oauthPrincipal`, `src/auth/pat.ts` `isRestricted`,
+    `test/mcp-oauth.test.ts`.
+  - I47 Consent phishing by an unverified client: the consent page says the app is unverified,
+    shows where approving sends the user (and a metadata document's host), is never framed, posts
+    only from ore's origin with the session's CSRF token, and every connection asks again. A grant
+    is capped by the token behind the approving session (scope, never admin, expiry, lineage) and
+    ends with it; users see and disconnect grants in settings. Enforced: `src/api/oauthserver.ts`
+    `consentPage`, `authorizeForm`, `parentToken`, `src/auth/oauth.ts` `grantProblem`.
+  - I48 No open redirect: `/oauth/authorize` redirects only to a redirect URI the client registered
+    or its metadata document lists, matched exactly; until both check out, a refusal is a page on
+    ore. A redirect URI is https, loopback http or an app scheme, never script, file or data, and
+    has no fragment. Enforced: `src/api/oauthserver.ts` `checkAuthorization`,
+    `src/auth/oauthclients.ts` `redirectUriProblem`.
+  - I49 Client metadata document fetches cannot reach internal hosts: https only, a public DNS name
+    (no IP literal, local or internal suffix, nor ore's own host), the default port, no redirects
+    followed, 5 s and 16 KiB at most, cached 5 minutes; registration (RFC 7591) is rate limited in
+    the sign-in tier and unapproved registrations expire. Enforced: `src/auth/oauthclients.ts`
+    `clientIdUrlProblem`, `findClient`, `src/ratelimit.ts` `rateTier`.
+  - I50 Codes and refresh tokens are single use and bound: a code needs its client, exact redirect
+    URI and PKCE S256 verifier and lives 60 s; a second redemption revokes the grant. A refresh token
+    is bound to its client and resource, and a replaced one presented again revokes the grant and
+    every token of it (refresh-token theft). Only HMACs of codes and tokens are stored. Enforced:
+    `src/api/oauthserver.ts` `redeemCode`, `useRefreshToken`, `src/catalog/catalog.ts`
+    `redeemOAuthCode`, `replaceOAuthGrant`.
+- sinks: the JSON API's handlers (S2) as the token's user; `fetch` of client metadata documents.
 
 ## Global invariants
 
@@ -329,4 +364,6 @@ binding, LFS in R2, search in D1. One internet-facing deployment (`git.wonbyte.d
   `src/auth/compare.ts` `safeEqual`, `.semguard/rules/constant-time-secret-compare.dl`.
 - G3 Session cookies are `__Host-`, HttpOnly, SameSite=Lax; only HMACs of session and token secrets
   are stored. Enforced: `src/auth/session.ts` `sessionCookie`, `src/auth/pat.ts` `hashPatSecret`.
-- G4 No CORS headers are sent. Enforced: absence in `src/`.
+- G4 No CORS headers are sent, but `access-control-allow-origin: *` on the public OAuth metadata
+  (`/.well-known/oauth-*`), which carries no credential. Enforced: `src/api/oauthserver.ts`
+  `PUBLIC_JSON`, otherwise absence in `src/`.

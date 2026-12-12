@@ -8,6 +8,10 @@
 //   {ore:user:<login>}:pats                       string[] of the user's token ids
 //   {ore:user:<login>}:github                     GithubLink: the GitHub account the user signs in with
 //   {ore:pat:<id>}                                PatRecord (looked up straight from a token)
+//   {ore:oauth-client:<id>}                       OAuthClientRecord: a client registered with RFC 7591 (src/auth/oauth.ts)
+//   {ore:oauth-code:<hmac hex>}                   OAuthCodeRecord: an authorization code, by the HMAC of the code
+//   {ore:oauth-grant:<id>}                        OAuthGrantRecord: an app a user connected, its refresh and access tokens' HMACs
+//   {ore:user:<login>}:oauth-grants               string[] of the user's grant ids
 //   {ore:github:<id>}                             login of the user a GitHub account id is linked to
 //   {ore:user:<login>}:ssh-keys                   SshKeyRecord[]: the user's SSH public keys
 //   {ore:user:<login>}:work                       WorkEntry[]: issues and pull requests the user takes part in
@@ -88,7 +92,7 @@ import type { Reactions } from "../reactions";
 import type { DiscussionCategory } from "./limits";
 import type { Sealed } from "../ci/sealed";
 import type { BranchRules, Role } from "../git/policy";
-import type { PatRecord } from "../auth/pat";
+import type { PatAction, PatRecord, PatRepository } from "../auth/pat";
 import type { StoredKey } from "../auth/webauthn";
 import type { AgentQuotas, Provenance } from "./agents";
 
@@ -665,6 +669,10 @@ export interface AutoMerge {
   readonly patId?: string;
   readonly expiresAt?: string;
   readonly sessionId?: string;
+  // Asked for over ore's MCP server with an OAuth access token: the app's
+  // grant (OAuthGrantRecord), so revoking the app, or the end of the
+  // token behind it, ends auto-merge too.
+  readonly grantId?: string;
   readonly deleteHeadBranch?: true;
   // On a branch with a merge queue (src/api/queue.ts): when it joined the
   // line, once nothing blocked it, and, first in line, the merge commit
@@ -1492,6 +1500,83 @@ export {
 // The most issues one pull request's merge closes.
 export const MAX_CLOSED_BY_PULL = 20;
 
+// OAuth for the MCP server (src/auth/oauth.ts, src/api/oauthserver.ts).
+//
+// A client registered with Dynamic Client Registration (RFC 7591). A
+// client whose id is a URL (a Client ID Metadata Document) has no
+// record: its document is fetched instead. Written with a TTL until a
+// user first approves it, so registrations nobody uses go away.
+export interface OAuthClientRecord {
+  readonly id: string;
+  // What the client calls itself: unverified, shown as such.
+  readonly name: string;
+  readonly redirectUris: readonly string[];
+  readonly createdAt: string;
+  // When a user first approved it; from then on it is kept.
+  readonly approvedAt?: string;
+}
+
+// The access a user chose on the consent page, as a fine-grained token
+// carries it (src/auth/pat.ts): never admin.
+export interface OAuthAccess {
+  readonly scope: "read" | "write";
+  readonly repositories?: readonly PatRepository[];
+  readonly actions?: readonly PatAction[];
+}
+
+// An authorization code, keyed by its HMAC: single use, for a minute.
+// Redeeming it records the grant it made (redeemedBy), so a second
+// redemption is seen and revokes that grant (RFC 6749 section 4.1.2).
+export interface OAuthCodeRecord extends OAuthAccess {
+  readonly login: string;
+  readonly clientId: string;
+  readonly clientName: string;
+  readonly redirectUri: string;
+  readonly resource: string;
+  // PKCE: base64url(SHA-256(verifier)); only S256 is taken.
+  readonly challenge: string;
+  // The token the approving session acted through, and its lineage
+  // (OAuthGrantRecord.parentPatId).
+  readonly parentPatId: string;
+  readonly lineageAt: string;
+  readonly createdAt: string;
+  readonly expiresAt: string;
+  readonly redeemedBy?: string;
+}
+
+// One issued token's HMAC and when it stops working.
+export interface OAuthTokenHash {
+  readonly hash: string;
+  readonly expiresAt: string;
+}
+
+// An app a user connected: what they approved, for which client and
+// resource, and the HMACs of its current refresh token, the refresh
+// tokens it replaced (a second use of one revokes the grant) and its
+// live access tokens. Revoking deletes the record, which ends every
+// token at once.
+export interface OAuthGrantRecord extends OAuthAccess {
+  readonly id: string;
+  readonly login: string;
+  readonly clientId: string;
+  readonly clientName: string;
+  readonly redirectUri: string;
+  // The MCP endpoint the tokens are for (RFC 8707): "<origin>/mcp".
+  readonly resource: string;
+  // The token the approving session acted through (the session's own
+  // token, or the one behind its passkey or GitHub link): the grant
+  // works only while that token lives, and never past its expiry.
+  readonly parentPatId: string;
+  // The parent's lineage: a revoke-all ends the grant with the parent.
+  readonly lineageAt: string;
+  readonly createdAt: string;
+  // When its refresh token was last used.
+  readonly refreshedAt?: string;
+  readonly refresh: OAuthTokenHash;
+  readonly usedRefresh: readonly string[];
+  readonly access: readonly OAuthTokenHash[];
+}
+
 // A browser session (src/auth/session.ts): the HMAC of its secret, whose
 // it is and how it was started: with a token (patId) or by signing in
 // with GitHub (githubId, the linked account's numeric id). Exactly one of
@@ -1699,6 +1784,8 @@ export const RESERVED_OWNER_NAMES: ReadonlySet<string> = new Set([
   // ore's MCP server (src/mcp/endpoint.ts).
   "mcp",
   "new",
+  // ore's OAuth server for MCP clients (src/api/oauthserver.ts).
+  "oauth",
   "robots.txt",
   "search",
   "settings",
@@ -2007,6 +2094,8 @@ export const MAX_REPO_TEAMS = 25;
 export const MAX_TEAM_NAME = 80;
 export const MAX_TEAM_DESCRIPTION = 280;
 export const MAX_PATS_PER_USER = 100;
+// The apps one user may have connected over OAuth at once.
+export const MAX_OAUTH_GRANTS_PER_USER = 50;
 export const MAX_PUSH_RECORDS = 50;
 // The push history is also trimmed by size, because ref names can be long.
 export const MAX_PUSH_HISTORY_BYTES = 60_000;
@@ -2359,6 +2448,13 @@ export const keys = {
   userPasskeys: (login: string) => `{ore:user:${login}}:passkeys`,
   passkey: (digest: string) => `{ore:passkey:${digest}}`,
   session: (id: string) => `{ore:session:${id}}`,
+  // OAuth for the MCP server (src/auth/oauth.ts): registered clients,
+  // authorization codes by the HMAC of the code, and each connected app
+  // (a grant) with its user's index of them.
+  oauthClient: (id: string) => `{ore:oauth-client:${id}}`,
+  oauthCode: (digest: string) => `{ore:oauth-code:${digest}}`,
+  oauthGrant: (id: string) => `{ore:oauth-grant:${id}}`,
+  userOAuthGrants: (login: string) => `{ore:user:${login}}:oauth-grants`,
   userSessions: (login: string) => `{ore:user:${login}}:sessions`,
   // A user's Idempotency-Keys (IdempotencyEntry[]) and each one's record
   // by its digest, in the user's slot so a claim commits both.

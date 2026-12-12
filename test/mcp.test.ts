@@ -200,11 +200,19 @@ describe("the MCP endpoint", () => {
       clientInfo: { name: "test", version: "1" },
     });
     expect(answer.status).toBe(401);
-    expect(answer.headers.get("www-authenticate")).toBe('Bearer realm="ore"');
+    // The challenge points an OAuth client at the resource metadata
+    // (test/mcp-oauth.test.ts).
+    const metadata =
+      'resource_metadata="http://ore.test/.well-known/oauth-protected-resource/mcp"';
+    expect(answer.headers.get("www-authenticate")).toBe(
+      `Bearer realm="ore", ${metadata}`,
+    );
     // Nor with a token that is not one, nor as git's Basic.
     const bad = await rpc("ore_not_a_token", "tools/list");
     expect(bad.status).toBe(401);
-    expect(bad.headers.get("www-authenticate")).toBe('Bearer realm="ore"');
+    expect(bad.headers.get("www-authenticate")).toBe(
+      `Bearer realm="ore", ${metadata}, error="invalid_token"`,
+    );
     const user = await createUser();
     const asBasic = await call("POST", "/mcp", {
       headers: { authorization: basic(user.token) },

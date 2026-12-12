@@ -90,8 +90,10 @@ export const DETECTORS: readonly SecretDetector[] = [
   {
     kind: "ore_token",
     label: "ore token",
-    // mintPat in src/auth/pat.ts: "ore_", 16 then 40 of its alphabet.
-    pattern: /\bore_[a-hjkmnp-z2-9]{16}_[a-hjkmnp-z2-9]{40}\b/g,
+    // mintPat in src/auth/pat.ts: "ore_", 16 then 40 of its alphabet;
+    // and the OAuth access and refresh tokens of src/auth/oauth.ts,
+    // "oreat_" and "orert_" in the same shape.
+    pattern: /\bore(?:at|rt)?_[a-hjkmnp-z2-9]{16}_[a-hjkmnp-z2-9]{40}\b/g,
   },
 ];
 

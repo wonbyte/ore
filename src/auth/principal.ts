@@ -24,6 +24,12 @@ import { unauthorized } from "../errors";
 import type { Role } from "../git/policy";
 import { minRole, roleAtLeast } from "../git/policy";
 import { credentialFrom } from "./credentials";
+import {
+  isForMcp,
+  mcpResource,
+  oauthPrincipal,
+  parseAccessToken,
+} from "./oauth";
 import { cookieName, findSession, readCookie } from "./session";
 import {
   isExpired,
@@ -56,6 +62,22 @@ export async function authenticate(
     if (request.headers.has("authorization"))
       throw unauthorized("unsupported authorization scheme");
     return sessionPrincipal(request, catalog, pepper, now);
+  }
+  // An OAuth access token (src/auth/oauth.ts) is good for ore's MCP
+  // server only: on a request the MCP endpoint marked, as a Bearer token.
+  const access = parseAccessToken(credential.token);
+  if (access !== null) {
+    if (credential.scheme !== "bearer" || !isForMcp(request))
+      throw unauthorized(
+        "an OAuth access token is good only for ore's MCP server at /mcp",
+      );
+    return oauthPrincipal(
+      catalog,
+      pepper,
+      access,
+      mcpResource(new URL(request.url)),
+      now,
+    );
   }
   const parsed = parsePat(credential.token);
   if (parsed === null) throw unauthorized("malformed token");

@@ -60,6 +60,7 @@ import {
   Explored,
   Featured,
   SiteSearch,
+  OAuthGrants,
   Tokens,
   SavedReplies,
   SshKeys,
@@ -104,6 +105,23 @@ export class LinkedGithub extends Query.Service<LinkedGithub>()(
     Effect.gen(function* () {
       const ore = yield* Ore;
       return () => ore.get("/user/github", GithubLink);
+    }),
+  ).pipe(Layer.provide(Ore.layer));
+}
+
+// The apps the signed-in user connected over OAuth.
+export class ListOAuthGrants extends Query.Service<ListOAuthGrants>()(
+  "ore/ListOAuthGrants",
+  {
+    success: OAuthGrants,
+    error: ApiError,
+    staleTime: "0 millis",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const ore = yield* Ore;
+      return () => ore.get("/user/oauth-grants", OAuthGrants);
     }),
   ).pipe(Layer.provide(Ore.layer));
 }

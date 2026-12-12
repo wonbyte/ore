@@ -53,6 +53,7 @@ import * as hooks from "./hooks";
 import * as releases from "./releases";
 import * as forms from "./forms";
 import * as oauth from "./oauth";
+import * as oauthServer from "./oauthserver";
 import * as replies from "./replies";
 import * as sshkeys from "./sshkeys";
 import * as session from "./session";
@@ -96,6 +97,27 @@ function routeTable(): Router<h.ApiHandler> {
       .add("GET", "/login/oauth/callback", oauth.githubCallback)
       .add("POST", "/login/passkey", passkeys.passkeyLogin)
       .add("POST", "/login/verify", passkeys.verifyLogin)
+      // OAuth for the MCP server (src/api/oauthserver.ts).
+      .add(
+        "GET",
+        "/.well-known/oauth-protected-resource",
+        oauthServer.protectedResource,
+      )
+      .add(
+        "GET",
+        "/.well-known/oauth-protected-resource/mcp",
+        oauthServer.protectedResource,
+      )
+      .add(
+        "GET",
+        "/.well-known/oauth-authorization-server",
+        oauthServer.authorizationServer,
+      )
+      .add("POST", "/oauth/register", oauthServer.register)
+      .add("GET", "/oauth/authorize", oauthServer.authorizePage)
+      .add("POST", "/oauth/authorize", oauthServer.authorizeForm)
+      .add("POST", "/oauth/token", oauthServer.token)
+      .add("POST", "/oauth/revoke", oauthServer.revoke)
       .add("POST", "/join", invites.joinForm)
       .add("POST", "/join/github", invites.joinWithGithub)
       .add("POST", "/api/join/check", invites.checkInvite)
@@ -145,6 +167,8 @@ function routeTable(): Router<h.ApiHandler> {
       .add("GET", "/api/user/tokens", h.listTokens)
       .add("POST", "/api/user/tokens", h.createToken)
       .add("DELETE", "/api/user/tokens/:id", h.deleteToken)
+      .add("GET", "/api/user/oauth-grants", oauthServer.listGrants)
+      .add("DELETE", "/api/user/oauth-grants/:id", oauthServer.revokeGrant)
       .add("GET", "/api/user/gists", gists.listMyGists)
       .add("GET", "/api/users/:login/gists", gists.listUserGists)
       .add(
@@ -939,6 +963,7 @@ function formTable(): Router<h.ApiHandler> {
     .add("POST", "/settings/tokens", forms.createToken)
     .add("POST", "/settings/notifications/read", forms.markNotificationsRead)
     .add("POST", "/settings/tokens/:token/revoke", forms.revokeToken)
+    .add("POST", "/settings/apps/:grant/revoke", forms.revokeApp)
     .add("POST", "/settings/invitations", forms.createInvite)
     .add("POST", "/settings/admin/users/:login/site-admin", forms.setSiteAdmin)
     .add("POST", "/settings/agents/:login/quotas", forms.setAgentQuotas)

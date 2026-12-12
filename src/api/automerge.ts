@@ -17,6 +17,7 @@
 // (src/api/queue.ts) instead of a merge: the pull request lands once its
 // test on top of the branch passes.
 
+import { grantLives, OAUTH_PAT_PREFIX } from "../auth/oauth";
 import { sessionStanding, tokenLives, type Principal } from "../auth/principal";
 import { lineageOf } from "../auth/pat";
 import type { Catalog } from "../catalog/catalog";
@@ -122,7 +123,11 @@ export const enableAutoMerge: ApiHandler = async (context) => {
                   ? {}
                   : { expiresAt: principal.pat.expiresAt }),
               }
-            : { patId: principal.pat.id }),
+            : principal.pat.id.startsWith(OAUTH_PAT_PREFIX)
+              ? // An app's OAuth access token: its grant, which lives
+                // longer than the hour-long token (src/auth/oauth.ts).
+                { grantId: principal.pat.id.slice(OAUTH_PAT_PREFIX.length) }
+              : { patId: principal.pat.id }),
         }),
     ...(deleteHead === true ? { deleteHeadBranch: true as const } : {}),
   };
@@ -330,6 +335,12 @@ export async function requesterContext(
       Date.parse(autoMerge.expiresAt) <= Date.now())
   )
     return refusal("the token that asked for it was deleted or expired", 403);
+  // An app connected over OAuth: while its grant acts.
+  if (
+    autoMerge.grantId !== undefined &&
+    !(await grantLives(catalog, autoMerge.grantId, user.login, new Date()))
+  )
+    return refusal("the app that asked for it was disconnected", 403);
   // A passkey or GitHub session: while it still lets its user in, with
   // write scope (the token behind it lives).
   if (autoMerge.sessionId !== undefined) {

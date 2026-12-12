@@ -7,6 +7,7 @@
 // included), and every refusal is the API's own. A tool can therefore
 // reach nothing its token could not reach over the API.
 
+import { markForMcp } from "../auth/oauth";
 import { HttpError } from "../errors";
 
 // One in-process API request: the Worker's router and handlers, with any
@@ -74,12 +75,16 @@ export class Api {
       authorization: this.#authorization,
     };
     if (body !== undefined) headers["content-type"] = "application/json";
+    // Marked as the MCP server's own (markForMcp), so an OAuth access
+    // token, good for /mcp only, is taken here too.
     return this.#dispatch(
-      new Request(url, {
-        method,
-        headers,
-        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-      }),
+      markForMcp(
+        new Request(url, {
+          method,
+          headers,
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        }),
+      ),
     );
   }
 

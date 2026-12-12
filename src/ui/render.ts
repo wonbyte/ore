@@ -55,6 +55,11 @@ export function isPagePath(method: string, pathname: string): boolean {
     pathname.startsWith("/ui/") ||
     // Signing in with GitHub: redirects, not pages.
     pathname.startsWith("/login/oauth/") ||
+    // OAuth for the MCP server (src/api/oauthserver.ts): metadata, and a
+    // consent page of its own outside the app.
+    pathname.startsWith("/.well-known/") ||
+    pathname === "/oauth" ||
+    pathname.startsWith("/oauth/") ||
     // A new token's one showing (src/api/forms.ts), outside the app.
     pathname === "/settings/new-token" ||
     pathname === "/settings/recovery-codes" ||

@@ -130,7 +130,7 @@ const SECTIONS: readonly (readonly [string, readonly Entry[]])[] = [
       {
         title: "MCP server",
         target: { doc: "docs/api.md" },
-        note: 'section "MCP": `{PUBLIC_URL}/mcp` is a remote MCP server (Streamable HTTP) taking the same Bearer token; its tools call the JSON API, so a token reaches nothing through MCP it could not reach directly',
+        note: 'section "MCP": `{PUBLIC_URL}/mcp` is a remote MCP server (Streamable HTTP) taking the same Bearer token, or OAuth (discovery from its 401, client metadata documents or registration, PKCE) for clients that sign the user in; its tools call the JSON API, so a token reaches nothing through MCP it could not reach directly',
       },
     ],
   ],
