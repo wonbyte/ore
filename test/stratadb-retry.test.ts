@@ -106,9 +106,17 @@ describe("stratadb retries", () => {
     expect(puts[3]!.key).toBe(puts[2]!.key);
     expect(puts[5]!.key).toBe(puts[4]!.key);
     expect(new Set([puts[0]!.key, puts[2]!.key, puts[4]!.key]).size).toBe(3);
-    expect(await catalog.listDirectory(undefined, 1000)).toMatchObject({
-      logins: expect.arrayContaining([login]),
-    });
+    // The directory is shared by every test file, so page through it: one
+    // page of 1000 may not reach this login once the suite has made more.
+    let found = false;
+    let after: string | undefined;
+    for (;;) {
+      const page = await catalog.listDirectory(after, 1000);
+      if (page.logins.includes(login)) found = true;
+      if (found || page.next === null) break;
+      after = page.next;
+    }
+    expect(found).toBe(true);
   });
 
   it("replays a commit whose answer was lost, and retries one never applied", async () => {
