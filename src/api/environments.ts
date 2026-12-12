@@ -30,7 +30,7 @@ import { standingProblem } from "../auth/principal";
 import { seal } from "../ci/sealed";
 import { environmentContext } from "../ci/secrets";
 import { startRun, type RunOutcome } from "../ci/trigger";
-import { HttpError } from "../errors";
+import { errorFields, HttpError } from "../errors";
 import { json, noContent, readJson } from "../http";
 import { roleAtLeast } from "../git/policy";
 import { recordRepoAudit } from "./audit";
@@ -398,7 +398,13 @@ async function decide(
   );
   if (starter !== null) {
     await notStarted(context, repo, deployment, starter);
-    return json({ deployment: outcome.deployment, reason: starter }, 409);
+    return json(
+      {
+        ...errorFields("conflict", starter, context.logger.requestId),
+        deployment: outcome.deployment,
+      },
+      409,
+    );
   }
   const byAdmin =
     request.byAdmin === true &&
@@ -430,7 +436,13 @@ async function decide(
   // longer an admin.
   if (run.kind === "bad_inputs") {
     await notStarted(context, repo, deployment, run.error);
-    return json({ deployment: outcome.deployment, reason: run.error }, 409);
+    return json(
+      {
+        ...errorFields("conflict", run.error, context.logger.requestId),
+        deployment: outcome.deployment,
+      },
+      409,
+    );
   }
   return json({
     deployment: outcome.deployment,

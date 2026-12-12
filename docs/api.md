@@ -5,15 +5,25 @@ Requests authenticate with a personal access token as a Bearer token
 (`Authorization: Bearer ore_...`); git sends the same token as its
 password. See the [README](../README.md#using-the-api) for a quick start.
 
-Every error has the shape `{ "error", "reason", "requestId" }` and every
-response carries `x-request-id`. Bodies are JSON. `ADMIN` means the
-operator token; `PAT` means a personal access token; `(admin)` after a
-route means an admin-scoped token is required.
+Every error has the shape `{ "error", "code", "reason", "requestId" }`
+([Errors](#errors): `code` is a stable machine code from a closed list)
+and every response carries `x-request-id`. Bodies are JSON. `ADMIN` means
+the operator token; `PAT` means a personal access token; `(admin)` after
+a route means an admin-scoped token is required. The POSTs that create
+something take an `Idempotency-Key` ([Idempotency keys](#idempotency-keys)).
+`GET /api/openapi.json` describes the JSON API as OpenAPI 3.1, made from
+the route table itself.
+
+Every setting and every change the web UI's forms make (the rows marked
+"session + CSRF") also has a JSON route below, which the form calls with
+the session's principal, so a token reaches each with the same checks.
+Signing in, signing out and linking a GitHub account stay browser flows.
 
 | Request                                                                                              | Auth                   | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ---------------------------------------------------------------------------------------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /health`                                                                                        | none                   | liveness                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `GET /llms.txt`                                                                                      | none                   | a map of ore for language models and agents (llms.txt convention): docs, API, auth, event feed, git; `text/plain`, cacheable                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `GET /api/openapi.json`                                                                              | none                   | the API as OpenAPI 3.1, generated from the route table: every path and method, path parameters, `x-ore-action` (the action a fine-grained token needs), `Idempotency-Key`, the error shape and its codes (`x-ore-error-codes`); `ETag` is its version, `If-None-Match` answers 304, cached 5 minutes                                                                                                                                                                                                                                                                       |
 | `POST /admin/users`                                                                                  | ADMIN                  | create a user: `{ login, name?, email?, siteAdmin?, kind?: "human" \|"agent", owner?, tokenMaxHours? }` (an agent needs a human `owner`; `tokenMaxHours`, agents only, caps every token it is issued, its first included); returns the user's first token                                                                                                                                                                                                                                                                                                                  |
 | `POST /admin/users/:login/tokens`                                                                    | ADMIN                  | issue a new token for an existing user: `{ label?, scope?, expiresInDays? \|expiresInHours?, repositories?, actions?, revokeExisting? }` (restrictions as for `POST /api/user/tokens`); admin scope and no expiry by default                                                                                                                                                                                                                                                                                                                                               |
 | `GET /admin/owners/:owner/repos`                                                                     | ADMIN                  | `{ owner, kind, repos }`: every repository of an owner, private ones too, for the reindex script                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -259,6 +269,7 @@ route means an admin-scoped token is required.
 | `GET /api/repos/:owner/:name/subscription`                                                           | read                   | `{ watching, watchers }`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `PUT`/`DELETE /api/repos/:owner/:name/subscription`                                                  | read, PAT(write)       | watch it or stop for the caller (stop also after losing access, or before an import finishes; at most 250 watchers); 204                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `GET`/`PUT /api/repos/:owner/:name/branch-rules`                                                     | read / admin           | `{ rules: [{ pattern, requiredRole?, allowDelete?, allowForcePush?, requireCiPass?, requiredChecks?, requiredApprovals?: { humans?, agents? }, requireResolvedThreads?, requireCodeOwnerReview?, dismissStaleApprovals?, requireUpToDate?, mergeQueue?, mergeQueueBatch? (1-10), queueRole?: "write" (needs mergeQueue, requiredApprovals.humans ≥ 1 and stale approvals dismissed, else 422; writers queue and the queue lands, see how-it-works "Writers who queue") }], tagRules?: [{ pattern, requiredRole?, allowUpdate?, allowDelete? }] }`; `shown?`: 409 if edited |
+| `PUT`/`DELETE /api/repos/:owner/:name/branch-rules/<pattern>`                                        | admin                  | one branch rule, as the settings form changes it: PUT `{ ...rule, shown? }` (an entry of `rules` above, its `pattern` from the path) adds it or replaces the rule with that pattern; DELETE `?shown=` removes it (204, also when there was none); the other rules and the tag rules stay; 409 `rules_changed` when `shown` is not the digest of the rules as they are (without it, the rules as read: a change made meanwhile is refused, not overwritten); answers the rules. Not for tokens limited to actions                                                           |
 | `GET /api/repos/:owner/:name/collaborators`                                                          | admin                  | the collaborators and their roles                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `PUT`/`DELETE /api/repos/:owner/:name/collaborators/:login`                                          | admin                  | `{ role: "read" \|"write" \|"admin" }`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `GET /api/repos/:owner/:name/teams`                                                                  | admin                  | `{ org, teams, available }`: the teams granted a role, and all of the owning organisation's teams                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
@@ -379,6 +390,7 @@ route means an admin-scoped token is required.
 | `GET /api/repos/:owner/:name/releases/latest`                                                        | read                   | the newest published release that is not a prerelease                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `GET`/`PATCH`/`DELETE /api/repos/:owner/:name/releases/:id`                                          | read / write           | one release with `body` and `assets`; change any of `{ name, body, draft, prerelease }`; delete it and its files (the tag stays)                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `GET`/`PUT`/`DELETE /api/repos/:owner/:name/releases/:id/assets/:file`                               | read / write           | download a file; upload one (raw body with Content-Length, up to 100 MB; replaces one of the same name); delete it                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `POST /api/repos/:owner/:name/releases/:id/assets`                                                   | write                  | attach a file as the upload form does: `multipart/form-data` with a `file` part (named by its filename, or a `name` field), or the raw bytes with `?name=`; a Content-Length is required and at most 25 MiB (64 KiB more for a multipart body), else 413 `body_too_large` before the body is read; then as PUT (replaces a file of the same name); 201 the file. Not for tokens limited to actions                                                                                                                                                                         |
 | `GET`/`PUT`/`DELETE /api/repos/:owner/:name/mirror`                                                  | admin                  | `{ url, tokenSecret }`: copy every push to an https git remote, never forced (fast-forwards only), with the token in the named repository secret; runs as the admin who set it                                                                                                                                                                                                                                                                                                                                                                                             |
 | `GET`/`PUT`/`DELETE /api/repos/:owner/:name/pull-mirror`                                             | admin                  | `{ url, tokenSecret?, issues? }`: bring branches and tags up to date from an https git remote each hour, never forced; `issues` also updates a github.com import; runs push as the admin who set it                                                                                                                                                                                                                                                                                                                                                                        |
 | `POST /api/repos/:owner/:name/pull-mirror/sync`                                                      | admin                  | run the pull mirror now: 202 `{ id }`, the run's id, or `{ queued }` while it waits in its user's CI queue                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
@@ -502,6 +514,94 @@ From Claude Code:
 claude mcp add --transport http ore https://git.wonbyte.dev/mcp \
   --header "Authorization: Bearer <your ore token>"
 ```
+
+## Errors
+
+Every refusal is JSON:
+
+```json
+{
+  "error": "conflict",
+  "code": "rules_changed",
+  "reason": "the rules were changed meanwhile",
+  "requestId": "4f6c…"
+}
+```
+
+`error` is the kind, one per HTTP status, as before. `code` is the
+stable machine code to branch on: the kind itself, or a narrower code.
+Both lists are closed: a code is added (here and in the OpenAPI
+description's `x-ore-error-codes`), never renamed or reused. `reason` is
+for people and may change. A few refusals carry more fields beside them
+(`blockers`, `conflicts`, `preview`, `deployment`). The registries keep
+their clients' formats: npm (`/api/npm`), Git LFS and the container
+registry (`/v2/`, whose `errors[].code` are the registry's own).
+
+| Kind                  | Status | Meaning                                               |
+| --------------------- | ------ | ----------------------------------------------------- |
+| `bad_request`         | 400    | the request is malformed                              |
+| `unauthorized`        | 401    | no credentials, or credentials ore does not accept    |
+| `forbidden`           | 403    | the caller may not do this                            |
+| `not_found`           | 404    | no such thing, or none the caller may see             |
+| `conflict`            | 409    | the state changed or does not allow this now          |
+| `precondition_failed` | 412    | a precondition the request named does not hold        |
+| `payload_too_large`   | 413    | the body is too large                                 |
+| `unprocessable`       | 422    | the request is well formed but its values are refused |
+| `rate_limited`        | 429    | too many requests; wait for `Retry-After`             |
+| `internal`            | 500    | a bug in ore                                          |
+| `upstream_error`      | 502    | a service ore depends on failed                       |
+| `unavailable`         | 503    | ore or a service it depends on is busy; retry         |
+
+| Code                          | Kind                | Meaning                                                                           |
+| ----------------------------- | ------------------- | --------------------------------------------------------------------------------- |
+| `no_such_route`               | `not_found`         | no route serves this path                                                         |
+| `method_not_allowed`          | `bad_request`       | a route serves this path, but not with this method                                |
+| `body_required`               | `bad_request`       | the route needs a JSON body                                                       |
+| `invalid_json`                | `bad_request`       | the body is not valid JSON                                                        |
+| `body_too_large`              | `payload_too_large` | the body passed the route's limit                                                 |
+| `authentication_required`     | `unauthorized`      | send a token (`Authorization: Bearer ore_...`)                                    |
+| `token_restricted`            | `forbidden`         | the token's repositories or actions do not cover this route                       |
+| `admin_scope_required`        | `forbidden`         | the route needs an admin-scoped token                                             |
+| `repository_archived`         | `forbidden`         | the repository is archived and refuses writes                                     |
+| `repository_not_found`        | `not_found`         | no such repository, or none the caller may see                                    |
+| `concurrent_change`           | `conflict`          | the record changed while it was written; retry                                    |
+| `rules_changed`               | `conflict`          | the branch rules changed since the digest sent (`shown`)                          |
+| `merge_blocked`               | `conflict`          | the pull request cannot merge yet (`blockers` says why)                           |
+| `merge_conflict`              | `conflict`          | files changed on both branches (`conflicts` lists them)                           |
+| `idempotency_key_invalid`     | `bad_request`       | the `Idempotency-Key` header is empty, too long or not printable ASCII            |
+| `idempotency_key_reused`      | `unprocessable`     | the `Idempotency-Key` was used with another request (method, path, body or token) |
+| `idempotency_key_in_progress` | `conflict`          | a request with this `Idempotency-Key` is still running; retry shortly             |
+
+## Idempotency keys
+
+These POSTs take an `Idempotency-Key` header (1 to 255 printable ASCII
+characters, a UUID say): `/api/repos`, `/api/repos/import`, `/api/gists`,
+and under `/api/repos/:owner/:name`: `/forks`, `/generate`, `/pulls`,
+`/issues`, `/issues/:number/comments`, `/pulls/:number/reviews`,
+`/pulls/:number/threads`, `/pulls/:number/threads/:thread/comments`,
+`/discussions`, `/discussions/:number/comments`, `/releases`, `/hooks`,
+`/ci/runs` and `/ci/bisects`. The OpenAPI description marks each
+(`x-ore-idempotent`).
+
+- The same key, from the same account with the same token, method, path,
+  query and body, within 24 hours of the first: the first answer again,
+  status and body, with `idempotent-replayed: true`. Nothing new is
+  made. An answer larger than 24 KiB comes back as a reference to what
+  was made (`id`, `number`, `name`, `url` and the like) with
+  `idempotent-replayed: reference`.
+- The same key with anything else different: 422 `idempotency_key_reused`.
+- A request while another with the same key runs: it waits for that
+  one's answer (up to 5 s), then 409 `idempotency_key_in_progress` with
+  `Retry-After`. Concurrent duplicates make one thing.
+- Only a 2xx answer is kept. A refused or failed request made nothing,
+  and its key is free for the retry, which runs again.
+- An account holds at most 500 keys from the last 24 hours (429 past
+  it). A key's request that died holds the key for 10 minutes, then a
+  retry with the same request runs again (if it had made the thing
+  before dying, a second is made: [How it works](how-it-works.md#idempotency-keys)).
+- Keys belong to the account; without a token (or with the operator's)
+  the header is ignored. Token creation takes no key: its answer is the
+  secret, which ore never stores.
 
 ## Limits
 

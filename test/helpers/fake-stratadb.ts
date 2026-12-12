@@ -7,6 +7,8 @@
 //   PUT    /kv/<key>        201 created / 200 updated; If-Match "<n>" -> 412
 //                           on mismatch; If-None-Match: * -> 412 if present;
 //                           a value over 65,536 bytes -> 413
+//                           x-stratadb-ttl: <seconds> expires the key then
+//                           (an expired key reads as absent everywhere)
 //   DELETE /kv/<key>        204 (also when missing); If-Match -> 412
 //   Writes and commits replay their stored outcome for a repeated
 //   Idempotency-Key and the same request (200 + Idempotent-Replayed: true
@@ -29,6 +31,8 @@
 interface Entry {
   value: string;
   version: number;
+  // Milliseconds since the epoch, for a key written with a TTL.
+  expiresAt?: number;
 }
 
 const MAX_KEY_BYTES = 512;
@@ -65,6 +69,17 @@ export class FakeStrataDb {
     this.#token = token;
   }
 
+  // The store without its expired keys, which are dropped as they are
+  // met.
+  #live(key: string): Entry | undefined {
+    const entry = this.#store.get(key);
+    if (entry?.expiresAt !== undefined && entry.expiresAt <= Date.now()) {
+      this.#store.delete(key);
+      return undefined;
+    }
+    return entry;
+  }
+
   async fetch(request: Request): Promise<Response> {
     if (request.headers.get("authorization") !== `Bearer ${this.#token}`) {
       return error(401, "unauthorized", "bad token");
@@ -86,7 +101,7 @@ export class FakeStrataDb {
   }
 
   #get(key: string): Response {
-    const entry = this.#store.get(key);
+    const entry = this.#live(key);
     if (entry === undefined) return error(404, "not_found", "no such key");
     // Whole bytes with their length, not a stream: across the service
     // binding a streamed body under load could arrive cut at its first
@@ -114,7 +129,10 @@ export class FakeStrataDb {
     const values = params.get("values") !== "false";
     const keys = [...this.#store.keys()]
       .filter(
-        (key) => key.startsWith(prefix) && (after === null || key > after),
+        (key) =>
+          key.startsWith(prefix) &&
+          (after === null || key > after) &&
+          this.#live(key) !== undefined,
       )
       .sort();
     const page = keys.slice(0, limit);
@@ -174,12 +192,16 @@ export class FakeStrataDb {
     const ifMatch = this.#ifMatch(request);
     if (ifMatch === "invalid")
       return error(400, "invalid_request", "If-Match must be a version");
+    const ttl = request.headers.get("x-stratadb-ttl");
+    if (ttl !== null && !/^[1-9][0-9]*$/.test(ttl))
+      return error(400, "invalid_request", "bad TTL");
     const fingerprint = JSON.stringify([
       "put",
       key,
       value,
       ifMatch,
       request.headers.get("if-none-match"),
+      ttl,
     ]);
     const replay = this.#replayed(request, fingerprint);
     if (replay instanceof Response) return replay;
@@ -194,13 +216,17 @@ export class FakeStrataDb {
           },
         },
       );
-    const existing = this.#store.get(key);
+    const existing = this.#live(key);
     if (ifMatch !== null && existing?.version !== ifMatch)
       return error(412, "precondition_failed", "version mismatch");
     if (request.headers.get("if-none-match") === "*" && existing !== undefined)
       return error(412, "precondition_failed", "key exists");
     const version = ++this.#clock;
-    this.#store.set(key, { value, version });
+    this.#store.set(key, {
+      value,
+      version,
+      ...(ttl === null ? {} : { expiresAt: Date.now() + Number(ttl) * 1000 }),
+    });
     this.#remember(request, fingerprint, version);
     return Response.json(
       {
@@ -223,7 +249,7 @@ export class FakeStrataDb {
     const replay = this.#replayed(request, fingerprint);
     if (replay instanceof Response) return replay;
     if (replay !== null) return new Response(null, { status: 204 });
-    const existing = this.#store.get(key);
+    const existing = this.#live(key);
     if (ifMatch !== null && existing?.version !== ifMatch)
       return error(412, "precondition_failed", "version mismatch");
     this.#store.delete(key);
@@ -292,7 +318,7 @@ export class FakeStrataDb {
     if (new Set(all.map(hashTag)).size > 1)
       return error(422, "keys_not_colocated", "keys span slots");
     for (const read of reads) {
-      const current = this.#store.get(read.key)?.version ?? null;
+      const current = this.#live(read.key)?.version ?? null;
       if (current !== read.version)
         return error(
           409,

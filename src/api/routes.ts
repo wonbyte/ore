@@ -63,7 +63,10 @@ import * as invites from "./invites";
 import * as email from "./email";
 import * as admin from "./admin";
 import * as backups from "./backups";
+import * as branchRules from "./branchrules";
 import * as llms from "./llms";
+import { idempotent, IDEMPOTENT_ROUTES } from "./idempotency";
+import * as openapi from "./openapi";
 import { Router } from "./router";
 
 // The table is three chains: one chain of every route overflows
@@ -73,6 +76,12 @@ export function buildRouter(): Router<h.ApiHandler> {
     new Router<h.ApiHandler>()
       .add("GET", "/health", h.health)
       .add("GET", "/llms.txt", llms.llmsTxt)
+      // The table's own description (src/api/openapi.ts), made once.
+      .add(
+        "GET",
+        "/api/openapi.json",
+        openapi.serveDescription(() => buildRouter().routes()),
+      )
       .add("POST", "/login", session.login)
       .add("POST", "/logout", session.logout)
       .add("GET", "/login/oauth/github", oauth.startGithubLogin)
@@ -879,10 +888,30 @@ function repoRoutes(router: Router<h.ApiHandler>): Router<h.ApiHandler> {
 // Routes added since the split, kept apart so neither chain above grows
 // back past what prettier formats. Matched after every route above.
 function laterRoutes(router: Router<h.ApiHandler>): Router<h.ApiHandler> {
-  return router.add(
-    "GET",
-    "/api/repos/:owner/:name/ci/runs/:run/failures",
-    ci.getRunFailures,
+  return (
+    router
+      .add(
+        "GET",
+        "/api/repos/:owner/:name/ci/runs/:run/failures",
+        ci.getRunFailures,
+      )
+      .add(
+        "POST",
+        "/api/repos/:owner/:name/releases/:release/assets",
+        releases.postAsset,
+      )
+      .add(
+        "PUT",
+        "/api/repos/:owner/:name/branch-rules/*pattern",
+        branchRules.putBranchRule,
+      )
+      .add(
+        "DELETE",
+        "/api/repos/:owner/:name/branch-rules/*pattern",
+        branchRules.deleteBranchRule,
+      )
+      // Last: the routes that take an Idempotency-Key (src/api/idempotency.ts).
+      .wrap(IDEMPOTENT_ROUTES, idempotent)
   );
 }
 

@@ -146,7 +146,14 @@ export function callerOf(context: ApiContext): Promise<Principal | null> {
         context.request.method,
         context.route,
       );
-      if (problem !== null) throw new HttpError("forbidden", problem);
+      if (problem !== null)
+        throw new HttpError(
+          "forbidden",
+          problem,
+          {},
+          undefined,
+          "token_restricted",
+        );
     }
     return principal;
   })();
@@ -183,6 +190,9 @@ export function requireAdminScope(principal: Principal, action: string): void {
     throw new HttpError(
       "forbidden",
       `an admin-scoped token is required to ${action}`,
+      {},
+      undefined,
+      "admin_scope_required",
     );
 }
 
@@ -272,7 +282,13 @@ export async function loadRepo(
       : null;
   if (repo === null) {
     if (principal === null) throw unauthorized();
-    throw new HttpError("not_found", "repository not found");
+    throw new HttpError(
+      "not_found",
+      "repository not found",
+      {},
+      undefined,
+      "repository_not_found",
+    );
   }
   // resolveRole answers "none" for anything but an active repository; the
   // owner and admins keep admin so they can watch, delete or retry.
@@ -287,7 +303,13 @@ export async function loadRepo(
   if (!roleAtLeast(role, needed)) {
     if (principal === null) throw unauthorized();
     if (role === "none" || repo.state !== "active")
-      throw new HttpError("not_found", "repository not found");
+      throw new HttpError(
+        "not_found",
+        "repository not found",
+        {},
+        undefined,
+        "repository_not_found",
+      );
     throw new HttpError("forbidden", `${required} access required`);
   }
   if (

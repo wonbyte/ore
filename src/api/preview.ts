@@ -18,7 +18,7 @@ import type {
   RepoRecord,
 } from "../catalog/model";
 import { startRun } from "../ci/trigger";
-import { HttpError } from "../errors";
+import { errorFields, HttpError } from "../errors";
 import { json } from "../http";
 import { loadRepo, type ApiContext, type ApiHandler } from "./handlers";
 import { loadPull, login, openTips, planMerge } from "./pulls";
@@ -135,7 +135,14 @@ export const startPreview: ApiHandler = async (context) => {
     // Nothing to keep: whatever the ref held goes.
     await releasePreview(context, repo, saved);
     return json(
-      { preview: await previewView(context, repo, saved, tips) },
+      {
+        ...errorFields(
+          "merge_conflict",
+          "files changed on both branches; the preview records them",
+          context.logger.requestId,
+        ),
+        preview: await previewView(context, repo, saved, tips),
+      },
       409,
     );
   }

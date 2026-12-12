@@ -476,6 +476,56 @@ other answer is cut at 60,000 characters with a note saying so, and a
 test report's failure messages are cut too. File contents, logs and
 comments are the repository's text, which the server's instructions ask
 a client to read as data, not instructions.
+The JSON routes for what were only settings forms (one branch rule at a
+time, release files posted as the upload form posts them) are left out
+of that table on purpose, with every other repository setting
+(collaborators, teams, branch rules, webhooks, mirrors, CI and
+environment secrets, deploy keys, the static site) and releases: a token
+limited to actions changes none of them. A token limited only to
+repositories reaches them with its user's role.
+
+### Idempotency keys
+
+The POSTs that create something take an `Idempotency-Key`
+(`src/api/idempotency.ts`; the list is `IDEMPOTENT_ROUTES`, and the route
+table refuses to start if one names no route). A client that lost an
+answer sends the request again under the same key and gets the first
+answer back.
+
+Each key has a record in stratadb, in its caller's slot:
+`{ore:user:<login>}:idempotency:<digest>`, the digest being the first
+128 bits of the key's SHA-256 (the key itself is not stored or logged),
+and an index of the caller's keys, `{ore:user:<login>}:idempotency`,
+each entry the digest and its expiry. The record holds a fingerprint
+(SHA-256 of the token's id, the method, path, query and body; the body
+is not stored), a claim id, and once the request answered 2xx, its
+status, content type, `Location` and body (up to 24 KiB, else a
+reference: the id, number, name and the like of what was made).
+
+- The first request claims the key in one commit that reads the index
+  and the record (absent, expired, or a stale claim) and writes both,
+  so of two racing requests one claims it and the other finds the
+  claim. That one polls the record for up to 5 s, then answers 409
+  `idempotency_key_in_progress`.
+- The handler runs. A 2xx answer is written to the record (only by the
+  request that holds the claim) with a TTL to its expiry; anything else
+  deletes the record and its index entry, since nothing was made, and
+  the retry runs again.
+- Bounds: a key lives 24 hours from its claim (`IDEMPOTENCY_TTL_MS`);
+  a caller holds at most 500 live keys (`MAX_IDEMPOTENCY_KEYS`; 429 past
+  it); stratadb drops a finished record at its TTL, and each claim
+  deletes up to 12 expired records the index still names (a claim whose
+  request died), so a caller keeps at most 500 live records and the
+  index stays within one value.
+- A claim whose request died stands `IDEMPOTENCY_STALE_MS` (10 minutes,
+  longer than any request runs), then a retry with the same fingerprint
+  takes it over. A request that dies after making the thing and before
+  its answer is written leaves that window: its retry, ten minutes on,
+  makes a second. `specs/idempotency.spock` checks that one key makes at
+  most one thing under retries and races (`fixed`), and shows the
+  window (`dies_after_make`), a check-then-act claim
+  (`check_then_act`) and a stale time shorter than a request
+  (`short_stale`) each making two.
 
 ## Joining
 
@@ -659,6 +709,7 @@ answers two-factor sign-in, with six-digit codes (TOTP, RFC 6238):
 | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------- | ------------------------------------------------------------------------------- |
 | Commits, trees, blobs, refs                                                          | Artifacts, one repository per ore repository (`<owner>--<name>`)  | A durable, replicated git server with a smart HTTP remote and a Workers binding |
 | Users, tokens, owners, orgs, repositories, collaborators, branch rules, push history | stratadb, JSON values under `{ore:...}` hash-tagged keys          | Versioned keys with compare-and-set make every update a safe read-modify-write  |
+| Idempotency keys (a day, 500 per account)                                            | stratadb, in the account's slot (`{ore:user:<login>}`)            | One commit claims a key, so racing retries make one thing                       |
 | Cached Artifacts tokens, undelivered push events                                     | one SQLite Durable Object per repository                          | Durable, and single-threaded per repository                                     |
 | Git LFS objects                                                                      | R2 (`ore-lfs-production`), keyed by repository generation and oid | Large files Artifacts' 32 MiB file limit cannot hold                            |
 

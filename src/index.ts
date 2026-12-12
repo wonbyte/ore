@@ -101,11 +101,21 @@ async function dispatch(
     const form = formRouter.match(request.method, url.pathname);
     if (form !== null && form !== "method_mismatch") match = form;
   }
-  if (match === null) throw new HttpError("not_found", "no such route");
+  if (match === null)
+    throw new HttpError(
+      "not_found",
+      "no such route",
+      {},
+      undefined,
+      "no_such_route",
+    );
   if (match === "method_mismatch")
     throw new HttpError(
       "bad_request",
       `method ${request.method} not allowed here`,
+      {},
+      undefined,
+      "method_not_allowed",
     );
   const response = await match.handler({
     request,
