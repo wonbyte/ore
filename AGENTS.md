@@ -47,6 +47,8 @@ npm run check
 
 - types: `wrangler types --check`, then `tsc` for `src/`, `test/` and `ui/`;
 - formatting: `prettier --check .`;
+- the deploy settings and ore-cli's tests: `npm run test:deploy`,
+  `npm run test:cli`;
 - ore-ci's own checks: `npm --prefix ci run check`;
 - security rules: `npm run semguard`;
 - specs: `npm run spock`;

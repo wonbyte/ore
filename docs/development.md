@@ -317,6 +317,15 @@ environment `<name>`, and `scripts/deploy.sh <name>` deploys them.
 wonbyte's. Deploy stratadb first (its `docs/deploying.md`, "Deploy to
 your own account"): ore needs its Worker name and `API_TOKEN`.
 
+Before anything else, check the account: `ore-cli preflight` (in `cli/`,
+see [cli/README.md](../cli/README.md)) reads it, without changing
+anything, and reports each product, plan, permission and domain gap with
+how to fix it, plus the token an install needs and a link that creates it:
+
+```sh
+CLOUDFLARE_API_TOKEN=... node cli/bin/ore-cli.mjs preflight --domain git.example.com
+```
+
 | Field                              | What it is                                                                                                         |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `worker`                           | ore's Worker name                                                                                                  |
@@ -589,4 +598,5 @@ images against the repository.
 | `scripts/ui-audit.mjs`                                                 | The web UI's layout in a browser, run by e2e                   |
 | `scripts/ui-compare.sh`, `ui-compare.mjs`                              | Screenshots of every page, compared with main's                |
 | `scripts/deploy.sh`, `scripts/smoke.mjs`                               | Deploy with secrets; read-only smoke test                      |
+| `cli/`                                                                 | ore-cli: a read-only check of an account before install        |
 | `docs/runbook.md`                                                      | Operating instructions                                         |
