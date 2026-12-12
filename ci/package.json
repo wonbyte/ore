@@ -10,7 +10,7 @@
   "scripts": {
     "types": "wrangler types",
     "check": "wrangler types --check && tsc && tsc -p test && vitest run",
-    "dry-run": "wrangler deploy --dry-run --containers-rollout=none --env production"
+    "dry-run": "node ../scripts/deploy-config.mjs production >/dev/null && wrangler deploy --dry-run --containers-rollout=none -c .wrangler.production.jsonc --env production"
   },
   "dependencies": {
     "@cloudflare/ci": "0.2.0"

@@ -1,0 +1,63 @@
+// The "env" block of ci/wrangler.jsonc as it was at commit d091b37, before the
+// deployments moved to deploy/*.json. Kept unchanged so that
+// scripts/deploy-config.test.mjs can prove the generated configurations
+// deploy what these environments deployed. Never edit it to make the test
+// pass; a deliberate change to production is made in deploy/production.json
+// and recorded here in the same commit.
+{
+  "production": {
+    "name": "ore-ci-production",
+    "workers_dev": false,
+    "preview_urls": false,
+    "artifacts": [{ "binding": "ARTIFACTS", "namespace": "ore" }],
+    "workflows": [
+      {
+        "name": "ore-ci-production",
+        "binding": "CI_WORKFLOW",
+        "class_name": "OreCI",
+        "concurrency": { "limit": 2 },
+      },
+    ],
+    "containers": [
+      {
+        "class_name": "CiSandbox",
+        // Built and pushed by ore's own pipeline (the "images" step,
+        // scripts/build-images.sh) under the tag of its sources, so
+        // deploying needs no Docker. A change to ci/Dockerfile or
+        // ci/ore-docker.sh sets the new tag here: `node
+        // scripts/image-tag.mjs ci`, checked by ci/test/images.test.ts.
+        "image": "registry.cloudflare.com/ore-ci:85cfbe04b7cc",
+        "max_instances": 20,
+        "rollout_active_grace_period": 4500,
+        "instance_type": "standard-3",
+      },
+    ],
+    "durable_objects": {
+      "bindings": [{ "name": "SANDBOX", "class_name": "CiSandbox" }],
+    },
+    "r2_buckets": [
+      { "binding": "BACKUP_BUCKET", "bucket_name": "ore-ci-production" },
+    ],
+    "services": [
+      {
+        "binding": "ORE",
+        "service": "ore-production",
+        "entrypoint": "CiCallback",
+      },
+    ],
+    "vars": {
+      "ARTIFACTS_NAMESPACE": "ore",
+      "BACKUP_BUCKET_NAME": "ore-ci-production",
+      // Filled in by scripts/deploy.sh from CLOUDFLARE_ACCOUNT_ID.
+      "CLOUDFLARE_ACCOUNT_ID": "00000000000000000000000000000000",
+      "SANDBOX_INSTANCE_TIMEOUT_MS": "180000",
+    },
+    "secrets": {
+      "required": [
+        "R2_ACCESS_KEY_ID",
+        "R2_SECRET_ACCESS_KEY",
+        "CI_SECRETS_KEY",
+      ],
+    },
+  },
+}

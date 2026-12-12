@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 // Whether ore-ci needs deploying: prints {"fingerprint", "deployed",
-// "exists"} as JSON for one environment.
+// "exists"} as JSON for one deployment (deploy/<name>.json).
 //
-//   node scripts/ci-source.mjs <environment>
+//   node scripts/ci-source.mjs <name>
 //
 // fingerprint: a SHA-256 over what `wrangler deploy` would upload for
-//   ore-ci (its bundle, from a dry run) and ci/wrangler.jsonc (which names
-//   its image tag, bindings and Workflow settings). The bundle is the
-//   ground truth: it covers every file ore-ci imports from src/ci without
-//   a list to keep up to date.
+//   ore-ci (its bundle, from a dry run) and its generated configuration
+//   ci/.wrangler.<name>.jsonc (which names its image tag, bindings and
+//   Workflow settings). The bundle is the ground truth: it covers every
+//   file ore-ci imports from src/ci without a list to keep up to date.
 // deployed: the CI_SOURCE var of the deployed ore-ci Worker, which
 //   scripts/deploy.sh sets to the fingerprint on every deploy of ore-ci;
 //   "" when it cannot be read (not deployed yet, no permission, the API
@@ -26,66 +26,47 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readSettings, writeConfigs } from "./deploy-config.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const environment = process.argv[2];
-if (!environment || !/^[a-z0-9-]+$/.test(environment)) {
-  console.error("usage: node scripts/ci-source.mjs <environment>");
+const name = process.argv[2];
+if (!name || !/^[a-z0-9-]+$/.test(name)) {
+  console.error("usage: node scripts/ci-source.mjs <name>");
   process.exit(2);
 }
 
-// JSON with comments and trailing commas, as Wrangler reads it: comments
-// are dropped outside strings, then trailing commas.
-export function parseJsonc(text) {
-  let out = "";
-  let inString = false;
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i];
-    if (inString) {
-      out += char;
-      if (char === "\\") out += text[++i] ?? "";
-      else if (char === '"') inString = false;
-    } else if (char === '"') {
-      inString = true;
-      out += char;
-    } else if (char === "/" && text[i + 1] === "/") {
-      while (i < text.length && text[i] !== "\n") i++;
-      out += "\n";
-    } else if (char === "/" && text[i + 1] === "*") {
-      i += 2;
-      while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) i++;
-      i++;
-    } else out += char;
-  }
-  return JSON.parse(out.replace(/,(\s*[}\]])/g, "$1"));
-}
-
-const configText = readFileSync(join(root, "ci/wrangler.jsonc"), "utf8");
-const config = parseJsonc(configText);
-const worker = config.env?.[environment]?.name;
-if (typeof worker !== "string") {
-  console.error(
-    `ci-source: ci/wrangler.jsonc has no environment "${environment}"`,
-  );
-  process.exit(2);
-}
+// The generated configuration (scripts/deploy-config.mjs) names ore-ci's
+// image tag, bindings and Workflow settings for this deployment.
+const { ci: configPath } = await writeConfigs(name);
+const configText = readFileSync(configPath, "utf8");
+const worker = readSettings(name).ci.worker;
 
 const out = mkdtempSync(join(tmpdir(), "ore-ci-bundle-"));
 let fingerprint;
 try {
   execFileSync(
     "npx",
-    ["wrangler", "deploy", "--env", environment, "--dry-run", "--outdir", out],
+    [
+      "wrangler",
+      "deploy",
+      "-c",
+      basename(configPath),
+      "--env",
+      name,
+      "--dry-run",
+      "--outdir",
+      out,
+    ],
     { cwd: join(root, "ci"), stdio: ["ignore", "ignore", "inherit"] },
   );
   const hash = createHash("sha256");
-  for (const [name, bytes] of [
+  for (const [label, bytes] of [
     ["index.js", readFileSync(join(out, "index.js"))],
-    ["wrangler.jsonc", Buffer.from(configText)],
+    ["config", Buffer.from(configText)],
   ]) {
-    hash.update(`${name}\0${bytes.length}\0`);
+    hash.update(`${label}\0${bytes.length}\0`);
     hash.update(bytes);
   }
   fingerprint = hash.digest("hex").slice(0, 32);

@@ -4,8 +4,9 @@
 // (ssh/), and bytes flow both ways until either side closes.
 //
 // The handler closes every connection unless the gateway is on and the
-// SSH_GATEWAY_CONTAINER binding exists; wrangler.jsonc's production
-// environment has both (docs/how-it-works.md, "SSH gateway").
+// SSH_GATEWAY_CONTAINER binding exists; a deployment with the "ssh"
+// setting (scripts/deploy-config.mjs) has both (docs/how-it-works.md,
+// "SSH gateway").
 //
 // Capacity: a pool of SSH_GATEWAY_INSTANCES gateways (each its own Durable
 // Object and container, at most SSH_GATEWAY_CONNECTIONS connections at

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Deploys one environment and sets its secrets in the same step.
+# Deploys one deployment and sets its secrets in the same step.
 #
-# Usage: scripts/deploy.sh <environment> [--ore-only | --ci-if-changed]
-#   <environment>    an entry under "env" in wrangler.jsonc
+# Usage: scripts/deploy.sh <name> [--ore-only | --ci-if-changed]
+#   <name>           the deployment's settings file, deploy/<name>.json
 #   --ore-only       deploy the ore Worker alone, leaving ore-ci as it is.
 #   --ci-if-changed  deploy ore-ci only when what it would upload differs
 #                    from what is deployed (scripts/ci-source.mjs). ore's
@@ -15,7 +15,7 @@
 # Required environment variables:
 #   CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID   read by Wrangler
 #   STRATADB_TOKEN   the bearer token ore sends to the catalog (stratadb's
-#                    API_TOKEN for the same environment)
+#                    API_TOKEN for the same deployment)
 #   ADMIN_TOKEN      the bearer token for the operator routes (/admin)
 #   PAT_PEPPER       the HMAC key personal access tokens are hashed with.
 #                    Changing it invalidates every existing token.
@@ -34,19 +34,23 @@
 #                    a GitHub OAuth app's client id and secret, which turn
 #                    on signing in with GitHub. Set both or neither.
 #
+# The Wrangler configurations are generated from wrangler.jsonc,
+# ci/wrangler.jsonc and the settings file (scripts/deploy-config.mjs) and
+# deployed with `-c` and `--env <name>`.
+#
 # ore is deployed first, then ore-ci (ci/). A new ore-ci image rolls out
 # to its containers after its deploy and stops the CI steps running in
 # them, the deploy step of ore's own pipeline included: by then ore is
-# already live. The one exception is an environment without ore-ci yet,
+# already live. The one exception is a deployment without ore-ci yet,
 # where ore-ci goes first because ore's CI service binding needs it.
 #
 # Why the secrets travel with the deploy: `wrangler deploy --secrets-file`
-# uploads them together with the code, so a brand-new environment is never
+# uploads them together with the code, so a brand-new deployment is never
 # live without its secrets, and the values in the GitHub environment are
 # the single source of truth.
 set -euo pipefail
 
-environment="${1:?usage: scripts/deploy.sh <environment> [--ore-only | --ci-if-changed]}"
+name="${1:?usage: scripts/deploy.sh <name> [--ore-only | --ci-if-changed]}"
 ore_only=false
 ci_if_changed=false
 case "${2:-}" in
@@ -59,11 +63,16 @@ case "${2:-}" in
     ;;
 esac
 
+# Both configurations, from deploy/<name>.json: a mistake in the settings
+# stops the deploy here, before anything is uploaded.
+node scripts/deploy-config.mjs "${name}" >/dev/null
+config=".wrangler.${name}.jsonc"
+
 # {"fingerprint", "deployed", "exists"} for ore-ci, read once.
 ci_source=""
 ci_exists=false
 if [ "${ore_only}" = false ]; then
-  source_json="$(node scripts/ci-source.mjs "${environment}")"
+  source_json="$(node scripts/ci-source.mjs "${name}")"
   field() { node -e 'console.log(JSON.parse(process.argv[1])[process.argv[2]])' "${source_json}" "$1"; }
   ci_source="$(field fingerprint)"
   deployed_source="$(field deployed)"
@@ -82,7 +91,7 @@ if [ "${ore_only}" = false ]; then
 fi
 for secret in "${required[@]}"; do
   if [ -z "${!secret:-}" ]; then
-    echo "deploy: the ${secret} secret is not set for the '${environment}' deploy" >&2
+    echo "deploy: the ${secret} secret is not set for the '${name}' deploy" >&2
     exit 2
   fi
 done
@@ -140,12 +149,12 @@ SECRETS_FILE="${secrets_file}" CI_SECRETS_FILE="${ci_secrets_file}" node -e '
 '
 
 # ore-ci builds its clone URLs from the account id, which is passed as a
-# var here rather than written into ci/wrangler.jsonc. CI_SOURCE records
+# var here rather than written into the settings file. CI_SOURCE records
 # what was deployed, for the next --ci-if-changed.
 deploy_ci() {
   (
     cd ci
-    npx wrangler deploy --env "${environment}" --secrets-file "${ci_secrets_file}" \
+    npx wrangler deploy -c "${config}" --env "${name}" --secrets-file "${ci_secrets_file}" \
       --var "CLOUDFLARE_ACCOUNT_ID:${CLOUDFLARE_ACCOUNT_ID}" \
       --var "CI_SOURCE:${ci_source}"
   )
@@ -161,7 +170,7 @@ deploy_ore() {
   # Always `wrangler deploy`: the configuration declares the Durable Object
   # class in `exports`, which `wrangler versions upload` and gradual
   # rollouts reject.
-  npx wrangler deploy --env "${environment}" --secrets-file "${secrets_file}" \
+  npx wrangler deploy -c "${config}" --env "${name}" --secrets-file "${secrets_file}" \
     --define "ASSET_VERSION:'${asset_version}'"
 }
 
