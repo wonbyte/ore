@@ -1,7 +1,9 @@
-// The only way ore-cli talks to Cloudflare: GET requests to the v4 API.
+// ore-cli's read client for Cloudflare: GET requests to the v4 API.
 //
 // Preflight must never change an account, so the client refuses every
-// method but GET before anything reaches the network. Token verification
+// method but GET before anything reaches the network. `install` and
+// `upgrade` read through it too; their few writes go through a separate
+// client, src/write-api.mjs, which preflight never receives. Token verification
 // (`/user/tokens/verify`, `/accounts/{id}/tokens/verify`) is a GET too, so
 // there is no exception to make.
 
@@ -77,26 +79,7 @@ export function createApi({
       const message = err instanceof Error ? err.message : String(err);
       return failure(0, [{ message: `no answer from the API: ${message}` }]);
     }
-    const text = await res.text();
-    /** @type {any} */
-    let body;
-    try {
-      body = JSON.parse(text);
-    } catch {
-      return failure(res.status, [
-        { message: `HTTP ${res.status}, not JSON: ${text.slice(0, 200)}` },
-      ]);
-    }
-    const errors = Array.isArray(body?.errors)
-      ? body.errors.map(toApiError)
-      : [];
-    return {
-      ok: res.ok && body?.success !== false,
-      status: res.status,
-      result: body?.result,
-      resultInfo: body?.result_info,
-      errors,
-    };
+    return readResponse(res);
   }
 
   return {
@@ -112,11 +95,39 @@ export function createApi({
 /** @typedef {ReturnType<typeof createApi>} Api */
 
 /**
+ * Reads a v4 API answer into an ApiResponse. Shared with the write client
+ * (`src/write-api.mjs`), which sends its requests itself.
+ *
+ * @param {Response} res
+ * @returns {Promise<ApiResponse>}
+ */
+export async function readResponse(res) {
+  const text = await res.text();
+  /** @type {any} */
+  let body;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return failure(res.status, [
+      { message: `HTTP ${res.status}, not JSON: ${text.slice(0, 200)}` },
+    ]);
+  }
+  const errors = Array.isArray(body?.errors) ? body.errors.map(toApiError) : [];
+  return {
+    ok: res.ok && body?.success !== false,
+    status: res.status,
+    result: body?.result,
+    resultInfo: body?.result_info,
+    errors,
+  };
+}
+
+/**
  * @param {number} status
  * @param {ApiError[]} errors
  * @returns {ApiResponse}
  */
-function failure(status, errors) {
+export function failure(status, errors) {
   return {
     ok: false,
     status,

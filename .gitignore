@@ -13,3 +13,8 @@ public/ui/style.css
 
 # Generated deployment configurations (scripts/deploy-config.mjs)
 .wrangler.*.jsonc
+
+# ore-cli install files, when an install is run from a checkout
+*.secrets.json
+ore-install.state.json
+.ore-install/
