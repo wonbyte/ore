@@ -69,10 +69,15 @@ import * as llms from "./llms";
 import { idempotent, IDEMPOTENT_ROUTES } from "./idempotency";
 import * as openapi from "./openapi";
 import { Router } from "./router";
+import { ciDisabledError, ciEnabled } from "../ci/client";
+
+export function buildRouter(): Router<h.ApiHandler> {
+  return withCiGate(routeTable());
+}
 
 // The table is three chains: one chain of every route overflows
 // prettier's stack (the first two are each half of it).
-export function buildRouter(): Router<h.ApiHandler> {
+function routeTable(): Router<h.ApiHandler> {
   return repoRoutes(
     new Router<h.ApiHandler>()
       .add("GET", "/health", h.health)
@@ -924,6 +929,10 @@ function laterRoutes(router: Router<h.ApiHandler>): Router<h.ApiHandler> {
 // broad patterns neither shadow an API route nor turn another path's 404
 // into a method mismatch.
 export function buildFormRouter(): Router<h.ApiHandler> {
+  return withCiGate(formTable());
+}
+
+function formTable(): Router<h.ApiHandler> {
   return new Router<h.ApiHandler>()
     .add("POST", "/new", forms.createRepo)
     .add("POST", "/new/import", forms.importRepo)
@@ -1232,4 +1241,40 @@ export function buildFormRouter(): Router<h.ApiHandler> {
       "/:owner/:name/pulls/:number/threads/:thread/comments/:comment/edit",
       forms.editThreadReply,
     );
+}
+
+// The routes that need ore-ci (docs/how-it-works.md, "CI"): runs,
+// bisects, CI secrets, environments and deployments, and setting a push
+// or pull mirror or syncing one (mirrors run in CI). On an install
+// without ore-ci each answers ci_disabled before anything else, whoever
+// asks; reading or removing a mirror still works.
+const CI_SEGMENTS: ReadonlySet<string> = new Set([
+  "ci",
+  "environments",
+  "deployments",
+  "secrets",
+]);
+const MIRROR_SEGMENTS: ReadonlySet<string> = new Set(["mirror", "pull-mirror"]);
+
+export function needsCi(method: string, pattern: string): boolean {
+  const segments = pattern.split("/");
+  if (segments.some((segment) => CI_SEGMENTS.has(segment))) return true;
+  const mirror = segments.findIndex((segment) => MIRROR_SEGMENTS.has(segment));
+  if (mirror === -1) return false;
+  const rest = segments.slice(mirror + 1);
+  return (
+    method === "PUT" ||
+    (method === "POST" && (rest.length === 0 || rest[0] === "sync"))
+  );
+}
+
+function withCiGate(router: Router<h.ApiHandler>): Router<h.ApiHandler> {
+  const keys = router
+    .routes()
+    .filter((route) => needsCi(route.method, route.pattern))
+    .map((route) => `${route.method} ${route.pattern}`);
+  return router.wrap(keys, (handler): h.ApiHandler => async (context) => {
+    if (!ciEnabled(context.env)) throw ciDisabledError();
+    return handler(context);
+  });
 }

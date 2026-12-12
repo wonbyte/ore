@@ -17,6 +17,9 @@ export interface CallOptions {
   readonly body?: unknown;
   readonly rawBody?: BodyInit;
   readonly headers?: Record<string, string>;
+  // The Worker's bindings, when not the suite's (an install without
+  // ore-ci: test/ci-disabled.test.ts).
+  readonly env?: Env;
 }
 
 export async function call(
@@ -39,7 +42,7 @@ export async function call(
   const ctx = createExecutionContext();
   const response = await worker.fetch(
     new Request(`${BASE}${path}`, { method, headers, body }),
-    env,
+    options.env ?? env,
     ctx,
   );
   // Buffer the body so that streams from the proxy are fully consumed

@@ -27,7 +27,7 @@ import {
   settle,
   type Slot,
 } from "./active";
-import { CiClient } from "./client";
+import { ciClient, ciDisabledError, ciEnabled } from "./client";
 import type { CiStepSpec } from "./contract";
 import {
   CI_CONFIG_PATH,
@@ -158,6 +158,9 @@ export async function startRun(
   run: RunRequest,
   respectFilters: boolean,
 ): Promise<RunOutcome> {
+  // Without ore-ci nothing is recorded: callers that ask answer
+  // ci_disabled (pushes never ask: startRunsForPushes).
+  if (!ciEnabled(env)) throw ciDisabledError();
   const slot = run.queued;
   if (slot === undefined)
     return startRunNow(env, catalog, logger, repo, run, respectFilters);
@@ -497,7 +500,7 @@ async function startRunNow(
   };
 
   try {
-    const started = await new CiClient(env.CI).start({
+    const started = await ciClient(env).start({
       artifactsName: repo.artifactsName,
       owner: repo.owner,
       name: repo.name,
@@ -543,7 +546,7 @@ async function startRunNow(
     // final version) gets its release now: no callback will come.
     if (run.ref.startsWith("refs/tags/")) {
       try {
-        const status = (await new CiClient(env.CI).statuses([started.id])).get(
+        const status = (await ciClient(env).statuses([started.id])).get(
           started.id,
         )?.status;
         if (status === "passed")
@@ -629,6 +632,9 @@ export async function startRunsForPushes(
   logger: RequestLogger,
   events: readonly PushEvent[],
 ): Promise<void> {
+  // No ore-ci on this install: a push records no run (not a failed one),
+  // cancels nothing and mirrors nowhere, since push mirrors run in CI.
+  if (!ciEnabled(env)) return;
   const newest = new Map<string, PushEvent>();
   for (const event of events) {
     if (event.kind === "delete") continue;

@@ -13,7 +13,7 @@ import {
 } from "../catalog/model";
 import { lineageOf } from "../auth/pat";
 import { httpErrorForArtifacts } from "../artifacts/errors";
-import { CiClient } from "../ci/client";
+import { ciClient, type CiClient } from "../ci/client";
 import {
   CI_RUN_ID,
   CI_STEP_NAME,
@@ -64,7 +64,7 @@ import { releaseFromRun } from "../ci/release";
 import { exactRefs, resolveRefName } from "./refs";
 
 function client(context: ApiContext): CiClient {
-  return new CiClient(context.env.CI);
+  return ciClient(context.env);
 }
 
 // The run named in the path, if this repository owns it.

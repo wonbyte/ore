@@ -16,7 +16,15 @@ import {
 } from "../api";
 import type { Deployment, Environment } from "../domain";
 import { AppRoute } from "../routes";
-import { failed, formError, loading, repoHeader, writeForm } from "../views";
+import {
+  ciNotSetUp,
+  ciOff,
+  failed,
+  formError,
+  loading,
+  repoHeader,
+  writeForm,
+} from "../views";
 
 const Props = Schema.Struct({
   owner: Schema.String,
@@ -106,6 +114,11 @@ export const EnvironmentsPage = Html.component({
     ],
     view: (h) => {
       const { owner, name } = h.props;
+      if (ciOff(h.queries.repo))
+        return h.section(
+          repoHeader(h, owner, name, "ci", h.queries.repo),
+          ciNotSetUp(h),
+        );
       const base = `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
       const here = AppRoute.Environments.href({
         params: { owner, name },

@@ -103,6 +103,9 @@ export interface BlockerInput {
   readonly sameAs?: ReadonlySet<string>;
   // Under requirements.upToDate: how many base commits the head lacks.
   readonly behindBy?: number;
+  // False on an install without ore-ci: a rule kept from when it was
+  // there still requires ore/ci, and the blocker says how to lift it.
+  readonly ciEnabled?: boolean;
 }
 
 // The files a code_owners_missing blocker names.
@@ -136,7 +139,17 @@ export function blockers(input: BlockerInput): Blocker[] {
     });
   for (const check of requirements.checks) {
     const state = input.checks.get(check);
-    if (state === undefined) found.push({ kind: "check_missing", check });
+    if (state === undefined)
+      found.push(
+        check === "ore/ci" && input.ciEnabled === false
+          ? {
+              kind: "check_missing",
+              check,
+              reason:
+                "CI is not set up on this install; an admin removes ore/ci from the branch rule",
+            }
+          : { kind: "check_missing", check },
+      );
     else if (state.status !== "completed")
       found.push({ kind: "check_pending", check, status: state.status });
     else if (!PASSING.has(state.conclusion ?? ""))

@@ -17,6 +17,7 @@ import type {
   PullRequestRecord,
   RepoRecord,
 } from "../catalog/model";
+import { ciDisabledError, ciEnabled } from "../ci/client";
 import { startRun } from "../ci/trigger";
 import { errorFields, HttpError } from "../errors";
 import { json } from "../http";
@@ -84,6 +85,11 @@ export async function previewView(
 // one is 202, and files changed on both branches 409 with their paths.
 export const startPreview: ApiHandler = async (context) => {
   const { repo, role, principal } = await loadRepo(context, "write");
+  // A preview is a CI run of the merge.
+  if (!ciEnabled(context.env))
+    throw ciDisabledError(
+      "merge previews run in CI, which is not set up on this install",
+    );
   const pull = await loadPull(context, repo);
   if (pull.state !== "open")
     throw new HttpError("unprocessable", `the pull request is ${pull.state}`);

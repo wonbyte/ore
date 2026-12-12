@@ -11,7 +11,7 @@
 import { errorMessage } from "./artifacts/errors";
 import type { Catalog } from "./catalog/catalog";
 import type { DrillReport } from "./catalog/model";
-import { CiClient } from "./ci/client";
+import { ciClient, ciEnabled } from "./ci/client";
 import type { RequestLogger } from "./log";
 
 export type PartState = "operational" | "degraded" | "down";
@@ -160,12 +160,17 @@ export async function checkStatus(
       description: "Clones, fetches and pushes",
       run: () => env.ARTIFACTS.list({ limit: 1 }),
     },
-    {
-      id: "ci",
-      name: "CI",
-      description: "Pipelines, runs and their logs",
-      run: () => new CiClient(env.CI).run(NO_RUN),
-    },
+    // An install without ore-ci has no CI to check.
+    ...(ciEnabled(env)
+      ? [
+          {
+            id: "ci",
+            name: "CI",
+            description: "Pipelines, runs and their logs",
+            run: () => ciClient(env).run(NO_RUN),
+          },
+        ]
+      : []),
     {
       id: "search",
       name: "Search",

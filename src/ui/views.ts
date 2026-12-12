@@ -59,9 +59,29 @@ type RepoQuery = AsyncResult.AsyncResult<
     readonly archived?:
       { readonly at: string; readonly by: string } | undefined;
     readonly template?: boolean | undefined;
+    readonly ci?: boolean | undefined;
   },
   unknown
 >;
+
+// Whether a repository query says this install has no CI (no ore-ci):
+// CI tabs, links and forms hide, and a CI page says so. Unknown until
+// the query loads, when CI shows as it always has.
+export function ciOff(repo: RepoQuery | null): boolean {
+  return (
+    repo !== null && AsyncResult.isSuccess(repo) && repo.value.ci === false
+  );
+}
+
+// What a CI page shows on an install without ore-ci.
+export function ciNotSetUp<Msg>(h: Html.H<Msg>): View.Content<Msg> {
+  return h.p
+    .class("muted", "ci-off")
+    .attr("role", "note")
+    .children(
+      "CI is not set up on this install: it runs without ore-ci, so pushes start no runs.",
+    );
+}
 
 // Whether a repository query says its viewer administers it (for the
 // Settings tab). An archived repository's admin still does: its settings
@@ -167,12 +187,14 @@ export function repoHeader<Msg>(
               "Projects",
               AppRoute.Projects.href({ params: { owner, name }, search: {} }),
             ),
-            tab(
-              "ci",
-              "CI",
-              AppRoute.CiRuns.href({ params: { owner, name }, search: {} }),
-              "g a",
-            ),
+            ciOff(repo)
+              ? null
+              : tab(
+                  "ci",
+                  "CI",
+                  AppRoute.CiRuns.href({ params: { owner, name }, search: {} }),
+                  "g a",
+                ),
             tab(
               "activity",
               "Activity",

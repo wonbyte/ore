@@ -26,7 +26,7 @@ import type { CiRunRecord, RepoRecord } from "../catalog/model";
 import { listRefs, upstreamToken } from "../git/upstream";
 import type { RequestLogger } from "../log";
 import { chargedUser } from "./active";
-import { CiClient } from "./client";
+import { ciClient } from "./client";
 import { MAX_STATUS_IDS } from "./contract";
 
 // For callers without a request's context: work handed to waitUntil runs
@@ -92,7 +92,7 @@ export async function cancelSuperseded(
     );
     if (candidates.length === 0) return 0;
     const user = await chargedUser(catalog, repo.owner);
-    const client = new CiClient(env.CI);
+    const client = ciClient(env);
     const started = candidates.filter((run) => run.queued === undefined);
     const statuses = await client.statuses(started.map((run) => run.id));
     const active = candidates.filter((run) => {

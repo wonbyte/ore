@@ -21,6 +21,7 @@ import type { RequestLogger } from "../log";
 import { errorMessage } from "../artifacts/errors";
 import { cronMatches, parseCron } from "./cron";
 import { startRun } from "./trigger";
+import { ciEnabled } from "./client";
 
 // The most runs one minute starts; the rest of a busy minute's schedules
 // are skipped and logged (ore-ci queues the runs it takes).
@@ -49,6 +50,8 @@ export async function runCiSchedules(
   logger: RequestLogger,
   now: Date,
 ): Promise<void> {
+  // Without ore-ci no schedule starts (a push records none either).
+  if (!ciEnabled(env)) return;
   const minute = new Date(now);
   minute.setUTCSeconds(0, 0);
   const listed = (await catalog.listCiSchedules())
