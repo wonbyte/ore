@@ -40,7 +40,7 @@ import {
   settle,
   type Slot,
 } from "./active";
-import { CiClient } from "./client";
+import { ciClient, ciEnabled } from "./client";
 import type { CiStepSpec } from "./contract";
 import { PULL_MIRROR_TOKEN, pullMirrorCommand } from "./mirror-command";
 import { open, runSecretsContext, seal } from "./sealed";
@@ -329,7 +329,7 @@ export async function startPullMirror(
       runSecretsContext(repo.artifactsName, head, ref),
     );
     try {
-      const started = await new CiClient(env.CI).start({
+      const started = await ciClient(env).start({
         artifactsName: repo.artifactsName,
         owner: repo.owner,
         name: repo.name,
@@ -417,6 +417,8 @@ export async function runPullMirrors(
   logger: RequestLogger,
   now: Date,
 ): Promise<void> {
+  // Pull mirrors run in CI: without ore-ci none is fetched.
+  if (!ciEnabled(env)) return;
   const minute = now.getUTCMinutes();
   const hour = new Date(now);
   hour.setUTCMinutes(0, 0, 0);

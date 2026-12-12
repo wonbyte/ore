@@ -24,6 +24,7 @@ import { rulesDigest } from "../digest";
 import type { BranchRule } from "../domain";
 import { AppRoute } from "../routes";
 import {
+  ciOff,
   failed,
   formError,
   loading,
@@ -217,7 +218,8 @@ export const RepoSettingsPage = Html.component({
       query: RepoCiSecrets,
       args: ({ props, queries }) =>
         AsyncResult.isSuccess(queries.repo) &&
-        queries.repo.value.yourRole === "admin"
+        queries.repo.value.yourRole === "admin" &&
+        queries.repo.value.ci !== false
           ? { owner: props.owner, name: props.name }
           : undefined,
     },
@@ -249,7 +251,8 @@ export const RepoSettingsPage = Html.component({
       query: RepoMirror,
       args: ({ props, queries }) =>
         AsyncResult.isSuccess(queries.repo) &&
-        queries.repo.value.yourRole === "admin"
+        queries.repo.value.yourRole === "admin" &&
+        queries.repo.value.ci !== false
           ? { owner: props.owner, name: props.name }
           : undefined,
     },
@@ -706,7 +709,9 @@ export const RepoSettingsPage = Html.component({
                             h.label
                               .attr("for", id("checks"))
                               .children(
-                                "Checks that must pass to merge (ore/ci or login/name, separated by spaces or commas)",
+                                ciOff(h.queries.repo)
+                                  ? "Checks that must pass to merge (login/name, separated by spaces or commas)"
+                                  : "Checks that must pass to merge (ore/ci or login/name, separated by spaces or commas)",
                               ),
                             h.input.attrs({
                               id: id("checks"),
@@ -879,81 +884,95 @@ export const RepoSettingsPage = Html.component({
                         );
                       },
                     }),
-                    h.h2("CI secrets"),
-                    h.p
-                      .class("muted")
-                      .children(
-                        `Values steps name in their secrets list receive, up to ${MAX_SECRET_BYTES / 1024} KiB of UTF-8 each. A value is sealed when saved and never shown again; saving a name that exists replaces its value. ${SECRET_NAME_TITLE}`,
-                      ),
-                    AsyncResult.match(h.queries.secrets, {
-                      onInitial: () => loading(h, "secrets"),
-                      onFailure: (result) => failed(h, result, "secrets", here),
-                      onSuccess: ({ value }) =>
-                        value.secrets.length === 0
-                          ? h.p.class("muted").children("No secrets.")
-                          : h.ul
-                              .class("list")
-                              .children(
-                                value.secrets.map((secret) =>
-                                  h.li
-                                    .key(secret.name)
+                    ciOff(h.queries.repo)
+                      ? h.p
+                          .class("muted", "ci-off")
+                          .attr("role", "note")
+                          .children(
+                            "CI is not set up on this install, so it keeps no CI secrets and no push mirror.",
+                          )
+                      : [
+                          h.h2("CI secrets"),
+                          h.p
+                            .class("muted")
+                            .children(
+                              `Values steps name in their secrets list receive, up to ${MAX_SECRET_BYTES / 1024} KiB of UTF-8 each. A value is sealed when saved and never shown again; saving a name that exists replaces its value. ${SECRET_NAME_TITLE}`,
+                            ),
+                          AsyncResult.match(h.queries.secrets, {
+                            onInitial: () => loading(h, "secrets"),
+                            onFailure: (result) =>
+                              failed(h, result, "secrets", here),
+                            onSuccess: ({ value }) =>
+                              value.secrets.length === 0
+                                ? h.p.class("muted").children("No secrets.")
+                                : h.ul
+                                    .class("list")
                                     .children(
-                                      h.code(secret.name),
-                                      AsyncResult.isSuccess(h.queries.mirror) &&
-                                        h.queries.mirror.value.tokenSecret ===
-                                          secret.name
-                                        ? [
-                                            " ",
+                                      value.secrets.map((secret) =>
+                                        h.li
+                                          .key(secret.name)
+                                          .children(
+                                            h.code(secret.name),
+                                            AsyncResult.isSuccess(
+                                              h.queries.mirror,
+                                            ) &&
+                                              h.queries.mirror.value
+                                                .tokenSecret === secret.name
+                                              ? [
+                                                  " ",
+                                                  h.span
+                                                    .class("badge")
+                                                    .children("mirror token"),
+                                                ]
+                                              : null,
                                             h.span
-                                              .class("badge")
-                                              .children("mirror token"),
-                                          ]
-                                        : null,
-                                      h.span
-                                        .class("muted")
-                                        .children(
-                                          ` · set by ${secret.updatedBy || "ore"} on ${secret.updatedAt.slice(0, 10)}`,
-                                        ),
-                                      writeForm(
-                                        h,
-                                        `${base}/secrets/${encodeURIComponent(secret.name)}/delete`,
-                                        session.csrf,
-                                        h.button
-                                          .attr("type", "submit")
-                                          .children("Delete"),
+                                              .class("muted")
+                                              .children(
+                                                ` · set by ${secret.updatedBy || "ore"} on ${secret.updatedAt.slice(0, 10)}`,
+                                              ),
+                                            writeForm(
+                                              h,
+                                              `${base}/secrets/${encodeURIComponent(secret.name)}/delete`,
+                                              session.csrf,
+                                              h.button
+                                                .attr("type", "submit")
+                                                .children("Delete"),
+                                            ),
+                                          ),
                                       ),
                                     ),
-                                ),
-                              ),
-                    }),
-                    writeForm(
-                      h,
-                      `${base}/secrets`,
-                      session.csrf,
-                      h.label.attr("for", "secret-name").children("Name"),
-                      h.input.attrs({
-                        id: "secret-name",
-                        name: "name",
-                        required: "",
-                        pattern: SECRET_NAME_PATTERN,
-                        title: SECRET_NAME_TITLE,
-                        autocomplete: "off",
-                      }),
-                      h.label.attr("for", "secret-value").children("Value"),
-                      h.textarea.attrs({
-                        id: "secret-value",
-                        name: "value",
-                        rows: "3",
-                        required: "",
-                        maxlength: String(MAX_SECRET_BYTES),
-                        autocomplete: "off",
-                        spellcheck: "false",
-                      }),
-                      h.button
-                        .class("primary")
-                        .attr("type", "submit")
-                        .children("Save secret"),
-                    ),
+                          }),
+                          writeForm(
+                            h,
+                            `${base}/secrets`,
+                            session.csrf,
+                            h.label.attr("for", "secret-name").children("Name"),
+                            h.input.attrs({
+                              id: "secret-name",
+                              name: "name",
+                              required: "",
+                              pattern: SECRET_NAME_PATTERN,
+                              title: SECRET_NAME_TITLE,
+                              autocomplete: "off",
+                            }),
+                            h.label
+                              .attr("for", "secret-value")
+                              .children("Value"),
+                            h.textarea.attrs({
+                              id: "secret-value",
+                              name: "value",
+                              rows: "3",
+                              required: "",
+                              maxlength: String(MAX_SECRET_BYTES),
+                              autocomplete: "off",
+                              spellcheck: "false",
+                            }),
+                            h.button
+                              .class("primary")
+                              .attr("type", "submit")
+                              .children("Save secret"),
+                          ),
+                        ],
                     h.h2("Deploy keys"),
                     h.p
                       .class("muted")
@@ -1184,67 +1203,73 @@ export const RepoSettingsPage = Html.component({
                           ", with their labels, milestones and comments.",
                         ),
                     ),
-                    h.h2("Mirror"),
-                    h.p
-                      .class("muted")
-                      .children(
-                        "Copy every push to an https git remote, with a token from one of the secrets above.",
-                      ),
-                    AsyncResult.match(h.queries.mirror, {
-                      onInitial: () => loading(h, "mirror"),
-                      onFailure: (result) =>
-                        Option.getOrUndefined(AsyncResult.error(result))
-                          ?.status === 404
-                          ? h.p.class("muted").children("No mirror.")
-                          : failed(h, result, "mirror", here),
-                      onSuccess: ({ value }) =>
-                        h.div(
-                          h.p(
-                            h.code(value.url),
-                            h.span
-                              .class("muted")
-                              .children(
-                                ` · token in ${value.tokenSecret} · set by ${value.updatedBy || "ore"} on ${value.updatedAt.slice(0, 10)}`,
+                    ciOff(h.queries.repo)
+                      ? null
+                      : [
+                          h.h2("Mirror"),
+                          h.p
+                            .class("muted")
+                            .children(
+                              "Copy every push to an https git remote, with a token from one of the secrets above.",
+                            ),
+                          AsyncResult.match(h.queries.mirror, {
+                            onInitial: () => loading(h, "mirror"),
+                            onFailure: (result) =>
+                              Option.getOrUndefined(AsyncResult.error(result))
+                                ?.status === 404
+                                ? h.p.class("muted").children("No mirror.")
+                                : failed(h, result, "mirror", here),
+                            onSuccess: ({ value }) =>
+                              h.div(
+                                h.p(
+                                  h.code(value.url),
+                                  h.span
+                                    .class("muted")
+                                    .children(
+                                      ` · token in ${value.tokenSecret} · set by ${value.updatedBy || "ore"} on ${value.updatedAt.slice(0, 10)}`,
+                                    ),
+                                ),
+                                writeForm(
+                                  h,
+                                  `${base}/mirror/remove`,
+                                  session.csrf,
+                                  h.button
+                                    .attr("type", "submit")
+                                    .children("Remove mirror"),
+                                ),
                               ),
-                          ),
+                          }),
                           writeForm(
                             h,
-                            `${base}/mirror/remove`,
+                            `${base}/mirror`,
                             session.csrf,
+                            h.label
+                              .attr("for", "mirror-url")
+                              .children("Remote URL"),
+                            h.input.attrs({
+                              id: "mirror-url",
+                              name: "url",
+                              type: "url",
+                              required: "",
+                              placeholder: "https://github.com/owner/name.git",
+                            }),
+                            h.label
+                              .attr("for", "mirror-secret")
+                              .children("Token secret"),
+                            h.input.attrs({
+                              id: "mirror-secret",
+                              name: "tokenSecret",
+                              required: "",
+                              pattern: SECRET_NAME_PATTERN,
+                              title: SECRET_NAME_TITLE,
+                              autocomplete: "off",
+                            }),
                             h.button
+                              .class("primary")
                               .attr("type", "submit")
-                              .children("Remove mirror"),
+                              .children("Save mirror"),
                           ),
-                        ),
-                    }),
-                    writeForm(
-                      h,
-                      `${base}/mirror`,
-                      session.csrf,
-                      h.label.attr("for", "mirror-url").children("Remote URL"),
-                      h.input.attrs({
-                        id: "mirror-url",
-                        name: "url",
-                        type: "url",
-                        required: "",
-                        placeholder: "https://github.com/owner/name.git",
-                      }),
-                      h.label
-                        .attr("for", "mirror-secret")
-                        .children("Token secret"),
-                      h.input.attrs({
-                        id: "mirror-secret",
-                        name: "tokenSecret",
-                        required: "",
-                        pattern: SECRET_NAME_PATTERN,
-                        title: SECRET_NAME_TITLE,
-                        autocomplete: "off",
-                      }),
-                      h.button
-                        .class("primary")
-                        .attr("type", "submit")
-                        .children("Save mirror"),
-                    ),
+                        ],
                     h.h2("Webhooks"),
                     h.p
                       .class("muted")

@@ -40,6 +40,8 @@ import {
   type Visibility,
 } from "../catalog/model";
 import { secretsAllowedFor } from "../ci/secrets";
+import { ciDisabledError, ciEnabled } from "../ci/client";
+import { ORE_CI } from "./checks";
 import { listRefs, upstreamToken } from "../git/upstream";
 import { tokenRouteProblem } from "./tokenroutes";
 import {
@@ -403,6 +405,9 @@ export function repoView(
       repo.site !== undefined && repo.visibility === "public"
         ? siteUrl(env, repo)
         : null,
+    // Whether this install runs CI (false without ore-ci): the web UI
+    // hides CI where it is not.
+    ci: ciEnabled(env),
     yourRole: role,
   };
 }
@@ -2513,6 +2518,18 @@ export const setBranchRules: ApiHandler = async (context) => {
       return out;
     },
   );
+  // Without ore-ci nothing ever reports ore/ci: a rule requiring it would
+  // hold every merge into its branches, so none is set (one kept from
+  // when ore-ci was there still holds them: src/api/blockers.ts).
+  const needsCi = rules.find(
+    (rule) =>
+      rule.requireCiPass === true ||
+      rule.requiredChecks?.includes(ORE_CI) === true,
+  );
+  if (needsCi !== undefined && !ciEnabled(context.env))
+    throw ciDisabledError(
+      `CI is not set up on this install, so the rule for "${needsCi.pattern}" cannot require ${ORE_CI}`,
+    );
   // One rule per pattern, so a rule can be named by its pattern.
   for (const [field, list] of [
     ["rules", rules],

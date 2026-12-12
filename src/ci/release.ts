@@ -29,7 +29,7 @@ import {
 import { newAssetKey } from "../api/releases";
 import { listRefs, upstreamToken, type UpstreamRef } from "../git/upstream";
 import type { RequestLogger } from "../log";
-import { CiClient } from "./client";
+import { ciClient } from "./client";
 import {
   CI_CONFIG_PATH,
   parseCiConfig,
@@ -218,7 +218,7 @@ async function attach(
       ok: false,
       reason: `the release has ${MAX_ASSETS_PER_RELEASE} files already`,
     };
-  const output = await new CiClient(deps.env.CI).output(run.id, step);
+  const output = await ciClient(deps.env).output(run.id, step);
   if (output === null) return null;
   const length = Number(output.headers.get("content-length") ?? "NaN");
   let body: ReadableStream | ArrayBuffer;
@@ -301,7 +301,7 @@ async function attachable(
   run: string,
   steps: readonly string[],
 ): Promise<{ kept: string[]; refusals: string[] }> {
-  const client = new CiClient(deps.env.CI);
+  const client = ciClient(deps.env);
   const kept: string[] = [];
   const refusals: string[] = [];
   for (const step of steps) {

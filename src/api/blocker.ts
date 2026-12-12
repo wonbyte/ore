@@ -21,7 +21,12 @@ export type Blocker =
       readonly check: string;
       readonly status: string;
     }
-  | { readonly kind: "check_missing"; readonly check: string }
+  | {
+      readonly kind: "check_missing";
+      readonly check: string;
+      // Why it never will (ore/ci on an install without ore-ci).
+      readonly reason?: string;
+    }
   | { readonly kind: "threads_unresolved"; readonly count: number }
   | {
       readonly kind: "code_owners_missing";
@@ -50,7 +55,9 @@ export function describeBlocker(blocker: Blocker): string {
     case "check_pending":
       return `check ${blocker.check} is ${blocker.status}`;
     case "check_missing":
-      return `check ${blocker.check} has not reported`;
+      return blocker.reason !== undefined
+        ? `check ${blocker.check} will not report: ${blocker.reason}`
+        : `check ${blocker.check} has not reported`;
     case "threads_unresolved":
       return `${blocker.count} unresolved thread(s)`;
     case "code_owners_missing": {

@@ -26,7 +26,7 @@ import {
   upstreamToken,
   type UpstreamRef,
 } from "../git/upstream";
-import { CiClient } from "../ci/client";
+import { ciClient, ciEnabled } from "../ci/client";
 import { MAX_STATUS_IDS, type CiRunSummary } from "../ci/contract";
 import { json, noContent, readJson } from "../http";
 import type { Principal } from "../auth/principal";
@@ -191,7 +191,9 @@ export async function tipRuns(
   ].slice(0, MAX_STATUS_IDS);
   let statuses = new Map<string, CiRunSummary>();
   try {
-    statuses = await new CiClient(context.env.CI).statuses(ids);
+    // Without ore-ci, runs kept from when it was there read as unknown.
+    if (ciEnabled(context.env))
+      statuses = await ciClient(context.env).statuses(ids);
   } catch (error) {
     context.logger.warn("ci.status_unavailable", {
       owner: repo.owner,

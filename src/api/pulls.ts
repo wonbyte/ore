@@ -18,6 +18,7 @@
 // and commit itself and pushes them in a small packfile, so no container
 // is involved.
 
+import { ciEnabled } from "../ci/client";
 import { verifyCommit, withVerifications } from "./signatures";
 import { editMentions, mentionField, mentions } from "../mentions";
 import type { Principal } from "../auth/principal";
@@ -649,6 +650,7 @@ async function decide(
       ...(behindBy !== undefined ? { behindBy } : {}),
       sameAs,
       draft: pull.draft === true,
+      ciEnabled: ciEnabled(context.env),
     }),
     reviewDecision:
       ownersWaiting && decision !== "changes_requested"

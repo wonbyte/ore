@@ -16,7 +16,7 @@ import type {
   RepoRecord,
 } from "../catalog/model";
 import { environmentOf, MAX_CI_SECRET_BYTES } from "../catalog/model";
-import { CiClient } from "../ci/client";
+import { ciClient, type CiClient } from "../ci/client";
 import { CI_ENVIRONMENT_NAME } from "../ci/contract";
 import {
   environmentRules,
@@ -251,7 +251,7 @@ async function resolvedHistory(
   if (running.length === 0) return history;
   let statuses: Awaited<ReturnType<CiClient["statuses"]>>;
   try {
-    statuses = await new CiClient(context.env.CI).statuses(running);
+    statuses = await ciClient(context.env).statuses(running);
   } catch {
     return history;
   }
