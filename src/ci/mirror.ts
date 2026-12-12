@@ -21,7 +21,7 @@ import { ZERO_OID } from "../git/refs";
 import type { RequestLogger } from "../log";
 import { adminStandingProblem } from "../auth/principal";
 import { admit, readyQueued, settle, type Slot } from "./active";
-import { CiClient } from "./client";
+import { ciClient } from "./client";
 import type { CiStepSpec } from "./contract";
 import { mirrorCommand, type MirrorDelete } from "./mirror-command";
 import { drainCiQueue } from "./queue";
@@ -186,7 +186,7 @@ async function launchMirror(
       await drainCiQueue(env, catalog, logger, slot.user);
   };
   try {
-    const started = await new CiClient(env.CI).start({
+    const started = await ciClient(env).start({
       artifactsName: repo.artifactsName,
       owner: repo.owner,
       name: repo.name,

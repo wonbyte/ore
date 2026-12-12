@@ -28,7 +28,8 @@ import type {
   QueueBuild,
   RepoRecord,
 } from "../catalog/model";
-import { startRun } from "../ci/trigger";
+import { ciEnabled } from "../ci/client";
+import { startRun, type RunOutcome } from "../ci/trigger";
 import { HttpError, isHttpError } from "../errors";
 import { mergeRequirements } from "../git/policy";
 import { applyRefCommand, upstreamToken } from "../git/upstream";
@@ -57,6 +58,27 @@ const BUILD_LEASE_MS = 2 * 60 * 1000;
 export const QUEUE_RETRIES = 10;
 
 const ZERO = "0".repeat(40);
+
+// The test run of a commit the queue made. Without ore-ci there is
+// nothing to run: the commit lands as made, once nothing else blocks it
+// (a rule requiring ore/ci still blocks: src/api/blockers.ts).
+function queueRun(
+  context: ApiContext,
+  repo: RepoRecord,
+  branch: string,
+  sha: string,
+  by: string,
+): Promise<RunOutcome> {
+  if (!ciEnabled(context.env)) return Promise.resolve({ kind: "no_config" });
+  return startRun(
+    context.env,
+    context.catalog,
+    context.logger,
+    repo,
+    { sha, ref: `refs/heads/${branch}`, by, trigger: "queue" },
+    false,
+  );
+}
 
 export function queueRef(number: number): string {
   return `refs/ore/queue/${number}`;
@@ -336,19 +358,7 @@ export async function queueStep(
     batch.push(made);
   }
   const tested = batch[batch.length - 1]!.commit;
-  const run = await startRun(
-    context.env,
-    context.catalog,
-    context.logger,
-    repo,
-    {
-      sha: tested,
-      ref: `refs/heads/${pull.base}`,
-      by: autoMerge.by,
-      trigger: "queue",
-    },
-    false,
-  );
+  const run = await queueRun(context, repo, pull.base, tested, autoMerge.by);
   // Alone, a pipeline that cannot run takes it out at once; a batch
   // records the test as failed, to be halved on the next attempt.
   if (run.kind === "invalid" && batch.length === 1) {
@@ -516,18 +526,12 @@ async function bisect(
   while (size > 1) {
     size = Math.floor(size / 2);
     const target = held[size - 1]!;
-    const run = await startRun(
-      context.env,
-      context.catalog,
-      context.logger,
+    const run = await queueRun(
+      context,
       repo,
-      {
-        sha: target.commit,
-        ref: `refs/heads/${pull.base}`,
-        by: pull.autoMerge!.by,
-        trigger: "queue",
-      },
-      false,
+      pull.base,
+      target.commit,
+      pull.autoMerge!.by,
     );
     // ore-ci unreachable: the next attempt halves it again.
     if (run.kind === "failed") return waiting;

@@ -2318,6 +2318,33 @@ reports"), and
    does for any finished check) instead of leaving them to the next
    minute's sweep, which still catches a report that was lost.
 
+### Without ore-ci
+
+ore-ci is optional: an install on someone's own Cloudflare account may
+run ore without it, with no `CI` service binding. Every reader of the
+binding goes through `ciBinding`/`ciEnabled` (`src/ci/client.ts`), and
+with none:
+
+- a push records no CI run (not a failed one), cancels none, records no
+  schedules and mirrors nowhere; the cron starts no schedules, queued
+  runs or pull mirrors;
+- the CI routes (runs, bisects, CI secrets, environments, deployments,
+  merge previews) and setting a push or pull mirror or syncing one answer
+  409 `ci_disabled`; reading or removing a mirror still works;
+- the repository's JSON says `ci: false`, so the web UI hides the CI tab,
+  merge previews, CI secrets and the mirror form, and a CI page opened
+  by its address says "CI is not set up on this install";
+- the status page leaves out its CI part;
+- a branch rule cannot require `ore/ci` (409 `ci_disabled`), and the
+  merge queue lands each merge commit it makes once nothing else blocks
+  it, untested, as it does for a pipeline with nothing to run. A rule
+  kept from when ore-ci was bound still requires `ore/ci`: required checks
+  are never skipped, so its pull requests stay blocked, with a blocker
+  that says an admin removes the requirement.
+
+ore-ci being bound but unreachable is not this: runs are then recorded
+as not started, as above.
+
 ### CI queue
 
 ore-ci runs every tenant's runs in one small pool, so each user has a

@@ -25,6 +25,7 @@ import { checkList } from "./Checks";
 import { AppRoute } from "../routes";
 import {
   ciBadge,
+  ciOff,
   date,
   failed,
   formError,
@@ -942,8 +943,9 @@ export const PullPage = Html.component({
               : preview.ci === undefined
                 ? "CI has not reported on it yet"
                 : `CI ${preview.ci.status}`;
+      // A merge preview is a CI run: none without ore-ci.
       const previewView =
-        pull === null || pull.state !== "open"
+        pull === null || pull.state !== "open" || ciOff(h.queries.repo)
           ? null
           : h.div.class("preview").children(
               h.h3("Merge preview"),

@@ -76,6 +76,8 @@ export const Repo = Schema.Struct({
   pinnedIssues: Schema.optional(Schema.Array(Schema.Number)),
   // Its static site's address, while one is served.
   site: Schema.optional(Schema.NullOr(Schema.String)),
+  // Whether this install runs CI: false without ore-ci.
+  ci: Schema.optional(Schema.Boolean),
   // Present while archived (read-only for everyone).
   archived: Schema.optional(
     Schema.Struct({ at: Schema.String, by: Schema.String }),

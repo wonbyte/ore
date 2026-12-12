@@ -44,7 +44,7 @@ import {
   settle,
   type Slot,
 } from "./active";
-import { CiClient } from "./client";
+import { ciClient, ciEnabled } from "./client";
 import { startQueuedMirror } from "./mirror";
 import { startQueuedPullMirror } from "./pullmirror";
 import { startRun } from "./trigger";
@@ -162,7 +162,7 @@ async function restartQueued(
   slot: Slot,
 ): Promise<void> {
   try {
-    await new CiClient(env.CI).restart(id, failedOnly);
+    await ciClient(env).restart(id, failedOnly);
   } catch (error) {
     await queuedNotStarted(
       catalog,
@@ -196,6 +196,8 @@ export async function sweepCiQueues(
   catalog: Catalog,
   logger: RequestLogger,
 ): Promise<void> {
+  // Without ore-ci nothing is queued to start.
+  if (!ciEnabled(env)) return;
   for (const mark of await catalog.listCiQueueMarks()) {
     try {
       await drainCiQueue(env, catalog, logger, mark.login);

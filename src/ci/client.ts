@@ -12,6 +12,41 @@ import type {
   CiStartResponse,
 } from "./contract";
 
+// ore-ci is optional: an install without it has no CI binding. The
+// generated Env says required, because this repository's config binds it;
+// every reader goes through ciBinding, whose CiBindings types it optional
+// (test/ci-disabled.test.ts checks nothing else reads it). With CI off,
+// pushes start no runs, the CI routes answer ci_disabled, the web UI
+// hides CI and the status page skips its check (docs/how-it-works.md,
+// "Without ore-ci").
+export interface CiBindings {
+  readonly CI?: Fetcher | undefined;
+}
+
+export function ciBinding(env: CiBindings): Fetcher | undefined {
+  return env.CI;
+}
+
+export function ciEnabled(env: CiBindings): boolean {
+  return ciBinding(env) !== undefined;
+}
+
+export const CI_DISABLED_REASON =
+  "CI is not set up on this install: it has no ore-ci";
+
+export function ciDisabledError(
+  reason: string = CI_DISABLED_REASON,
+): HttpError {
+  return new HttpError("conflict", reason, {}, undefined, "ci_disabled");
+}
+
+// A client for ore-ci, or ci_disabled when this install has none.
+export function ciClient(env: CiBindings): CiClient {
+  const binding = ciBinding(env);
+  if (binding === undefined) throw ciDisabledError();
+  return new CiClient(binding);
+}
+
 export class CiClient {
   readonly #fetcher: Fetcher;
 

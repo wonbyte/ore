@@ -22,6 +22,8 @@ import type { CiInputs, CiRun } from "../domain";
 import { AppRoute } from "../routes";
 import {
   ciBadge,
+  ciNotSetUp,
+  ciOff,
   failed,
   formError,
   loading,
@@ -172,6 +174,11 @@ export const CiRunsPage = Html.component({
     head: ({ props }) => [Head.title(`CI · ${props.owner}/${props.name}`)],
     view: (h) => {
       const { owner, name } = h.props;
+      if (ciOff(h.queries.repo))
+        return h.section(
+          repoHeader(h, owner, name, "ci", h.queries.repo),
+          ciNotSetUp(h),
+        );
       const here = AppRoute.CiRuns.href({
         params: { owner, name },
         search: {},
@@ -375,6 +382,11 @@ export const CiRunPage = Html.component({
     head: ({ props }) => [Head.title(`CI run · ${props.owner}/${props.name}`)],
     view: (h) => {
       const { owner, name, run } = h.props;
+      if (ciOff(h.queries.repo))
+        return h.section(
+          repoHeader(h, owner, name, "ci", h.queries.repo),
+          ciNotSetUp(h),
+        );
       const here = AppRoute.CiRun.href({
         params: { owner, name, run },
         search: {},
@@ -597,6 +609,11 @@ export const CiTestsPage = Html.component({
     ],
     view: (h) => {
       const { owner, name, run, step } = h.props;
+      if (ciOff(h.queries.repo))
+        return h.section(
+          repoHeader(h, owner, name, "ci", h.queries.repo),
+          ciNotSetUp(h),
+        );
       const here = AppRoute.CiTests.href({
         params: { owner, name, run, step },
         search: {},
@@ -732,6 +749,11 @@ export const CiBisectPage = Html.component({
     head: ({ props }) => [Head.title(`Bisect · ${props.owner}/${props.name}`)],
     view: (h) => {
       const { owner, name } = h.props;
+      if (ciOff(h.queries.repo))
+        return h.section(
+          repoHeader(h, owner, name, "ci", h.queries.repo),
+          ciNotSetUp(h),
+        );
       const here = AppRoute.CiBisect.href({
         params: { owner, name },
         search: {},

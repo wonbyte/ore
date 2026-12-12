@@ -99,6 +99,10 @@ export const STABLE_CODES = {
     "conflict",
     "a request with this Idempotency-Key is still running; retry shortly",
   ],
+  ci_disabled: [
+    "conflict",
+    "CI is not set up on this install (no ore-ci): CI routes, push mirrors and rules requiring ore/ci are refused",
+  ],
 } as const satisfies Record<string, readonly [ErrorCode, string]>;
 
 export type StableCode = ErrorCode | keyof typeof STABLE_CODES;

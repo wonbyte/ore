@@ -24,7 +24,7 @@ import {
 } from "../catalog/model";
 import type { RequestLogger } from "../log";
 import { quotaReason, type AgentQuota } from "../catalog/agents";
-import { CiClient } from "./client";
+import { ciClient } from "./client";
 import { MAX_STATUS_IDS } from "./contract";
 
 // The user whose pool a run of `owner`'s repositories takes a place in.
@@ -70,7 +70,7 @@ export async function finishedRuns(
     .map((entry) => entry.id);
   if (ids.length === 0) return [];
   try {
-    const statuses = await new CiClient(env.CI).statuses(ids);
+    const statuses = await ciClient(env).statuses(ids);
     return ids.filter((id) => {
       const status = statuses.get(id)?.status;
       return status !== "queued" && status !== "running";

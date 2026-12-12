@@ -25,7 +25,7 @@ import {
   type RepoRecord,
 } from "../catalog/model";
 import { httpErrorForArtifacts } from "../artifacts/errors";
-import { CiClient } from "../ci/client";
+import { ciClient } from "../ci/client";
 import { startRun } from "../ci/trigger";
 import { HttpError } from "../errors";
 import { compareCommits } from "../git/graph";
@@ -211,7 +211,7 @@ async function nextState(
       return stopped(bisect, `the run of ${probe.sha} could not start`);
     let status: string | undefined;
     try {
-      status = (await new CiClient(deps.env.CI).statuses([probe.run])).get(
+      status = (await ciClient(deps.env).statuses([probe.run])).get(
         probe.run,
       )?.status;
     } catch {
