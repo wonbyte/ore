@@ -108,6 +108,11 @@ const SECTIONS: readonly (readonly [string, readonly Entry[]])[] = [
         note: 'section "Event feed": `GET /api/repos/{owner}/{name}/events?after=&wait=` returns pushes, pull request, check and issue events after a cursor, held up to 25 seconds, so an agent follows a repository with a loop of reads instead of polling',
       },
       {
+        title: "Live event streams",
+        target: { doc: "docs/how-it-works.md" },
+        note: 'section "Event feed": `GET /api/repos/{owner}/{name}/events/stream` is the same feed as Server-Sent Events, and `GET /api/events` and `/api/events/stream` follow up to 20 repositories at once',
+      },
+      {
         title: "A repository's AGENTS.md",
         target: { doc: "docs/how-it-works.md" },
         note: 'section "AGENTS.md": `GET /api/repos/{owner}/{name}/agents-md` serves a repository\'s AGENTS.md from its default branch; read it before changing the repository',
@@ -116,6 +121,16 @@ const SECTIONS: readonly (readonly [string, readonly Entry[]])[] = [
         title: "Files",
         target: { doc: "docs/api.md" },
         note: "`GET /api/repos/{owner}/{name}/tree` and `GET /api/repos/{owner}/{name}/blob` list directories and read files at a ref",
+      },
+    ],
+  ],
+  [
+    "MCP",
+    [
+      {
+        title: "MCP server",
+        target: { doc: "docs/api.md" },
+        note: 'section "MCP": `{PUBLIC_URL}/mcp` is a remote MCP server (Streamable HTTP) taking the same Bearer token; its tools call the JSON API, so a token reaches nothing through MCP it could not reach directly',
       },
     ],
   ],
