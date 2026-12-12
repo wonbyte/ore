@@ -326,6 +326,14 @@ how to fix it, plus the token an install needs and a link that creates it:
 CLOUDFLARE_API_TOKEN=... node cli/bin/ore-cli.mjs preflight --domain git.example.com
 ```
 
+`ore-cli install` does most of this section for you: it writes the
+settings of both repositories from one install settings file, creates
+the queues, buckets and D1 database, makes the secrets, deploys stratadb,
+ore-ci and ore from a release, and checks their health; `ore-cli upgrade`
+moves an install to a new release and rolls a Worker back when its health
+check fails. See [cli/README.md](../cli/README.md), "install". The steps
+below are what it automates, for a deployment run by hand.
+
 | Field                              | What it is                                                                                                         |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `worker`                           | ore's Worker name                                                                                                  |
