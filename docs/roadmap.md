@@ -153,3 +153,33 @@ narrow token and a human approval instead of an admin's.
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; the CI
 runner image does not include it.
+
+## Next: bring your own Cloudflare
+
+ore as a forge anyone can install on their own Cloudflare account, so it
+bills there and not on git.wonbyte.dev. git.wonbyte.dev stays one instance
+with no open sign-ups. A command-line installer comes first, then a site
+that drives it.
+
+Each install runs its own stratadb, ore-ci and ore. It needs Workers Paid:
+Artifacts and Containers are Paid only, and Free CPU limits are too low
+for git. Mail, SSH, GitHub sign-in and static sites stay optional, as they
+are in the code today.
+
+Planned, in this order:
+
+| Step | Scope                                                                                                               | State   |
+| ---- | ------------------------------------------------------------------------------------------------------------------- | ------- |
+| 8a   | stratadb deployments described in `deploy/<name>.json`, not in `wrangler.jsonc`                                     | planned |
+| 8b   | ore and ore-ci the same way: no zone route, pinned ids, domains or names of this instance in the configuration      | planned |
+| 8c   | CI optional: an install without ore-ci has no CI pages or runs, and says so                                         | planned |
+| 8d   | ore-ci stores outputs through its R2 binding, so an install needs no R2 S3 key                                      | planned |
+| 8e   | Container images for SSH and CI published to Docker Hub, so an install builds nothing                               | planned |
+| 8f   | `ore-cli preflight`: the account's plan, R2, Artifacts, Containers and zone checked read-only, each gap explained   | planned |
+| 8g   | `ore-cli install` and `upgrade`: resources, then stratadb, ore-ci and ore, with generated tokens and a health check | planned |
+| 8h   | A hosted install site: connect an account, preflight, install, opt-in automatic upgrades with rollback              | planned |
+
+Automatic upgrades (8h) are opt-in. They use a token limited to the
+install's account and resources, stored encrypted and revocable at any
+time. Every upgrade is checked for health and rolled back on failure, and
+rolled out to installs in stages.
