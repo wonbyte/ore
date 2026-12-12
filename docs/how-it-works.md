@@ -2519,6 +2519,71 @@ Maven. A file that is not XML is named and skipped. The summary has the
 code's access, and like outputs a step with `reports` cannot have
 `secrets`.
 
+### CI for agents
+
+A run's API answers what an agent (or a person) fixing a failure needs,
+with the same read access as the code (docs/api.md, the CI rows):
+
+- **Logs a page at a time.** A step's log takes `?lines=` and `?start=`:
+  lines from the start, or back from the end with a negative `start`
+  (the default is the last 200), each line cut to 2,000 characters and a
+  page to 64 KiB, with the log's line count in `x-ore-log-lines`. A
+  running step's output so far pages the same way. The log is the tail
+  ore-ci keeps (about 28 KB of stdout and of stderr once a step ends,
+  64 KB while it runs), not the whole output.
+- **Masked as the page is.** Logs come from the one route the run's page
+  links, redacted the same way: @cloudflare/ci replaces the values of a
+  step's own secrets with `[REDACTED]` before ore-ci stores its output,
+  and ore-ci cuts presigned signatures. That misses a value one step
+  leaves in the workspace for a later step to print. So for a run that
+  received secrets, ore also masks every secret the repository and its
+  environments hold now, in the log (before it is paged, so a page
+  boundary never splits a value out of the mask), the run's and steps'
+  failure messages, its test reports and its failed cases. A value
+  changed since the run is no longer known to ore; ore-ci's masking at
+  the time covers a step's own.
+- **Failed cases.** `GET .../ci/runs/:id/failures` reads every step's
+  `reports` and lists the cases that failed or errored across them (at
+  most 50), each with its step, name, file (the report's `file`, or its
+  class when that is plainly a path to a source file), message and the
+  first 15 lines of its stack.
+- **A command to run a step locally.** Each step of a run has
+  `reproduce`: the commit, the runner image and Node.js version, the
+  step's environment (matrix values and inputs), the names of the secrets
+  it and the steps before it receive (never a value), the earlier steps
+  its workspace comes from, and `script`, a POSIX shell script that checks
+  out the commit, exports `CI=true` and that environment, stops unless
+  each secret is set locally, runs the earlier steps' commands in order
+  and then the step's own, from the repository's root. It is worked out
+  from `.ore/ci.json` at the run's commit as the run chose its steps (a
+  mirror's run has none). A failed step whose command is plainly vitest
+  (`vitest` or `npx vitest`, with `run` or not, and only flags such as
+  `--reporter`, `--outputFile` and `--shard`) and whose reports name
+  failed cases also gets `narrow`: `npx vitest run <file> -t <name>` for
+  up to five of them, the name as a literal pattern. `npm test`, or a
+  command with a config, project or file filter, gets none. The limits:
+  a local shell is not the step's container (other tools and versions,
+  not root, no `/workspace`), a cache that hit in CI runs its command
+  locally, and the secrets are the caller's to supply.
+- **A failure summary.** A run with a failed step has `failure`: the
+  run's failure message, the first failed step, its exit code, the first
+  line of its log that looks like an error (an exception or `Error:`
+  line, `FAIL`, `error TS…`, `npm ERR!`, `fatal:`, `panic:`, a Python
+  traceback) with up to three lines after it, its first ten failed cases
+  and its `reproduce`, so one call answers what broke and how to run it.
+- **Re-running only the failed steps.** `POST .../rerun?failed=true`
+  restarts the run as a re-run does, but first marks the recorded passes
+  of the current attempt (ore-ci keeps, for a step without outputs,
+  reports, secrets or source-control credentials, how its command ended
+  and its workspace snapshot; see step 3 above) as belonging to the new
+  attempt. The new attempt replays those passes, printing their output
+  with a line saying so and handing on their snapshots, instead of
+  running their commands, so only the failed steps and the steps after
+  them run. Passes over six days old are not carried (snapshots are kept
+  seven days), and the answer's `carried` names the steps that were. A
+  run that received secrets starts a new run of every step instead, as a
+  re-run of it always does (`carried: []`).
+
 ### Releases from tags
 
 A step with `"release": true` hands its `outputs` to the tag's release

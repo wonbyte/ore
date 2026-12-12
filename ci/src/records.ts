@@ -13,6 +13,7 @@ import {
   type CiStepRecord,
   type CiStepStatus,
 } from "../../src/ci/contract";
+import { attemptRecordKey, decodeAttempt, encodeAttempt } from "./attempts";
 import {
   liveKey,
   outputKey,
@@ -134,6 +135,52 @@ export async function markRestart(
   at: Date,
 ): Promise<void> {
   await bucket.put(restartedKey(runId), at.toISOString());
+}
+
+// How old a pass may be and still be carried into a re-run of only the
+// failed steps: its workspace snapshot must still be there to restore
+// (steps.ts keeps snapshots seven days).
+export const MAX_CARRY_AGE_MS = 6 * 24 * 60 * 60 * 1000;
+
+// Before a re-run of only the failed steps (a restart that `at` marks):
+// each passed step of the current attempt whose pass was recorded
+// (attempts.ts) is stamped with the restart's time, so the re-run replays
+// that pass, with its snapshot, instead of running its command again.
+// Steps that keep no records (outputs, reports, secrets, source-control
+// credentials) and passes older than MAX_CARRY_AGE_MS run again. Returns
+// the names of the steps carried.
+export async function carryPasses(
+  bucket: RecordBucket,
+  runId: string,
+  at: Date,
+): Promise<string[]> {
+  const [steps, since] = await Promise.all([
+    listSteps(bucket, runId),
+    restartedAt(bucket, runId),
+  ]);
+  const oldest = new Date(at.getTime() - MAX_CARRY_AGE_MS).toISOString();
+  const carried = await Promise.all(
+    steps
+      .filter((step) => step.status === "passed")
+      .map(async (step) => {
+        const object = await bucket.get(attemptRecordKey(runId, step.name));
+        if (object === null) return null;
+        const record = decodeAttempt(await object.text(), since);
+        if (
+          record === null ||
+          record.exitCode !== 0 ||
+          record.snapshot === undefined ||
+          record.at < oldest
+        )
+          return null;
+        await bucket.put(
+          attemptRecordKey(runId, step.name),
+          encodeAttempt({ ...record, at: at.toISOString(), carried: true }),
+        );
+        return step.name;
+      }),
+  );
+  return carried.filter((name): name is string => name !== null);
 }
 
 export async function restartedAt(

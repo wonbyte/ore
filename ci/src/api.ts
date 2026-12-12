@@ -26,12 +26,14 @@ import {
   MAX_STATUS_IDS,
   type CiRunStatus,
   type CiRunSummary,
+  type CiRestartResponse,
   type CiRunView,
   type CiStartRequest,
   type CiStartResponse,
 } from "../../src/ci/contract";
 import { planSteps } from "../../src/ci/plan";
 import {
+  carryPasses,
   failureText,
   listStepsWithOutputs,
   markRestart,
@@ -118,10 +120,22 @@ export async function handle(
       const status = runStatus((await instance.status()).status);
       if (status === "queued" || status === "running")
         return error(409, "the run has not finished");
+      const failedOnly = await restartOptions(request);
       const at = new Date();
+      // Only the failed steps: the passes recorded now are replayed.
+      const carried = failedOnly
+        ? await carryPasses(deps.bucket, id, at)
+        : undefined;
       await instance.restart();
       await markRestart(deps.bucket, id, at);
-      return json({ id, created: false } satisfies CiStartResponse, 202);
+      return json(
+        {
+          id,
+          created: false,
+          ...(carried !== undefined ? { carried } : {}),
+        } satisfies CiRestartResponse,
+        202,
+      );
     }
     if (parts.length === 3 && parts[2] === "cancel") {
       if (request.method !== "POST") return error(405, "POST only");
@@ -188,6 +202,25 @@ export async function handle(
 }
 
 class BadRequest extends Error {}
+
+// A restart's body: none, or { failedOnly: true } for only the failed
+// steps.
+async function restartOptions(request: Request): Promise<boolean> {
+  const text = await request.text();
+  if (text === "") return false;
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    throw new BadRequest("malformed restart request");
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body))
+    throw new BadRequest("malformed restart request");
+  const failedOnly: unknown = Reflect.get(body, "failedOnly");
+  if (failedOnly !== undefined && typeof failedOnly !== "boolean")
+    throw new BadRequest("malformed restart request");
+  return failedOnly === true;
+}
 
 // The request is ore's, which validated the pipeline already; this is a
 // second check at the boundary, not the place users see errors.

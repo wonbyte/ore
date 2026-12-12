@@ -137,7 +137,15 @@ async function startQueued(
       await startQueuedPullMirror(env, catalog, logger, repo, start, slot);
       return;
     case "restart":
-      await restartQueued(env, catalog, logger, repo, start.id, slot);
+      await restartQueued(
+        env,
+        catalog,
+        logger,
+        repo,
+        start.id,
+        start.failedOnly === true,
+        slot,
+      );
       return;
   }
 }
@@ -150,10 +158,11 @@ async function restartQueued(
   logger: RequestLogger,
   repo: RepoRecord,
   id: string,
+  failedOnly: boolean,
   slot: Slot,
 ): Promise<void> {
   try {
-    await new CiClient(env.CI).restart(id);
+    await new CiClient(env.CI).restart(id, failedOnly);
   } catch (error) {
     await queuedNotStarted(
       catalog,
