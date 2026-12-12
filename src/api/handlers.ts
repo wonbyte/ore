@@ -557,7 +557,7 @@ export function parseTokenMaxHours(value: unknown): number | null {
 // the user `login` can read now) and `actions` (PAT_ACTIONS). Actions cap
 // the token at write, so they go with a read or write scope, and a write
 // action with write.
-async function parseRestrictions(
+export async function parseRestrictions(
   context: ApiContext,
   login: string,
   scope: PatScope,

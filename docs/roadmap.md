@@ -149,6 +149,7 @@ narrow token and a human approval instead of an admin's.
 | 7g   | CI for agents fixing failures: step logs and failed cases by API, a command to run a failed step locally     | done  |
 | 7h   | Provenance and limits per agent: owner and session on its work, its own quotas, a page of what it did        | done  |
 | 7i   | Docs for agents: `llms.txt`, and an `AGENTS.md` convention for how to build, check and land a change         | done  |
+| 7j   | OAuth for MCP clients: discovery, client metadata documents and registration, consent, short-lived tokens    | done  |
 
 Client-side tooling such as [git-twig](https://github.com/leostera/git-twig)
 (reflink-shared worktrees) works with ore as with any remote; the CI

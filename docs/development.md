@@ -548,63 +548,64 @@ images against the repository.
 
 ## Code layout
 
-| File                                                                   | Purpose                                                        |
-| ---------------------------------------------------------------------- | -------------------------------------------------------------- |
-| `src/index.ts`                                                         | Worker entry: git, then UI pages, then the API; queue handler  |
-| `src/ci/config.ts`                                                     | The `.ore/ci.json` format and its validation                   |
-| `src/ci/trigger.ts`, `client.ts`, `contract.ts`                        | Starting runs, the ore-ci client and the shared contract       |
-| `src/ci/active.ts`, `queue.ts`                                         | Each user's share of CI, and the queue of runs waiting for it  |
-| `src/ci/secrets.ts`, `sealed.ts`                                       | Which runs get secrets; AES-GCM sealing shared with ore-ci     |
-| `src/api/ci.ts`                                                        | The CI runs API                                                |
-| `ci/src/pipeline.ts`                                                   | ore-ci's Workflow: the steps, in order, in Sandbox containers  |
-| `ci/src/api.ts`, `records.ts`                                          | ore-ci's internal routes and step records in R2                |
-| `src/git/proxy.ts`                                                     | The smart HTTP proxy: auth, forwarding, push inspection, probe |
-| `src/git/lfs.ts`                                                       | Git LFS: batch API, transfer tokens, objects in R2             |
-| `src/git/receive.ts`                                                   | Push command list and status report parsing, with size caps    |
-| `src/git/policy.ts`                                                    | Roles and branch rules                                         |
-| `src/git/refs.ts`                                                      | Ref name validation and branch patterns                        |
-| `src/pktline.ts`                                                       | pkt-line encoder, streaming reader, side-band framing          |
-| `src/auth/pat.ts`                                                      | Personal access tokens: mint, hash, verify                     |
-| `src/auth/credentials.ts`                                              | Basic and Bearer parsing                                       |
-| `src/auth/principal.ts`                                                | Who is calling, and the scope cap                              |
-| `src/ssh/gateway.ts`, `container.ts`                                   | SSH gateway: signed requests, connect handler, container       |
-| `ssh/*.go`, `ssh/Dockerfile`                                           | ore-ssh, the gateway's SSH server, and its image               |
-| `src/auth/session.ts`, `src/api/session.ts`                            | Browser sessions; signing in and out                           |
-| `src/api/forms.ts`                                                     | Web UI forms: CSRF-checked writes through the API's handlers   |
-| `src/auth/webauthn.ts`, `src/auth/challenge.ts`, `src/api/passkeys.ts` | Passkeys and two-factor sign-in                                |
-| `src/auth/totp.ts`, `src/api/totp.ts`, `src/ui/qr.ts`                  | Authenticator apps, recovery codes and the QR code             |
-| `src/search/fts.ts`, `src/events/search.ts`, `src/api/searchindex.ts`  | The full-text index of issues and pull requests                |
-| `src/auth/github.ts`, `src/api/oauth.ts`                               | Signing in with a linked GitHub account (OAuth with PKCE)      |
-| `src/ui/App.ts`, `routes.ts`, `pages/*.ts`                             | The web UI: root component, routes and pages (Effect UI)       |
-| `src/ui/api.ts`, `domain.ts`, `views.ts`                               | API queries, schemas (`*/base.ts` in bundle); shared views     |
-| `src/ui/render.ts`                                                     | Server rendering of a page request                             |
-| `ui/client.ts`, `ui/vite.config.ts`                                    | The browser entry (hydration) and its build                    |
-| `ui/style.css`                                                         | The UI's stylesheet, minified into `public/ui/` by the build   |
-| `src/catalog/stratadb.ts`                                              | The catalog's stratadb client, over `@wonbyte/stratadb-client` |
-| `src/catalog/model.ts`                                                 | Records and key layout                                         |
-| `src/catalog/catalog.ts`                                               | Every catalog read and write                                   |
-| `src/artifacts/repo-object.ts`                                         | Durable Object: token cache, event outbox and feed, push lock  |
-| `src/artifacts/errors.ts`                                              | Artifacts error codes to HTTP errors                           |
-| `src/api/handlers.ts`, `routes.ts`, `router.ts`                        | The control plane                                              |
-| `src/api/refs.ts`                                                      | The refs API (branches and tags)                               |
-| `src/api/pulls.ts`                                                     | Pull requests: open, compare, merge                            |
-| `src/api/reviews.ts`, `blockers.ts`, `blocker.ts`                      | Reviews, threads, comments; what stands between a PR and merge |
-| `src/api/checks.ts`, `suggestions.ts`                                  | Posted checks; applying suggestions as a commit                |
-| `src/api/issues.ts`                                                    | Issues, comments, labels; closing issues from a merge          |
-| `src/api/events.ts`                                                    | The event feed                                                 |
-| `src/api/browse.ts`                                                    | Directory listings and file text for browsing                  |
-| `src/git/edit.ts`                                                      | Looking up and replacing files and lines in a tree             |
-| `src/git/graph.ts`, `diff.ts`, `merge.ts`                              | Merge base, tree and line diffs, file-level three-way merge    |
-| `src/git/objects.ts`                                                   | Writing trees, commits and packfiles                           |
-| `src/git/upstream.ts`                                                  | Artifacts over smart HTTP: tokens, ls-refs, single-ref updates |
-| `src/events/*.ts`                                                      | Push, pull request, check and issue events                     |
-| `src/events/consumer.ts`                                               | The queue consumer                                             |
-| `src/http.ts`, `errors.ts`, `log.ts`                                   | Responses, errors, structured logs                             |
-| `test/helpers/fake-stratadb.ts`                                        | In-memory stratadb for the suite                               |
-| `test/helpers/git-objects.ts`                                          | Git objects and packfiles in TypeScript                        |
-| `scripts/e2e.sh`                                                       | Real git client against `wrangler dev`                         |
-| `scripts/ui-audit.mjs`                                                 | The web UI's layout in a browser, run by e2e                   |
-| `scripts/ui-compare.sh`, `ui-compare.mjs`                              | Screenshots of every page, compared with main's                |
-| `scripts/deploy.sh`, `scripts/smoke.mjs`                               | Deploy with secrets; read-only smoke test                      |
-| `cli/`                                                                 | ore-cli: a read-only check of an account before install        |
-| `docs/runbook.md`                                                      | Operating instructions                                         |
+| File                                                                   | Purpose                                                             |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `src/index.ts`                                                         | Worker entry: git, then UI pages, then the API; queue handler       |
+| `src/ci/config.ts`                                                     | The `.ore/ci.json` format and its validation                        |
+| `src/ci/trigger.ts`, `client.ts`, `contract.ts`                        | Starting runs, the ore-ci client and the shared contract            |
+| `src/ci/active.ts`, `queue.ts`                                         | Each user's share of CI, and the queue of runs waiting for it       |
+| `src/ci/secrets.ts`, `sealed.ts`                                       | Which runs get secrets; AES-GCM sealing shared with ore-ci          |
+| `src/api/ci.ts`                                                        | The CI runs API                                                     |
+| `ci/src/pipeline.ts`                                                   | ore-ci's Workflow: the steps, in order, in Sandbox containers       |
+| `ci/src/api.ts`, `records.ts`                                          | ore-ci's internal routes and step records in R2                     |
+| `src/git/proxy.ts`                                                     | The smart HTTP proxy: auth, forwarding, push inspection, probe      |
+| `src/git/lfs.ts`                                                       | Git LFS: batch API, transfer tokens, objects in R2                  |
+| `src/git/receive.ts`                                                   | Push command list and status report parsing, with size caps         |
+| `src/git/policy.ts`                                                    | Roles and branch rules                                              |
+| `src/git/refs.ts`                                                      | Ref name validation and branch patterns                             |
+| `src/pktline.ts`                                                       | pkt-line encoder, streaming reader, side-band framing               |
+| `src/auth/pat.ts`                                                      | Personal access tokens: mint, hash, verify                          |
+| `src/auth/credentials.ts`                                              | Basic and Bearer parsing                                            |
+| `src/auth/principal.ts`                                                | Who is calling, and the scope cap                                   |
+| `src/ssh/gateway.ts`, `container.ts`                                   | SSH gateway: signed requests, connect handler, container            |
+| `ssh/*.go`, `ssh/Dockerfile`                                           | ore-ssh, the gateway's SSH server, and its image                    |
+| `src/auth/session.ts`, `src/api/session.ts`                            | Browser sessions; signing in and out                                |
+| `src/api/forms.ts`                                                     | Web UI forms: CSRF-checked writes through the API's handlers        |
+| `src/auth/webauthn.ts`, `src/auth/challenge.ts`, `src/api/passkeys.ts` | Passkeys and two-factor sign-in                                     |
+| `src/auth/totp.ts`, `src/api/totp.ts`, `src/ui/qr.ts`                  | Authenticator apps, recovery codes and the QR code                  |
+| `src/search/fts.ts`, `src/events/search.ts`, `src/api/searchindex.ts`  | The full-text index of issues and pull requests                     |
+| `src/auth/github.ts`, `src/api/oauth.ts`                               | Signing in with a linked GitHub account (OAuth with PKCE)           |
+| `src/auth/oauth.ts`, `oauthclients.ts`, `src/api/oauthserver.ts`       | OAuth for MCP clients: tokens, clients, consent and token endpoints |
+| `src/ui/App.ts`, `routes.ts`, `pages/*.ts`                             | The web UI: root component, routes and pages (Effect UI)            |
+| `src/ui/api.ts`, `domain.ts`, `views.ts`                               | API queries, schemas (`*/base.ts` in bundle); shared views          |
+| `src/ui/render.ts`                                                     | Server rendering of a page request                                  |
+| `ui/client.ts`, `ui/vite.config.ts`                                    | The browser entry (hydration) and its build                         |
+| `ui/style.css`                                                         | The UI's stylesheet, minified into `public/ui/` by the build        |
+| `src/catalog/stratadb.ts`                                              | The catalog's stratadb client, over `@wonbyte/stratadb-client`      |
+| `src/catalog/model.ts`                                                 | Records and key layout                                              |
+| `src/catalog/catalog.ts`                                               | Every catalog read and write                                        |
+| `src/artifacts/repo-object.ts`                                         | Durable Object: token cache, event outbox and feed, push lock       |
+| `src/artifacts/errors.ts`                                              | Artifacts error codes to HTTP errors                                |
+| `src/api/handlers.ts`, `routes.ts`, `router.ts`                        | The control plane                                                   |
+| `src/api/refs.ts`                                                      | The refs API (branches and tags)                                    |
+| `src/api/pulls.ts`                                                     | Pull requests: open, compare, merge                                 |
+| `src/api/reviews.ts`, `blockers.ts`, `blocker.ts`                      | Reviews, threads, comments; what stands between a PR and merge      |
+| `src/api/checks.ts`, `suggestions.ts`                                  | Posted checks; applying suggestions as a commit                     |
+| `src/api/issues.ts`                                                    | Issues, comments, labels; closing issues from a merge               |
+| `src/api/events.ts`                                                    | The event feed                                                      |
+| `src/api/browse.ts`                                                    | Directory listings and file text for browsing                       |
+| `src/git/edit.ts`                                                      | Looking up and replacing files and lines in a tree                  |
+| `src/git/graph.ts`, `diff.ts`, `merge.ts`                              | Merge base, tree and line diffs, file-level three-way merge         |
+| `src/git/objects.ts`                                                   | Writing trees, commits and packfiles                                |
+| `src/git/upstream.ts`                                                  | Artifacts over smart HTTP: tokens, ls-refs, single-ref updates      |
+| `src/events/*.ts`                                                      | Push, pull request, check and issue events                          |
+| `src/events/consumer.ts`                                               | The queue consumer                                                  |
+| `src/http.ts`, `errors.ts`, `log.ts`                                   | Responses, errors, structured logs                                  |
+| `test/helpers/fake-stratadb.ts`                                        | In-memory stratadb for the suite                                    |
+| `test/helpers/git-objects.ts`                                          | Git objects and packfiles in TypeScript                             |
+| `scripts/e2e.sh`                                                       | Real git client against `wrangler dev`                              |
+| `scripts/ui-audit.mjs`                                                 | The web UI's layout in a browser, run by e2e                        |
+| `scripts/ui-compare.sh`, `ui-compare.mjs`                              | Screenshots of every page, compared with main's                     |
+| `scripts/deploy.sh`, `scripts/smoke.mjs`                               | Deploy with secrets; read-only smoke test                           |
+| `cli/`                                                                 | ore-cli: a read-only check of an account before install             |
+| `docs/runbook.md`                                                      | Operating instructions                                              |

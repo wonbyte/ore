@@ -32,6 +32,10 @@ import {
   type RepoTeams,
   type TeamMembers,
   MAX_PATS_PER_USER,
+  MAX_OAUTH_GRANTS_PER_USER,
+  type OAuthClientRecord,
+  type OAuthCodeRecord,
+  type OAuthGrantRecord,
   MAX_CI_RUN_HISTORY_BYTES,
   MAX_CI_RUN_RECORDS,
   MAX_PULL_PUSHERS,
@@ -1443,6 +1447,180 @@ export class Catalog {
         if (!failed.includes(id) && !removed.includes(id)) failed.push(id);
     }
     return { removed, failed };
+  }
+
+  // ---- OAuth for the MCP server (src/auth/oauth.ts) --------------------
+
+  async getOAuthClient(id: string): Promise<OAuthClientRecord | null> {
+    return (
+      parse<OAuthClientRecord>(await this.#db.get(keys.oauthClient(id)))
+        ?.value ?? null
+    );
+  }
+
+  // A new registration, kept `ttlSeconds` unless a user approves it.
+  async createOAuthClient(
+    record: OAuthClientRecord,
+    ttlSeconds: number,
+  ): Promise<void> {
+    await this.#db.put(keys.oauthClient(record.id), JSON.stringify(record), {
+      create: true,
+      ttlSeconds,
+    });
+  }
+
+  // Keeps a registration for good once a user approved it (written again
+  // without a TTL). Best effort: a client that lost its record registers
+  // again, and its grants do not depend on it.
+  async keepOAuthClient(id: string, now = new Date()): Promise<void> {
+    const current = parse<OAuthClientRecord>(
+      await this.#db.get(keys.oauthClient(id)),
+    );
+    if (current === null || current.value.approvedAt !== undefined) return;
+    try {
+      await this.#db.put(
+        keys.oauthClient(id),
+        JSON.stringify({ ...current.value, approvedAt: now.toISOString() }),
+        { ifMatch: current.version },
+      );
+    } catch (error) {
+      if (!(error instanceof StrataConflict)) throw error;
+    }
+  }
+
+  async createOAuthCode(
+    digest: string,
+    record: OAuthCodeRecord,
+    ttlSeconds: number,
+  ): Promise<void> {
+    await this.#db.put(keys.oauthCode(digest), JSON.stringify(record), {
+      create: true,
+      ttlSeconds,
+    });
+  }
+
+  async getOAuthCode(
+    digest: string,
+  ): Promise<Versioned<OAuthCodeRecord> | null> {
+    return parse<OAuthCodeRecord>(await this.#db.get(keys.oauthCode(digest)));
+  }
+
+  // Marks a code redeemed for `grantId`, if it is still at `version`:
+  // false when another redemption got there first.
+  async redeemOAuthCode(
+    digest: string,
+    code: Versioned<OAuthCodeRecord>,
+    grantId: string,
+    ttlSeconds: number,
+  ): Promise<boolean> {
+    try {
+      await this.#db.put(
+        keys.oauthCode(digest),
+        JSON.stringify({ ...code.value, redeemedBy: grantId }),
+        { ifMatch: code.version, ttlSeconds },
+      );
+      return true;
+    } catch (error) {
+      if (error instanceof StrataConflict) return false;
+      throw error;
+    }
+  }
+
+  async getOAuthGrant(id: string): Promise<Versioned<OAuthGrantRecord> | null> {
+    return parse<OAuthGrantRecord>(await this.#db.get(keys.oauthGrant(id)));
+  }
+
+  // A new grant: its user's index first, then the record, as createPat
+  // does (an id with no record is pruned; a record nobody could list
+  // would be a connected app its user cannot see or revoke). A full index
+  // first drops the ids whose record expired or went.
+  async createOAuthGrant(
+    record: OAuthGrantRecord,
+    ttlSeconds: number,
+  ): Promise<void> {
+    const indexKey = keys.userOAuthGrants(record.login);
+    await withRetry(RETRIES, async () => {
+      const list = parse<string[]>(await this.#db.get(indexKey));
+      let ids = list?.value ?? [];
+      if (ids.length >= MAX_OAUTH_GRANTS_PER_USER) {
+        const live = await Promise.all(
+          ids.map(async (id) =>
+            (await this.#db.get(keys.oauthGrant(id))) === null ? null : id,
+          ),
+        );
+        ids = live.filter((id): id is string => id !== null);
+      }
+      if (ids.length >= MAX_OAUTH_GRANTS_PER_USER)
+        throw new HttpError(
+          "unprocessable",
+          `a user may connect at most ${MAX_OAUTH_GRANTS_PER_USER} apps: revoke one in settings`,
+        );
+      await this.#db.put(
+        indexKey,
+        JSON.stringify([...ids, record.id]),
+        writeOptions(list),
+      );
+    });
+    await this.#db.put(keys.oauthGrant(record.id), JSON.stringify(record), {
+      create: true,
+      ttlSeconds,
+    });
+  }
+
+  // Replaces a grant if it is still at `version` (a refresh token's
+  // rotation): false when it changed or went meanwhile.
+  async replaceOAuthGrant(
+    grant: Versioned<OAuthGrantRecord>,
+    next: OAuthGrantRecord,
+    ttlSeconds: number,
+  ): Promise<boolean> {
+    try {
+      await this.#db.put(keys.oauthGrant(next.id), JSON.stringify(next), {
+        ifMatch: grant.version,
+        ttlSeconds,
+      });
+      return true;
+    } catch (error) {
+      if (error instanceof StrataConflict) return false;
+      throw error;
+    }
+  }
+
+  // Revokes a grant: the record first, which ends its tokens at once,
+  // then its index entry. False when it was not this user's or was gone.
+  async deleteOAuthGrant(login: string, id: string): Promise<boolean> {
+    const grant = await this.getOAuthGrant(id);
+    let removed = false;
+    if (grant !== null) {
+      if (grant.value.login !== login) return false;
+      await this.#db.delete(keys.oauthGrant(id));
+      removed = true;
+    }
+    const indexKey = keys.userOAuthGrants(login);
+    await withRetry(RETRIES, async () => {
+      const list = parse<string[]>(await this.#db.get(indexKey));
+      if (list === null || !list.value.includes(id)) return;
+      await this.#db.put(
+        indexKey,
+        JSON.stringify(list.value.filter((entry) => entry !== id)),
+        { ifMatch: list.version },
+      );
+    });
+    return removed;
+  }
+
+  // The user's grants whose records still exist.
+  async listOAuthGrants(login: string): Promise<OAuthGrantRecord[]> {
+    const ids =
+      parse<string[]>(await this.#db.get(keys.userOAuthGrants(login)))?.value ??
+      [];
+    const records = await Promise.all(
+      ids.map(async (id) => (await this.getOAuthGrant(id))?.value ?? null),
+    );
+    return records.filter(
+      (record): record is OAuthGrantRecord =>
+        record !== null && record.login === login,
+    );
   }
 
   // Revokes every token the user holds, atomically: one conditional write

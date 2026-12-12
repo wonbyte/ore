@@ -1,4 +1,4 @@
-// The signed-in user's settings: their tokens, SSH keys, passkeys,
+// The signed-in user's settings: their tokens, connected apps, SSH keys, passkeys,
 // authenticator app, recovery codes and two-factor sign-in, and the GitHub account they may sign in with. Every change is a plain form post from this
 // page; a new token's secret is shown once, on the page that answers
 // its form (src/api/forms.ts), never here.
@@ -13,6 +13,7 @@ import {
   GetTwoFactor,
   LinkedGithub,
   ListInvites,
+  ListOAuthGrants,
   ListPasskeys,
   ListSshKeys,
   ListTokens,
@@ -71,6 +72,7 @@ const DONE: Record<string, string> = {
   linked: "GitHub account linked. You can now sign in with GitHub.",
   unlinked: "GitHub account unlinked.",
   revoked: "Token revoked.",
+  "app-revoked": "App disconnected. Its tokens no longer work.",
   "key-added": "SSH key added.",
   "key-deleted": "SSH key deleted.",
   "passkey-added": "Passkey added. You can now sign in with it.",
@@ -333,6 +335,7 @@ export const SettingsPage = Html.component({
   queries: {
     session: { query: CurrentSession, args: () => ({}) },
     tokens: { query: ListTokens, args: () => ({}) },
+    apps: { query: ListOAuthGrants, args: () => ({}) },
     keys: { query: ListSshKeys, args: () => ({}) },
     passkeys: { query: ListPasskeys, args: () => ({}) },
     twoFactor: { query: GetTwoFactor, args: () => ({}) },
@@ -492,6 +495,50 @@ export const SettingsPage = Html.component({
                   .children("Create token"),
               ),
             ),
+        h.h2("Connected apps"),
+        h.p
+          .class("muted")
+          .children(
+            "Apps you connected to ore's MCP server over OAuth (an MCP client such as Claude). Each acts as you, within the access you approved, until you disconnect it.",
+          ),
+        AsyncResult.match(h.queries.apps, {
+          onInitial: () => loading(h, "your connected apps"),
+          onFailure: (result) =>
+            failed(h, result, "page", AppRoute.Settings.href({ search: {} })),
+          onSuccess: ({ value }) =>
+            value.grants.length === 0
+              ? h.p.class("muted").children("No connected apps.")
+              : h.ul
+                  .class("list")
+                  .children(
+                    value.grants.map((app) =>
+                      h.li
+                        .key(app.id)
+                        .children(
+                          h.strong(app.clientName),
+                          ` · ${app.scope}`,
+                          h.p
+                            .class("muted")
+                            .children(
+                              `${app.verifiedHost === null ? "unverified" : `from ${app.verifiedHost}`} · returns to ${app.redirectHost} · connected ${date(app.createdAt)}${app.refreshedAt === null ? "" : ` · last renewed ${date(app.refreshedAt)}`}`,
+                            ),
+                          restrictionText(app) === null
+                            ? null
+                            : h.p.class("muted").children(restrictionText(app)),
+                          session === null
+                            ? null
+                            : writeForm(
+                                h,
+                                `/settings/apps/${app.id}/revoke`,
+                                session.csrf,
+                                h.button
+                                  .attr("type", "submit")
+                                  .children("Disconnect"),
+                              ),
+                        ),
+                    ),
+                  ),
+        }),
         h.h2("SSH keys"),
         h.p
           .class("muted")
@@ -842,6 +889,7 @@ export const SettingsPage = Html.component({
     Component.provide([
       CurrentSession.layer,
       ListTokens.layer,
+      ListOAuthGrants.layer,
       ListSshKeys.layer,
       ListPasskeys.layer,
       GetTwoFactor.layer,

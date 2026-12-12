@@ -4,11 +4,14 @@
 //
 // - sign-in: password-free sign-in and joining (a token typed into /login,
 //   passkeys, invitations, the GitHub callback), the requests worth
-//   guessing at: RATE_SIGNIN, 20 a minute. A request whose token is then
+//   guessing at, and registering an OAuth client (POST /oauth/register,
+//   which anyone may call and which stores what it is sent): RATE_SIGNIN,
+//   20 a minute. A request whose token is then
 //   refused (401) counts here too, and once that is over the limit, this
 //   Worker instance refuses the client's token requests for a minute;
 // - token: requests that carry a well-formed personal access token (git,
-//   LFS and the API with a token): RATE_TOKEN, 3,000 a minute;
+//   LFS and the API with a token) or OAuth access token (/mcp):
+//   RATE_TOKEN, 3,000 a minute;
 // - everything else (pages, browser sessions, anonymous reads and clones,
 //   and any other Authorization header): RATE_ANON, 600 a minute.
 //
@@ -22,6 +25,7 @@
 // is missing or fails. A refused request gets 429 with Retry-After.
 
 import { credentialFrom } from "./auth/credentials";
+import { parseAccessToken } from "./auth/oauth";
 import { parsePat } from "./auth/pat";
 import { HttpError } from "./errors";
 import { isGatewayRequest, verifyGatewayRequest } from "./ssh/gateway";
@@ -30,7 +34,7 @@ import { assetPath } from "./ui/assets";
 export type RateTier = "signin" | "token" | "anonymous";
 
 const SIGN_IN =
-  /^\/(login|login\/passkey|login\/verify|join|join\/github|api\/join\/check)$/;
+  /^\/(login|login\/passkey|login\/verify|join|join\/github|api\/join\/check|oauth\/register)$/;
 const OAUTH_CALLBACK = "/login/oauth/callback";
 
 export const RETRY_AFTER_SECONDS = 60;
@@ -43,7 +47,9 @@ export function rateTier(request: Request, url: URL): RateTier {
   )
     return "signin";
   const credential = credentialFrom(request);
-  return credential !== null && parsePat(credential.token) !== null
+  return credential !== null &&
+    (parsePat(credential.token) !== null ||
+      parseAccessToken(credential.token) !== null)
     ? "token"
     : "anonymous";
 }

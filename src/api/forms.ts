@@ -43,6 +43,7 @@ import * as locks from "./locks";
 import * as pins from "./pins";
 import * as teams from "./teams";
 import * as transfer from "./transfer";
+import * as oauthServer from "./oauthserver";
 import { LOCKED_REASON } from "./locks";
 import * as reactions from "./reactions";
 import * as issues from "./issues";
@@ -271,6 +272,7 @@ function formRoute(spec: FormSpec): ApiHandler {
     const number = context.params["number"];
     const thread = context.params["thread"];
     const token = context.params["token"];
+    const grant = context.params["grant"];
     const login = context.params["login"];
     const run = context.params["run"];
     const secret = context.params["secret"];
@@ -305,6 +307,7 @@ function formRoute(spec: FormSpec): ApiHandler {
       (number !== undefined && !/^[1-9][0-9]{0,8}$/.test(number)) ||
       (thread !== undefined && !/^[0-9a-f]{12}$/.test(thread)) ||
       (token !== undefined && !/^[a-z0-9]{16}$/.test(token)) ||
+      (grant !== undefined && !/^[a-z0-9]{16}$/.test(grant)) ||
       (login !== undefined && !/^[a-z0-9][a-z0-9._-]{0,62}$/.test(login)) ||
       (run !== undefined && !CI_RUN_ID.test(run)) ||
       (secret !== undefined && !CI_SECRET_NAME.test(secret)) ||
@@ -2978,6 +2981,20 @@ export const revokeToken = formRoute({
   body: () => ({}),
   back: () => "/settings",
   done: () => "/settings?done=revoked",
+});
+
+// POST /settings/apps/<id>/revoke: disconnect an app connected over
+// OAuth (src/api/oauthserver.ts). Any session may: it only takes access
+// away.
+export const revokeApp = formRoute({
+  handler: (context) =>
+    oauthServer.revokeGrant({
+      ...context,
+      params: { ...context.params, id: context.params["grant"] ?? "" },
+    }),
+  body: () => ({}),
+  back: () => "/settings",
+  done: () => "/settings?done=app-revoked",
 });
 
 function settingsPath(params: RouteParams): string {

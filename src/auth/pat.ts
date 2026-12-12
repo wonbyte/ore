@@ -72,11 +72,20 @@ export interface PatRecord {
   // unrestricted token, and on every record written before they existed.
   readonly repositories?: readonly PatRepository[];
   readonly actions?: readonly PatAction[];
+  // Set only on the stand-in for an OAuth access token (src/auth/
+  // oauth.ts), never on a stored record: the token is good for ore's MCP
+  // server and nothing else, and counts as restricted, so it changes
+  // nothing outside a repository even when it has no list of either.
+  readonly audience?: "mcp";
 }
 
 // Whether a token carries any restriction.
 export function isRestricted(record: PatRecord): boolean {
-  return record.repositories !== undefined || record.actions !== undefined;
+  return (
+    record.repositories !== undefined ||
+    record.actions !== undefined ||
+    record.audience !== undefined
+  );
 }
 
 // Whether a token reaches a repository (of this generation).
@@ -125,7 +134,7 @@ const ID_LENGTH = 16;
 const SECRET_LENGTH = 40;
 const TOKEN_PATTERN = /^ore_([a-z0-9]{16})_([a-z0-9]{40})$/;
 
-function randomString(length: number): string {
+export function randomString(length: number): string {
   // Rejection sampling keeps every character equally likely; 31 symbols do
   // not divide 256 evenly.
   const out: string[] = [];

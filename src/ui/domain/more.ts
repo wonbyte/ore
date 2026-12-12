@@ -206,6 +206,22 @@ export const Token = Schema.Struct({
 });
 export const Tokens = Schema.Struct({ tokens: Schema.Array(Token) });
 
+// An app connected over OAuth to ore's MCP server (src/api/oauthserver.ts).
+export const OAuthGrant = Schema.Struct({
+  id: Schema.String,
+  clientId: Schema.String,
+  clientName: Schema.String,
+  redirectHost: Schema.String,
+  verifiedHost: Schema.NullOr(Schema.String),
+  scope: Schema.String,
+  repositories: Schema.NullOr(Schema.Array(Schema.String)),
+  actions: Schema.NullOr(Schema.Array(Schema.String)),
+  createdAt: Schema.String,
+  refreshedAt: Schema.NullOr(Schema.String),
+  expiresAt: Schema.String,
+});
+export const OAuthGrants = Schema.Struct({ grants: Schema.Array(OAuthGrant) });
+
 export const SshKey = Schema.Struct({
   id: Schema.String,
   title: Schema.String,

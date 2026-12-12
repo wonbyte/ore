@@ -341,9 +341,10 @@ Before a request is handled, the Worker counts it against its client
 with Workers rate limiting bindings, over a minute. The client is its
 address (`cf-connecting-ip`), or for IPv6 its /64, which one client
 usually holds whole. Sign-in and joining (a token typed into `/login`,
-passkeys, invitations, the GitHub callback) may happen 20 times;
-requests carrying a well-formed personal access token (git, LFS and the
-API with a token) 3,000 times; everything else (pages, browser sessions,
+passkeys, invitations, the GitHub callback) and registering an OAuth
+client (`/oauth/register`) may happen 20 times; requests carrying a
+well-formed personal access token (git, LFS and the API with a token)
+or OAuth access token (`/mcp`) 3,000 times; everything else (pages, browser sessions,
 anonymous reads and clones, and any other `Authorization` header) 600
 times. The SSH gateway's container replays git over HTTPS with signed
 requests on behalf of an SSH key; one whose signature checks out counts
@@ -433,12 +434,12 @@ session: each is a request and its answer, and a client that follows
 changes reads the event feed (`list_events`). A JSON-RPC batch is
 refused (400), so one request is at most one tool call.
 
-The token is a personal access token as a Bearer token, fine-grained ones
-included; a request without one, or with a bad one, a cookie or git's
-Basic form, is answered 401 with `WWW-Authenticate: Bearer realm="ore"`
-before any MCP is read. OAuth for MCP (a client that signs the user in
-and gets its own token) is not supported yet: make a token on
-`/settings`, as narrow as the agent needs, and give it to the client.
+The token is a Bearer token: a personal access token, fine-grained ones
+included, or an OAuth access token (below). A request without one, or
+with a bad one, a cookie or git's Basic form, is answered 401 before any
+MCP is read, with `WWW-Authenticate: Bearer realm="ore",
+resource_metadata="..."` pointing at the protected resource metadata,
+from which a client that speaks OAuth finds ore's authorization server.
 
 Each tool is a client of the JSON API: it builds the request a person
 would send to the route that does the same thing (`read_file` is
@@ -483,6 +484,93 @@ of that table on purpose, with every other repository setting
 environment secrets, deploy keys, the static site) and releases: a token
 limited to actions changes none of them. A token limited only to
 repositories reaches them with its user's role.
+
+### OAuth for MCP clients
+
+A client that follows the MCP authorization spec (claude.ai's custom
+connectors, Claude Code, others) connects with OAuth 2.1 instead of a
+pasted token (`src/api/oauthserver.ts`, `src/auth/oauth.ts`,
+`src/auth/oauthclients.ts`). ore is both the protected resource and its
+authorization server, and names itself by the origin the client
+reached: the resource metadata (RFC 9728) at
+`/.well-known/oauth-protected-resource` and `.../mcp` names
+`<origin>/mcp` as the resource and `<origin>` as the issuer, whose
+metadata (RFC 8414) is at `/.well-known/oauth-authorization-server`.
+There is no OpenID Connect discovery: ore issues no ID tokens.
+
+Clients are public (no secret; PKCE in its place) and of two kinds. A
+Client ID Metadata Document is a client whose `client_id` is an https
+URL: ore fetches the JSON there and takes it only if it names that URL
+as its `client_id`, lists the redirect URI in use and asks for no client
+authentication. The fetch is careful because anyone can make ore send it:
+https only, a public host name (no IP literal, no local or internal
+name, not ore itself), the default port, no redirects followed, 5
+seconds and 16 KiB at most; an answer is kept 5 minutes in the Worker
+instance. A client that cannot host a document registers at
+`/oauth/register` (RFC 7591), which anyone may call: it counts in the
+sign-in rate tier, stores only a name and up to 10 redirect URIs, and a
+registration nobody approves expires in a week. A redirect URI is https,
+http to a loopback address, or an app's own scheme; never `javascript:`,
+`data:`, `file:` or a fragment, and it must match the request exactly.
+
+`/oauth/authorize` checks the client and redirect URI first; until both
+are good, every refusal is a page on ore, so it is never an open
+redirect. After that a refusal goes back to the client with `error` and
+its `state`: PKCE with S256 is required (`plain` or no challenge is
+refused) and `resource`, when sent, must be `<origin>/mcp` (RFC 8707;
+left out, the code is bound to it anyway). A signed-out browser goes
+through sign-in and comes back. The consent page names the client, says
+in so many words that ore has not verified it, shows the host (or app
+scheme) approving sends the user to and, for a metadata document, the
+host it came from; the user chooses read or write, and optionally
+repositories and actions, as on the token form. It is never framed
+(`frame-ancestors 'none'`), its form carries the session's CSRF token
+and must come from ore's origin, and its `form-action` adds only the
+client's redirect target. Approving stores a code for 60 seconds, by its
+HMAC.
+
+The access the user chose is capped by the session that approved it: a
+grant acts through the token behind the session (its own token, or the
+admin-scoped one that added its passkey or linked its GitHub account),
+at most that token's scope and never admin, never past its expiry,
+inheriting its lineage. So a grant is never more than the token it came
+from could do, and it ends with it: deleting or expiring that token
+stops the grant's access tokens at once, and a revoke-all or a
+suspension ends them through the lineage. A session with no live token
+behind it cannot approve apps. Unlike minting a token, approving does
+not need an admin-scoped session, because what it makes is narrower than
+the session's token in every way.
+
+`/oauth/token` redeems a code once, for the client it was issued to,
+with the exact redirect URI and the PKCE verifier; a second redemption
+revokes the grant the first made (someone else has the code). It
+answers an access token (`oreat_<grant>_<secret>`, an hour) and a
+refresh token (`orert_<grant>_<secret>`, 30 days from its last use).
+The grant (`OAuthGrantRecord`) keeps the user's choice, the client and
+resource it is bound to, and only HMACs of its tokens under `PAT_PEPPER`
+with their own domain prefixes. A refresh token is single use: redeeming
+it returns a new pair and remembers the old one's HMAC, and presenting a
+refresh token that was already replaced deletes the grant and so every
+token of it, since either the client or a thief holds a copy. The
+previous access token stays good until its hour ends, for requests in
+flight while the client refreshed. `/oauth/revoke` (RFC 7009) deletes
+the grant of the token it is given.
+
+An access token is good for `/mcp` only. `authenticate` takes one only
+on a request the MCP endpoint marked as its own, the `/mcp` request and
+the API requests its tools build in process (a `WeakSet` of those
+`Request` objects, which nothing a client sends can join), and only if
+the grant's resource is this origin's `/mcp`; the API, git, LFS, the
+registry and sign-in refuse it. Within `/mcp` it is a fine-grained token
+with the grant's restrictions, and always counts as restricted, so it
+changes nothing outside a repository (no tokens, keys or account
+settings) even when it lists no repositories or actions. An auto-merge
+it asks for lasts as long as its grant.
+
+Users see their connected apps in settings, with the name the client
+gave, where it sends them, its access and when it last refreshed, and
+disconnect them there or with `DELETE /api/user/oauth-grants/:id`; a
+connected app's own token cannot. A user holds at most 50 grants.
 
 ### Idempotency keys
 
