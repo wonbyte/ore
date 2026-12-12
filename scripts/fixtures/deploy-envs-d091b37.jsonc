@@ -1,0 +1,125 @@
+// The "env" block of wrangler.jsonc as it was at commit d091b37, before the
+// deployments moved to deploy/*.json. Kept unchanged so that
+// scripts/deploy-config.test.mjs can prove the generated configurations
+// deploy what these environments deployed. Never edit it to make the test
+// pass; a deliberate change to production is made in deploy/production.json
+// and recorded here in the same commit.
+{
+  "production": {
+    "name": "ore-production",
+    "routes": [
+      { "pattern": "git.wonbyte.dev", "custom_domain": true },
+      // Static sites (docs/how-it-works.md, "Static sites"): every other
+      // host of the domain, behind a proxied wildcard DNS record. Routes
+      // with no Worker for www, db, docs and git (made once, outside
+      // this file: docs/runbook.md) keep those hosts with their own
+      // Workers, as a route outranks a Custom Domain.
+      { "pattern": "*.wonbyte.dev/*", "zone_name": "wonbyte.dev" },
+    ],
+    "workers_dev": false,
+    "artifacts": [{ "binding": "ARTIFACTS", "namespace": "ore" }],
+    "r2_buckets": [{ "binding": "LFS", "bucket_name": "ore-lfs-production" }],
+    "d1_databases": [
+      {
+        "binding": "SEARCH",
+        "database_name": "ore-search-production",
+        "database_id": "a425ac9b-9e3c-4fb2-82a0-db6f1c588a92",
+      },
+    ],
+    "services": [
+      { "binding": "STRATADB", "service": "stratadb-production" },
+      { "binding": "CI", "service": "ore-ci-production" },
+    ],
+    // The SSH gateway (docs/how-it-works.md, "SSH gateway"): Spectrum sends ssh.wonbyte.dev
+    // port 22 to this Worker's connect handler, which passes each
+    // connection to the SshGateway container. The image is built and
+    // pushed by ore's own pipeline (the "images" step); its tag is
+    // `node scripts/image-tag.mjs ssh`, checked by ci/test/images.test.ts.
+    "containers": [
+      {
+        "class_name": "SshGateway",
+        "image": "registry.cloudflare.com/ore-ssh:659f47e030b6",
+        // One per gateway in the pool: at least SSH_GATEWAY_INSTANCES
+        // (ci/test/ssh-image.test.ts checks).
+        "max_instances": 4,
+        "instance_type": "basic",
+      },
+    ],
+    "durable_objects": {
+      "bindings": [
+        { "name": "REPO_OBJECT", "class_name": "RepoObject" },
+        { "name": "SSH_GATEWAY_CONTAINER", "class_name": "SshGateway" },
+      ],
+    },
+    "ratelimits": [
+      {
+        "name": "RATE_SIGNIN",
+        "namespace_id": "2001",
+        "simple": { "limit": 20, "period": 60 },
+      },
+      {
+        "name": "RATE_TOKEN",
+        "namespace_id": "2002",
+        "simple": { "limit": 3000, "period": 60 },
+      },
+      {
+        "name": "RATE_ANON",
+        "namespace_id": "2003",
+        "simple": { "limit": 600, "period": 60 },
+      },
+    ],
+    "exports": {
+      "RepoObject": { "type": "durable-object", "storage": "sqlite" },
+      "SshGateway": { "type": "durable-object", "storage": "sqlite" },
+    },
+    "queues": {
+      "producers": [
+        { "binding": "PUSH_EVENTS", "queue": "ore-push-events-production" },
+      ],
+      "consumers": [
+        {
+          "queue": "ore-push-events-production",
+          "max_batch_size": 10,
+          "max_batch_timeout": 5,
+          "max_retries": 5,
+          "dead_letter_queue": "ore-push-events-production-dlq",
+        },
+      ],
+    },
+    "triggers": { "crons": ["* * * * *"] },
+    // Email (docs/how-it-works.md, "Email"): Cloudflare Email Service,
+    // with wonbyte.dev onboarded for sending. MAIL_FROM below turns it on.
+    "send_email": [{ "name": "EMAIL" }],
+    "vars": {
+      "PUBLIC_URL": "https://git.wonbyte.dev",
+      "MAIL_FROM": "notifications@wonbyte.dev",
+      // The repositories the front page offers visitors (GET
+      // /api/featured): ore itself and the two it is built on, kept in
+      // step with GitHub by the "demo repositories" and "ore on ore"
+      // workflows.
+      "FEATURED_REPOS": "wonbyte/ore wonbyte/ember wonbyte/stratadb",
+      // Static sites (src/sites/host.ts) are off: "SITES_DOMAIN":
+      // "wonbyte.dev" turns them on, with the wildcard DNS record
+      // (docs/runbook.md, "Static sites"). Held back while sites would
+      // share ore's registrable domain.
+      "ARTIFACTS_TOKEN_TTL_SECONDS": "3600",
+      // Git over SSH. Also needs the SSH_GATEWAY_SECRET and SSH_HOST_KEY
+      // secrets, set on the Worker (deploys keep them).
+      "SSH_GATEWAY": "on",
+      // The host clone addresses name for SSH: Spectrum's port 22.
+      "SSH_HOST": "ssh.wonbyte.dev",
+      // The pool of gateways (src/ssh/container.ts): how many, and the
+      // connections each takes at once.
+      "SSH_GATEWAY_INSTANCES": "4",
+      "SSH_GATEWAY_CONNECTIONS": "40",
+    },
+    "secrets": {
+      "required": [
+        "STRATADB_TOKEN",
+        "ADMIN_TOKEN",
+        "PAT_PEPPER",
+        "CI_SECRETS_KEY",
+      ],
+    },
+  },
+}

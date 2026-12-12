@@ -1,0 +1,20 @@
+{
+  "worker": "ore-mygit",
+  "domain": "git.example.com",
+  "stratadbWorker": "stratadb-mydb",
+  "artifactsNamespace": "ore-mygit",
+  "lfsBucket": "ore-mygit-lfs",
+  "searchDatabase": { "name": "ore-mygit-search" },
+  "pushQueue": "ore-mygit-push-events",
+  "pushDeadLetterQueue": "ore-mygit-push-events-dlq",
+  "rateLimitNamespaceIds": {
+    "RATE_SIGNIN": "740201",
+    "RATE_TOKEN": "740202",
+    "RATE_ANON": "740203"
+  },
+  "ci": {
+    "worker": "ore-ci-mygit",
+    "workflow": "ore-ci-mygit",
+    "bucket": "ore-ci-mygit"
+  }
+}

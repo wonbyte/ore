@@ -14,12 +14,13 @@ const config = readFileSync(
 );
 
 describe("waiting for a container instance", () => {
-  it("is set in every environment's vars, to INSTANCE_WAIT_MS", () => {
+  it("is set in ore-ci's vars, to INSTANCE_WAIT_MS", () => {
     const values = [
       ...config.matchAll(/"SANDBOX_INSTANCE_TIMEOUT_MS":\s*"(\d+)"/g),
     ].map((match) => Number(match[1]));
-    // The top-level vars and production's.
-    expect(values).toEqual([INSTANCE_WAIT_MS, INSTANCE_WAIT_MS]);
+    // Once: a deployment's configuration copies these vars
+    // (scripts/deploy-config.mjs).
+    expect(values).toEqual([INSTANCE_WAIT_MS]);
     // The SDK accepts 5 seconds to 5 minutes.
     expect(INSTANCE_WAIT_MS).toBeGreaterThanOrEqual(5_000);
     expect(INSTANCE_WAIT_MS).toBeLessThanOrEqual(300_000);
@@ -33,6 +34,6 @@ describe("waiting for a container instance", () => {
     const values = [
       ...config.matchAll(/"rollout_active_grace_period":\s*(\d+)/g),
     ].map((match) => Number(match[1]));
-    expect(values).toEqual([REAP_AFTER_SECONDS, REAP_AFTER_SECONDS]);
+    expect(values).toEqual([REAP_AFTER_SECONDS]);
   });
 });

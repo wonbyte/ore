@@ -12,14 +12,15 @@
 //
 // ore's own pipeline builds and pushes registry.cloudflare.com/<name>:<tag>
 // before it deploys (scripts/build-images.sh, the "images" step in
-// .ore/ci.json), and skips a tag the registry already has. The Wrangler
-// configs name the tags (wrangler.jsonc for ore-ssh, ci/wrangler.jsonc's
-// production environment for ore-ci), and ci/test/images.test.ts checks
-// they agree. A deploy then only references the images, so deploying
+// .ore/ci.json), and skips a tag the registry already has. Production's
+// settings name the tags (deploy/production.json), and
+// ci/test/images.test.ts checks they agree; a deployment that names no
+// image gets the current tag (scripts/deploy-config.mjs). A deploy then only references the images, so deploying
 // needs no Docker.
 //
 // A change to an image's sources must also set the
-// new tag in its config: run this script and paste its output there.
+// new tag in deploy/production.json: run this script and paste its output
+// there.
 
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";

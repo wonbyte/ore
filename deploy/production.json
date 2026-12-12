@@ -1,0 +1,33 @@
+{
+  "worker": "ore-production",
+  "domain": "git.wonbyte.dev",
+  "sites": { "zone": "wonbyte.dev", "serve": false },
+  "stratadbWorker": "stratadb-production",
+  "artifactsNamespace": "ore",
+  "lfsBucket": "ore-lfs-production",
+  "searchDatabase": {
+    "name": "ore-search-production",
+    "id": "a425ac9b-9e3c-4fb2-82a0-db6f1c588a92"
+  },
+  "pushQueue": "ore-push-events-production",
+  "pushDeadLetterQueue": "ore-push-events-production-dlq",
+  "rateLimitNamespaceIds": {
+    "RATE_SIGNIN": "2001",
+    "RATE_TOKEN": "2002",
+    "RATE_ANON": "2003"
+  },
+  "featuredRepos": "wonbyte/ore wonbyte/ember wonbyte/stratadb",
+  "mail": { "from": "notifications@wonbyte.dev" },
+  "ssh": {
+    "host": "ssh.wonbyte.dev",
+    "image": "registry.cloudflare.com/ore-ssh:659f47e030b6",
+    "instances": 4,
+    "connections": 40
+  },
+  "ci": {
+    "worker": "ore-ci-production",
+    "workflow": "ore-ci-production",
+    "bucket": "ore-ci-production",
+    "image": "registry.cloudflare.com/ore-ci:85cfbe04b7cc"
+  }
+}

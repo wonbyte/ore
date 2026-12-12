@@ -165,11 +165,14 @@ violation.
 
 ## Deploying
 
-There is one deployed environment, `production`: the Worker
+There is one deployment, `production`: the Worker
 `ore-production` on `git.wonbyte.dev`, Artifacts namespace `ore`, a
 service binding to `stratadb-production`, the queue
 `ore-push-events-production`, and the CI Worker `ore-ci-production` with
-its container image, Workflow and R2 bucket `ore-ci-production`.
+its container image, Workflow and R2 bucket `ore-ci-production`. Those
+names live in `deploy/production.json`, not in the Wrangler configs:
+`scripts/deploy.sh production` generates the configurations it deploys
+from that file (see "Install on your own account").
 
 ore deploys itself, and `main` lives on ore: `wonbyte/ore` on
 `git.wonbyte.dev` is the source of truth. A change lands as a pull request
@@ -199,9 +202,9 @@ the repository has no workflows, and it is only a copy for the tools that
 read from it.
 
 The two container images (ore-ssh, the SSH gateway, and ore-ci, the image
-CI steps run in) are named in the Wrangler configs by a tag that is a
+CI steps run in) are named in `deploy/production.json` by a tag that is a
 digest of their sources (`node scripts/image-tag.mjs ssh|ci`;
-`ci/test/images.test.ts` fails while a config names another). On `main`,
+`ci/test/images.test.ts` fails while it names another). On `main`,
 the pipeline's `images` step (`scripts/build-images.sh`) builds and
 pushes each tag the registry lacks, with Docker inside the CI step
 (`ore-docker` starts it; see "ore on ore"). The `deploy` step then runs
@@ -288,6 +291,73 @@ Artifacts and Containers require the Workers Paid plan. The Artifacts
 namespace is created implicitly by the first repository. The
 `CLOUDFLARE_API_TOKEN` also needs Containers and Workflows edit and R2
 read for the ore-ci deploy.
+
+### Install on your own account
+
+ore deploys to any Cloudflare account (Workers Paid plan) without editing
+`wrangler.jsonc` or `ci/wrangler.jsonc`, which only describe local
+development. A deployment is a settings file, `deploy/<name>.json`;
+`scripts/deploy-config.mjs <name>` writes `.wrangler.<name>.jsonc` and
+`ci/.wrangler.<name>.jsonc` from it (ignored by git), each with one
+environment `<name>`, and `scripts/deploy.sh <name>` deploys them.
+`deploy/example.json` is a starting point; `deploy/production.json` is
+wonbyte's. Deploy stratadb first (its `docs/deploying.md`, "Deploy to
+your own account"): ore needs its Worker name and `API_TOKEN`.
+
+| Field                              | What it is                                                                                                         |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `worker`                           | ore's Worker name                                                                                                  |
+| `domain`                           | ore's custom domain, on a zone in the account; `PUBLIC_URL` is `https://<domain>`                                  |
+| `publicUrl`                        | only without `domain`: the Worker's `workers.dev` address, which it is then served on                              |
+| `stratadbWorker`                   | the stratadb Worker ore binds as its catalog                                                                       |
+| `artifactsNamespace`               | the Artifacts namespace, shared by ore and ore-ci                                                                  |
+| `lfsBucket`                        | the R2 bucket for Git LFS objects                                                                                  |
+| `searchDatabase`                   | `{ "name", "id" }` of the D1 search database; leave `id` out and the first deploy creates it                       |
+| `pushQueue`, `pushDeadLetterQueue` | the push-event queue and its dead-letter queue                                                                     |
+| `rateLimitNamespaceIds`            | a positive integer for each of `RATE_SIGNIN`, `RATE_TOKEN`, `RATE_ANON`, unique in the account                     |
+| `ci`                               | `{ "worker", "workflow", "bucket", "image" }`: ore-ci's Worker, Workflow and R2 bucket; `image` is optional        |
+| `featuredRepos` (optional)         | up to six `owner/name` the front page offers visitors                                                              |
+| `mail` (optional)                  | `{ "from" }`: an address on a domain onboarded to Email Service; adds the `EMAIL` binding and `MAIL_FROM`          |
+| `ssh` (optional)                   | `{ "host", "image", "instances", "connections" }`: the SSH gateway's host and pool (default 4 gateways of 40)      |
+| `sites` (optional)                 | `{ "zone", "serve" }`: the route `*.<zone>/*` for static sites; `serve: true` also sets `SITES_DOMAIN` to the zone |
+
+Without `image`, ore-ci and the SSH gateway use
+`registry.cloudflare.com/ore-ci|ore-ssh:<tag of the current sources>`, so
+run `scripts/build-images.sh` (Docker) against the account before the
+first deploy and after a change to `ci/Dockerfile` or `ssh/`.
+
+The first deploy creates the Workers, the custom domain and route, the
+Workflow, the rate limit namespaces, the D1 database when `id` is left
+out, and the Durable Object classes. Create by hand, once, before it:
+
+- the queues: `npx wrangler queues create <pushQueue>` and the same for
+  `<pushDeadLetterQueue>`;
+- the R2 buckets `<lfsBucket>` and `<ci.bucket>`, with
+  `npx wrangler r2 bucket create` and the `runs/` lifecycle rule on the
+  CI bucket as above;
+- an R2 API token with Object Read & Write on `<ci.bucket>` only, for
+  `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`;
+- for `mail`, the sending domain onboarded to Email Service; for `ssh`, a
+  Spectrum application on `<host>` port 22 with the Worker as its origin
+  and the `SSH_GATEWAY_SECRET` and `SSH_HOST_KEY` secrets on the Worker
+  (docs/how-it-works.md, "SSH gateway"); for `sites`, the proxied
+  wildcard DNS record and the routes with no Worker (docs/runbook.md,
+  "Static sites").
+
+Then, with `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and the
+secrets in the table above in the environment (secrets are only ever
+Wrangler secrets, uploaded by the deploy; never put one in a settings
+file):
+
+```sh
+scripts/deploy.sh <name>
+```
+
+`npm run test:deploy` (part of `npm run check`) checks that the
+example renders, and that `deploy/production.json` deploys exactly what the
+`env.production` blocks it replaced did (kept in `scripts/fixtures/`).
+A deliberate change to production is made in `deploy/production.json`
+and recorded in the fixture in the same commit.
 
 ### Rules
 
@@ -439,7 +509,7 @@ curl -X PUT https://git.wonbyte.dev/api/repos/wonbyte/ember/pull-mirror -H "Auth
 To sync now, `POST /api/repos/wonbyte/ember/pull-mirror/sync`.
 
 The front page offers all three to visitors under "Look around": the
-production `FEATURED_REPOS` variable in `wrangler.jsonc` names them, and
+`featuredRepos` setting in `deploy/production.json` names them, and
 `GET /api/featured` lists those that are public. A README written for
 GitHub, with an HTML header, `<picture>` wordmarks and badges, reads as
 it does there: ore turns the HTML into the Markdown it means before

@@ -21,8 +21,9 @@ Static sites (docs/how-it-works.md, "Static sites") answer at every other
 host of `wonbyte.dev`. Three pieces make that, besides the
 `SITES_DOMAIN` var:
 
-1. The route `*.wonbyte.dev/*` to `ore-production`, in `wrangler.jsonc`
-   (each deploy sets the Worker's routes from that file).
+1. The route `*.wonbyte.dev/*` to `ore-production`, from the `sites`
+   setting in `deploy/production.json` (each deploy sets the Worker's
+   routes from the configuration generated from it).
 2. Routes with no Worker for `www.wonbyte.dev/*`, `db.wonbyte.dev/*`,
    `docs.wonbyte.dev/*` and `git.wonbyte.dev/*`, made once in the zone.
    A route outranks a Custom Domain on the same host, and the more
@@ -40,7 +41,8 @@ host of `wonbyte.dev`. Three pieces make that, besides the
 wildcard DNS record does not exist, because a site's scripts would share
 ore's registrable domain (one could flood `wonbyte.dev` with cookies and
 lock visitors out of ore). The route and the routes with no Worker are in
-place. Turning sites on means setting `SITES_DOMAIN` and adding the record,
+place. Turning sites on means setting `SITES_DOMAIN` (`"serve": true` in
+the `sites` setting of `deploy/production.json`) and adding the record,
 or better, serving them from a domain of their own.
 
 To turn sites off in an emergency, delete the wildcard DNS record: no
@@ -56,7 +58,7 @@ secrets are never logged. Events worth alerting on:
 | ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `request.failed`                                                                                           | A 5xx answer; `detail` holds the upstream status or message the client did not see                                                                                                                          | Read `code` and `detail`                                                                                                                                                           |
 | `request.crashed`                                                                                          | An unexpected exception                                                                                                                                                                                     | A bug; the stack is in the line                                                                                                                                                    |
-| `ssh gateway: full`                                                                                        | Every SSH gateway in the pool had `SSH_GATEWAY_CONNECTIONS` connections open, so an SSH connection was closed                                                                                               | Raise `SSH_GATEWAY_INSTANCES` (and the SshGateway container's `max_instances` with it) or `SSH_GATEWAY_CONNECTIONS` in `wrangler.jsonc`                                            |
+| `ssh gateway: full`                                                                                        | Every SSH gateway in the pool had `SSH_GATEWAY_CONNECTIONS` connections open, so an SSH connection was closed                                                                                               | Raise `ssh.instances` (the container's `max_instances` follows) or `ssh.connections` in `deploy/production.json`                                                                   |
 | `ssh gateway: stop failed`                                                                                 | An idle SSH gateway's container could not be stopped; its alarm tries again when it next goes idle                                                                                                          | None unless frequent                                                                                                                                                               |
 | `ssh gateway: admit failed`                                                                                | A gateway's Durable Object could not be asked for room; the next gateway was tried                                                                                                                          | None unless frequent                                                                                                                                                               |
 | `request.refused` with `code: rate_limited`                                                                | A client address went over a rate limit; `detail` names the tier (`signin`, `token`, `anonymous`). The address is not logged                                                                                | None for a burst; a steady stream of `signin` is someone guessing at sign-in. Raise a limit in `wrangler.jsonc` if real users (one office behind one address) hit `anonymous`      |
