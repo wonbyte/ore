@@ -73,8 +73,8 @@
     "ARTIFACTS_NAMESPACE": "ore-dev",
     "BACKUP_BUCKET_NAME": "ore-ci-dev",
     // The account that owns the Artifacts namespace; @cloudflare/ci builds
-    // the clone URL from it. Not a secret: scripts/deploy.sh sets it with
-    // --var.
+    // the clone URL from it (and Sandbox the S3 endpoint, when the R2 keys
+    // are set). Not a secret: scripts/deploy.sh sets it with --var.
     "CLOUDFLARE_ACCOUNT_ID": "00000000000000000000000000000000",
     // How long the Sandbox SDK waits for a container instance when all of
     // max_instances are busy, before the step fails (INSTANCE_WAIT_MS in
@@ -82,11 +82,13 @@
     // briefly outnumbered instances.
     "SANDBOX_INSTANCE_TIMEOUT_MS": "180000",
   },
-  // Sandbox writes workspace snapshots to R2 over its S3 API with the R2
-  // keys (an R2 API token scoped to the bucket). Locally, without FUSE,
-  // it uses the bucket binding instead and the keys are not read.
   // CI_SECRETS_KEY is ore's: it opens the secrets ore seals into a run.
+  // Optional, and not listed: R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY,
+  // an R2 API token scoped to the bucket. With them, Sandbox moves
+  // workspace snapshots over R2's S3 API (parallel parts, FUSE mounts);
+  // without them, through the bucket binding (src/sandbox.ts). Step
+  // outputs, test reports and live logs always go through the binding.
   "secrets": {
-    "required": ["R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "CI_SECRETS_KEY"],
+    "required": ["CI_SECRETS_KEY"],
   },
 }

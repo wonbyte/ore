@@ -13,18 +13,14 @@
 #                    (scripts/build-images.sh) and only referenced here.
 #
 # Required environment variables:
-#   CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID   read by Wrangler
+#   CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID   read by Wrangler;
+#                    the account id is also the one ore-ci builds clone
+#                    URLs from
 #   STRATADB_TOKEN   the bearer token ore sends to the catalog (stratadb's
 #                    API_TOKEN for the same deployment)
 #   ADMIN_TOKEN      the bearer token for the operator routes (/admin)
 #   PAT_PEPPER       the HMAC key personal access tokens are hashed with.
 #                    Changing it invalidates every existing token.
-#   R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, CLOUDFLARE_ACCOUNT_ID
-#                    for ore-ci (not needed with --ore-only, nor with
-#                    --ci-if-changed when ore-ci is unchanged): an R2 API
-#                    token for ore-ci's bucket, which Sandbox writes
-#                    workspace snapshots to, and the account id ore-ci
-#                    builds clone URLs from.
 #   CI_SECRETS_KEY   the master key for repositories' CI secrets, set on
 #                    both Workers. Changing it makes every stored secret
 #                    unreadable: they must all be set again.
@@ -33,6 +29,14 @@
 #   OAUTH_CLIENT_ID, OAUTH_CLIENT_SECRET
 #                    a GitHub OAuth app's client id and secret, which turn
 #                    on signing in with GitHub. Set both or neither.
+#   R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY
+#                    an R2 API token (Object Read & Write on ore-ci's
+#                    bucket only), with which Sandbox moves ore-ci's
+#                    workspace snapshots over R2's S3 API instead of the
+#                    bucket binding (ci/src/sandbox.ts). Set both or
+#                    neither. Leaving them out later does not remove them
+#                    from a Worker that has them: `wrangler secret delete`
+#                    does.
 #
 # The Wrangler configurations are generated from wrangler.jsonc,
 # ci/wrangler.jsonc and the settings file (scripts/deploy-config.mjs) and
@@ -87,7 +91,7 @@ fi
 
 required=(STRATADB_TOKEN ADMIN_TOKEN PAT_PEPPER CI_SECRETS_KEY)
 if [ "${ore_only}" = false ]; then
-  required+=(R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY CLOUDFLARE_ACCOUNT_ID)
+  required+=(CLOUDFLARE_ACCOUNT_ID)
 fi
 for secret in "${required[@]}"; do
   if [ -z "${!secret:-}" ]; then
@@ -109,6 +113,10 @@ if [ "${#CI_SECRETS_KEY}" -lt 32 ]; then
 fi
 if { [ -n "${OAUTH_CLIENT_ID:-}" ] && [ -z "${OAUTH_CLIENT_SECRET:-}" ]; } || { [ -z "${OAUTH_CLIENT_ID:-}" ] && [ -n "${OAUTH_CLIENT_SECRET:-}" ]; }; then
   echo "deploy: set both OAUTH_CLIENT_ID and OAUTH_CLIENT_SECRET, or neither" >&2
+  exit 2
+fi
+if { [ -n "${R2_ACCESS_KEY_ID:-}" ] && [ -z "${R2_SECRET_ACCESS_KEY:-}" ]; } || { [ -z "${R2_ACCESS_KEY_ID:-}" ] && [ -n "${R2_SECRET_ACCESS_KEY:-}" ]; }; then
+  echo "deploy: set both R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY, or neither" >&2
   exit 2
 fi
 if [ "${#PAT_PEPPER}" -lt 32 ]; then
@@ -141,9 +149,9 @@ SECRETS_FILE="${secrets_file}" CI_SECRETS_FILE="${ci_secrets_file}" node -e '
   writeFileSync(
     env.CI_SECRETS_FILE,
     JSON.stringify({
-      R2_ACCESS_KEY_ID: env.R2_ACCESS_KEY_ID,
-      R2_SECRET_ACCESS_KEY: env.R2_SECRET_ACCESS_KEY,
       CI_SECRETS_KEY: env.CI_SECRETS_KEY,
+      R2_ACCESS_KEY_ID: env.R2_ACCESS_KEY_ID || undefined,
+      R2_SECRET_ACCESS_KEY: env.R2_SECRET_ACCESS_KEY || undefined,
     })
   );
 '

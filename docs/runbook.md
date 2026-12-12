@@ -348,10 +348,17 @@ it for at most that long, then it clears by itself.
   `expired`).
 - CI outputs live beside the records, under `runs/<id>/outputs/`, and
   expire with them. A step that ends with "ore: the step's outputs could
-  not be uploaded" reached R2 and was refused: check that ore-ci's
-  `R2_ACCESS_KEY_ID` token still has Object Read & Write on its bucket
-  and that `CLOUDFLARE_ACCOUNT_ID` was passed at deploy (the URL names
-  `<account>.r2.cloudflarestorage.com`).
+  not be uploaded" packed them, but the sandbox's three writes through
+  the bucket binding failed: the reason is in ore-ci's log as
+  `ci.upload_failed` (R2 trouble, or a container that went away while
+  its archive streamed out). The step is retried like any failure.
+- Workspace snapshots: with ore-ci's optional `R2_ACCESS_KEY_ID` and
+  `R2_SECRET_ACCESS_KEY` set they go over R2's S3 API, and a snapshot or
+  restore that fails with an access error means that token lost Object
+  Read & Write on the bucket, or `CLOUDFLARE_ACCOUNT_ID` was not passed at
+  deploy (the endpoint is `<account>.r2.cloudflarestorage.com`). Deleting
+  both secrets switches snapshots to the bucket binding; snapshots made
+  before still restore.
 - CI secrets: a run's secrets are sealed into it when it starts, so a
   rerun uses the values from then; after changing a secret, push a new
   commit or start a run for a ref whose tip has not run. Changing

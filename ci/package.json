@@ -13,7 +13,8 @@
     "dry-run": "node ../scripts/deploy-config.mjs production >/dev/null && wrangler deploy --dry-run --containers-rollout=none -c .wrangler.production.jsonc --env production"
   },
   "dependencies": {
-    "@cloudflare/ci": "0.2.0"
+    "@cloudflare/ci": "0.2.0",
+    "@cloudflare/sandbox": "0.12.14"
   },
   "devDependencies": {
     "@types/node": "26.6.11",

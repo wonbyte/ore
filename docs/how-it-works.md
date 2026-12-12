@@ -2266,7 +2266,10 @@ reports"), and
    Workflow step whose command runs in a Sandbox container, starting from
    the workspace the previous step left. A step with `cache` inputs reuses
    an earlier snapshot when those files are unchanged and skips its
-   command. A step is retried twice, since the container layer
+   command. Snapshots go to ore-ci's R2 bucket over R2's S3 API when the
+   optional R2 API token is set (the container transfers them directly,
+   in parallel parts), and through the bucket binding otherwise
+   (`ci/src/sandbox.ts`). A step is retried twice, since the container layer
    occasionally hangs on its own and Workflows sometimes loses an
    attempt (its connection to the Worker resets). A retry repeats only
    what was lost: ore-ci records how each attempt's command ended (exit
@@ -2295,14 +2298,14 @@ reports"), and
    values ore-ci reports in step logs are redacted.
 5. `ore-ci` records each step's start, outcome and the tail of its output
    (stdout and stderr together; a step prints at most its last 250 KB) in
-   R2, which the API serves. While a step runs, it uploads the last 64 KB of
-   its output every 10 seconds (from the Sandbox, through a presigned URL
-   for that one object, as outputs do), and the run's page links it as
-   "Output so far". A step that names secrets, or holds source-control
-   credentials, has none: @cloudflare/ci redacts secrets only from what it
-   reports when a step ends. The upload URLs are taken out of the step's
-   environment before its command runs, and any signature that still
-   reaches its output is cut when the log is served. A run that could not
+   R2, which the API serves. While a step runs, its sandbox copies the last
+   64 KB of its output every 10 seconds (read out of the container and
+   written through the bucket binding, as outputs are), and the run's page
+   links it as "Output so far". A step that names secrets, or holds
+   source-control credentials, has none: @cloudflare/ci redacts secrets
+   only from what it reports when a step ends. Any presigned signature
+   that reaches a step's output (one the command printed itself) is cut
+   when the log is served. A run that could not
    start (an invalid file, `ore-ci` unreachable) is still recorded, with
    the reason.
 6. When a run ends, `ore-ci` tells ore at once through ore's `CiCallback`
@@ -2556,20 +2559,21 @@ A minute the cron misses (a failed invocation) is not caught up.
 A step's `outputs` lists up to ten paths in the workspace (`dist`,
 `coverage/*.json`: relative, of letters, digits, `.`, `_`, `-`, `/`,
 and `*`, which globs). Once the step's command passes, the Sandbox packs
-them into one `.tar.gz` and uploads it straight to `ore-ci`'s R2
-bucket, through a presigned URL (`ORE_OUTPUTS_URL`) that can write that
-one object, for the step's life and its retry, and nothing else: no R2
-credential reaches the container. When the step's pass is recorded,
+them into one `.tar.gz` in a spool directory of the container's own.
+When the command's process has exited, the sandbox's Durable Object
+streams the archive out of the container (the Sandbox SDK's file stream)
+and into `ore-ci`'s R2 bucket through its binding, checking the size
+before and after (`ci/src/uploads.ts`). The container gets no R2
+credential and no upload URL, so it can write nothing to the bucket, and
+ore-ci needs no R2 API token for it. When the step's pass is recorded,
 ore-ci pins the object it uploaded by its etag, so anything written to
-the key later is never served. R2 cannot bound the size of a presigned
-upload, so when the step ends ore-ci deletes an output or report object
-over its limit, and the step's live tail, rather than keep them until
-the lifecycle rule. The URL stays valid until the step and its retry
-could have ended; anything written through it after the step ended
-stays until the lifecycle rule removes the run. Packing and uploading get ten minutes of
-their own beyond `timeoutMinutes`. A path that matches nothing, an
-archive over 250 MB packed or a failed upload fails the step, saying why
-at the end of its log.
+the key later (by an attempt Workflows lost whose sandbox was still
+finishing) is never served. When the step ends ore-ci also deletes the
+step's live tail, and any output or report object over its limit.
+Packing and uploading get ten minutes of their own beyond
+`timeoutMinutes`. A path that matches nothing, an archive over 250 MB
+packed or an upload that fails three times fails the step, saying why at
+the end of its log.
 
 The run's page offers each step's outputs as a download
 (`<name>-<step>-<commit>.tar.gz`), with the same access as the code.
@@ -2595,8 +2599,8 @@ form as `outputs` (`junit.xml`, `test-results/*.xml`):
 ```
 
 After the step's command ends, passed or failed, the Sandbox packs the
-files that exist into one `.tar.gz` and uploads it through a presigned
-URL (`ORE_REPORTS_URL`), like outputs. The command itself stops at
+files that exist into one `.tar.gz`, and the sandbox uploads it through
+the bucket binding, like outputs. The command itself stops at
 `timeoutMinutes` (its whole process group), and packing and uploading
 get two minutes after that, so a hung test run still keeps the reports
 it wrote. None of this changes the step's outcome: no
@@ -2604,8 +2608,8 @@ report written, an archive over 2 MB packed or a failed upload is a line
 at the end of its log. ore-ci pins the upload by its etag when the step
 finishes, and only an upload no larger than 2 MB, so only what that
 step wrote is read. A step's command runs as a script in a new shell,
-which inherits the exported matrix and input values but not the upload
-URLs.
+which inherits the exported matrix and input values but not the spool's
+path.
 
 The run's page links the step's test results: ore unpacks the archive
 (at most 16 MB unpacked, 200 files), reads each file's `<testcase>`
@@ -2632,7 +2636,7 @@ with the same read access as the code (docs/api.md, the CI rows):
 - **Masked as the page is.** Logs come from the one route the run's page
   links, redacted the same way: @cloudflare/ci replaces the values of a
   step's own secrets with `[REDACTED]` before ore-ci stores its output,
-  and ore-ci cuts presigned signatures. That misses a value one step
+  and ore-ci cuts any presigned signature. That misses a value one step
   leaves in the workspace for a later step to print. So for a run that
   received secrets, ore also masks every secret the repository and its
   environments hold now, in the log (before it is paged, so a page

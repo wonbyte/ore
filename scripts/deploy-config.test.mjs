@@ -57,6 +57,14 @@ const oldEnvs = Object.fromEntries(
     experimental_readRawConfig({ config: join(ROOT, path) }).rawConfig,
   ]),
 );
+// Changes made on purpose since the fixtures were taken, applied to them
+// so that everything else must still be equal. Roadmap 8d: ore-ci's R2
+// key pair is optional, so it is no longer a required secret.
+const OPTIONAL_SINCE = ["R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY"];
+oldEnvs.ci.production.secrets.required =
+  oldEnvs.ci.production.secrets.required.filter(
+    (name) => !OPTIONAL_SINCE.includes(name),
+  );
 /** What `--env production` deployed before the move. */
 const before = Object.fromEntries(
   ["ore", "ci"].map((which) => [
