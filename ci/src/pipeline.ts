@@ -33,18 +33,13 @@ import {
   recordStepStart,
 } from "./records";
 import { planSteps } from "../../src/ci/plan";
-import {
-  liveUrl,
-  OUTPUTS_ALLOWANCE_MS,
-  outputsUrl,
-  REPORTS_ALLOWANCE_MS,
-  reportsUrl,
-} from "./outputs";
-import { openSecrets, runnerOptions, STEP_MARGIN_MS } from "./steps";
+import { openSecrets, runnerOptions } from "./steps";
 
 // @cloudflare/ci's runtime contract plus this Worker's own bindings. Its
 // CF_TOKEN is read only by steps that ask for Cloudflare credentials,
-// which ore-ci never does, so it is not configured.
+// which ore-ci never does, so it is not configured. Its R2 key pair is
+// optional: without it workspace snapshots go through the bucket binding
+// (sandbox.ts).
 export type Bindings = CiBindings & Env;
 
 // ore's additions to the run parameters: who asked, and the steps.
@@ -168,37 +163,11 @@ export class OreCI extends CIWorkflow<CloudflareArtifacts, Bindings> {
             (index) => results[index] as Promise<CiRunnerResult>,
           ),
         );
-        // Made afresh on each replay, like the secrets: a URL is never
-        // part of a step's persisted output. It outlives the step and its
-        // one retry.
-        const expires =
-          Math.ceil(
-            (2 *
-              (spec.timeoutMinutes * 60_000 +
-                OUTPUTS_ALLOWANCE_MS +
-                REPORTS_ALLOWANCE_MS +
-                STEP_MARGIN_MS)) /
-              1000,
-          ) +
-          15 * 60;
-        const url =
-          spec.outputs === undefined
-            ? undefined
-            : await outputsUrl(this.env, event.instanceId, spec.name, expires);
-        const live =
-          spec.secrets === undefined && spec.sourceControl !== true
-            ? await liveUrl(this.env, event.instanceId, spec.name, expires)
-            : undefined;
-        const reports =
-          spec.reports === undefined
-            ? undefined
-            : await reportsUrl(this.env, event.instanceId, spec.name, expires);
+        // Where the step's records and uploads go; its sandbox does the
+        // uploading (uploads.ts).
         const options = runnerOptions(
           spec,
           secrets,
-          url,
-          live,
-          reports,
           attemptKey(event.instanceId, spec.name) ?? undefined,
         );
         if (stepPlan.workspaceFrom === null) return ci.runner(options);

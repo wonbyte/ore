@@ -9,7 +9,8 @@ import {
   STEP_PATH,
 } from "../src/steps";
 import { ATTEMPT_KEY_ENV } from "../src/attempts";
-import { outputsUrl, presign } from "../src/outputs";
+import { SPOOL_DIR } from "../src/outputs";
+import { UPLOADS_ENV } from "../src/uploads";
 
 const KEY = "test-ci-secrets-key-0123456789abcdef";
 const SHA = "a".repeat(40);
@@ -125,26 +126,20 @@ describe("a run's secrets", () => {
   it("name a step's attempts only when it has no outputs, reports or credentials", () => {
     const step = { name: "test-1", run: "x", timeoutMinutes: 5 };
     const key = "ci-ore-abc/test-1";
-    expect(
-      runnerOptions(step, {}, undefined, undefined, undefined, key).env ?? {},
-    ).toMatchObject({ [ATTEMPT_KEY_ENV]: key });
+    expect(runnerOptions(step, {}, key).env ?? {}).toMatchObject({
+      [ATTEMPT_KEY_ENV]: key,
+    });
     expect(runnerOptions(step).env?.[ATTEMPT_KEY_ENV]).toBeUndefined();
-    for (const [extra, args] of [
-      [{ secrets: ["TOKEN"] }, [{ TOKEN: "t" }]],
-      [{ sourceControl: true }, [{}]],
-      [{ outputs: ["dist"] }, [{}, "https://o.example/u"]],
-      [
-        { reports: ["junit.xml"] },
-        [{}, undefined, undefined, "https://o.example/r"],
-      ],
+    for (const [extra, secrets] of [
+      [{ secrets: ["TOKEN"] }, { TOKEN: "t" }],
+      [{ sourceControl: true }, {}],
+      [{ outputs: ["dist"] }, {}],
+      [{ reports: ["junit.xml"] }, {}],
     ] as const) {
-      const padded = [...args, ...Array(4 - args.length).fill(undefined)];
       expect(
-        runnerOptions(
-          { ...step, ...extra } as typeof step,
-          ...(padded as [Record<string, string>, string?, string?, string?]),
-          key,
-        ).env?.[ATTEMPT_KEY_ENV],
+        runnerOptions({ ...step, ...extra } as typeof step, secrets, key).env?.[
+          ATTEMPT_KEY_ENV
+        ],
       ).toBeUndefined();
     }
   });
@@ -186,15 +181,14 @@ describe("bounded step output", () => {
     expect(big.stdout.trimEnd().endsWith("the-end")).toBe(true);
   });
 
-  it("hides the upload URLs from the command's environment", async () => {
+  it("hides the spool and the upload plan from the command's environment", async () => {
     const { spawnSync } = await import("node:child_process");
     const run = spawnSync("sh", ["-c", boundedCommand("env; set")], {
       encoding: "utf8",
       env: {
         PATH: process.env["PATH"] ?? "",
-        ORE_LIVE_URL: "https://example/live?X-Amz-Signature=abc",
-        ORE_OUTPUTS_URL: "https://example/upload?X-Amz-Signature=def",
-        ORE_REPORTS_URL: "https://example/reports?X-Amz-Signature=ghi",
+        ORE_SPOOL: "/tmp/spool-example",
+        ORE_UPLOADS: "outputs:ci-ore-example/build",
       } as unknown as NodeJS.ProcessEnv,
     });
     expect(run.status).toBe(0);
@@ -211,65 +205,78 @@ describe("bounded step output", () => {
 });
 
 describe("a step's test reports", () => {
-  const run = async (script: string, cwd: string) => {
+  // A spool of its own per call, or none.
+  const run = async (script: string, cwd: string, spool?: string) => {
     const { spawnSync } = await import("node:child_process");
     return spawnSync("sh", ["-c", script], {
       encoding: "utf8",
       cwd,
       env: {
         PATH: process.env["PATH"] ?? "",
-        ORE_REPORTS_URL: "http://127.0.0.1:9/unreachable",
+        ...(spool === undefined ? {} : { ORE_SPOOL: spool }),
       } as unknown as NodeJS.ProcessEnv,
     });
   };
 
   it("are packed after the command whatever its outcome, keeping its status", async () => {
-    const { mkdtempSync, writeFileSync } = await import("node:fs");
+    const { existsSync, mkdtempSync, writeFileSync } = await import("node:fs");
+    const { execFileSync } = await import("node:child_process");
     const { tmpdir } = await import("node:os");
     const { join } = await import("node:path");
     const dir = mkdtempSync(join(tmpdir(), "ore-reports-"));
     const none = await run(
-      boundedCommand("exit 4", [], {}, false, 60, ["junit.xml"]),
+      boundedCommand("exit 4", [], {}, false, ["junit.xml"]),
       dir,
     );
     expect(none.status).toBe(4);
     expect(none.stdout).toContain("ore: no test reports were written");
     writeFileSync(join(dir, "junit.xml"), "<testsuite/>");
+    const spool = join(dir, "spool");
     const failed = await run(
-      boundedCommand("echo testing; exit 2", [], {}, false, 60, [
+      boundedCommand("echo testing; exit 2", [], {}, false, [
         "*.xml",
         "missing.xml",
       ]),
       dir,
+      spool,
     );
     expect(failed.status).toBe(2);
     expect(failed.stdout).toContain("testing");
-    // Packed, then the upload fails: said, and the status stands.
-    expect(failed.stdout).toContain(
-      "ore: the step's test reports could not be uploaded",
+    // Packed into the spool for the sandbox, which says whether it kept
+    // them; the status stands.
+    expect(failed.stdout).not.toContain("ore: the step's test reports");
+    expect(existsSync(join(spool, "reports.tar.gz"))).toBe(true);
+    // Without a spool (a wrapper run by a step's own command): said, and
+    // the status stands.
+    const nowhere = await run(
+      boundedCommand("exit 2", [], {}, false, ["junit.xml"]),
+      dir,
+    );
+    expect(nowhere.status).toBe(2);
+    expect(nowhere.stdout).toContain(
+      "ore: the step's test reports could not be kept",
     );
     // Overlapping patterns and a name with a space: each file packed once.
     writeFileSync(join(dir, "unit tests.xml"), "<testsuite/>");
+    const again = join(dir, "spool-2");
     const listed = await run(
-      boundedCommand("true", [], {}, false, 60, ["*.xml", "junit.xml"]).replace(
-        /curl [^\n]*>\/dev\/null/,
-        'tar -tzf "$ore_tmp/reports.tar.gz" >&2; false',
-      ),
+      boundedCommand("true", [], {}, false, ["*.xml", "junit.xml"]),
       dir,
+      again,
     );
-    expect(listed.stderr.trim().split("\n").sort()).toEqual([
-      "junit.xml",
-      "unit tests.xml",
-    ]);
-    const passed = await run(
-      boundedCommand("true", [], {}, false, 60, ["junit.xml"]),
-      dir,
-    );
-    expect(passed.status).toBe(0);
+    expect(listed.status).toBe(0);
+    expect(
+      execFileSync("tar", ["-tzf", join(again, "reports.tar.gz")], {
+        encoding: "utf8",
+      })
+        .trim()
+        .split("\n")
+        .sort(),
+    ).toEqual(["junit.xml", "unit tests.xml"]);
   });
 
   it("are packed even when the command runs out of time", async () => {
-    const { mkdtempSync } = await import("node:fs");
+    const { existsSync, mkdtempSync } = await import("node:fs");
     const { tmpdir } = await import("node:os");
     const { join } = await import("node:path");
     const dir = mkdtempSync(join(tmpdir(), "ore-reports-"));
@@ -279,40 +286,38 @@ describe("a step's test reports", () => {
         [],
         {},
         false,
-        60,
         ["junit.xml"],
         1,
       ),
       dir,
+      join(dir, "spool"),
     );
     expect(hung.status).toBe(124);
     expect(hung.stdout).toContain("ore: the command did not finish within");
-    expect(hung.stdout).toContain(
-      "ore: the step's test reports could not be uploaded",
-    );
+    expect(existsSync(join(dir, "spool", "reports.tar.gz"))).toBe(true);
   });
 
-  it("get the upload URL and extra time", () => {
+  it("get a place in the upload plan and extra time", () => {
     const spec = {
       name: "test",
       run: "npm test",
       timeoutMinutes: 5,
       reports: ["junit.xml"],
     };
-    const options = runnerOptions(
-      spec,
-      {},
-      undefined,
-      undefined,
-      "https://example/r",
-    );
-    expect(options.env).toMatchObject({ ORE_REPORTS_URL: "https://example/r" });
+    const options = runnerOptions(spec, {}, "ci-ore-abc/test");
+    expect(options.env).toMatchObject({
+      [UPLOADS_ENV]: "reports,live:ci-ore-abc/test",
+      ORE_SPOOL: SPOOL_DIR,
+    });
     expect(options.config?.commandTimeoutMs).toBe(7 * 60_000);
+    expect(() => runnerOptions(spec, {})).toThrow(
+      /no place for its test reports/,
+    );
   });
 });
 
 describe("a step's outputs", () => {
-  it("are packed and uploaded only after the command passes", () => {
+  it("are packed into the spool only after the command passes", () => {
     const command = boundedCommand("npm run build", [
       "dist",
       "coverage/*.json",
@@ -322,67 +327,57 @@ describe("a step's outputs", () => {
     expect(command).toContain(
       'tar -czf "${ore_tmp:-/tmp}/outputs.tar.gz" -- dist coverage/*.json',
     );
-    expect(command).toContain('"$ore_outputs_url"');
+    expect(command).toContain('"$ore_spool/outputs.tar.gz"');
+    expect(command).not.toContain("curl");
     expect(command.trimEnd().endsWith("exit $ore_status")).toBe(true);
     expect(boundedCommand("true")).not.toContain("tar ");
   });
 
-  it("get the upload URL in their environment, and need one", () => {
+  it("are left in the spool, and fail the step without one", async () => {
+    const { spawnSync } = await import("node:child_process");
+    const { existsSync, mkdirSync, mkdtempSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "ore-outputs-"));
+    mkdirSync(join(dir, "dist"));
+    const run = (spool?: string) =>
+      spawnSync("sh", ["-c", boundedCommand("echo built", ["dist"])], {
+        encoding: "utf8",
+        cwd: dir,
+        env: {
+          PATH: process.env["PATH"] ?? "",
+          ...(spool === undefined ? {} : { ORE_SPOOL: spool }),
+        } as unknown as NodeJS.ProcessEnv,
+      });
+    const kept = run(join(dir, "spool"));
+    expect(kept.status).toBe(0);
+    expect(existsSync(join(dir, "spool", "outputs.tar.gz"))).toBe(true);
+    const nowhere = run();
+    expect(nowhere.status).toBe(1);
+    expect(nowhere.stdout).toContain(
+      "ore: the step's outputs could not be kept",
+    );
+  });
+
+  it("get a place in the upload plan, and need one", () => {
     const spec = {
       name: "build",
       run: "make",
       timeoutMinutes: 5,
       outputs: ["dist"],
     };
-    expect(runnerOptions(spec, {}, "https://example/upload").env).toMatchObject(
-      { ORE_OUTPUTS_URL: "https://example/upload" },
-    );
+    expect(runnerOptions(spec, {}, "ci-ore-abc/build").env).toMatchObject({
+      [UPLOADS_ENV]: "outputs,live:ci-ore-abc/build",
+      ORE_SPOOL: SPOOL_DIR,
+    });
     expect(() => runnerOptions(spec, {})).toThrow(/no place for its outputs/);
+    expect(() => runnerOptions(spec, {}, "not a key")).toThrow(
+      /no place for its outputs/,
+    );
     // The build keeps its whole limit; packing and uploading get their own.
     expect(
-      runnerOptions(spec, {}, "https://example/upload").config
-        ?.commandTimeoutMs,
+      runnerOptions(spec, {}, "ci-ore-abc/build").config?.commandTimeoutMs,
     ).toBe(15 * 60_000);
-  });
-});
-
-describe("presigned URLs", () => {
-  // The example from AWS's Signature Version 4 query-string documentation.
-  it("match the published example", async () => {
-    const url = await presign({
-      method: "GET",
-      host: "examplebucket.s3.amazonaws.com",
-      path: "/test.txt",
-      region: "us-east-1",
-      accessKeyId: "AKIAIOSFODNN7EXAMPLE",
-      secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
-      expiresSeconds: 86400,
-      now: new Date("2013-05-24T00:00:00Z"),
-    });
-    expect(url).toBe(
-      "https://examplebucket.s3.amazonaws.com/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20130524T000000Z&X-Amz-Expires=86400&X-Amz-SignedHeaders=host&X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404",
-    );
-  });
-
-  it("name one object in the run's bucket, for at most a week", async () => {
-    const url = new URL(
-      await outputsUrl(
-        {
-          CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
-          BACKUP_BUCKET_NAME: "ore-ci-dev",
-          R2_ACCESS_KEY_ID: "id",
-          R2_SECRET_ACCESS_KEY: "secret",
-        },
-        "ci-ore-abc",
-        "build",
-        30 * 24 * 3600,
-      ),
-    );
-    expect(url.host).toBe(`${"a".repeat(32)}.r2.cloudflarestorage.com`);
-    expect(url.pathname).toBe(
-      "/ore-ci-dev/runs/ci-ore-abc/outputs/build.tar.gz",
-    );
-    expect(url.searchParams.get("X-Amz-Expires")).toBe(String(7 * 24 * 3600));
   });
 });
 
@@ -467,50 +462,80 @@ describe("steps inside steps", () => {
 });
 
 describe("live output", () => {
-  it("uploads the tail while the command runs, then stops", () => {
+  it("links the output file into the spool for the sandbox to tail", async () => {
     const options = runnerOptions(
       { name: "test", run: "npm test", timeoutMinutes: 5 },
       {},
-      undefined,
-      "https://example/live",
+      "ci-ore-abc/test",
     );
-    expect(options.env).toMatchObject({ ORE_LIVE_URL: "https://example/live" });
+    expect(options.env).toMatchObject({
+      [UPLOADS_ENV]: "live:ci-ore-abc/test",
+      ORE_SPOOL: SPOOL_DIR,
+    });
     const command = options.command;
-    const loop = command.indexOf("while [");
-    expect(loop).toBeGreaterThan(-1);
-    expect(loop).toBeLessThan(command.indexOf('sh "$ore_tmp/step.sh"'));
-    // Its own output goes nowhere, so the step never waits on it.
-    expect(command).toContain("done ) >/dev/null 2>&1 &");
-    expect(command.lastIndexOf("kill $ore_live")).toBeGreaterThan(
-      command.indexOf("ore_status=$?"),
+    const link = command.indexOf('ln -sf "$ore_tmp/output" "$ore_spool/live"');
+    expect(link).toBeGreaterThan(-1);
+    expect(link).toBeLessThan(command.indexOf('sh "$ore_tmp/step.sh"'));
+    // Nothing in the container uploads anything.
+    expect(command).not.toContain("curl");
+    expect(command).not.toContain("while [");
+    // The link really reaches the output while the command runs.
+    const { spawnSync } = await import("node:child_process");
+    const { mkdtempSync, readFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "ore-live-"));
+    const spool = join(dir, "spool");
+    const seen = spawnSync(
+      "sh",
+      [
+        "-c",
+        boundedCommand(
+          `echo first; cat ${spool}/live > ${dir}/seen`,
+          [],
+          {},
+          true,
+        ),
+      ],
+      {
+        encoding: "utf8",
+        env: {
+          PATH: process.env["PATH"] ?? "",
+          ORE_SPOOL: spool,
+        } as unknown as NodeJS.ProcessEnv,
+      },
     );
-    // A shell that is killed first stops it too, and it stops by itself
-    // at the command's deadline.
-    expect(command).toContain(
-      `trap 'if [ -n "$ore_live" ]; then kill $ore_live 2>/dev/null; fi; rm -rf "$ore_tmp"' EXIT`,
-    );
-    expect(command).toContain("ore_live_end=$(( $(date +%s) + 300 ))");
+    expect(seen.status).toBe(0);
+    expect(readFileSync(join(dir, "seen"), "utf8")).toBe("first\n");
   });
 
   it("is never on for a step with source-control credentials", () => {
     const options = runnerOptions(
       { name: "tag", run: "git push", timeoutMinutes: 5, sourceControl: true },
       {},
-      undefined,
-      "https://example/live",
+      "ci-ore-abc/tag",
     );
-    expect(options.env?.["ORE_LIVE_URL"]).toBeUndefined();
-    expect(options.command).not.toContain("while [");
+    expect(options.env?.[UPLOADS_ENV]).toBeUndefined();
+    expect(options.command).not.toContain("ln -sf");
   });
 
   it("is never on for a step with secrets", () => {
     const options = runnerOptions(
       { name: "deploy", run: "deploy", timeoutMinutes: 5, secrets: ["T"] },
       { T: "hush" },
-      undefined,
-      "https://example/live",
+      "ci-ore-abc/deploy",
     );
-    expect(options.env?.["ORE_LIVE_URL"]).toBeUndefined();
-    expect(options.command).not.toContain("while [");
+    expect(options.env?.[UPLOADS_ENV]).toBeUndefined();
+    expect(options.command).not.toContain("ln -sf");
+  });
+
+  it("is off without a step key", () => {
+    const options = runnerOptions({
+      name: "test",
+      run: "npm test",
+      timeoutMinutes: 5,
+    });
+    expect(options.env).toEqual({ PATH: STEP_PATH });
+    expect(options.command).not.toContain("ln -sf");
   });
 });

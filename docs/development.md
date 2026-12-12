@@ -252,10 +252,23 @@ from its environment.
 | CI secret on `wonbyte/ore` | `ADMIN_TOKEN`           | `openssl rand -hex 32`                                                                                                                     |
 | CI secret on `wonbyte/ore` | `PAT_PEPPER`            | a different `openssl rand -hex 32`; changing it invalidates every token                                                                    |
 | CI secret on `wonbyte/ore` | `CI_SECRETS_KEY`        | another `openssl rand -hex 32`; changing it makes every stored CI secret unreadable                                                        |
-| CI secret on `wonbyte/ore` | `R2_ACCESS_KEY_ID`      | an R2 API token's access key id, Object Read & Write on the bucket `ore-ci-production` only                                                |
-| CI secret on `wonbyte/ore` | `R2_SECRET_ACCESS_KEY`  | the same token's secret access key                                                                                                         |
+| CI secret on `wonbyte/ore` | `R2_ACCESS_KEY_ID`      | optional: an R2 API token's access key id, Object Read & Write on the bucket `ore-ci-production` only (see below)                          |
+| CI secret on `wonbyte/ore` | `R2_SECRET_ACCESS_KEY`  | optional: the same token's secret access key; set both or neither                                                                          |
 | CI secret on `wonbyte/ore` | `OAUTH_CLIENT_ID`       | optional: a GitHub OAuth app's client id (callback URL `https://git.wonbyte.dev/login/oauth/callback`); turns on signing in with GitHub    |
 | CI secret on `wonbyte/ore` | `OAUTH_CLIENT_SECRET`   | optional: that app's client secret; set both or neither                                                                                    |
+
+ore-ci needs no R2 API token. With the R2 pair set, the Sandbox SDK moves
+workspace snapshots between steps over R2's S3 API (the container uploads
+and downloads them directly, in parallel parts, and mounts them with
+FUSE); without it, they stream through the sandbox's Durable Object and
+the bucket binding, and a restore unpacks the whole archive. Step outputs,
+test reports and live logs always go through the binding
+(`ci/src/uploads.ts`). Production sets the pair. To drop it: remove both
+names from the deploy step in `.ore/ci.json`, deploy, then
+`npx wrangler secret delete R2_ACCESS_KEY_ID --name <ci.worker>` (and the
+same for `R2_SECRET_ACCESS_KEY`; a deploy without them keeps secrets
+already on the Worker) and revoke the token. Snapshots made with the pair
+restore without it.
 
 Before the first deploy, create the queues once (the consumer
 configuration in `wrangler.jsonc` needs them to exist):
@@ -335,8 +348,9 @@ out, and the Durable Object classes. Create by hand, once, before it:
 - the R2 buckets `<lfsBucket>` and `<ci.bucket>`, with
   `npx wrangler r2 bucket create` and the `runs/` lifecycle rule on the
   CI bucket as above;
-- an R2 API token with Object Read & Write on `<ci.bucket>` only, for
-  `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`;
+- optionally, an R2 API token with Object Read & Write on `<ci.bucket>`
+  only, for `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` (workspace
+  snapshots over the S3 API, see above; everything works without it);
 - for `mail`, the sending domain onboarded to Email Service; for `ssh`, a
   Spectrum application on `<host>` port 22 with the Worker as its origin
   and the `SSH_GATEWAY_SECRET` and `SSH_HOST_KEY` secrets on the Worker
@@ -453,12 +467,11 @@ admin-scoped personal access token:
 3. Set the deploy step's ten secrets ("One-time setup"): `CLOUDFLARE_API_TOKEN`,
    `CLOUDFLARE_ACCOUNT_ID`, `STRATADB_TOKEN`, `ADMIN_TOKEN`, `PAT_PEPPER`,
    `CI_SECRETS_KEY`, `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET`,
-   `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` (the R2 pair is needed
-   when the deploy step redeploys ore-ci; the images step needs only the
-   Cloudflare pair). The OAuth
-   pair is optional for `scripts/deploy.sh`, but ore's own deploy step
-   names it, so ore on ore needs it; to turn GitHub sign-in off there,
-   remove both names from `.ore/ci.json`. For each, put the value in the
+   `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` (the images step needs
+   only the Cloudflare pair). The OAuth and R2 pairs are optional for
+   `scripts/deploy.sh`, but ore's own deploy step names them, so ore on
+   ore needs them; to go without one there, remove both of its names from
+   `.ore/ci.json`. For each, put the value in the
    environment
    variable `VALUE` without echoing it (`read -s VALUE` in bash,
    `read -s -x VALUE` in fish), then send it as JSON so it never appears in

@@ -44,7 +44,7 @@ binding, LFS in R2, search in D1. One internet-facing deployment (`git.wonbyte.d
 - A1 Private repository contents: code, LFS, issues, pulls, CI logs and outputs, search and code index.
 - A2 Credentials: PATs, sessions, passkeys, TOTP and recovery codes, SSH/deploy keys, invitations.
 - A3 CI secrets (sealed with `CI_SECRETS_KEY`), including `wonbyte/ore`'s deploy secrets (Cloudflare API
-  token, `STRATADB_TOKEN`, `ADMIN_TOKEN`, `PAT_PEPPER`, `CI_SECRETS_KEY`, R2 keys).
+  token, `STRATADB_TOKEN`, `ADMIN_TOKEN`, `PAT_PEPPER`, `CI_SECRETS_KEY`, the optional R2 keys).
 - A4 Protected refs (`main` of `wonbyte/ore` deploys production) and catalog integrity in stratadb.
 
 ## Wanted
@@ -270,6 +270,12 @@ binding, LFS in R2, search in D1. One internet-facing deployment (`git.wonbyte.d
     Not covered: a step's output archives are served as stored, so a file written by an earlier
     step that had secrets, packed as a later step's outputs, is not masked; nor is a secret rotated
     since the run.
+  - I45 A CI container holds no storage credential or upload URL of ore-ci's: the sandbox's Durable
+    Object writes a step's outputs, test reports and live tail through the R2 binding, only the kinds
+    the Worker named for that step, each archive within its limit. ore-ci needs no R2 API token; the
+    optional one (`R2_ACCESS_KEY_ID`) is read only by Sandbox for workspace snapshots, which then
+    hands the container presigned URLs for snapshot objects, never the token. Enforced:
+    `ci/src/uploads.ts` `finishUploads`, `ci/src/steps.ts` `runnerOptions`, `ci/src/sandbox.ts`.
 - sinks: Sandbox command execution, R2 logs and outputs, check events.
 
 ### S8 Background work: queue and cron

@@ -59,8 +59,8 @@ const logKey = (runId: string, step: string) => `runs/${runId}/logs/${step}`;
 const restartedKey = (runId: string) => `runs/${runId}/restarted-at`;
 const resultKey = (runId: string) => `runs/${runId}/result`;
 
-// The largest live object served: the loop uploads LIVE_BYTES; anything
-// much larger was written by the step itself, through its URL.
+// The largest live object served: the sandbox copies LIVE_BYTES
+// (uploads.ts); anything much larger is not one it wrote.
 const MAX_LIVE_BYTES = 128 * 1024;
 
 export interface RunResult {
@@ -116,8 +116,9 @@ export function failureText(error: string): string {
   return redactSignatures(error).slice(0, MAX_ERROR_CHARS);
 }
 
-// What a step printed may include presigned URLs (its own upload URLs, if
-// it echoes them): their signatures are cut before anyone reads them.
+// What a step printed may include presigned URLs: steps no longer get any
+// (uploads.ts), but a command may print one of its own, and runs from
+// before kept theirs. Their signatures are cut before anyone reads them.
 export function redactSignatures(text: string): string {
   return text.replace(
     /X-Amz-(Signature|Credential)=[^&\s"']+/g,
@@ -225,14 +226,16 @@ export async function recordStepEnd(
   };
   const log = `=== stdout ===\n${outcome.logs.stdout}\n=== stderr ===\n${outcome.logs.stderr}\n`;
   // The outputs this pass uploaded, pinned by etag: whatever is written to
-  // the key afterwards (the upload URL outlives the step) is not served.
+  // the key afterwards (by an attempt Workflows lost, whose sandbox may
+  // still be finishing) is not served.
   // Written before the record says "passed", so no reader sees a passed
   // step without its pin.
   const [outputHead, reportHead] = await Promise.all([
     bucket.head(outputKey(runId, step)),
     bucket.head(reportKey(runId, step)),
   ]);
-  // No larger than the step may pack: the upload URL takes any size.
+  // No larger than the step may pack (uploads.ts refuses more; checked
+  // again here).
   if (
     status === "passed" &&
     outputHead !== null &&
@@ -244,7 +247,7 @@ export async function recordStepEnd(
       JSON.stringify({ etag: outputHead.etag, startedAt: record.startedAt }),
     );
   // Test reports, likewise pinned, whatever the outcome, if no larger
-  // than the runner packs (the upload URL takes any size).
+  // than the runner packs.
   if (
     reportHead !== null &&
     reportHead.uploaded.toISOString() >= record.startedAt &&
@@ -258,8 +261,9 @@ export async function recordStepEnd(
     bucket.put(logKey(runId, step), log),
     bucket.put(stepKey(runId, step), JSON.stringify(record)),
   ]);
-  // The upload URLs take any size (R2 cannot bound a presigned PUT), so
-  // what the step's job code wrote past the limits is removed now rather
+  // The sandbox refuses an archive over its limit (uploads.ts); anything
+  // past the limits found here anyway (written when steps uploaded
+  // through presigned URLs, which R2 cannot bound) is removed now rather
   // than kept, at the operator's cost, until the bucket's lifecycle rule.
   // So is the live tail, which nothing serves once the step has ended.
   const oversized = [liveKey(runId, step)];
