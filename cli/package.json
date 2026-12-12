@@ -1,0 +1,20 @@
+{
+  "name": "ore-cli",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Command-line tools for installing ore on your own Cloudflare account, starting with a read-only preflight",
+  "type": "module",
+  "bin": {
+    "ore-cli": "bin/ore-cli.mjs"
+  },
+  "files": [
+    "bin",
+    "src"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}
