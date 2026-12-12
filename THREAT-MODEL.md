@@ -146,6 +146,12 @@ binding, LFS in R2, search in D1. One internet-facing deployment (`git.wonbyte.d
     checked again just before the branch moves; a rule with `queueRole` and no human approval, no
     merge queue or kept stale approvals is refused. Enforced: `src/api/handlers.ts` (branch rules),
     `src/api/automerge.ts`, `src/git/policy.ts`.
+  - I38 The event feed's streams and the cross-repository feed (`/api/events`) show only
+    repositories the caller can read now: each is checked with `resolveRole` and `effectiveRole`
+    (the token's repository list) when named or listed, and again, with the credentials read
+    again, before a stream writes its events; one named but unreadable answers 404 as a missing
+    one. A user holds at most 10 streams. Enforced: `src/api/eventstream.ts` `readableRepo`,
+    `Follower.next`, `openStream`.
 - sinks: catalog writes in stratadb, Artifacts writes, notifications and email.
 
 ### S3 Git smart HTTP, LFS and push policy

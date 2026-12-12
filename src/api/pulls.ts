@@ -887,6 +887,7 @@ export async function emit(
   about: Pick<
     PullRequestEvent,
     | "reviewId"
+    | "review"
     | "threadId"
     | "mentions"
     | "title"

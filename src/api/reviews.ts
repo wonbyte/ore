@@ -496,6 +496,7 @@ export const createReview: ApiHandler = async (context) => {
     }
   await emit(context, repo, pull, "reviewed", by, {
     reviewId: review.id,
+    review: review.verdict,
     ...mentionField(
       mentions(
         [review.body, ...withReview.map((thread) => thread.body)].join("\n\n"),

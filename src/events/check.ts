@@ -1,7 +1,10 @@
 // Check events: a check posted on a commit was created, or its status or
 // conclusion changed. They travel through the repository's outbox with
-// push and pull request events, so the event feed (a later slice) reads
-// one ordered stream per repository. Today the consumer only logs them.
+// push and pull request events, so the event feed reads one ordered
+// stream per repository, and webhooks deliver them. ore's own CI is the
+// check "ore/ci": a run that starts is a "created" event (in_progress),
+// one that finishes an "updated" event (completed, with its conclusion),
+// both naming the run.
 
 import type { CheckConclusion, CheckStatus } from "../catalog/model";
 
@@ -15,6 +18,8 @@ export interface CheckEvent {
   readonly check: string;
   readonly status: CheckStatus;
   readonly conclusion?: CheckConclusion;
+  // For "ore/ci": the CI run.
+  readonly run?: string;
   readonly by: string;
   readonly at: string;
   readonly requestId: string;
